@@ -17,6 +17,7 @@ From Linux: install `gcc-mingw-w64-x86-64`, then
 - `capture.rs` desktop behind the glass (Desktop Duplication)
 - `media.rs`, `audio.rs` media session, volume and output level
 - `shelf.rs`, `files.rs` side drawer, drag and drop, Explorer selection, clipboard
+- `headset.rs` battery of wireless headphones (Razer Barracuda receiver, Bluetooth)
 - `system.rs` processor, memory and network load
 - `config.rs` settings shared with the settings window
 - `shots.rs` renders all states to files: `cargo run --features shots -- <folder>` (needs `dark.png`, `light.png`, `photo.png`)
@@ -33,7 +34,8 @@ After a change, broadcast the registered window message `UltraAccessories.Settin
 | `visibility` | `always`, `edge` (only when the pointer reaches the top edge) |
 | `lang` | `auto`, `sk`, `en` |
 | `music`, `volume`, `power` | `1`, `0` |
-| `hover` | `1`, `0` (opens only on click) |
+| `headset` | `1`, `0` (battery of wireless headphones) |
+| `hover` | `1`, `0` (opens only on click); with `visibility=edge` it always opens only on click |
 | `fullscreen_hide` | `1`, `0` |
 | `shelf_hotkey` | `Win+Shift+Z`; empty turns it off |
 | `shelf_side` | `right`, `left` |

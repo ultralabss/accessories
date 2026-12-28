@@ -6,6 +6,7 @@ mod capture;
 mod config;
 mod files;
 mod gfx;
+mod headset;
 mod media;
 #[cfg(feature = "shots")]
 mod shots;
@@ -36,7 +37,7 @@ use windows::{
         Globalization::*,
         Graphics::Gdi::*,
         Media::Audio::*,
-        System::{DataExchange::AddClipboardFormatListener, Diagnostics, LibraryLoader::GetModuleHandleW, Ole::OleInitialize, Power::*, SystemInformation::GetLocalTime, Threading::CreateMutexW},
+        System::{DataExchange::AddClipboardFormatListener, Diagnostics, LibraryLoader::GetModuleHandleW, Ole::OleInitialize, Power::*, SystemInformation::GetLocalTime, Threading::{CreateMutexW, WaitForSingleObject}},
         UI::{Controls::WM_MOUSELEAVE, HiDpi::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
     },
 };
@@ -48,6 +49,7 @@ const WM_AUDIODEV: u32 = WM_APP + 4;
 const WM_TRAY: u32 = WM_APP + 5;
 const WM_APPBAR: u32 = WM_APP + 6;
 const WM_THUMB: u32 = WM_APP + 7;
+const WM_HEADSET: u32 = WM_APP + 8;
 
 pub fn data_dir() -> PathBuf {
     let d = PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("Ultra Accessories");
@@ -78,7 +80,7 @@ fn push(e: Event) {
 extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     if h.0 as isize == INPUT.load(Ordering::Relaxed) {
         match m {
-            WM_MOUSEMOVE | WM_MOUSELEAVE | WM_LBUTTONUP | WM_RBUTTONUP | WM_MOUSEWHEEL | WM_DISPLAYCHANGE | WM_DPICHANGED | WM_POWERBROADCAST | WM_TIMECHANGE | WM_HOTKEY | WM_CLIPBOARDUPDATE | WM_BACKGROUND..=WM_THUMB => {
+            WM_MOUSEMOVE | WM_MOUSELEAVE | WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_RBUTTONUP | WM_MOUSEWHEEL | WM_DISPLAYCHANGE | WM_DPICHANGED | WM_POWERBROADCAST | WM_TIMECHANGE | WM_HOTKEY | WM_CLIPBOARDUPDATE | WM_BACKGROUND..=WM_THUMB => {
                 push(Event::Island(m, w, l));
                 return LRESULT((m == WM_POWERBROADCAST) as _);
             }
@@ -198,6 +200,8 @@ struct App {
     attach: Spring,
     /// 0 on screen .. 1 above it
     away: Spring,
+    /// 1 while the mouse button holds the island down
+    press: Spring,
 
     expanded: Option<Mode>,
     transient: Option<(Mode, Instant)>,
@@ -230,6 +234,8 @@ impl App {
         set_language(&cfg.lang);
         let (time, date) = local_time();
         let (glass, cfg_attached, cfg_edge) = (cfg.glass, cfg.attached as u8 as f32, cfg.edge as u8 as f32);
+        headset::ENABLED.store(cfg.headset, std::sync::atomic::Ordering::Relaxed);
+        headset::start(input, WM_HEADSET);
         let shelf = Shelf::new(drawer, input, WM_THUMB, shelf_place(area, scale, cfg.shelf_left), scale, cfg.hotkey.clone(), cfg.shelf_left);
         let mut anim = BOOL(1);
         let _ = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut anim as *mut _ as _), Default::default()) };
@@ -237,7 +243,7 @@ impl App {
             render,
             input,
             gfx,
-            d: Model { sk: slovak(), time, date, battery: battery(), volume, muted, media: None, art: None, bars: [0.0; 5], timer: None, glass, stopwatch: None, load: Default::default(), alarms: cfg.alarms.clone(), setting: (7, 0), ring: String::new() },
+            d: Model { sk: slovak(), time, date, battery: battery(), headset: None, volume, muted, media: None, art: None, bars: [0.0; 5], timer: None, glass, stopwatch: None, load: Default::default(), alarms: cfg.alarms.clone(), setting: (7, 0), ring: String::new() },
             cfg,
             shelf,
             shelf_slot: Default::default(),
@@ -266,6 +272,7 @@ impl App {
             tint: Spring::at(0.0),
             attach: Spring::at(cfg_attached),
             away: Spring::at(cfg_edge),
+            press: Spring::at(0.0),
             expanded: None,
             transient: None,
             hover: false,
@@ -351,6 +358,11 @@ config::set("style", if glass { "glass" } else { "solid" });
         }
         if new.music != old.music {
             self.take_media();
+        }
+        // The reader notices within a minute; hide the old value at once.
+        headset::ENABLED.store(new.headset, Ordering::Relaxed);
+        if !new.headset {
+            self.d.headset = None;
         }
         if new.fullscreen_hide != old.fullscreen_hide {
             self.show_windows();
@@ -660,10 +672,17 @@ config::set("style", if glass { "glass" } else { "solid" });
             }
             WM_MOUSELEAVE => {
                 self.hover = false;
+                self.press.to = 0.0;
                 self.hover_since = Some(Instant::now());
                 self.dirty = true;
             }
+            // The second press of a quick pair arrives as a double click.
+            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+                self.press.to = 1.0;
+                self.dirty = true;
+            }
             WM_LBUTTONUP => {
+                self.press.to = 0.0;
                 if self.expanded.is_none() {
                     if self.mode == Mode::Ring {
                         self.silence();
@@ -716,6 +735,11 @@ config::set("style", if glass { "glass" } else { "solid" });
             }
             WM_MEDIA => self.take_media(),
             WM_THUMB => self.shelf.take_thumbs(),
+            WM_HEADSET => {
+                self.d.headset = headset::unpack(w).filter(|_| self.cfg.headset);
+                self.retarget();
+                self.dirty = true;
+            }
             WM_HOTKEY => self.stash(),
             WM_CLIPBOARDUPDATE => self.clipboard = Some(Instant::now()),
             WM_VOLUME => {
@@ -861,11 +885,11 @@ config::set("style", if glass { "glass" } else { "solid" });
             }
         }
         if let Some(since) = self.hover_since {
-            // Coming from behind the edge, the small island is seen first.
-            let wait = if self.hover && self.cfg.edge { 0.5 } else if self.hover { 0.16 } else { 0.35 };
+            let wait = if self.hover { 0.16 } else { 0.35 };
             if (now - since).as_secs_f32() >= wait {
                 self.hover_since = None;
-                if self.hover && self.expanded.is_none() && self.mode != Mode::Ring && self.cfg.hover {
+                if self.hover && self.expanded.is_none() && self.mode != Mode::Ring && self.cfg.hover && !self.cfg.edge {
+                    // An island that waits behind the edge only shows itself; a click opens it.
                     self.expand();
                 } else if !self.hover {
                     self.expanded = None;
@@ -882,7 +906,7 @@ config::set("style", if glass { "glass" } else { "solid" });
         let shelf_moving = self.shelf.tick(dt, self.reduced);
         let mut moving = false;
         if self.reduced {
-            for s in self.size.iter_mut().chain(&mut self.art).chain([&mut self.glass, &mut self.light, &mut self.tint, &mut self.attach, &mut self.away]) {
+            for s in self.size.iter_mut().chain(&mut self.art).chain([&mut self.glass, &mut self.light, &mut self.tint, &mut self.attach, &mut self.away, &mut self.press]) {
                 self.dirty |= s.x != s.to;
                 *s = Spring::at(s.to);
             }
@@ -890,6 +914,8 @@ config::set("style", if glass { "glass" } else { "solid" });
             for s in &mut self.size {
                 moving |= s.step(dt, 330.0, 27.0);
             }
+            // Loose enough to swing past its rest once or twice.
+            moving |= self.press.step(dt, 620.0, 17.0);
             for s in &mut self.art {
                 moving |= s.step(dt, 330.0, 30.0);
             }
@@ -988,7 +1014,7 @@ config::set("style", if glass { "glass" } else { "solid" });
         draw_island(
             &self.gfx,
             &self.d,
-            Look { scale: self.scale, w, h, r, glass: self.glass.x, light: self.light.x * self.glass.x, tint: self.tint.x, attach: self.attach.x, away: self.away.x, art: self.art.map(|s| s.x), mode: self.mode, prev: self.prev, fade: self.fade, hot },
+            Look { scale: self.scale, w, h, r, glass: self.glass.x, light: self.light.x * self.glass.x, tint: self.tint.x, attach: self.attach.x, away: self.away.x, press: self.press.x, art: self.art.map(|s| s.x), mode: self.mode, prev: self.prev, fade: self.fade, hot },
             sync,
         )
     }
@@ -998,6 +1024,7 @@ pub struct Look {
     scale: f32,
     attach: f32,
     away: f32,
+    press: f32,
     w: f32,
     h: f32,
     r: f32,
@@ -1016,11 +1043,15 @@ pub fn draw_island(gfx: &Gfx, d: &Model, k: Look, sync: bool) -> Result<()> {
     let y = TOP * (1.0 - k.attach) - k.away * (k.h + TOP + 26.0);
     // An attached island continues above the screen, which leaves its upper corners out of sight.
     let up = k.attach * 40.0;
+    // Pressed, it shrinks by about the same distance whatever its size: towards its
+    // middle, or towards the screen edge when attached.
+    let zoom = 1.0 - k.press * (9.0 / k.w).min(0.06);
+    let pivot = (y + k.h / 2.0) * (1.0 - k.attach);
     let c = Consts {
-        c: [cx * s, (y + (k.h - up) / 2.0) * s],
-        h: [k.w / 2.0 * s, (k.h + up) / 2.0 * s],
+        c: [cx * s, (pivot + (y + (k.h - up) / 2.0 - pivot) * zoom) * s],
+        h: [k.w / 2.0 * s * zoom, (k.h + up) / 2.0 * s * zoom],
         fillet: k.attach * (1.0 - k.away) * 9.0 * s,
-        r: k.r.min(k.h / 2.0).min(k.w / 2.0) * s,
+        r: k.r.min(k.h / 2.0).min(k.w / 2.0) * s * zoom,
         s,
         glass: k.glass,
         light: k.light,
@@ -1028,6 +1059,7 @@ pub fn draw_island(gfx: &Gfx, d: &Model, k: Look, sync: bool) -> Result<()> {
         ..Default::default()
     };
     gfx.frame(c, sync, |g| {
+        g.zoom(s, zoom, (cx, pivot));
         // The old content leaves quickly, the new one follows; the artwork glides between them.
         let (out, inn) = ((1.0 - k.fade * 3.0).max(0.0), ((k.fade - 0.25) / 0.75).max(0.0));
         let pen = |m: Mode, a: f32| Pen { g, x: cx - view::size(m, d).0 / 2.0, y, a, light: k.light };
@@ -1105,9 +1137,15 @@ fn run() -> Result<()> {
         if let Some(dir) = std::env::args().nth(1) {
             return shots::run(&dir);
         }
-        let _mutex = CreateMutexW(None, true, w!("UltraAccessories.Island"))?;
-        if GetLastError() == ERROR_ALREADY_EXISTS {
-            return Ok(());
+        // A newly started copy takes over from the running one, so an update needs no manual quit.
+        let running = CreateMutexW(None, false, w!("UltraAccessories.Island"))?;
+        if WaitForSingleObject(running, 0) == WAIT_TIMEOUT {
+            if let Ok(old) = FindWindowW(None, w!("Ultra Island input")) {
+                let _ = PostMessageW(Some(old), WM_CLOSE, WPARAM(0), LPARAM(0));
+            }
+            if WaitForSingleObject(running, 4000) == WAIT_TIMEOUT {
+                return Ok(());
+            }
         }
         let _ = std::fs::remove_file(data_dir().join("island.log"));
         log(concat!("Ultra Island ", env!("CARGO_PKG_VERSION")));

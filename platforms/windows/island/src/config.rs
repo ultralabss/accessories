@@ -24,6 +24,8 @@ pub struct Config {
     pub music: bool,
     pub volume: bool,
     pub power: bool,
+    /// Battery of wireless headphones.
+    pub headset: bool,
     /// Opens on hover; otherwise only on click.
     pub hover: bool,
     pub fullscreen_hide: bool,
@@ -68,6 +70,7 @@ impl Config {
             music: on("music"),
             volume: on("volume"),
             power: on("power"),
+            headset: on("headset"),
             hover: on("hover"),
             fullscreen_hide: on("fullscreen_hide"),
             attached: get("placement") == Some("attached"),
