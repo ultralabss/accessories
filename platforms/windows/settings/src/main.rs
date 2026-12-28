@@ -32,8 +32,10 @@ struct State {
     installed: bool,
     running: bool,
     autostart: bool,
-    /// Windows can draw the translucent backdrop.
-    mica: bool,
+    /// Windows can blur what is behind the sidebar.
+    glass: bool,
+    /// The accent color chosen in Windows, as `#rrggbb`.
+    windows_accent: Option<String>,
 }
 
 #[tauri::command]
@@ -44,7 +46,8 @@ fn state() -> Result<State, String> {
         installed: island().is_some(),
         running: os::running(),
         autostart: os::autostart(),
-        mica: os::mica(),
+        glass: os::glass(),
+        windows_accent: os::accent(),
     })
 }
 
@@ -92,9 +95,9 @@ fn open_data() -> Result<(), String> {
     std::process::Command::new("explorer.exe").arg(d).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
-/// Title bar theme and backdrop follow the page: `dark` or `light`, with or without glass.
+/// The backdrop behind the sidebar follows the theme of the page.
 #[tauri::command]
-fn look(window: WebviewWindow, theme: String, glass: bool) -> Result<(), String> {
+fn look(window: WebviewWindow, theme: String) -> Result<(), String> {
     use tauri::window::{Effect, EffectsBuilder};
     let theme = match theme.as_str() {
         "dark" => Some(tauri::Theme::Dark),
@@ -102,7 +105,7 @@ fn look(window: WebviewWindow, theme: String, glass: bool) -> Result<(), String>
         _ => None,
     };
     window.set_theme(theme).map_err(|e| e.to_string())?;
-    let fx = (glass && os::mica()).then(|| EffectsBuilder::new().effect(Effect::Mica).build());
+    let fx = os::glass().then(|| EffectsBuilder::new().effect(Effect::Acrylic).build());
     window.set_effects(fx).map_err(|e| e.to_string())
 }
 

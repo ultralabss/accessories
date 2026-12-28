@@ -11,7 +11,7 @@ const backend = (() => {
       close: () => w.close(),
     };
   }
-  const s = { values: {}, version: "0.1.0", installed: true, running: true, autostart: false, mica: false };
+  const s = { values: {}, version: "0.1.0", installed: true, running: true, autostart: false, glass: false, windows_accent: "#0078d4" };
   const calls = {
     state: () => structuredClone(s),
     set: a => { s.values[a.key] = a.value; },

@@ -21,6 +21,9 @@ pub fn set_autostart(_: Option<&Path>) -> Result<(), String> {
 pub fn hotkey_free(_: u32, _: u32) -> bool {
     true
 }
-pub fn mica() -> bool {
+pub fn glass() -> bool {
     false
+}
+pub fn accent() -> Option<String> {
+    None
 }

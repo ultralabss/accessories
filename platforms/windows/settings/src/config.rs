@@ -31,6 +31,7 @@ pub fn valid(key: &str, value: &str) -> bool {
     match key {
         "style" => matches!(value, "glass" | "solid"),
         "lang" => matches!(value, "auto" | "sk" | "en"),
+        "accent" => matches!(value, "blue" | "purple" | "pink" | "red" | "orange" | "yellow" | "green" | "gray" | "windows"),
         "placement" => matches!(value, "floating" | "attached"),
         "visibility" => matches!(value, "always" | "edge"),
         "shelf_side" => matches!(value, "left" | "right"),

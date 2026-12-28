@@ -1,23 +1,62 @@
 "use strict";
-const DEFAULTS = { style: "glass", lang: "auto", settings_theme: "auto", music: "1", volume: "1", power: "1", hover: "1", fullscreen_hide: "1", placement: "floating", visibility: "always", shelf_hotkey: "Win+Shift+Z", shelf_side: "right", alarms: "" };
+const DEFAULTS = { style: "glass", lang: "auto", settings_theme: "auto", accent: "blue", music: "1", volume: "1", power: "1", hover: "1", fullscreen_hide: "1", placement: "floating", visibility: "always", shelf_hotkey: "Win+Shift+Z", shelf_side: "right", alarms: "" };
 const $ = id => document.getElementById(id);
 const systemDark = matchMedia("(prefers-color-scheme: dark)");
 let state, page = "general", recording = false;
+let past = [], future = [];
 
 const val = k => state.values[k] ?? DEFAULTS[k];
 const sk = () => (val("lang") === "auto" ? navigator.language : val("lang")).startsWith("sk");
 const tr = k => TEXT[k][sk() ? 0 : 1];
 
+/** Listeners stay on the element and look up their current function, so `morph` can replace it. */
 function el(tag, props = {}, ...kids) {
   const e = document.createElement(tag);
+  e.on = {};
   for (const [k, v] of Object.entries(props)) {
-    if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
-    else if (v === true) e.setAttribute(k, "");
+    if (k.startsWith("on")) {
+      e.on[k.slice(2)] = v;
+      e.addEventListener(k.slice(2), x => e.on[k.slice(2)]?.(x));
+    } else if (v === true) e.setAttribute(k, "");
     else if (v !== false && v != null) e.setAttribute(k, v);
   }
   if (tag === "button") e.type = "button";
   e.append(...kids.filter(k => k != null));
   return e;
+}
+
+/** Makes `a` look like `b` but keeps its elements, so transitions run and focus stays. */
+function morph(a, b) {
+  const same = (x, y) => x && x.nodeName === y.nodeName && x.dataset?.id === y.dataset?.id && Object.keys(x.on ?? {}).join() === Object.keys(y.on ?? {}).join();
+  if (a.nodeType === Node.TEXT_NODE) {
+    if (a.data !== b.data) a.data = b.data;
+    return;
+  }
+  if (a.classList.contains("thumb")) return;
+  for (const { name } of [...a.attributes]) if (!b.hasAttribute(name)) a.removeAttribute(name);
+  for (const { name, value } of b.attributes) if (a.getAttribute(name) !== value) a.setAttribute(name, value);
+  a.on = b.on;
+  let at = a.firstChild;
+  for (const y of [...b.childNodes]) {
+    let x = at;
+    while (x && !same(x, y)) x = x.nextSibling;
+    if (!x) {
+      a.insertBefore(y, at);
+      continue;
+    }
+    while (at !== x) {
+      const gone = at;
+      at = at.nextSibling;
+      gone.remove();
+    }
+    morph(x, y);
+    at = x.nextSibling;
+  }
+  while (at) {
+    const gone = at;
+    at = at.nextSibling;
+    gone.remove();
+  }
 }
 const svg = (box, body) => {
   const d = new DOMParser().parseFromString(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${box} ${box}" aria-hidden="true">${body}</svg>`, "image/svg+xml");
@@ -51,26 +90,65 @@ const toggle = (label, on, f, disabled) => el("button", { class: "sw", role: "sw
 /** One choice of several; arrow keys move it, as in native controls. */
 function choice(cls, item, label, key, options) {
   const at = options.findIndex(o => o[0] === val(key));
-  const buttons = options.map(([v, ...kids], i) => el("button", { class: item, role: "radio", "aria-checked": String(i === at), tabindex: i === at ? 0 : -1, "data-focus": key + v, onclick: () => set(key, v) }, ...kids));
+  const buttons = options.map(([v, ...kids], i) => el("button", { class: item, role: "radio", "aria-checked": String(i === at), tabindex: i === at ? 0 : -1, "data-value": v, onclick: () => set(key, v) }, ...kids));
   return el("div", {
     class: cls, role: "radiogroup", "aria-label": label,
     onkeydown: e => {
       const d = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
       if (!d) return;
       e.preventDefault();
-      const b = buttons[(at + d + buttons.length) % buttons.length];
+      const all = [...e.currentTarget.querySelectorAll("button")];
+      const b = all[(at + d + all.length) % all.length];
       b.focus();
       b.click();
     },
   }, ...buttons);
 }
-const segments = (key, label, options) => choice("seg", null, label, key, options);
+function segments(key, label, options) {
+  const s = choice("seg", null, label, key, options);
+  s.prepend(el("span", { class: "thumb" }));
+  return s;
+}
+/** Puts the indicators under the chosen segments; CSS makes them glide there. */
+function placeThumbs() {
+  for (const t of document.querySelectorAll(".thumb")) {
+    const b = t.parentElement.querySelector("[aria-checked=true]");
+    if (!b) continue;
+    const first = !t.style.width;
+    if (first) t.style.transition = "none";
+    t.style.width = b.offsetWidth + "px";
+    t.style.transform = `translateX(${b.offsetLeft}px)`;
+    if (first) {
+      t.offsetWidth;
+      t.style.transition = "";
+    }
+  }
+}
 
-const row = (id, text, note, ...control) => el("div", { class: "row", "data-id": id }, el("div", { class: "l" }, text, note ? el("small", {}, note) : null), ...control);
+const info = (name, note) => el("button", {
+  class: "info", "aria-label": `${tr("info")}: ${name}. ${note}`, "data-tip": note,
+  onmouseenter: e => showTip(e.currentTarget), onmouseleave: hideTip, onfocus: e => showTip(e.currentTarget), onblur: hideTip, onclick: e => showTip(e.currentTarget),
+}, svg(12, '<circle cx="6" cy="6" r="5"/><path d="M6 5.6v2.8M6 3.5v.1"/>'));
+function showTip(b) {
+  const t = $("tip");
+  t.textContent = b.dataset.tip;
+  const r = b.getBoundingClientRect();
+  const below = r.top < 90;
+  t.classList.toggle("below", below);
+  const x = Math.max(8, Math.min(innerWidth - t.offsetWidth - 8, r.left + r.width / 2 - t.offsetWidth / 2));
+  t.style.left = x + "px";
+  t.style.top = (below ? r.bottom + 8 : r.top - t.offsetHeight - 8) + "px";
+  t.style.transformOrigin = `${r.left + r.width / 2 - x}px ${below ? 0 : 100}%`;
+  t.classList.add("on");
+}
+function hideTip() {
+  $("tip").classList.remove("on");
+}
+
+const row = (id, text, note, ...control) => el("div", { class: "row", "data-id": id }, el("div", { class: "l" }, el("span", { "data-id": id + "-name" }, text), note ? info(text, note) : null), ...control);
 const flag = (key, id, note) => row(id, tr(id), note && tr(note), toggle(tr(id), val(key) === "1", on => set(key, on ? "1" : "0")));
-const card = (...rows) => el("div", { class: "card" }, ...rows);
-const head = k => el("h2", {}, tr(k));
-const note = s => el("p", { class: "note" }, s);
+const card = (...rows) => el("div", { class: "card", "data-id": "card-" + (rows.find(r => r?.dataset.id)?.dataset.id ?? "") }, ...rows);
+const head = (k, note) => el("h2", { "data-id": "h-" + k }, tr(k), note ? info(tr(k), tr(note)) : null);
 
 function islandPicture(style, placement = "floating") {
   const bars = el("b", {}, ...[9, 15, 12, 17, 8].map(h => el("u", { style: `height:${h}px` })));
@@ -79,16 +157,18 @@ function islandPicture(style, placement = "floating") {
 
 function recorder() {
   const now = val("shelf_hotkey");
-  const b = el("button", { class: "btn keys", "aria-label": tr("hotkey") + ": " + (now || tr("none")), "data-focus": "hotkey" }, now ? now.replaceAll("+", " + ") : tr("none"));
+  const b = el("button", { class: "btn keys", "aria-label": tr("hotkey") + ": " + (now || tr("none")), onclick: null, onblur: null, onkeydown: null }, now ? now.replaceAll("+", " + ") : tr("none"));
   const stop = () => { recording = false; render(); };
-  b.onclick = () => {
+  b.on.click = e => {
+    const b = e.currentTarget;
     if (recording) return;
     recording = true;
     b.classList.add("rec");
     b.textContent = tr("press");
   };
-  b.onblur = () => recording && stop();
-  b.onkeydown = async e => {
+  b.on.blur = () => recording && stop();
+  b.on.keydown = async e => {
+    const b = e.currentTarget;
     if (!recording) return;
     e.preventDefault();
     e.stopPropagation();
@@ -116,44 +196,66 @@ const CROSS = '<path d="m1 1 8 8M9 1 1 9"/>';
 function alarmRows() {
   const list = val("alarms").split(",").filter(Boolean);
   const save = l => set("alarms", [...new Set(l)].sort().join(","));
-  const input = el("input", { type: "time", value: "07:00", required: true, "aria-label": tr("newAlarm"), "data-focus": "time" });
-  const add = () => input.value && list.length < 4 && save([...list, input.value]);
-  input.addEventListener("keydown", e => e.key === "Enter" && add());
+  const input = el("input", { type: "time", value: "07:00", required: true, "aria-label": tr("newAlarm") });
+  // The field on the page may be an earlier one that `morph` kept.
+  const add = e => {
+    const t = e.currentTarget.closest(".row").querySelector("input").value;
+    if (t && list.length < 4) save([...list, t]);
+  };
+  input.on.keydown = e => e.key === "Enter" && add(e);
+  input.addEventListener("keydown", e => input.on.keydown(e));
   return [
-    card(row("newAlarm", tr("newAlarm"), null, input, el("button", { class: "btn main", onclick: add, disabled: list.length >= 4 }, tr("add")))),
+    card(row("newAlarm", tr("newAlarm"), tr("alarmsNote"), input, el("button", { class: "btn main", onclick: add, disabled: list.length >= 4 }, tr("add")))),
     list.length
-      ? card(...list.map(t => el("div", { class: "row" }, el("span", { class: "l time" }, t), el("button", { class: "x", "aria-label": `${tr("remove")} ${t}`, title: tr("remove"), onclick: () => save(list.filter(x => x !== t)) }, svg(10, CROSS)))))
-      : card(row(null, el("span", { class: "v" }, tr("noAlarms")))),
-    note(tr("alarmsNote")),
+      ? card(...list.map(t => el("div", { class: "row", "data-id": t }, el("span", { class: "l time" }, t), el("button", { class: "x", "aria-label": `${tr("remove")} ${t}`, title: tr("remove"), onclick: () => save(list.filter(x => x !== t)) }, svg(10, CROSS)))))
+      : card(row("none", el("span", { class: "v" }, tr("noAlarms")))),
   ];
 }
 
 // Pages
 
+const ACCENTS = { blue: "#3478f6", purple: "#9a55a3", pink: "#e55a9c", red: "#ec5f5d", orange: "#e8883a", yellow: "#f6c844", green: "#6fb24c", gray: "#8c8c8c" };
+const accent = a => ACCENTS[a] ?? state.windows_accent ?? ACCENTS.blue;
+/** Dark text on light accents such as yellow. */
+function inkOn(hex) {
+  const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255);
+  return 0.299 * r + 0.587 * g + 0.114 * b > 0.7 ? "#1d1d1f" : "#fff";
+}
+
+const intro = p => el("div", { class: "card intro", "data-id": "intro" }, pageIcon(p), el("strong", {}, tr(p)), el("span", {}, tr(p + "Intro")));
+const pageIcon = p => el("span", { class: "ico", style: `--c:${PAGES[p].color}` }, svg(16, PAGES[p].icon));
+/** A small desktop with a window, light, dark or half of each. */
+const desktop = t => el("span", { class: "pic mini" }, ...(t === "auto" ? ["light", "dark"] : [t]).map(c => el("span", { class: "desk " + c }, el("i"))));
+/** Label on the left, small pictures on the right. */
+const pictures = (id, key, options) => el("div", { class: "row top", "data-id": id }, el("div", { class: "l" }, el("span", {}, tr(id)), TEXT[id + "Note"] ? info(tr(id), tr(id + "Note")) : null), choice("tiles", "tile", tr(id), key, options));
+
 const PAGES = {
   general: {
-    color: "#8a8a91",
-    icon: '<circle cx="8" cy="8" r="2.2"/><path d="M8 1.6v2M8 12.4v2M1.6 8h2M12.4 8h2M3.5 3.5l1.4 1.4M11.1 11.1l1.4 1.4M12.5 3.5l-1.4 1.4M4.9 11.1l-1.4 1.4"/>',
+    color: "#8e8e93",
+    icon: '<circle cx="8" cy="8" r="5.5" stroke-dasharray="1.2 1.68" stroke-width="1.5" stroke-linecap="butt"/><circle cx="8" cy="8" r="4.5" stroke-width="1"/><path stroke-width="1" d="M8 8h4.4M8 8l-2.2 3.8M8 8 5.8 4.2"/>',
     finds: ["autostart", "lang"],
+    intro: true,
     body: () => [
       card(row("autostart", tr("autostart"), tr("autostartNote"), toggle(tr("autostart"), state.autostart, on => change("set_autostart", { on }), !state.installed && !state.autostart))),
       card(row("lang", tr("lang"), null, segments("lang", tr("lang"), [["auto", tr("auto")], ["sk", "Slovenčina"], ["en", "English"]]))),
     ],
   },
   look: {
-    color: "#3c3c43",
+    color: "#48484a",
     icon: '<circle cx="8" cy="8" r="5.6"/><path class="f" d="M8 2.4a5.6 5.6 0 0 1 0 11.2z"/>',
-    finds: ["style", "theme"],
+    finds: ["theme", "style", "accent"],
     body: () => [
-      el("div", { class: "card", "data-id": "style" }, choice("tiles", "tile", tr("style"), "style", ["glass", "solid"].map(s => [s, el("span", { class: "pic" }, islandPicture(s)), tr(s)]))),
-      note(tr("styleNote")),
-      el("h2"),
-      card(row("theme", tr("theme"), null, segments("settings_theme", tr("theme"), [["auto", tr("auto")], ["light", tr("light")], ["dark", tr("dark")]]))),
+      card(
+        pictures("theme", "settings_theme", ["light", "dark", "auto"].map(t => [t, desktop(t), tr(t)])),
+        pictures("style", "style", ["glass", "solid"].map(k => [k, el("span", { class: "pic" }, islandPicture(k)), tr(k)])),
+      ),
+      head("colors"),
+      card(row("accent", tr("accent"), null, choice("swatches", "swatch", tr("accent"), "accent", ["windows", ...Object.keys(ACCENTS)].map(a => [a, el("i", { style: `--a:${accent(a)}` }), el("span", {}, tr(a))])))),
     ],
   },
   island: {
     gap: true,
-    color: "#0a6cff",
+    color: "#007aff",
     icon: '<rect class="f" x="1.5" y="4.6" width="13" height="6.8" rx="3.4"/>',
     finds: ["show", "placement", "visibility", "music", "volume", "power", "hover", "fullscreen"],
     body: () => [
@@ -161,34 +263,31 @@ const PAGES = {
         el("div", { class: "hero" + (state.running ? "" : " off"), "aria-hidden": "true" }, islandPicture(val("style"), val("placement"))),
         row("show", tr("show"), state.installed ? null : tr("missing"), toggle(tr("show"), state.running, running, !state.installed && !state.running)),
       ),
-      head("placement"),
-      el("div", { class: "card", "data-id": "placement" }, choice("tiles", "tile", tr("placement"), "placement", ["floating", "attached"].map(p => [p, el("span", { class: "pic" }, islandPicture(val("style"), p)), tr(p)]))),
-      card(row("visibility", tr("visibility"), val("visibility") === "edge" ? tr("edgeNote") : null, segments("visibility", tr("visibility"), [["always", tr("always")], ["edge", tr("edge")]]))),
+      card(pictures("placement", "placement", ["floating", "attached"].map(p => [p, el("span", { class: "pic" }, islandPicture(val("style"), p)), tr(p)])), row("visibility", tr("visibility"), tr("edgeNote"), segments("visibility", tr("visibility"), [["always", tr("always")], ["edge", tr("edge")]])), val("visibility") === "edge" ? null : flag("hover", "hover", "hoverNote"), flag("fullscreen_hide", "fullscreen")),
       head("contents"),
       card(flag("music", "music", "musicNote"), flag("volume", "volume", "volumeNote"), flag("power", "power", "powerNote")),
-      head("behavior"),
-      card(flag("hover", "hover", "hoverNote"), flag("fullscreen_hide", "fullscreen")),
     ],
   },
   alarms: {
-    color: "#f08a00",
+    color: "#ff9500",
     icon: '<circle cx="8" cy="8.8" r="4.8"/><path d="M8 6.2v2.8l1.8 1M2.2 4.2l2-1.8M13.8 4.2l-2-1.8"/>',
     finds: ["newAlarm"],
+    intro: true,
     body: alarmRows,
   },
   shelf: {
-    color: "#7a4fe0",
+    color: "#af52de",
     icon: '<rect x="2" y="3" width="12" height="10" rx="2.2"/><path d="M9.8 3v10"/>',
     finds: ["hotkey", "side"],
+    intro: true,
     body: () => [
       card(row("hotkey", tr("hotkey"), tr("hotkeyNote"), recorder(), val("shelf_hotkey") ? el("button", { class: "x", "aria-label": tr("remove"), title: tr("remove"), onclick: () => set("shelf_hotkey", "") }, svg(10, CROSS)) : null)),
       card(row("side", tr("side"), null, segments("shelf_side", tr("side"), [["left", tr("left")], ["right", tr("right")]]))),
-      note(tr("shelfNote")),
     ],
   },
   about: {
     gap: true,
-    color: "#8a8a91",
+    color: "#8e8e93",
     icon: '<circle cx="8" cy="8" r="5.8"/><path d="M8 7.4v3.4M8 5.1v.1"/>',
     finds: ["version", "data"],
     body: () => [
@@ -217,12 +316,12 @@ function fold(s) {
 
 function renderNav() {
   const q = fold($("q").value.trim());
-  const icon = p => el("span", { class: "ico", style: `--c:${PAGES[p].color}` }, svg(16, PAGES[p].icon));
+  const icon = pageIcon;
   const items = [];
   for (const p of Object.keys(PAGES)) {
     if (!q) {
       if (PAGES[p].gap) items.push(el("div", { class: "gap" }));
-      items.push(el("button", { "aria-current": p === page && "page", "data-focus": "nav" + p, onclick: () => go(p) }, icon(p), tr(p)));
+      items.push(el("button", { "aria-current": p === page && "page", "data-id": p, onclick: () => go(p) }, icon(p), tr(p)));
       continue;
     }
     if (fold(tr(p)).includes(q)) items.push(el("button", { onclick: () => go(p) }, icon(p), tr(p)));
@@ -230,38 +329,67 @@ function renderNav() {
       if (fold(tr(f)).includes(q)) items.push(el("button", { onclick: () => go(p, f) }, icon(p), el("span", {}, tr(f), el("small", {}, tr(p)))));
     }
   }
-  $("nav").replaceChildren(...(items.length ? items : [el("p", {}, tr("nothing"))]));
+  morph($("nav"), el("nav", { id: "nav" }, ...(items.length ? items : [el("p", {}, tr("nothing"))])));
 }
 
 function render() {
   const root = document.documentElement;
   const theme = val("settings_theme");
-  const glass = val("style") === "glass" && state.mica;
   root.lang = sk() ? "sk" : "en";
   root.dataset.theme = theme === "auto" ? (systemDark.matches ? "dark" : "light") : theme;
-  root.toggleAttribute("data-glass", glass);
-  if (render.look !== theme + glass) {
-    render.look = theme + glass;
-    backend.call("look", { theme, glass }).catch(e => toast(String(e)));
+  root.toggleAttribute("data-glass", state.glass);
+  if (render.look !== theme) {
+    render.look = theme;
+    backend.call("look", { theme }).catch(e => toast(String(e)));
   }
   $("q").placeholder = tr("search");
   $("q").setAttribute("aria-label", tr("search"));
-  for (const [id, k] of [["min", "minimize"], ["close", "close"]]) {
+  for (const [id, k] of [["min", "minimize"], ["close", "close"], ["back", "back"], ["forward", "forward"]]) {
     $(id).title = tr(k);
     $(id).setAttribute("aria-label", tr(k));
   }
   $("title").textContent = tr(page);
+  $("title").classList.toggle("hidden", !!PAGES[page].intro);
+  $("back").disabled = !past.length;
+  $("forward").disabled = !future.length;
+  root.style.setProperty("--accent", accent(val("accent")));
+  root.style.setProperty("--on", inkOn(accent(val("accent"))));
 
-  // Redrawing must not take the keyboard focus away from the control in use.
-  const a = document.activeElement;
-  const mark = a?.dataset.focus ?? a?.getAttribute("aria-label");
-  const inPage = $("page").contains(a) || $("nav").contains(a);
   renderNav();
-  $("page").replaceChildren(...PAGES[page].body());
-  if (inPage && mark) [...document.querySelectorAll("[data-focus], [aria-label]")].find(e => (e.dataset.focus ?? e.getAttribute("aria-label")) === mark)?.focus({ preventScroll: true });
+  const old = $("page").firstElementChild;
+  const view = el("div", { "data-id": page }, PAGES[page].intro ? intro(page) : null, ...PAGES[page].body());
+  if (old?.dataset.id !== page) {
+    hideTip();
+    $("page").replaceChildren(view);
+  } else {
+    const heights = new Map([...old.children].map(c => [c, c.offsetHeight]));
+    morph(old, view);
+    for (const [c, from] of heights) grow(c, from);
+  }
+  placeThumbs();
 }
 
+/** Cards open and close over their height when rows come or go. */
+function grow(c, from) {
+  const to = c.offsetHeight;
+  if (!c.isConnected || from === to || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  c.style.overflow = "hidden";
+  c.animate([{ height: from + "px" }, { height: to + "px" }], { duration: 280, easing: "cubic-bezier(.3, 0, .1, 1)" }).finished.finally(() => { c.style.overflow = ""; });
+}
+
+/** One step in the visited pages, back or forward. */
+function step(from, to) {
+  if (!from.length) return;
+  to.push(page);
+  page = from.pop();
+  render();
+  $("page").scrollTop = 0;
+}
 function go(p, find) {
+  if (p !== page) {
+    past.push(page);
+    future = [];
+  }
   page = p;
   $("toast").classList.remove("on");
   $("q").value = "";
@@ -290,13 +418,18 @@ $("q").addEventListener("keydown", e => {
   if (e.key === "Enter" && $("q").value.trim()) $("nav").querySelector("button")?.click();
   if (e.key === "Escape") { $("q").value = ""; renderNav(); }
 });
+$("back").addEventListener("click", () => step(past, future));
+$("forward").addEventListener("click", () => step(future, past));
+addEventListener("mouseup", e => e.button === 3 ? step(past, future) : e.button === 4 && step(future, past));
 $("min").addEventListener("click", () => backend.minimize());
 $("close").addEventListener("click", () => backend.close());
+document.fonts.ready.then(() => state && placeThumbs());
+$("page").addEventListener("scroll", hideTip);
 systemDark.addEventListener("change", () => state && render());
 addEventListener("contextmenu", e => e.target.tagName !== "INPUT" && e.preventDefault());
 addEventListener("keydown", e => {
   if (e.ctrlKey && e.key === "f") { e.preventDefault(); $("q").focus(); }
 });
 
-reload().catch(e => { state = { values: {}, version: "", installed: false, running: false, autostart: false, mica: false }; render(); toast(String(e)); })
+reload().catch(e => { state = { values: {}, version: "", installed: false, running: false, autostart: false, glass: false }; render(); toast(String(e)); })
   .finally(() => { backend.onChange(() => reload().catch(e => toast(String(e)))); backend.show(); });

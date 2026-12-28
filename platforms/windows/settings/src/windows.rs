@@ -77,7 +77,12 @@ pub fn hotkey_free(m: u32, k: u32) -> bool {
     }
 }
 
-/// Mica needs Windows 11.
-pub fn mica() -> bool {
-    windows_version::OsVersion::current().build >= 22000
+/// The system backdrop needs Windows 11 22H2; the older blur makes moving the window slow.
+pub fn glass() -> bool {
+    windows_version::OsVersion::current().build >= 22621
+}
+
+pub fn accent() -> Option<String> {
+    let [r, g, b, _] = CURRENT_USER.open(r"Software\Microsoft\Windows\DWM").and_then(|k| k.get_u32("AccentColor")).ok()?.to_le_bytes();
+    Some(format!("#{r:02x}{g:02x}{b:02x}"))
 }

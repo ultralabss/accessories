@@ -41,7 +41,7 @@ await page.getByRole("radio", { name: "Solid" }).click();
 await has("style=solid");
 await has("from_newer_version=1");
 await page.evaluate(() => go("island"));
-await page.locator('[data-focus="placementattached"]').click();
+await page.locator('[data-value="attached"]').click();
 await has("placement=attached");
 await sleep(500);
 await page.screenshot({ path: join(shots, "page.png") });
@@ -49,7 +49,7 @@ await page.screenshot({ path: join(shots, "page.png") });
 // The other program changes the file and broadcasts the message.
 writeFileSync(file, cfg().replace("placement=attached", "placement=floating"));
 await page.evaluate(() => backend.call("set", { key: "hover", value: "0" }));
-await page.locator('[data-focus="placementfloating"][aria-checked=true]').waitFor({ timeout: 5000 });
+await page.locator('[data-value="floating"][aria-checked=true]').waitFor({ timeout: 5000 });
 
 assert.rejects(page.evaluate(() => backend.call("set", { key: "style", value: "x\ny=1" })));
 assert.equal(await page.evaluate(() => backend.call("hotkey_free", { keys: "Win+L" })), false);

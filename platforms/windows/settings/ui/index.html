@@ -15,6 +15,10 @@
 </aside>
 <main>
   <header data-tauri-drag-region>
+    <div id="history">
+      <button id="back" type="button"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3 5 8l5 5"/></svg></button>
+      <button id="forward" type="button"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg></button>
+    </div>
     <h1 id="title" data-tauri-drag-region></h1>
     <div id="winbuttons">
       <button id="min" type="button"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5h10"/></svg></button>
@@ -23,6 +27,7 @@
   </header>
   <div id="page" tabindex="-1"></div>
 </main>
+<div id="tip" role="tooltip"></div>
 <div id="toast" role="status"></div>
 <script src="text.js"></script>
 <script src="backend.js"></script>
