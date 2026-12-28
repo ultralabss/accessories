@@ -28,6 +28,7 @@ message `UltraAccessories.SettingsChanged`; the other one then rereads the file.
 | `visibility` | `always`, `edge` (hidden until the mouse reaches the top edge) |
 | `lang` | `auto`, `sk`, `en` |
 | `music`, `volume`, `power`, `headset` | `1`, `0`: what the island shows |
+| `sounds` | `glass`, `soft`, `off`; the island plays a sample when it changes |
 | `hover` | `1`, `0` (opens only with a click); no effect with `visibility=edge` |
 | `fullscreen_hide` | `1`, `0` |
 | `shelf_hotkey` | `Win+Shift+Z`; `Win`, `Ctrl`, `Alt`, `Shift` plus a letter, digit or F1 to F24; empty is off |
