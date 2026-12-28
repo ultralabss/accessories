@@ -37,6 +37,7 @@ pub fn run(dir: &str) -> Result<()> {
             ("hs-timer", Mode::Compact, true, true),
             ("hs-track", Mode::Track, true, false),
             ("att-hs", Mode::Compact, true, false),
+            ("hs-charge", Mode::Headset, true, false),
             ("hs-home", Mode::Home, false, false),
             ("att-music", Mode::Compact, true, false),
             ("att-player", Mode::Player, true, false),
@@ -52,6 +53,7 @@ pub fn run(dir: &str) -> Result<()> {
             d.headset = match name {
                 "hs-low" => Some((8, false)),
                 "hs-full" => Some((100, true)),
+                "hs-charge" | "hs-idle" | "hs-home" => Some((23, true)),
                 _ => name.contains("hs").then_some((84, false)),
             };
             for (style, glass) in [("glass", 1.0), ("solid", 0.0)] {

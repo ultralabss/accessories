@@ -746,8 +746,13 @@ config::set("style", if glass { "glass" } else { "solid" });
             WM_THUMB => self.shelf.take_thumbs(),
             WM_HEADSET => {
                 self.headset = headset::unpack(w);
+                let was = self.d.headset;
                 self.d.headset = self.headset.filter(|_| self.cfg.headset);
                 self.retarget();
+                // Only when the cable goes in, not when a charging headset is first seen.
+                if matches!((was, self.d.headset), (Some((_, false)), Some((_, true)))) {
+                    self.flash(Mode::Headset, 2.8);
+                }
                 self.dirty = true;
             }
             WM_HOTKEY => self.stash(),
