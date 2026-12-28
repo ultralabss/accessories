@@ -32,7 +32,8 @@ pub struct Consts {
     pub hasbg: f32,
     pub tint: f32,
     pub dir: [f32; 2],
-    pub pad: [f32; 2],
+    pub fillet: f32,
+    pub pad: f32,
 }
 
 struct Tex {
@@ -309,7 +310,8 @@ impl Gfx {
     }
 
     /// Draws the content layer, composes the island and presents it.
-    pub fn frame(&self, mut c: Consts, draw: impl FnOnce(&Gfx)) -> Result<()> {
+    /// `sync` waits for the display; only one window per loop turn should.
+    pub fn frame(&self, mut c: Consts, sync: bool, draw: impl FnOnce(&Gfx)) -> Result<()> {
         unsafe {
             self.ctx.PSSetShaderResources(0, Some(&[None, None, None]));
             self.d2d.SetTarget(&self.target);
@@ -330,7 +332,7 @@ impl Gfx {
                 let mut rtv = None;
                 self.dev.CreateRenderTargetView(&back, None, Some(&mut rtv))?;
                 self.pass(&rtv.unwrap(), self.w, self.h, &self.ps, &srvs, &c);
-                sc.Present(1, DXGI_PRESENT(0)).ok()?;
+                sc.Present(sync as u32, DXGI_PRESENT(0)).ok()?;
             }
             Ok(())
         }
@@ -459,6 +461,11 @@ impl Gfx {
     /// Decodes an encoded picture, scaled so that its shorter side is about `side` px.
     pub fn decode(&self, data: &[u8], side: u32) -> Result<ID2D1Bitmap1> {
         let (w, h, px) = decode_pixels(data, Some(side))?;
+        self.bitmap(w, h, &px)
+    }
+
+    /// Premultiplied BGRA pixels as a drawable bitmap.
+    pub fn bitmap(&self, w: u32, h: u32, px: &[u8]) -> Result<ID2D1Bitmap1> {
         unsafe {
             self.d2d.CreateBitmap(
                 D2D_SIZE_U { width: w, height: h },

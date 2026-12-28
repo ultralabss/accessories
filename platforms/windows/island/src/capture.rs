@@ -21,21 +21,28 @@ use windows::{
 
 /// Raised on every restart; a thread whose number is out of date ends itself.
 static GENERATION: AtomicU32 = AtomicU32::new(0);
+/// Bit per area that is on screen now. Nothing is read while all are zero.
+static ACTIVE: AtomicU32 = AtomicU32::new(0);
 pub type Slot = Arc<Mutex<Option<Vec<u8>>>>;
+
+pub fn set_active(mask: u32) {
+    ACTIVE.store(mask, Ordering::Relaxed);
+}
 
 pub fn stop() {
     GENERATION.fetch_add(1, Ordering::SeqCst);
 }
 
-/// `area` is in screen pixels and has to lie on one monitor.
-pub fn start(hwnd: HWND, msg: u32, area: RECT, slot: Slot) {
+/// Areas are in screen pixels and have to lie on one monitor. A process can duplicate
+/// a monitor only once, so all windows share this thread. The message carries the index.
+pub fn start(hwnd: HWND, msg: u32, areas: Vec<(RECT, Slot)>) {
     let gen = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
     let hwnd = hwnd.0 as isize;
     std::thread::spawn(move || {
         let alive = || GENERATION.load(Ordering::SeqCst) == gen;
         let mut last_err = HRESULT(0);
         while alive() {
-            if let Err(e) = run(HWND(hwnd as _), msg, area, &slot, &alive) {
+            if let Err(e) = run(HWND(hwnd as _), msg, &areas, &alive) {
                 if e.code() != last_err {
                     crate::log(&format!("desktop capture: {e}"));
                     last_err = e.code();
@@ -70,42 +77,78 @@ fn find_output(area: RECT) -> Result<(IDXGIAdapter1, IDXGIOutput1, RECT)> {
     }
 }
 
-fn run(hwnd: HWND, msg: u32, area: RECT, slot: &Slot, alive: &dyn Fn() -> bool) -> Result<()> {
+struct Region {
+    st: ID3D11Texture2D,
+    src: D3D11_BOX,
+    w: u32,
+    h: u32,
+    last: Vec<u8>,
+    cur: Vec<u8>,
+}
+
+fn run(hwnd: HWND, msg: u32, areas: &[(RECT, Slot)], alive: &dyn Fn() -> bool) -> Result<()> {
     unsafe {
-        let (adapter, output, screen) = find_output(area)?;
+        let (adapter, output, screen) = find_output(areas[0].0)?;
         let (dev, ctx) = create_device(Some(&adapter.cast()?))?;
-        let dup = output.DuplicateOutput(&dev)?;
+        let mut dup = Some(output.DuplicateOutput(&dev)?);
         crate::log("desktop capture: running");
-        let (w, h) = ((area.right - area.left) as u32, (area.bottom - area.top) as u32);
-        let (x, y) = ((area.left - screen.left) as u32, (area.top - screen.top) as u32);
-        let st = staging(&dev, w, h)?;
-        let region = D3D11_BOX { left: x, top: y, front: 0, right: x + w, bottom: y + h, back: 1 };
-        let (mut last, mut cur) = (Vec::new(), Vec::new());
+        let mut regions = vec![];
+        for (a, _) in areas {
+            let (w, h) = ((a.right - a.left) as u32, (a.bottom - a.top) as u32);
+            let (x, y) = ((a.left - screen.left) as u32, (a.top - screen.top) as u32);
+            regions.push(Region { st: staging(&dev, w, h)?, src: D3D11_BOX { left: x, top: y, front: 0, right: x + w, bottom: y + h, back: 1 }, w, h, last: vec![], cur: vec![] });
+        }
+        let mut first = true;
+        let mut seen = 0;
         while alive() {
+            let mask = ACTIVE.load(Ordering::Relaxed);
+            if mask == 0 {
+                seen = 0;
+                std::thread::sleep(Duration::from_millis(30));
+                continue;
+            }
+            if mask & !seen != 0 {
+                // A still desktop sends no frames; a new duplication starts with a full one.
+                drop(dup.take());
+                dup = Some(output.DuplicateOutput(&dev)?);
+                first = true;
+            }
+            seen = mask;
+            let on = |i: usize| mask >> i & 1 != 0;
+            let dup = dup.as_ref().unwrap();
             let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
             let mut res = None;
-            match dup.AcquireNextFrame(1000, &mut info, &mut res) {
+            match dup.AcquireNextFrame(100, &mut info, &mut res) {
                 Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => continue,
                 r => r?,
             }
             // Mouse-only updates carry no new picture.
-            let fresh = info.LastPresentTime != 0 || last.is_empty();
-            let read = (|| -> Result<bool> {
-                if !fresh {
-                    return Ok(false);
+            let fresh = info.LastPresentTime != 0 || first;
+            let read = (|| -> Result<()> {
+                if fresh {
+                    let tex: ID3D11Texture2D = res.as_ref().ok_or(Error::from(E_FAIL))?.cast()?;
+                    for (_, r) in regions.iter().enumerate().filter(|r| on(r.0)) {
+                        ctx.CopySubresourceRegion(&r.st, 0, 0, 0, 0, &tex, 0, Some(&r.src));
+                    }
+                    for (_, r) in regions.iter_mut().enumerate().filter(|r| on(r.0)) {
+                        read_staging(&ctx, &r.st, r.w, r.h, &mut r.cur)?;
+                    }
                 }
-                let tex: ID3D11Texture2D = res.as_ref().ok_or(Error::from(E_FAIL))?.cast()?;
-                ctx.CopySubresourceRegion(&st, 0, 0, 0, 0, &tex, 0, Some(&region));
-                read_staging(&ctx, &st, w, h, &mut cur)?;
-                Ok(true)
+                Ok(())
             })();
             drop(res);
             dup.ReleaseFrame()?;
-            // Our own redraws also wake us up, but leave these pixels untouched.
-            if read? && cur != last {
-                *slot.lock().unwrap() = Some(cur.clone());
-                std::mem::swap(&mut cur, &mut last);
-                let _ = PostMessageW(Some(hwnd), msg, WPARAM(0), LPARAM(0));
+            read?;
+            if fresh {
+                first = false;
+                for (i, r) in regions.iter_mut().enumerate().filter(|r| on(r.0)) {
+                    // Our own redraws also wake us up, but leave these pixels untouched.
+                    if r.cur != r.last {
+                        *areas[i].1.lock().unwrap() = Some(r.cur.clone());
+                        std::mem::swap(&mut r.cur, &mut r.last);
+                        let _ = PostMessageW(Some(hwnd), msg, WPARAM(i), LPARAM(0));
+                    }
+                }
             }
             std::thread::sleep(Duration::from_millis(12));
         }

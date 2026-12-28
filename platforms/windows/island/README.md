@@ -1,6 +1,6 @@
 # Ultra Island
 
-Dynamic Island for Windows 11: now playing, volume, battery, clock and timer, in a Liquid Glass or a Solid style.
+Dynamic Island for Windows 11: now playing, volume, battery, clock, timer, stopwatch, alarms, system load and a side drawer for files, in a Liquid Glass or a Solid style.
 
 ## Build
 
@@ -16,7 +16,32 @@ From Linux: install `gcc-mingw-w64-x86-64`, then
 - `gfx.rs`, `glass.hlsl` Direct3D/Direct2D renderer and the glass shader
 - `capture.rs` desktop behind the glass (Desktop Duplication)
 - `media.rs`, `audio.rs` media session, volume and output level
+- `shelf.rs`, `files.rs` side drawer, drag and drop, Explorer selection, clipboard
+- `system.rs` processor, memory and network load
+- `config.rs` settings shared with the settings window
 - `shots.rs` renders all states to files: `cargo run --features shots -- <folder>` (needs `dark.png`, `light.png`, `photo.png`)
 
-Settings and the log are in `%APPDATA%\Ultra Accessories`.
+## Settings
+
+`%APPDATA%\Ultra Accessories\island.cfg`, one `key=value` per line, default first. Unknown lines are kept.
+After a change, broadcast the registered window message `UltraAccessories.SettingsChanged`.
+
+| Key | Values |
+| --- | --- |
+| `style` | `glass`, `solid` |
+| `placement` | `floating`, `attached` to the top edge of the monitor |
+| `visibility` | `always`, `edge` (only when the pointer reaches the top edge) |
+| `lang` | `auto`, `sk`, `en` |
+| `music`, `volume`, `power` | `1`, `0` |
+| `hover` | `1`, `0` (opens only on click) |
+| `fullscreen_hide` | `1`, `0` |
+| `shelf_hotkey` | `Win+Shift+Z`; empty turns it off |
+| `shelf_side` | `right`, `left` |
+| `alarms` | up to 4 times such as `07:00,08:30`; each rings once |
+
+The input window has the class `UltraIslandInput`; `WM_CLOSE` on it quits the program.
+
+## Notes
+
+Settings, the drawer list and the log are in `%APPDATA%\Ultra Accessories`.
 In the glass style the island is excluded from screenshots, because it has to read the desktop behind itself.
