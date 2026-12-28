@@ -49,6 +49,8 @@ pub struct Model {
     pub time: String,
     pub date: String,
     pub battery: Option<(u8, bool)>,
+    /// Battery of the headphones.
+    pub headset: Option<(u8, bool)>,
     pub volume: f32,
     pub muted: bool,
     pub media: Option<Media>,
@@ -88,8 +90,11 @@ pub fn size(m: Mode, d: &Model) -> (f32, f32, f32) {
         Mode::Compact => {
             let w = match (d.media.is_some(), d.timer.is_some() || d.stopwatch.is_some(), d.battery.is_some()) {
                 (true, true, _) => 164.0,
+                (true, false, _) if d.headset.is_some() => 172.0,
                 (true, false, _) => 156.0,
                 (false, true, _) => 158.0,
+                (_, _, true) if d.headset.is_some() => 206.0,
+                _ if d.headset.is_some() => 136.0,
                 (_, _, true) => 146.0,
                 _ => 92.0,
             };
@@ -254,6 +259,19 @@ impl Pen<'_> {
         self.fill([x + 2.0, cy - 3.5, (18.0 * pct as f32 / 100.0).max(2.0), 7.0], 1.9, c, 1.0);
     }
 
+    /// Headphones and their battery, ending at `right`.
+    fn headset(&self, right: f32, cy: f32, size: f32, d: &Model) {
+        let Some((p, charging)) = d.headset else { return };
+        let c = if charging { self.accent(GREEN) } else if p <= 20 { self.accent(RED) } else { self.ink() };
+        let digits = p.to_string().len() as f32;
+        let x = right - size * (0.62 * digits + 1.15) - 13.0;
+        self.arc((x, cy + 0.5), 5.4, 0.75, 0.5, 1.5, c, 1.0);
+        for s in [-1.0, 1.0] {
+            self.fill([x + s * 5.0 - 1.7, cy, 3.4, 5.6], 1.5, c, 1.0);
+        }
+        self.text(&format!("{p} %"), [right - 60.0, cy - 10.0, 60.0, 20.0], size, 600, 1, 1.0);
+    }
+
     fn speaker(&self, x: f32, cy: f32, level: f32, muted: bool) {
         self.poly(&[(x, cy - 2.6), (x + 3.4, cy - 2.6), (x + 7.6, cy - 6.2), (x + 7.6, cy + 6.2), (x + 3.4, cy + 2.6), (x, cy + 2.6)], 1.2, 1.0);
         if muted {
@@ -328,7 +346,14 @@ impl Pen<'_> {
             Mode::Compact => {
                 match (&d.media, d.timer.map(|t| t.0).or(d.stopwatch.map(|t| t.0))) {
                     (None, None) => {
-                        if let Some((p, c)) = d.battery {
+                        if d.headset.is_some() {
+                            self.text(&d.time, [13.0, 0.0, 70.0, h], 13.0, 600, -1, 1.0);
+                            self.headset(if d.battery.is_some() { w - 76.0 } else { w - 13.0 }, h / 2.0, 12.0, d);
+                            if let Some((p, c)) = d.battery {
+                                self.text(&format!("{p}"), [w - 75.0, 0.0, 34.0, h], 12.0, 500, 1, 0.8);
+                                self.battery(w - 37.0, h / 2.0, p, c);
+                            }
+                        } else if let Some((p, c)) = d.battery {
                             self.text(&d.time, [13.0, 0.0, 70.0, h], 13.0, 600, -1, 1.0);
                             self.text(&format!("{p}"), [60.0, 0.0, w - 60.0 - 41.0, h], 12.0, 500, 1, 0.8);
                             self.battery(w - 37.0, h / 2.0, p, c);
@@ -337,7 +362,10 @@ impl Pen<'_> {
                         }
                     }
                     (None, Some(_)) => self.text(&d.time, [13.0, 0.0, 70.0, h], 13.0, 600, -1, 1.0),
-                    (Some(_), None) => self.bars(w - 34.0, h / 2.0, 15.0, d),
+                    (Some(_), None) => {
+                        self.bars(w - 34.0, h / 2.0, 15.0, d);
+                        self.headset(w - 46.0, h / 2.0, 12.0, d);
+                    }
                     _ => {}
                 }
                 if let Some((left, total)) = d.timer {
@@ -413,6 +441,7 @@ impl Pen<'_> {
                     self.battery(w - 47.0, 39.0, p, c);
                     self.text(&format!("{p} %"), [w - 120.0, 29.0, 66.0, 20.0], 13.0, 600, 1, 1.0);
                 }
+                self.headset(w - 22.0, if d.battery.is_some() { 73.0 } else { 39.0 }, 13.0, d);
                 for (act, r) in inner_buttons(m, d) {
                     match act {
                         Action::Timer(n) => self.text(&format!("{n} min"), r, 13.0, 600, 0, 1.0),

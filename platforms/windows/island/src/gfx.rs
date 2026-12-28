@@ -345,6 +345,12 @@ impl Gfx {
 
     // --- drawing helpers, all in dips
 
+    /// Scales everything drawn next around a point given in dips.
+    pub fn zoom(&self, s: f32, k: f32, at: (f32, f32)) {
+        let m = s * k;
+        unsafe { self.d2d.SetTransform(&Matrix3x2 { M11: m, M12: 0.0, M21: 0.0, M22: m, M31: at.0 * (s - m), M32: at.1 * (s - m) }) };
+    }
+
     pub fn paint(&self, rgb: [f32; 3], a: f32) -> &ID2D1SolidColorBrush {
         unsafe { self.brush.SetColor(&D2D1_COLOR_F { r: rgb[0], g: rgb[1], b: rgb[2], a: a.clamp(0.0, 1.0) }) };
         &self.brush

@@ -11,7 +11,7 @@ pub fn run(dir: &str) -> Result<()> {
         let mut g = Gfx::new(Target::Offscreen, w, h)?;
         g.set_background(&px);
         let media = Media { title: "Midnight City Lights".into(), artist: "Aurora Lane".into(), playing: true, duration: 214.0, position: 83.0, stamp: crate::media::unix_like_now(), ..Default::default() };
-        let mut d = Model { sk: true, time: "20:51".into(), date: "pondelok, 28. december".into(), battery: Some((76, false)), volume: 0.62, muted: false, media: None, art: None, bars: [0.5, 0.9, 0.65, 1.0, 0.4], timer: None, glass: true, stopwatch: None, load: crate::system::Load { cpu: 0.27, ram: 0.61, ram_used: 10_300_000_000, down: 3_400_000.0, up: 182_000.0 }, alarms: vec![], setting: (7, 0), ring: "Budík 07:00".into() };
+        let mut d = Model { sk: true, time: "20:51".into(), date: "pondelok, 28. december".into(), battery: Some((76, false)), headset: None, volume: 0.62, muted: false, media: None, art: None, bars: [0.5, 0.9, 0.65, 1.0, 0.4], timer: None, glass: true, stopwatch: None, load: crate::system::Load { cpu: 0.27, ram: 0.61, ram_used: 10_300_000_000, down: 3_400_000.0, up: 182_000.0 }, alarms: vec![], setting: (7, 0), ring: "Budík 07:00".into() };
         let cases = [
             ("idle", Mode::Compact, false, false),
             ("music", Mode::Compact, true, false),
@@ -26,6 +26,12 @@ pub fn run(dir: &str) -> Result<()> {
             ("watch", Mode::Compact, true, false),
             ("clock", Mode::Clock, true, false),
             ("system", Mode::System, true, false),
+            ("hs-music", Mode::Compact, true, false),
+            ("hs-low", Mode::Compact, true, false),
+            ("hs-full", Mode::Compact, true, false),
+            ("hs-idle", Mode::Compact, false, false),
+            ("hs-pc", Mode::Compact, false, false),
+            ("hs-home", Mode::Home, false, false),
             ("att-music", Mode::Compact, true, false),
             ("att-player", Mode::Player, true, false),
         ];
@@ -36,7 +42,12 @@ pub fn run(dir: &str) -> Result<()> {
             let clock = matches!(name, "watch" | "clock");
             d.stopwatch = clock.then_some((83.4, true));
             d.alarms = if clock { vec![(7, 0), (8, 30), (13, 45)] } else { vec![] };
-            d.battery = Some((76, mode == Mode::Power));
+            d.battery = (name != "hs-idle").then_some((76, mode == Mode::Power));
+            d.headset = match name {
+                "hs-low" => Some((8, false)),
+                "hs-full" => Some((100, true)),
+                _ => name.starts_with("hs").then_some((84, false)),
+            };
             for (style, glass) in [("glass", 1.0), ("solid", 0.0)] {
                 d.glass = glass > 0.5;
                 let (sw, sh, r) = size(mode, &d);
@@ -44,7 +55,7 @@ pub fn run(dir: &str) -> Result<()> {
                 let light = if bg == "light" { glass } else { 0.0 };
                 let tint = pages(&d).contains(&mode) as u8 as f32;
                 let hot = (mode == Mode::Player).then_some(Action::Toggle);
-                draw_island(&g, &d, Look { scale, w: sw, h: sh, r, glass, light, tint, attach: name.starts_with("att") as u8 as f32, away: 0.0, art: [a[0] - sw / 2.0, a[1], a[2], a[3]], mode, prev: mode, fade: 1.0, hot }, true)?;
+                draw_island(&g, &d, Look { scale, w: sw, h: sh, r, glass, light, tint, attach: name.starts_with("att") as u8 as f32, away: 0.0, press: 0.0, art: [a[0] - sw / 2.0, a[1], a[2], a[3]], mode, prev: mode, fade: 1.0, hot }, true)?;
                 save(&g, &px, &format!("{dir}/out-{bg}-{style}-{name}.ppm"))?;
             }
         }
