@@ -131,6 +131,20 @@ h2 { display: flex; align-items: center; margin: 20px 12px 8px; font-size: 13px;
 input[type=time] { height: 25px; padding: 0 9px; border: 0; border-radius: 12.5px; background: var(--field); box-shadow: inset 0 0 0 .5px var(--edge); font-variant-numeric: tabular-nums; }
 .time { font-size: 18px; font-weight: 560; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
 
+.row.sub { min-height: 38px; }
+.row.sub .l { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.battery { display: flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
+.battery i { position: relative; width: 25px; height: 12px; padding: 1.5px; border-radius: 4px; box-shadow: inset 0 0 0 1px var(--dim); }
+.battery i::after { content: ""; position: absolute; left: 26px; top: 4px; width: 1.5px; height: 4px; border-radius: 0 1px 1px 0; background: var(--dim); }
+.battery b { display: block; height: 100%; min-width: 2px; border-radius: 2.5px; background: var(--text); transition: width .4s; }
+.battery.low b { background: var(--red); }
+.battery.charging b { background: #34c759; }
+.battery svg { width: 10px; height: 10px; margin-left: 1px; fill: #34c759; }
+.report { flex-direction: column; align-items: stretch; gap: 10px; padding-block: 11px 12px; }
+.report p { margin: 0; color: var(--dim); font-size: 12px; }
+.report pre { margin: 0; max-height: 150px; overflow: auto; padding: 9px 11px; border-radius: 8px; background: var(--field); font: 11.5px/1.5 "Cascadia Mono", Consolas, monospace; letter-spacing: 0; user-select: text; cursor: text; }
+.report .btn { align-self: flex-end; }
+
 /* Pictures to choose from */
 .tiles { display: flex; gap: 12px; }
 .tile { color: var(--dim); font-size: 12px; text-align: center; }

@@ -32,6 +32,8 @@ struct State {
     installed: bool,
     running: bool,
     autostart: bool,
+    /// What the running island says about the headphones, see its README.
+    headset: BTreeMap<String, String>,
     /// Windows can blur what is behind the sidebar.
     glass: bool,
     /// The accent color chosen in Windows, as `#rrggbb`.
@@ -40,11 +42,15 @@ struct State {
 
 #[tauri::command]
 fn state() -> Result<State, String> {
+    let running = os::running();
+    // Without the island the file is old.
+    let headset = if running { config::parse(&config::read(&data_dir().join("headset.txt")).unwrap_or_default()) } else { BTreeMap::new() };
     Ok(State {
         values: config::parse(&config::read(&cfg()).map_err(|e| e.to_string())?),
         version: env!("CARGO_PKG_VERSION"),
         installed: island().is_some(),
-        running: os::running(),
+        running,
+        headset,
         autostart: os::autostart(),
         glass: os::glass(),
         windows_accent: os::accent(),
@@ -80,6 +86,12 @@ fn set_autostart(on: bool) -> Result<(), String> {
         return Err("UltraIsland.exe is missing".into());
     }
     os::set_autostart(exe.filter(|_| on).as_deref())
+}
+
+/// The devices the island saw, for a request to support other headphones.
+#[tauri::command]
+fn headset_report() -> Result<String, String> {
+    config::read(&data_dir().join("headset-report.txt")).map_err(|e| e.to_string())
 }
 
 /// False when Windows or another program already uses the shortcut.
@@ -124,7 +136,7 @@ fn main() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![state, set, set_running, set_autostart, hotkey_free, open_data, look])
+        .invoke_handler(tauri::generate_handler![state, set, set_running, set_autostart, hotkey_free, headset_report, open_data, look])
         .run(tauri::generate_context!())
         .expect("the settings window could not start");
 }

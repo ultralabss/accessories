@@ -3390,7 +3390,7 @@ dependencies = [
 
 [[package]]
 name = "ultra-settings"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "serde",
  "tauri",

@@ -212,6 +212,47 @@ function alarmRows() {
   ];
 }
 
+/** Details for a support request while they are shown. */
+let report = "", reportFor;
+async function askSupport() {
+  try {
+    report = await backend.call("headset_report");
+    reportFor = state.headset.state + state.headset.name;
+    if (!report) toast(tr("noReport"));
+  } catch (e) {
+    toast(String(e));
+  }
+  render();
+  const r = $("page").querySelector(".report");
+  setTimeout(() => r?.scrollIntoView({ block: "nearest", behavior: "smooth" }), 300);
+}
+async function copyReport() {
+  try {
+    await navigator.clipboard.writeText(report);
+    toast(tr("copied"));
+  } catch (e) {
+    toast(String(e));
+  }
+}
+/** The headphones the island sees, under their switch. */
+function headsetRows() {
+  const h = state.headset ?? {};
+  const known = { ok: "", off: "hsOff", error: "hsError", unsupported: "hsUnsupported", none: "hsNone" };
+  const ask = h.state === "unsupported" || h.state === "none";
+  if (!ask || val("headset") !== "1" || reportFor !== h.state + h.name) report = "";
+  if (val("headset") !== "1" || !(h.state in known)) return [];
+  const level = Math.min(100, +h.level || 0);
+  const charging = h.charging === "1";
+  const status = h.state === "ok"
+    ? el("span", { class: "battery" + (charging ? " charging" : level <= 20 ? " low" : ""), "aria-label": `${level} %${charging ? ", " + tr("charging") : ""}` },
+      `${level} %`, el("i", {}, el("b", { style: `width:${level}%` })), charging ? svg(10, '<path d="M6 0 1.6 5.8h2.8L3.8 10l4.6-6H5.5z"/>') : null)
+    : el("span", { class: "v" }, h.name ? tr(known[h.state]) : "");
+  const rows = [el("div", { class: "row sub", "data-id": "headsetState" }, el("div", { class: "l", title: h.name || null }, h.name || tr(known[h.state])), status,
+    ask ? el("button", { class: "btn", "aria-expanded": String(!!report), onclick: () => report ? (report = "", render()) : askSupport() }, tr(report ? "hide" : "ask")) : null)];
+  if (ask && report) rows.push(el("div", { class: "row report", "data-id": "report" }, el("p", {}, tr("reportNote")), el("pre", { tabindex: "0", "aria-label": tr("ask") }, report), el("button", { class: "btn main", onclick: copyReport }, tr("copy"))));
+  return rows;
+}
+
 // Pages
 
 const ACCENTS = { blue: "#3478f6", purple: "#9a55a3", pink: "#e55a9c", red: "#ec5f5d", orange: "#e8883a", yellow: "#f6c844", green: "#6fb24c", gray: "#8c8c8c" };
@@ -265,7 +306,7 @@ const PAGES = {
       ),
       card(pictures("placement", "placement", ["floating", "attached"].map(p => [p, el("span", { class: "pic" }, islandPicture(val("style"), p)), tr(p)])), row("visibility", tr("visibility"), tr("edgeNote"), segments("visibility", tr("visibility"), [["always", tr("always")], ["edge", tr("edge")]])), val("visibility") === "edge" ? null : flag("hover", "hover", "hoverNote"), flag("fullscreen_hide", "fullscreen")),
       head("contents"),
-      card(flag("music", "music", "musicNote"), flag("volume", "volume", "volumeNote"), flag("power", "power", "powerNote"), flag("headset", "headset", "headsetNote")),
+      card(flag("music", "music", "musicNote"), flag("volume", "volume", "volumeNote"), flag("power", "power", "powerNote"), flag("headset", "headset", "headsetNote"), ...headsetRows()),
     ],
   },
   alarms: {
@@ -421,6 +462,8 @@ $("q").addEventListener("keydown", e => {
 $("back").addEventListener("click", () => step(past, future));
 $("forward").addEventListener("click", () => step(future, past));
 addEventListener("mouseup", e => e.button === 3 ? step(past, future) : e.button === 4 && step(future, past));
+// The island updates the headphones without a message.
+setInterval(() => document.visibilityState === "visible" && page === "island" && state.running && reload().catch(() => {}), 3000);
 $("min").addEventListener("click", () => backend.minimize());
 $("close").addEventListener("click", () => backend.close());
 document.fonts.ready.then(() => state && placeThumbs());
