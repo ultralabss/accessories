@@ -38,6 +38,7 @@ After a change, broadcast the registered window message `UltraAccessories.Settin
 | `hover` | `1`, `0` (opens only on click); with `visibility=edge` it always opens only on click |
 | `fullscreen_hide` | `1`, `0` |
 | `shelf_hotkey` | `Win+Shift+Z`; empty turns it off |
+| `sounds` | `glass`, `soft`, `off`; alarms and timers ring even when `off` |
 | `shelf_side` | `right`, `left` |
 | `alarms` | up to 4 times such as `07:00,08:30`; each rings once |
 
@@ -54,6 +55,12 @@ The program sends only read commands and only to receivers it knows. It writes t
 - `headset-report.txt`: USB sound devices and their HID interfaces, for a request to support another headset; no serial numbers or Bluetooth addresses
 
 A new headset with a simple question-and-answer protocol needs one entry in `MODELS`.
+
+## Sounds
+
+`sound.rs` plays files from `sounds/glass` and `sounds/soft`, which are built into the program. `sounds/make.py` makes them from the two notes in `sounds/source`, generated with Mirelo SFX 2.0 through Higgsfield on 2026-12-28, so all of them share one key and loudness. `notify.wav` waits for Windows notifications and is not in the program yet.
+
+Played when headphones or the computer start or stop charging, a battery falls to 20 %, headphones connect, files land in the drawer, and a timer or alarm ends. Volume, track changes and hover are silent on purpose, and nothing but alarms plays while a full screen app hides the island.
 
 ## Notes
 

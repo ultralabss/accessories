@@ -196,13 +196,16 @@ impl Shelf {
         }
     }
 
-    pub fn add(&mut self, files: Vec<PathBuf>) {
-        if self.insert(files) > 0 {
+    /// Returns whether anything new was taken.
+    pub fn add(&mut self, files: Vec<PathBuf>) -> bool {
+        let new = self.insert(files) > 0;
+        if new {
             self.scroll = f32::MAX;
             self.resize();
             self.save();
         }
         self.show(2.6);
+        new
     }
 
     /// Opens the drawer; it closes by itself after `secs` unless the pointer is inside.

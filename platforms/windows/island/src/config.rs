@@ -1,5 +1,6 @@
 //! `island.cfg`: one `key=value` per line. Shared with the settings window,
 //! so lines this program does not know are kept as they are.
+use crate::sound::Kit;
 use windows::{
     core::*,
     Win32::{
@@ -35,6 +36,8 @@ pub struct Config {
     pub edge: bool,
     pub hotkey: String,
     pub shelf_left: bool,
+    /// `None` is silent; alarms ring anyway.
+    pub sounds: Option<Kit>,
     /// Hour and minute.
     pub alarms: Vec<(u8, u8)>,
 }
@@ -77,6 +80,7 @@ impl Config {
             edge: get("visibility") == Some("edge"),
             hotkey: get("shelf_hotkey").unwrap_or(DEFAULT_HOTKEY).into(),
             shelf_left: get("shelf_side") == Some("left"),
+            sounds: Kit::parse(get("sounds")),
             alarms,
         }
     }

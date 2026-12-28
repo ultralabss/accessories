@@ -422,7 +422,7 @@ impl Pen<'_> {
             Mode::Headset => {
                 let (p, c) = d.headset.unwrap_or((100, true));
                 self.headphones(24.0, h / 2.0, self.ink());
-                self.text(d.t("Nabíja sa", "Charging"), [42.0, 0.0, 110.0, h], 13.0, 600, -1, 1.0);
+                self.text(if c { d.t("Nabíja sa", "Charging") } else { d.t("Slabá batéria", "Low battery") }, [42.0, 0.0, 110.0, h], 13.0, 600, -1, 1.0);
                 self.text(&format!("{p} %"), [134.0, 0.0, w - 134.0 - 52.0, h], 13.0, 600, 1, 1.0);
                 self.battery(w - 43.0, h / 2.0, p, c);
             }
