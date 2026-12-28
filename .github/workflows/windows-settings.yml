@@ -1,7 +1,7 @@
 name: Windows settings
-# Started by hand. The organization's GitHub billing currently blocks every run;
-# add a pull_request trigger once that is solved.
-on: workflow_dispatch
+on:
+  pull_request:
+    paths: ["platforms/windows/settings/**", ".github/workflows/windows-settings.yml"]
 permissions:
   contents: read
 concurrency:
