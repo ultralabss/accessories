@@ -36,6 +36,8 @@ enum Bridge {
     Checked,
     /// Report 1, needs a greeting first.
     Greeted,
+    /// Barracuda X Chroma: one addressed request and one reply per report.
+    Chroma,
 }
 
 fn bridge(product: u16) -> Option<Bridge> {
@@ -43,6 +45,7 @@ fn bridge(product: u16) -> Option<Bridge> {
         0x0584 => Bridge::Plain,            // Barracuda
         0x0550 => Bridge::Checked,          // Barracuda X (2022)
         0x0552 | 0x053A => Bridge::Greeted, // Barracuda X (2022) other receiver, Barracuda Pro
+        0x0574 => Bridge::Chroma,           // Barracuda X Chroma
         _ => return None,
     })
 }
@@ -149,6 +152,25 @@ fn request(bridge: Bridge, group: u8, seq: u8, body: &[u8]) -> [u8; REPORT] {
     r
 }
 
+const RECEIVER: u8 = 0x00;
+const HEADSET: u8 = 0x80;
+
+/// Read request of the Chroma receiver. The top bit of `register` would turn it into a write.
+fn chroma_request(target: u8, register: u8) -> [u8; REPORT] {
+    let mut r = [0; REPORT];
+    (r[0], r[2], r[6], r[9], r[10]) = (2, 0x60, 4, target, register & 0x7F);
+    r[62] = r[..62].iter().fold(0, |a, b| a ^ b);
+    r
+}
+
+/// Value from the reply to `chroma_request`; `None` for anything else the receiver reports.
+fn chroma_value(r: &[u8], target: u8, register: u8) -> Option<u8> {
+    match r {
+        [2, 2, 0x60, _, _, _, _, _, 0x80, from, reg, 1, len, v, ..] if *from == target && *reg == register && *len > 0 => Some(*v),
+        _ => None,
+    }
+}
+
 /// The part of an answering report that belongs to the headset's stream.
 fn payload(bridge: Bridge, r: &[u8]) -> &[u8] {
     let (head, len) = match (bridge, r) {
@@ -218,7 +240,7 @@ impl Receiver {
             let mut caps = HIDP_CAPS::default();
             let ok = HidP_GetCaps(data, &mut caps) == HIDP_STATUS_SUCCESS;
             let _ = HidD_FreePreparsedData(data);
-            if !ok || caps.UsagePage != 0xFF00 || caps.InputReportByteLength as usize != REPORT || caps.OutputReportByteLength as usize != REPORT {
+            if !ok || caps.UsagePage != (if bridge == Bridge::Chroma { 0xFF14 } else { 0xFF00 }) || caps.InputReportByteLength as usize != REPORT || caps.OutputReportByteLength as usize != REPORT {
                 return Ok(None);
             }
             let file = open(GENERIC_READ.0 | GENERIC_WRITE.0)?;
@@ -307,7 +329,25 @@ impl Receiver {
         self.wait(400, |f| (f.len() > 12 && f[10] == 0x0E).then(|| f[12]))
     }
 
+    fn chroma(&self, target: u8, register: u8) -> Result<Option<u8>> {
+        self.write(&chroma_request(target, register))?;
+        let until = Instant::now() + Duration::from_millis(700);
+        while let Some(r) = self.read(until)? {
+            if let Some(v) = chroma_value(&r, target, register) {
+                return Ok(Some(v));
+            }
+        }
+        Ok(None)
+    }
+
     fn battery(&mut self) -> Result<Option<(u8, bool)>> {
+        if self.bridge == Bridge::Chroma {
+            if self.chroma(RECEIVER, LINK)? == Some(0) {
+                return Ok(None);
+            }
+            let Some(p) = self.chroma(HEADSET, BATTERY)?.filter(|p| *p <= 100) else { return Ok(None) };
+            return Ok(Some((p, self.chroma(HEADSET, CABLE)? == Some(1))));
+        }
         if self.bridge == Bridge::Greeted {
             let mut hello = [0; REPORT];
             hello[..2].copy_from_slice(&[1, 0x40]);
@@ -412,6 +452,21 @@ mod tests {
         assert!(frames(&mut buf).is_empty());
         buf.extend(&reply[9..]);
         assert_eq!(frames(&mut buf), [reply.to_vec()]);
+    }
+
+    #[test]
+    fn chroma() {
+        let r = chroma_request(HEADSET, BATTERY);
+        assert_eq!(r[..12], [2, 0, 0x60, 0, 0, 0, 4, 0, 0, 0x80, BATTERY, 0]);
+        assert_eq!(r[62], 2 ^ 0x60 ^ 4 ^ 0x80 ^ BATTERY);
+        let mut a = [0; REPORT];
+        // Captured from a real headset at 23 %.
+        a[..14].copy_from_slice(&[2, 2, 0x60, 0, 0, 0, 5, 0, 0x80, HEADSET, BATTERY, 1, 1, 23]);
+        assert_eq!(chroma_value(&a, HEADSET, BATTERY), Some(23));
+        assert_eq!(chroma_value(&a, HEADSET, CABLE), None);
+        assert_eq!(chroma_value(&a, RECEIVER, BATTERY), None);
+        a[1] = 5;
+        assert_eq!(chroma_value(&a, HEADSET, BATTERY), None);
     }
 
     #[test]
