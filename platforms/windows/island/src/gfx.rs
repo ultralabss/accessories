@@ -1,0 +1,545 @@
+//! Direct3D 11 renderer: desktop refraction, island shape and Direct2D content.
+use std::{cell::RefCell, collections::HashMap};
+use windows::{
+    core::*,
+    Win32::{
+        Foundation::*,
+        Graphics::{
+            Direct2D::{Common::*, *},
+            Direct3D::{Fxc::*, *},
+            Direct3D11::*,
+            DirectComposition::*,
+            DirectWrite::*,
+            Dxgi::{Common::*, *},
+            Imaging::*,
+        },
+        System::Com::*,
+        UI::Shell::SHCreateMemStream,
+    },
+};
+use windows_numerics::{Matrix3x2, Vector2};
+
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Default)]
+pub struct Consts {
+    pub res: [f32; 2],
+    pub c: [f32; 2],
+    pub h: [f32; 2],
+    pub r: f32,
+    pub s: f32,
+    pub glass: f32,
+    pub light: f32,
+    pub hasbg: f32,
+    pub tint: f32,
+    pub dir: [f32; 2],
+    pub pad: [f32; 2],
+}
+
+struct Tex {
+    tex: ID3D11Texture2D,
+    srv: ID3D11ShaderResourceView,
+    rtv: ID3D11RenderTargetView,
+    w: u32,
+    h: u32,
+}
+
+pub enum Target {
+    Window(HWND),
+    #[cfg(feature = "shots")]
+    Offscreen,
+}
+
+pub struct Gfx {
+    dev: ID3D11Device,
+    ctx: ID3D11DeviceContext,
+    swap: Option<IDXGISwapChain1>,
+    dcomp: Option<(IDCompositionDevice, IDCompositionTarget, IDCompositionVisual)>,
+    offscreen: Option<Tex>,
+    vs: ID3D11VertexShader,
+    ps: ID3D11PixelShader,
+    ps_blur: ID3D11PixelShader,
+    cb: ID3D11Buffer,
+    smp: ID3D11SamplerState,
+    bg: Tex,
+    half_a: Tex,
+    half_b: Tex,
+    content: Tex,
+    pub d2d: ID2D1DeviceContext,
+    d2d_factory: ID2D1Factory1,
+    target: ID2D1Bitmap1,
+    brush: ID2D1SolidColorBrush,
+    dwrite: IDWriteFactory,
+    family: HSTRING,
+    formats: RefCell<HashMap<(u32, i32, i32), IDWriteTextFormat>>,
+    pub w: u32,
+    pub h: u32,
+    pub has_bg: bool,
+}
+
+fn compile(entry: PCSTR, target: PCSTR) -> Result<ID3DBlob> {
+    let src = include_str!("glass.hlsl");
+    let (mut code, mut err) = (None, None);
+    let res = unsafe {
+        D3DCompile(src.as_ptr() as _, src.len(), s!("glass"), None, None, entry, target, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &mut code, Some(&mut err))
+    };
+    if let (Err(e), Some(b)) = (&res, err) {
+        let m = unsafe { std::slice::from_raw_parts(b.GetBufferPointer() as *const u8, b.GetBufferSize()) };
+        return Err(Error::new(e.code(), String::from_utf8_lossy(m)));
+    }
+    res?;
+    code.ok_or_else(|| E_FAIL.into())
+}
+fn bytes(b: &ID3DBlob) -> &[u8] {
+    unsafe { std::slice::from_raw_parts(b.GetBufferPointer() as _, b.GetBufferSize()) }
+}
+
+pub fn create_device(adapter: Option<&IDXGIAdapter>) -> Result<(ID3D11Device, ID3D11DeviceContext)> {
+    let mut last = Error::from(E_FAIL);
+    let kinds: &[D3D_DRIVER_TYPE] = if adapter.is_some() { &[D3D_DRIVER_TYPE_UNKNOWN] } else { &[D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP] };
+    for kind in kinds {
+        let (mut d, mut c) = (None, None);
+        match unsafe {
+            D3D11CreateDevice(adapter, *kind, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT, Some(&[D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0]), D3D11_SDK_VERSION, Some(&mut d), None, Some(&mut c))
+        } {
+            Ok(()) => return Ok((d.unwrap(), c.unwrap())),
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
+}
+
+fn texture(dev: &ID3D11Device, w: u32, h: u32) -> Result<Tex> {
+    unsafe {
+        let desc = D3D11_TEXTURE2D_DESC {
+            Width: w,
+            Height: h,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Usage: D3D11_USAGE_DEFAULT,
+            BindFlags: (D3D11_BIND_SHADER_RESOURCE.0 | D3D11_BIND_RENDER_TARGET.0) as u32,
+            ..Default::default()
+        };
+        let (mut t, mut s, mut r) = (None, None, None);
+        dev.CreateTexture2D(&desc, None, Some(&mut t))?;
+        let tex: ID3D11Texture2D = t.unwrap();
+        dev.CreateShaderResourceView(&tex, None, Some(&mut s))?;
+        dev.CreateRenderTargetView(&tex, None, Some(&mut r))?;
+        Ok(Tex { tex, srv: s.unwrap(), rtv: r.unwrap(), w, h })
+    }
+}
+
+impl Gfx {
+    pub fn new(target: Target, w: u32, h: u32) -> Result<Gfx> {
+        unsafe {
+            let (dev, ctx) = create_device(None)?;
+            let dxgi: IDXGIDevice1 = dev.cast()?;
+            let _ = dxgi.SetMaximumFrameLatency(1);
+            let (swap, mut dcomp, mut offscreen);
+            (dcomp, offscreen) = (None, None);
+            match target {
+                Target::Window(hwnd) => {
+                    let factory: IDXGIFactory2 = dxgi.GetAdapter()?.GetParent()?;
+                    let desc = DXGI_SWAP_CHAIN_DESC1 {
+                        Width: w,
+                        Height: h,
+                        Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                        BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
+                        BufferCount: 2,
+                        Scaling: DXGI_SCALING_STRETCH,
+                        SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
+                        AlphaMode: DXGI_ALPHA_MODE_PREMULTIPLIED,
+                        ..Default::default()
+                    };
+                    let comp = || -> Result<_> {
+                        let sc = factory.CreateSwapChainForComposition(&dev, &desc, None)?;
+                        let dc: IDCompositionDevice = DCompositionCreateDevice(&dxgi)?;
+                        let t = dc.CreateTargetForHwnd(hwnd, true)?;
+                        let v = dc.CreateVisual()?;
+                        v.SetContent(&sc)?;
+                        t.SetRoot(&v)?;
+                        dc.Commit()?;
+                        Ok((sc, (dc, t, v)))
+                    };
+                    match comp() {
+                        Ok((sc, d)) => {
+                            swap = Some(sc);
+                            dcomp = Some(d);
+                        }
+                        Err(e) => {
+                            crate::log(&format!("composition unavailable ({e}), using an opaque window"));
+                            let d2 = DXGI_SWAP_CHAIN_DESC1 { AlphaMode: DXGI_ALPHA_MODE_IGNORE, ..desc };
+                            swap = Some(factory.CreateSwapChainForHwnd(&dev, hwnd, &d2, None, None)?);
+                        }
+                    }
+                }
+                #[cfg(feature = "shots")]
+                Target::Offscreen => {
+                    swap = None;
+                    offscreen = Some(texture(&dev, w, h)?);
+                }
+            }
+            let _ = &mut offscreen;
+
+            let (v, p, b) = (compile(s!("vs"), s!("vs_4_0"))?, compile(s!("ps"), s!("ps_4_0"))?, compile(s!("blur"), s!("ps_4_0"))?);
+            let (mut vs, mut ps, mut ps_blur, mut cb, mut smp) = (None, None, None, None, None);
+            dev.CreateVertexShader(bytes(&v), None, Some(&mut vs))?;
+            dev.CreatePixelShader(bytes(&p), None, Some(&mut ps))?;
+            dev.CreatePixelShader(bytes(&b), None, Some(&mut ps_blur))?;
+            dev.CreateBuffer(
+                &D3D11_BUFFER_DESC { ByteWidth: size_of::<Consts>() as u32, Usage: D3D11_USAGE_DEFAULT, BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32, ..Default::default() },
+                None,
+                Some(&mut cb),
+            )?;
+            dev.CreateSamplerState(
+                &D3D11_SAMPLER_DESC {
+                    Filter: D3D11_FILTER_MIN_MAG_MIP_LINEAR,
+                    AddressU: D3D11_TEXTURE_ADDRESS_MIRROR,
+                    AddressV: D3D11_TEXTURE_ADDRESS_MIRROR,
+                    AddressW: D3D11_TEXTURE_ADDRESS_CLAMP,
+                    ComparisonFunc: D3D11_COMPARISON_NEVER,
+                    MaxLOD: f32::MAX,
+                    ..Default::default()
+                },
+                Some(&mut smp),
+            )?;
+
+            let content = texture(&dev, w, h)?;
+            let d2d_factory: ID2D1Factory1 = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
+            let d2d = d2d_factory.CreateDevice(&dxgi)?.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
+            let surf: IDXGISurface = content.tex.cast()?;
+            let target = d2d.CreateBitmapFromDxgiSurface(
+                &surf,
+                Some(&D2D1_BITMAP_PROPERTIES1 {
+                    pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+                    dpiX: 96.0,
+                    dpiY: 96.0,
+                    bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+                    ..Default::default()
+                }),
+            )?;
+            d2d.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+            let brush = d2d.CreateSolidColorBrush(&D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }, None)?;
+
+            let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+            let mut fonts = None;
+            dwrite.GetSystemFontCollection(&mut fonts, false)?;
+            let mut family = HSTRING::from("Segoe UI");
+            if let Some(f) = fonts {
+                for name in ["Segoe UI Variable Display", "Segoe UI", "Inter"] {
+                    let (mut idx, mut ok) = (0, BOOL(0));
+                    let n = HSTRING::from(name);
+                    if f.FindFamilyName(&n, &mut idx, &mut ok).is_ok() && ok.as_bool() {
+                        family = n;
+                        break;
+                    }
+                }
+            }
+            Ok(Gfx {
+                bg: texture(&dev, w, h)?,
+                half_a: texture(&dev, w.div_ceil(2), h.div_ceil(2))?,
+                half_b: texture(&dev, w.div_ceil(2), h.div_ceil(2))?,
+                content,
+                vs: vs.unwrap(),
+                ps: ps.unwrap(),
+                ps_blur: ps_blur.unwrap(),
+                cb: cb.unwrap(),
+                smp: smp.unwrap(),
+                dev,
+                ctx,
+                swap,
+                dcomp,
+                offscreen,
+                d2d,
+                d2d_factory,
+                target,
+                brush,
+                dwrite,
+                family,
+                formats: Default::default(),
+                w,
+                h,
+                has_bg: false,
+            })
+        }
+    }
+
+    /// Frees the window's composition target and swap chain ahead of a rebuild.
+    pub fn release(&mut self) {
+        self.dcomp = None;
+        self.swap = None;
+        unsafe {
+            self.ctx.ClearState();
+            self.ctx.Flush();
+        }
+    }
+
+    fn pass(&self, rtv: &ID3D11RenderTargetView, w: u32, h: u32, ps: &ID3D11PixelShader, srvs: &[Option<ID3D11ShaderResourceView>], c: &Consts) {
+        unsafe {
+            let x = &self.ctx;
+            x.PSSetShaderResources(0, Some(&[None, None, None]));
+            x.UpdateSubresource(&self.cb, 0, None, c as *const _ as _, 0, 0);
+            x.OMSetRenderTargets(Some(&[Some(rtv.clone())]), None);
+            x.RSSetViewports(Some(&[D3D11_VIEWPORT { Width: w as f32, Height: h as f32, MaxDepth: 1.0, ..Default::default() }]));
+            x.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            x.VSSetShader(&self.vs, None);
+            x.PSSetShader(ps, None);
+            x.PSSetConstantBuffers(0, Some(&[Some(self.cb.clone())]));
+            x.PSSetSamplers(0, Some(&[Some(self.smp.clone())]));
+            x.PSSetShaderResources(0, Some(srvs));
+            x.Draw(3, 0);
+        }
+    }
+
+    /// Uploads the desktop pixels behind the window (tightly packed BGRA) and blurs them once.
+    pub fn set_background(&mut self, px: &[u8]) {
+        if px.len() != (self.w * self.h * 4) as usize {
+            return;
+        }
+        unsafe { self.ctx.UpdateSubresource(&self.bg.tex, 0, None, px.as_ptr() as _, self.w * 4, 0) };
+        let step = 1.0 + self.w as f32 / 960.0;
+        let (a, b) = (&self.half_a, &self.half_b);
+        let mut c = Consts { dir: [step / a.w as f32, 0.0], ..Default::default() };
+        self.pass(&a.rtv, a.w, a.h, &self.ps_blur, &[Some(self.bg.srv.clone())], &c);
+        c.dir = [0.0, step / a.h as f32];
+        self.pass(&b.rtv, b.w, b.h, &self.ps_blur, &[Some(a.srv.clone())], &c);
+        self.has_bg = true;
+    }
+
+    /// Draws the content layer, composes the island and presents it.
+    pub fn frame(&self, mut c: Consts, draw: impl FnOnce(&Gfx)) -> Result<()> {
+        unsafe {
+            self.ctx.PSSetShaderResources(0, Some(&[None, None, None]));
+            self.d2d.SetTarget(&self.target);
+            self.d2d.BeginDraw();
+            self.d2d.Clear(Some(&D2D1_COLOR_F::default()));
+            self.d2d.SetTransform(&Matrix3x2 { M11: c.s, M12: 0.0, M21: 0.0, M22: c.s, M31: 0.0, M32: 0.0 });
+            draw(self);
+            let r = self.d2d.EndDraw(None, None);
+            self.d2d.SetTarget(None);
+            r?;
+            c.res = [self.w as f32, self.h as f32];
+            c.hasbg = self.has_bg as u32 as f32;
+            let srvs = [Some(self.bg.srv.clone()), Some(self.half_b.srv.clone()), Some(self.content.srv.clone())];
+            if let Some(o) = &self.offscreen {
+                self.pass(&o.rtv, self.w, self.h, &self.ps, &srvs, &c);
+            } else if let Some(sc) = &self.swap {
+                let back: ID3D11Texture2D = sc.GetBuffer(0)?;
+                let mut rtv = None;
+                self.dev.CreateRenderTargetView(&back, None, Some(&mut rtv))?;
+                self.pass(&rtv.unwrap(), self.w, self.h, &self.ps, &srvs, &c);
+                sc.Present(1, DXGI_PRESENT(0)).ok()?;
+            }
+            Ok(())
+        }
+    }
+
+    #[cfg(feature = "shots")]
+    pub fn read_back(&self) -> Result<Vec<u8>> {
+        read_texture(&self.dev, &self.ctx, &self.offscreen.as_ref().unwrap().tex, self.w, self.h)
+    }
+
+    // --- drawing helpers, all in dips
+
+    pub fn paint(&self, rgb: [f32; 3], a: f32) -> &ID2D1SolidColorBrush {
+        unsafe { self.brush.SetColor(&D2D1_COLOR_F { r: rgb[0], g: rgb[1], b: rgb[2], a: a.clamp(0.0, 1.0) }) };
+        &self.brush
+    }
+
+    /// align: -1 left, 0 centre, 1 right. Vertically centred, one line, trimmed with an ellipsis.
+    pub fn text(&self, s: &str, r: [f32; 4], size: f32, weight: i32, align: i32, rgb: [f32; 3], a: f32) {
+        if a <= 0.004 || s.is_empty() {
+            return;
+        }
+        let key = ((size * 10.0) as u32, weight, align);
+        let mut formats = self.formats.borrow_mut();
+        if !formats.contains_key(&key) {
+            let make = || unsafe {
+                let f = self.dwrite.CreateTextFormat(&self.family, None, DWRITE_FONT_WEIGHT(weight), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!("en-us"))?;
+                f.SetTextAlignment(match align {
+                    -1 => DWRITE_TEXT_ALIGNMENT_LEADING,
+                    0 => DWRITE_TEXT_ALIGNMENT_CENTER,
+                    _ => DWRITE_TEXT_ALIGNMENT_TRAILING,
+                })?;
+                f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+                f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+                if let Ok(sign) = self.dwrite.CreateEllipsisTrimmingSign(&f) {
+                    let _ = f.SetTrimming(&DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, ..Default::default() }, &sign);
+                }
+                Result::Ok(f)
+            };
+            match make() {
+                Ok(f) => formats.insert(key, f),
+                Err(_) => return,
+            };
+        }
+        let u: Vec<u16> = s.encode_utf16().collect();
+        unsafe {
+            self.d2d.DrawText(&u, &formats[&key], &rect(r), self.paint(rgb, a), D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
+        }
+    }
+
+    pub fn rrect(&self, r: [f32; 4], rad: f32, rgb: [f32; 3], a: f32) {
+        if r[2] > 0.0 && r[3] > 0.0 && a > 0.004 {
+            unsafe { self.d2d.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(r), radiusX: rad, radiusY: rad }, self.paint(rgb, a)) };
+        }
+    }
+    pub fn rrect_line(&self, r: [f32; 4], rad: f32, w: f32, rgb: [f32; 3], a: f32) {
+        unsafe { self.d2d.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(r), radiusX: rad, radiusY: rad }, self.paint(rgb, a), w, None) };
+    }
+
+    /// Filled polygon with softly rounded corners.
+    pub fn poly(&self, pts: &[(f32, f32)], round: f32, rgb: [f32; 3], a: f32) {
+        let make = || unsafe {
+            let g = self.d2d_factory.CreatePathGeometry()?;
+            let s = g.Open()?;
+            s.BeginFigure(v2(pts[0]), D2D1_FIGURE_BEGIN_FILLED);
+            for p in &pts[1..] {
+                s.AddLine(v2(*p));
+            }
+            s.EndFigure(D2D1_FIGURE_END_CLOSED);
+            s.Close()?;
+            let style = self.d2d_factory.CreateStrokeStyle(&D2D1_STROKE_STYLE_PROPERTIES1 { lineJoin: D2D1_LINE_JOIN_ROUND, ..Default::default() }, None)?;
+            Result::Ok((g, style))
+        };
+        if let Ok((g, style)) = make() {
+            unsafe {
+                self.d2d.FillGeometry(&g, self.paint(rgb, a), None);
+                if round > 0.0 && a > 0.99 {
+                    self.d2d.DrawGeometry(&g, self.paint(rgb, a), round, &style);
+                }
+            }
+        }
+    }
+
+    /// Stroked arc starting at `from` turns, clockwise, `sweep` turns long.
+    pub fn arc(&self, c: (f32, f32), r: f32, from: f32, sweep: f32, w: f32, rgb: [f32; 3], a: f32) {
+        let sweep = sweep.clamp(0.0, 0.9999);
+        if sweep < 0.002 {
+            return;
+        }
+        let at = |t: f32| {
+            let q = t * std::f32::consts::TAU;
+            Vector2 { X: c.0 + r * q.sin(), Y: c.1 - r * q.cos() }
+        };
+        let make = || unsafe {
+            let g = self.d2d_factory.CreatePathGeometry()?;
+            let s = g.Open()?;
+            s.BeginFigure(at(from), D2D1_FIGURE_BEGIN_HOLLOW);
+            let n = (sweep * 72.0).ceil().max(2.0);
+            for i in 1..=n as u32 {
+                s.AddLine(at(from + sweep * i as f32 / n));
+            }
+            s.EndFigure(D2D1_FIGURE_END_OPEN);
+            s.Close()?;
+            let style = self.d2d_factory.CreateStrokeStyle(&D2D1_STROKE_STYLE_PROPERTIES1 { startCap: D2D1_CAP_STYLE_ROUND, endCap: D2D1_CAP_STYLE_ROUND, lineJoin: D2D1_LINE_JOIN_ROUND, ..Default::default() }, None)?;
+            Result::Ok((g, style))
+        };
+        if let Ok((g, style)) = make() {
+            unsafe { self.d2d.DrawGeometry(&g, self.paint(rgb, a), w, &style) };
+        }
+    }
+
+    /// Square image, centre-cropped, with rounded corners.
+    pub fn image(&self, bmp: &ID2D1Bitmap1, r: [f32; 4], rad: f32, a: f32) {
+        unsafe {
+            let sz = bmp.GetSize();
+            let k = r[2] / sz.width.min(sz.height).max(1.0);
+            let m = Matrix3x2 { M11: k, M12: 0.0, M21: 0.0, M22: k, M31: r[0] - (sz.width * k - r[2]) / 2.0, M32: r[1] - (sz.height * k - r[3]) / 2.0 };
+            let bp = D2D1_BITMAP_BRUSH_PROPERTIES1 { extendModeX: D2D1_EXTEND_MODE_CLAMP, extendModeY: D2D1_EXTEND_MODE_CLAMP, interpolationMode: D2D1_INTERPOLATION_MODE_LINEAR };
+            let p = D2D1_BRUSH_PROPERTIES { opacity: a, transform: m };
+            if let Ok(b) = self.d2d.CreateBitmapBrush(bmp, Some(&bp), Some(&p)) {
+                self.d2d.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(r), radiusX: rad, radiusY: rad }, &b);
+            }
+        }
+    }
+
+    /// Decodes an encoded picture, scaled so that its shorter side is about `side` px.
+    pub fn decode(&self, data: &[u8], side: u32) -> Result<ID2D1Bitmap1> {
+        let (w, h, px) = decode_pixels(data, Some(side))?;
+        unsafe {
+            self.d2d.CreateBitmap(
+                D2D_SIZE_U { width: w, height: h },
+                Some(px.as_ptr() as _),
+                w * 4,
+                &D2D1_BITMAP_PROPERTIES1 {
+                    pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+                    dpiX: 96.0,
+                    dpiY: 96.0,
+                    ..Default::default()
+                },
+            )
+        }
+    }
+}
+
+pub fn decode_pixels(data: &[u8], side: Option<u32>) -> Result<(u32, u32, Vec<u8>)> {
+    unsafe {
+        let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+        let stream = SHCreateMemStream(Some(data)).ok_or(Error::from(E_OUTOFMEMORY))?;
+        let frame = wic.CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand)?.GetFrame(0)?;
+        let conv = wic.CreateFormatConverter()?;
+        conv.Initialize(&frame, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)?;
+        let (mut w, mut h) = (0, 0);
+        conv.GetSize(&mut w, &mut h)?;
+        let mut src: IWICBitmapSource = conv.cast()?;
+        if let Some(side) = side.filter(|s| w.min(h) > *s) {
+            let k = side as f32 / w.min(h) as f32;
+            (w, h) = ((w as f32 * k).round() as u32, (h as f32 * k).round() as u32);
+            let sc = wic.CreateBitmapScaler()?;
+            sc.Initialize(&src, w, h, WICBitmapInterpolationModeFant)?;
+            src = sc.cast()?;
+        }
+        let mut px = vec![0u8; (w * h * 4) as usize];
+        src.CopyPixels(std::ptr::null(), w * 4, &mut px)?;
+        Ok((w, h, px))
+    }
+}
+
+pub fn staging(dev: &ID3D11Device, w: u32, h: u32) -> Result<ID3D11Texture2D> {
+    let desc = D3D11_TEXTURE2D_DESC {
+        Width: w,
+        Height: h,
+        MipLevels: 1,
+        ArraySize: 1,
+        Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        Usage: D3D11_USAGE_STAGING,
+        CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+        ..Default::default()
+    };
+    let mut t = None;
+    unsafe { dev.CreateTexture2D(&desc, None, Some(&mut t))? };
+    Ok(t.unwrap())
+}
+
+pub fn read_staging(ctx: &ID3D11DeviceContext, st: &ID3D11Texture2D, w: u32, h: u32, out: &mut Vec<u8>) -> Result<()> {
+    unsafe {
+        let mut m = D3D11_MAPPED_SUBRESOURCE::default();
+        ctx.Map(st, 0, D3D11_MAP_READ, 0, Some(&mut m))?;
+        out.clear();
+        for y in 0..h as usize {
+            out.extend_from_slice(std::slice::from_raw_parts((m.pData as *const u8).add(y * m.RowPitch as usize), w as usize * 4));
+        }
+        ctx.Unmap(st, 0);
+        Ok(())
+    }
+}
+
+#[cfg(feature = "shots")]
+fn read_texture(dev: &ID3D11Device, ctx: &ID3D11DeviceContext, t: &ID3D11Texture2D, w: u32, h: u32) -> Result<Vec<u8>> {
+    let st = staging(dev, w, h)?;
+    unsafe { ctx.CopyResource(&st, t) };
+    let mut v = vec![];
+    read_staging(ctx, &st, w, h, &mut v)?;
+    Ok(v)
+}
+
+fn rect(r: [f32; 4]) -> D2D_RECT_F {
+    D2D_RECT_F { left: r[0], top: r[1], right: r[0] + r[2], bottom: r[1] + r[3] }
+}
+fn v2(p: (f32, f32)) -> Vector2 {
+    Vector2 { X: p.0, Y: p.1 }
+}
