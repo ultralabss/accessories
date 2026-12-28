@@ -9,7 +9,8 @@ cbuffer C : register(b0) {
   float hasbg;    // 1 when the desktop behind is available
   float tint;     // extra tint for text-heavy layouts
   float2 dir;     // blur direction, uv
-  float2 pad;
+  float fillet;   // px, rounds the corner between an attached island and the screen edge
+  float pad;
 };
 Texture2D bg : register(t0);
 Texture2D blurred : register(t1);
@@ -36,6 +37,13 @@ float sd(float2 p) {
   return min(max(q.x, q.y), 0) + length(max(q, 0)) - r;
 }
 
+// The box joined with the screen edge above it.
+float shape(float2 px) {
+  float d = sd(px - c);
+  float2 u = max(fillet - float2(d, px.y), 0);
+  return max(fillet, min(d, px.y)) - length(u);
+}
+
 float3 behind(float2 px, float sharp) {
   float2 uv = px / res;
   return lerp(blurred.SampleLevel(smp, uv, 0).rgb, bg.SampleLevel(smp, uv, 0).rgb, sharp);
@@ -43,7 +51,7 @@ float3 behind(float2 px, float sharp) {
 
 float4 ps(V i) : SV_Target {
   float2 p = i.p.xy - c;
-  float d = sd(p);
+  float d = fillet > 0.5 ? shape(i.p.xy) : sd(p);
   float inside = saturate(0.5 - d);
 
   // Soft drop shadow, only outside the shape.
@@ -51,7 +59,10 @@ float4 ps(V i) : SV_Target {
   float sh = 0.30 * exp(-ds * ds * 2.2);
 
   float2 e = float2(1, 0);
-  float2 n = float2(sd(p + e.xy) - sd(p - e.xy), sd(p + e.yx) - sd(p - e.yx));
+  float2 q = i.p.xy;
+  float2 n = fillet > 0.5
+    ? float2(shape(q + e.xy) - shape(q - e.xy), shape(q + e.yx) - shape(q - e.yx))
+    : float2(sd(p + e.xy) - sd(p - e.xy), sd(p + e.yx) - sd(p - e.yx));
   n /= max(length(n), 1e-3);
 
   // --- Liquid glass: a convex bezel bends the desktop behind it.

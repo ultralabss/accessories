@@ -3,21 +3,27 @@
 
 mod audio;
 mod capture;
+mod config;
+mod files;
 mod gfx;
 mod media;
 #[cfg(feature = "shots")]
 mod shots;
+mod shelf;
+mod system;
 mod view;
 
 use gfx::{Consts, Gfx, Target};
+use config::Config;
 use media::Cmd;
+use shelf::Shelf;
 use std::{
     cell::RefCell,
     collections::VecDeque,
     io::Write,
     path::PathBuf,
     sync::{
-        atomic::{AtomicIsize, Ordering},
+        atomic::{AtomicBool, AtomicIsize, Ordering},
         mpsc::Sender,
     },
     time::{Duration, Instant},
@@ -29,7 +35,8 @@ use windows::{
         Foundation::*,
         Globalization::*,
         Graphics::Gdi::*,
-        System::{Com::*, Diagnostics, LibraryLoader::GetModuleHandleW, Power::*, Threading::CreateMutexW},
+        Media::Audio::*,
+        System::{DataExchange::AddClipboardFormatListener, Diagnostics, LibraryLoader::GetModuleHandleW, Ole::OleInitialize, Power::*, SystemInformation::GetLocalTime, Threading::CreateMutexW},
         UI::{Controls::WM_MOUSELEAVE, HiDpi::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
     },
 };
@@ -40,8 +47,9 @@ const WM_VOLUME: u32 = WM_APP + 3;
 const WM_AUDIODEV: u32 = WM_APP + 4;
 const WM_TRAY: u32 = WM_APP + 5;
 const WM_APPBAR: u32 = WM_APP + 6;
+const WM_THUMB: u32 = WM_APP + 7;
 
-fn data_dir() -> PathBuf {
+pub fn data_dir() -> PathBuf {
     let d = PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("Ultra Accessories");
     let _ = std::fs::create_dir_all(&d);
     d
@@ -54,14 +62,24 @@ pub fn log(s: &str) {
 
 // The window procedure only queues; the main loop owns all state, so nested
 // messages (menus, SetWindowPos) can never re-enter it.
-thread_local!(static EVENTS: RefCell<VecDeque<(u32, WPARAM, LPARAM)>> = const { RefCell::new(VecDeque::new()) });
+enum Event {
+    Island(u32, WPARAM, LPARAM),
+    Shelf(u32, WPARAM, LPARAM),
+    Drop(files::Drop),
+}
+thread_local!(static EVENTS: RefCell<VecDeque<Event>> = const { RefCell::new(VecDeque::new()) });
 static INPUT: AtomicIsize = AtomicIsize::new(0);
+static SHELF: AtomicIsize = AtomicIsize::new(0);
+
+fn push(e: Event) {
+    EVENTS.with_borrow_mut(|q| q.push_back(e));
+}
 
 extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     if h.0 as isize == INPUT.load(Ordering::Relaxed) {
         match m {
-            WM_MOUSEMOVE | WM_MOUSELEAVE | WM_LBUTTONUP | WM_RBUTTONUP | WM_MOUSEWHEEL | WM_DISPLAYCHANGE | WM_DPICHANGED | WM_POWERBROADCAST | WM_TIMECHANGE | WM_BACKGROUND..=WM_APPBAR => {
-                EVENTS.with_borrow_mut(|e| e.push_back((m, w, l)));
+            WM_MOUSEMOVE | WM_MOUSELEAVE | WM_LBUTTONUP | WM_RBUTTONUP | WM_MOUSEWHEEL | WM_DISPLAYCHANGE | WM_DPICHANGED | WM_POWERBROADCAST | WM_TIMECHANGE | WM_HOTKEY | WM_CLIPBOARDUPDATE | WM_BACKGROUND..=WM_THUMB => {
+                push(Event::Island(m, w, l));
                 return LRESULT((m == WM_POWERBROADCAST) as _);
             }
             WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as _),
@@ -69,7 +87,17 @@ extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                 unsafe { PostQuitMessage(0) };
                 return LRESULT(0);
             }
-            _ if m == taskbar_created() => EVENTS.with_borrow_mut(|e| e.push_back((m, w, l))),
+            _ if m == taskbar_created() || m == config::changed_message() => push(Event::Island(m, w, l)),
+            _ => {}
+        }
+    } else if h.0 as isize == SHELF.load(Ordering::Relaxed) {
+        match m {
+            WM_MOUSEMOVE | WM_MOUSELEAVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_LBUTTONDBLCLK | WM_MOUSEWHEEL => {
+                push(Event::Shelf(m, w, l));
+                return LRESULT(0);
+            }
+            WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as _),
+            WM_CLOSE => return LRESULT(0),
             _ => {}
         }
     }
@@ -81,16 +109,16 @@ fn taskbar_created() -> u32 {
 }
 
 #[derive(Clone, Copy)]
-struct Spring {
-    x: f32,
+pub struct Spring {
+    pub x: f32,
     v: f32,
-    to: f32,
+    pub to: f32,
 }
 impl Spring {
-    fn at(x: f32) -> Self {
+    pub fn at(x: f32) -> Self {
         Spring { x, v: 0.0, to: x }
     }
-    fn step(&mut self, dt: f32, k: f32, damp: f32) -> bool {
+    pub fn step(&mut self, dt: f32, k: f32, damp: f32) -> bool {
         let n = (dt / 0.004).ceil().max(1.0);
         for _ in 0..n as u32 {
             self.v += ((self.to - self.x) * k - self.v * damp) * dt / n;
@@ -109,7 +137,8 @@ fn local_time() -> (String, String) {
     unsafe {
         let n = GetTimeFormatEx(PCWSTR::null(), TIME_NOSECONDS, None, None, Some(&mut b));
         let t = String::from_utf16_lossy(&b[..(n - 1).max(0) as usize]);
-        let n = GetDateFormatEx(PCWSTR::null(), ENUM_DATE_FORMATS_FLAGS(0), None, if slovak() { w!("dddd, d. MMMM") } else { w!("dddd, d MMMM") }, Some(&mut b), PCWSTR::null());
+        let locale = if slovak() { w!("sk-SK") } else { w!("en-GB") };
+        let n = GetDateFormatEx(locale, ENUM_DATE_FORMATS_FLAGS(0), None, if slovak() { w!("dddd, d. MMMM") } else { w!("dddd, d MMMM") }, Some(&mut b), PCWSTR::null());
         (t, String::from_utf16_lossy(&b[..(n - 1).max(0) as usize]))
     }
 }
@@ -118,10 +147,19 @@ fn battery() -> Option<(u8, bool)> {
     unsafe { GetSystemPowerStatus(&mut s).ok()? };
     (s.BatteryFlag & 128 == 0 && s.BatteryLifePercent <= 100).then_some((s.BatteryLifePercent, s.ACLineStatus == 1))
 }
-fn slovak() -> bool {
+static SLOVAK: AtomicBool = AtomicBool::new(false);
+pub fn slovak() -> bool {
+    SLOVAK.load(Ordering::Relaxed)
+}
+fn set_language(lang: &str) {
     let mut b = [0u16; 85];
     unsafe { GetUserDefaultLocaleName(&mut b) };
-    b[0] == b's' as u16 && b[1] == b'k' as u16
+    let sk = match lang {
+        "sk" => true,
+        "en" => false,
+        _ => b[0] == b's' as u16 && b[1] == b'k' as u16,
+    };
+    SLOVAK.store(sk, Ordering::Relaxed);
 }
 
 struct App {
@@ -130,6 +168,15 @@ struct App {
     gfx: Gfx,
     d: Model,
     audio: Option<audio::Audio>,
+    cfg: Config,
+    shelf: Shelf,
+    shelf_slot: capture::Slot,
+    clipboard: Option<Instant>,
+    /// Running since, and seconds collected before that.
+    stopwatch: Option<(Option<Instant>, f32)>,
+    ringing: bool,
+    sampler: system::Sampler,
+    minute: (u8, u8),
     media_tx: Sender<Cmd>,
     media_slot: media::Slot,
     bg_slot: capture::Slot,
@@ -147,6 +194,10 @@ struct App {
     glass: Spring,
     light: Spring,
     tint: Spring,
+    /// 0 floating .. 1 joined to the screen edge
+    attach: Spring,
+    /// 0 on screen .. 1 above it
+    away: Spring,
 
     expanded: Option<Mode>,
     transient: Option<(Mode, Instant)>,
@@ -154,6 +205,8 @@ struct App {
     /// When the pointer entered or left; acted upon after a short delay.
     hover_since: Option<Instant>,
     pointer: (f32, f32),
+    /// How far the hit area extends past the left side of the island, dips.
+    hit_x: f32,
     timer: Option<(Instant, f32)>,
     art_id: u32,
     fullscreen: bool,
@@ -164,7 +217,7 @@ struct App {
 }
 
 impl App {
-    fn new(render: HWND, input: HWND) -> Result<App> {
+    fn new(render: HWND, input: HWND, drawer: HWND) -> Result<App> {
         let (area, scale) = place();
         unsafe {
             SetWindowPos(render, Some(HWND_TOPMOST), area.left, area.top, area.right - area.left, area.bottom - area.top, SWP_NOACTIVATE)?;
@@ -173,15 +226,29 @@ impl App {
         let media_slot = media::Slot::default();
         let audio = audio::Audio::new(input, WM_VOLUME, WM_AUDIODEV).map_err(|e| log(&format!("audio: {e}"))).ok();
         let (volume, muted) = audio.as_ref().and_then(|a| a.volume()).unwrap_or((0.5, false));
+        let cfg = Config::load();
+        set_language(&cfg.lang);
         let (time, date) = local_time();
-        let glass = !std::fs::read_to_string(data_dir().join("island.cfg")).unwrap_or_default().contains("style=solid");
+        let (glass, cfg_attached, cfg_edge) = (cfg.glass, cfg.attached as u8 as f32, cfg.edge as u8 as f32);
+        let shelf = Shelf::new(drawer, input, WM_THUMB, shelf_place(area, scale, cfg.shelf_left), scale, cfg.hotkey.clone(), cfg.shelf_left);
         let mut anim = BOOL(1);
         let _ = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut anim as *mut _ as _), Default::default()) };
         let mut app = App {
             render,
             input,
             gfx,
-            d: Model { sk: slovak(), time, date, battery: battery(), volume, muted, media: None, art: None, bars: [0.0; 5], timer: None, glass },
+            d: Model { sk: slovak(), time, date, battery: battery(), volume, muted, media: None, art: None, bars: [0.0; 5], timer: None, glass, stopwatch: None, load: Default::default(), alarms: cfg.alarms.clone(), setting: (7, 0), ring: String::new() },
+            cfg,
+            shelf,
+            shelf_slot: Default::default(),
+            clipboard: None,
+            stopwatch: None,
+            ringing: false,
+            sampler: system::Sampler::new(),
+            minute: {
+                let t = unsafe { GetLocalTime() };
+                (t.wHour as u8, t.wMinute as u8)
+            },
             audio,
             media_tx: media::start(input, WM_MEDIA, media_slot.clone()),
             media_slot,
@@ -197,11 +264,14 @@ impl App {
             glass: Spring::at(glass as u8 as f32),
             light: Spring::at(0.0),
             tint: Spring::at(0.0),
+            attach: Spring::at(cfg_attached),
+            away: Spring::at(cfg_edge),
             expanded: None,
             transient: None,
             hover: false,
             hover_since: None,
             pointer: (-1.0, -1.0),
+            hit_x: 0.0,
             timer: None,
             art_id: 0,
             fullscreen: false,
@@ -212,6 +282,7 @@ impl App {
         };
         app.apply_style();
         app.retarget();
+        app.register_hotkey();
         app.tray(NIM_ADD);
         app.appbar(ABM_NEW);
         unsafe {
@@ -229,26 +300,146 @@ impl App {
         let ok = unsafe {
             // The input window is practically invisible, so only the drawn one matters.
             let _ = SetWindowDisplayAffinity(self.input, affinity);
+            let _ = SetWindowDisplayAffinity(self.shelf.hwnd, affinity);
             SetWindowDisplayAffinity(self.render, affinity).is_ok()
         };
         if !ok {
             log("window cannot be excluded from capture, glass runs without refraction");
         }
-        if self.d.glass && ok && !self.fullscreen {
-            capture::start(self.input, WM_BACKGROUND, self.area, self.bg_slot.clone());
+        if self.d.glass && ok && !self.hidden() {
+            capture::start(self.input, WM_BACKGROUND, vec![(self.area, self.bg_slot.clone()), (self.shelf.area, self.shelf_slot.clone())]);
         }
         if !self.d.glass {
             self.light.to = 0.0;
+            self.shelf.light.to = 0.0;
         }
+        self.shelf.dirty = true;
         self.dirty = true;
     }
 
     fn set_style(&mut self, glass: bool) {
         if self.d.glass != glass {
             self.d.glass = glass;
-            let _ = std::fs::write(data_dir().join("island.cfg"), if glass { "style=glass\n" } else { "style=solid\n" });
+config::set("style", if glass { "glass" } else { "solid" });
+            self.cfg.glass = glass;
             self.apply_style();
         }
+    }
+
+    /// Applies what the settings window (or this program) has written.
+    fn reload(&mut self) -> Result<()> {
+        let new = Config::load();
+        let old = std::mem::replace(&mut self.cfg, new.clone());
+        if new == old {
+            return Ok(());
+        }
+        set_language(&new.lang);
+        self.d.sk = slovak();
+        (self.d.time, self.d.date) = local_time();
+        self.d.alarms = new.alarms;
+        if new.glass != old.glass {
+            self.d.glass = new.glass;
+            self.apply_style();
+        }
+        if new.hotkey != old.hotkey {
+            self.shelf.hotkey = new.hotkey;
+            self.register_hotkey();
+        }
+        if new.shelf_left != old.shelf_left {
+            self.shelf.left = new.shelf_left;
+            self.relocate()?;
+        }
+        if new.music != old.music {
+            self.take_media();
+        }
+        if new.fullscreen_hide != old.fullscreen_hide {
+            self.show_windows();
+        }
+        self.shelf.dirty = true;
+        self.retarget();
+        Ok(())
+    }
+
+    fn register_hotkey(&mut self) {
+        unsafe {
+            let _ = UnregisterHotKey(Some(self.input), 1);
+            if let Some((mods, key)) = config::parse_hotkey(&self.cfg.hotkey) {
+                if let Err(e) = RegisterHotKey(Some(self.input), 1, mods, key) {
+                    log(&format!("hotkey {}: {e}", self.cfg.hotkey));
+                }
+            }
+        }
+    }
+
+    fn hidden(&self) -> bool {
+        self.fullscreen && self.cfg.fullscreen_hide
+    }
+
+    fn show_windows(&mut self) {
+        unsafe {
+            for h in [self.render, self.input] {
+                let _ = ShowWindow(h, if self.hidden() { SW_HIDE } else { SW_SHOWNOACTIVATE });
+            }
+        }
+        if self.hidden() {
+            self.shelf.hide();
+        }
+        self.apply_style();
+        self.retarget();
+    }
+
+    /// The shortcut: keeps what is selected in Explorer or was just copied, else opens or closes the drawer.
+    fn stash(&mut self) {
+        if self.hidden() {
+            return;
+        }
+        let mut f = files::explorer_selection();
+        if f.is_empty() && self.clipboard.is_some_and(|t| t.elapsed().as_secs() < 90) {
+            f = files::from_clipboard(self.input, &Shelf::clip_dir());
+        }
+        // The same copied thing is taken only once.
+        self.clipboard = None;
+        if f.is_empty() { self.shelf.toggle() } else { self.shelf.add(f) }
+    }
+
+    fn save_alarms(&mut self) {
+        self.d.alarms.sort();
+        self.d.alarms.dedup();
+        self.cfg.alarms = self.d.alarms.clone();
+        config::set("alarms", &config::alarm_list(&self.d.alarms));
+        self.retarget();
+    }
+
+    fn ring(&mut self, text: String) {
+        self.d.ring = text;
+        self.expanded = None;
+        self.hover_since = None;
+        self.flash(Mode::Ring, 60.0);
+        // A game in front hides the island, so do not loop a sound that has no visible off switch.
+        let looped = if self.hidden() { SND_ASYNC } else { SND_ASYNC | SND_LOOP };
+        self.ringing = true;
+        unsafe {
+            let dir = std::env::var("SystemRoot").unwrap_or("C:\\Windows".into());
+            let file = HSTRING::from(format!("{dir}\\Media\\Alarm01.wav"));
+            if !PlaySoundW(&file, None, SND_FILENAME | SND_NODEFAULT | looped).as_bool() {
+                let _ = Diagnostics::Debug::MessageBeep(MB_ICONINFORMATION);
+            }
+        }
+    }
+
+    fn silence(&mut self) {
+        if std::mem::take(&mut self.ringing) {
+            let _ = unsafe { PlaySoundW(PCWSTR::null(), None, SND_ASYNC) };
+        }
+    }
+
+    fn sync_stopwatch(&mut self) {
+        let was = self.d.stopwatch.is_some();
+        self.d.stopwatch = self.stopwatch.map(|(since, acc)| (acc + since.map_or(0.0, |t| t.elapsed().as_secs_f32()), since.is_some()));
+        if was != self.d.stopwatch.is_some() {
+            self.retarget();
+        }
+        self.dirty = true;
     }
 
     fn relocate(&mut self) -> Result<()> {
@@ -256,6 +447,7 @@ impl App {
         (self.area, self.scale) = (area, scale);
         unsafe { SetWindowPos(self.render, Some(HWND_TOPMOST), area.left, area.top, area.right - area.left, area.bottom - area.top, SWP_NOACTIVATE)? };
         self.rebuild()?;
+        self.shelf.relocate(shelf_place(area, scale, self.cfg.shelf_left), scale);
         self.apply_style();
         self.retarget();
         Ok(())
@@ -276,9 +468,21 @@ impl App {
         self.d.art = self.d.media.as_ref().and_then(|m| m.art.as_ref()).and_then(|a| self.gfx.decode(a, 192).ok());
     }
 
+    /// Distance of the content from the top of the screen.
+    fn top(&self) -> f32 {
+        if self.cfg.attached { 0.0 } else { TOP }
+    }
+
+    /// Whether the island is on screen; always, unless it waits behind the screen edge.
+    fn shown(&self) -> bool {
+        !self.cfg.edge || self.expanded.is_some() || self.transient.is_some() || self.hover || self.hover_since.is_some()
+    }
+
     fn wanted(&self) -> Mode {
         match (self.expanded, self.transient) {
             (Some(Mode::Player), _) if self.d.media.is_none() => Mode::Home,
+            // Something that rings wins over everything else.
+            (_, Some((Mode::Ring, _))) => Mode::Ring,
             (Some(m), _) => m,
             (_, Some((m, _))) => m,
             _ => Mode::Compact,
@@ -289,6 +493,12 @@ impl App {
     fn retarget(&mut self) {
         let m = self.wanted();
         if m != self.mode {
+            if m == Mode::System {
+                // Starts from a short first sample instead of a stale one.
+                self.sampler = system::Sampler::new();
+                std::thread::sleep(Duration::from_millis(60));
+                self.d.load = self.sampler.sample();
+            }
             self.prev = self.mode;
             self.mode = m;
             self.fade = 0.0;
@@ -304,51 +514,36 @@ impl App {
                 if snap { *s = Spring::at(to) } else { s.to = to }
             }
         }
-        self.tint.to = matches!(m, Mode::Player | Mode::Home) as u8 as f32;
+        self.tint.to = view::pages(&self.d).contains(&m) as u8 as f32;
+        self.attach.to = self.cfg.attached as u8 as f32;
+        self.away.to = !self.shown() as u8 as f32;
+        capture::set_active((self.shown() || self.away.x < 1.0) as u32 | (self.shelf.visible() as u32) << 1);
         // The hit area reaches the top screen edge, so a fast flick upwards also lands on it.
+        // While the island is away, only a thin strip of the edge listens for the pointer.
         let (s, cx) = (self.scale, (self.area.left + self.area.right) as f32 / 2.0);
+        let hw = if self.cfg.edge && m == Mode::Compact { w.max(240.0) } else { w };
+        let hh = if self.shown() { ((self.top() + h) * s) as i32 } else { (1.5 * s).ceil() as i32 };
         unsafe {
-            let _ = SetWindowPos(
-                self.input,
-                Some(HWND_TOPMOST),
-                (cx - w / 2.0 * s) as i32,
-                self.area.top,
-                (w * s) as i32,
-                ((TOP + h) * s) as i32,
-                SWP_NOACTIVATE,
-            );
+            let _ = SetWindowPos(self.input, Some(HWND_TOPMOST), (cx - hw / 2.0 * s) as i32, self.area.top, (hw * s) as i32, hh, SWP_NOACTIVATE);
         }
+        self.hit_x = (hw - w) / 2.0;
         self.measure_light();
         self.dirty = true;
     }
 
     /// Picks dark or light glass from the brightness of the desktop behind.
     fn measure_light(&mut self) {
-        let (w, h) = (self.gfx.w as usize, self.gfx.h as usize);
-        if !self.d.glass || self.bg.len() != w * h * 4 {
+        if !self.d.glass {
             return;
         }
         let s = self.scale;
-        let (iw, ih) = ((self.size[0].to * s) as usize, (self.size[1].to * s) as usize);
-        let (x0, y0) = ((w - iw.min(w)) / 2, (TOP * s) as usize);
-        let (mut sum, mut n) = (0.0f32, 0.0f32);
-        for y in (y0..(y0 + ih).min(h)).step_by(6) {
-            for x in (x0..(x0 + iw).min(w)).step_by(6) {
-                let p = &self.bg[(y * w + x) * 4..];
-                sum += 0.0722 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.2126 * p[2] as f32;
-                n += 255.0;
-            }
-        }
-        let l = sum / n.max(1.0);
-        if l > 0.62 {
-            self.light.to = 1.0;
-        } else if l < 0.52 {
-            self.light.to = 0.0;
+        if let Some(l) = brightness(&self.bg, (self.gfx.w, self.gfx.h), (self.size[0].to * s, self.size[1].to * s), Some(self.top() * s)) {
+            self.light.to = l.unwrap_or(self.light.to);
         }
     }
 
     fn flash(&mut self, m: Mode, secs: f32) {
-        if self.expanded.is_none() {
+        if self.expanded.is_none() && (m == Mode::Ring || !self.transient.is_some_and(|t| t.0 == Mode::Ring)) {
             self.transient = Some((m, Instant::now() + Duration::from_secs_f32(secs)));
             self.retarget();
         }
@@ -397,6 +592,32 @@ impl App {
                 return self.sync_timer();
             }
             Action::Style => return self.set_style(!self.d.glass),
+            Action::Shelf => return self.shelf.toggle(),
+            Action::StopwatchToggle => {
+                self.stopwatch = Some(match self.stopwatch {
+                    None => (Some(Instant::now()), 0.0),
+                    Some((None, acc)) => (Some(Instant::now()), acc),
+                    Some((Some(t), acc)) => (None, acc + t.elapsed().as_secs_f32()),
+                });
+                return self.sync_stopwatch();
+            }
+            Action::StopwatchReset => {
+                self.stopwatch = None;
+                return self.sync_stopwatch();
+            }
+            Action::Shift(h, m) => {
+                self.d.setting = ((self.d.setting.0 as i32 + h).rem_euclid(24) as u8, (self.d.setting.1 as i32 + m).rem_euclid(60) as u8);
+                self.dirty = true;
+                return;
+            }
+            Action::AddAlarm => {
+                self.d.alarms.push(self.d.setting);
+                return self.save_alarms();
+            }
+            Action::RemoveAlarm(i) => {
+                self.d.alarms.remove(i);
+                return self.save_alarms();
+            }
             Action::Page(p) => {
                 self.expanded = Some(p);
                 return self.retarget();
@@ -410,12 +631,8 @@ impl App {
         let now = Instant::now();
         if self.timer.is_some_and(|(end, _)| end <= now) {
             self.timer = None;
-            self.expanded = None;
-            unsafe {
-                let _ = Diagnostics::Debug::MessageBeep(MB_ICONINFORMATION);
-            }
             self.d.timer = None;
-            self.flash(Mode::TimerDone, 12.0);
+            self.ring(if self.d.sk { "Čas vypršal" } else { "Time's up" }.into());
         }
         self.d.timer = self.timer.map(|(end, total)| ((end - now).as_secs_f32(), total));
         if was != self.d.timer.is_some() {
@@ -429,12 +646,15 @@ impl App {
             WM_MOUSEMOVE => {
                 let (x, y) = ((l.0 & 0xffff) as i16 as f32, ((l.0 >> 16) & 0xffff) as i16 as f32);
                 let before = self.hot();
-                self.pointer = (x / self.scale, y / self.scale - TOP);
+                self.pointer = (x / self.scale - self.hit_x, y / self.scale - self.top());
                 if !self.hover {
                     self.hover = true;
                     self.hover_since = Some(Instant::now());
                     let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: self.input, dwHoverTime: 0 };
                     unsafe { TrackMouseEvent(&mut t)? };
+                    if self.cfg.edge {
+                        self.retarget();
+                    }
                 }
                 self.dirty |= before != self.hot();
             }
@@ -445,7 +665,8 @@ impl App {
             }
             WM_LBUTTONUP => {
                 if self.expanded.is_none() {
-                    if self.mode == Mode::TimerDone {
+                    if self.mode == Mode::Ring {
+                        self.silence();
                         self.transient = None;
                         self.retarget();
                     } else {
@@ -456,13 +677,34 @@ impl App {
                 }
             }
             WM_MOUSEWHEEL => {
-                if self.expanded.is_some() && self.d.media.is_some() {
-                    self.expanded = Some(if ((w.0 >> 16) as i16) > 0 { Mode::Player } else { Mode::Home });
+                let up = ((w.0 >> 16) as i16) > 0;
+                let step = if up { 1 } else { -1 };
+                let pages = view::pages(&self.d);
+                if self.mode == Mode::Clock && (107.0..143.0).contains(&self.pointer.1) && self.pointer.0 < 182.0 {
+                    // Over the alarm being set: one hour or one minute at a time.
+                    self.act(if self.pointer.0 < 100.0 { Action::Shift(step, 0) } else { Action::Shift(0, step) });
+                } else if let Some(i) = pages.iter().position(|p| *p == self.mode) {
+                    self.expanded = Some(pages[(i as i32 - step).clamp(0, pages.len() as i32 - 1) as usize]);
                     self.retarget();
                 }
             }
             WM_RBUTTONUP => self.menu(),
             WM_TRAY if matches!(l.0 as u32 & 0xffff, WM_RBUTTONUP | WM_LBUTTONUP) => self.menu(),
+            WM_BACKGROUND if w.0 == 1 => {
+                let px = self.shelf_slot.lock().unwrap().take();
+                if let Some(px) = px.filter(|_| self.d.glass) {
+                    if let Some(g) = &mut self.shelf.gfx {
+                        g.set_background(&px);
+                    }
+                    self.shelf.bg = px;
+                    let a = self.shelf.area;
+                    let size = ((a.right - a.left) as u32, (a.bottom - a.top) as u32);
+                    if let Some(Some(l)) = brightness(&self.shelf.bg, size, (size.0 as f32, size.1 as f32), None) {
+                        self.shelf.light.to = l;
+                    }
+                    self.shelf.dirty = true;
+                }
+            }
             WM_BACKGROUND => {
                 let px = self.bg_slot.lock().unwrap().take();
                 if let Some(px) = px.filter(|_| self.d.glass) {
@@ -472,29 +714,18 @@ impl App {
                     self.dirty = true;
                 }
             }
-            WM_MEDIA => {
-                let new = self.media_slot.lock().unwrap().clone();
-                let title = |m: &Option<media::Media>| m.as_ref().map(|m| (m.title.clone(), m.artist.clone()));
-                let changed = title(&new) != title(&self.d.media);
-                let first = self.d.media.is_none();
-                let playing = new.as_ref().is_some_and(|m| m.playing);
-                let id = new.as_ref().map_or(0, |m| m.art_id);
-                self.d.media = new;
-                if id != self.art_id || (self.d.art.is_none() && self.d.media.is_some()) {
-                    self.art_id = id;
-                    self.load_art();
-                }
-                self.retarget();
-                if changed && playing && !first {
-                    self.flash(Mode::Track, 2.6);
-                }
-            }
+            WM_MEDIA => self.take_media(),
+            WM_THUMB => self.shelf.take_thumbs(),
+            WM_HOTKEY => self.stash(),
+            WM_CLIPBOARDUPDATE => self.clipboard = Some(Instant::now()),
             WM_VOLUME => {
                 let (v, mute) = (w.0 as f32 / 1000.0, l.0 != 0);
                 if (v - self.d.volume).abs() > 0.0015 || mute != self.d.muted {
                     (self.d.volume, self.d.muted) = (v, mute);
                     self.dirty = true;
-                    self.flash(Mode::Volume, 1.6);
+                    if self.cfg.volume {
+                        self.flash(Mode::Volume, 1.6);
+                    }
                 }
             }
             WM_AUDIODEV => {
@@ -509,7 +740,7 @@ impl App {
                 let old = self.d.battery;
                 self.d.battery = battery();
                 if let (Some((_, a)), Some((_, b))) = (old, self.d.battery) {
-                    if a != b {
+                    if a != b && self.cfg.power {
                         self.flash(Mode::Power, 2.8);
                     }
                 }
@@ -518,14 +749,9 @@ impl App {
             WM_DISPLAYCHANGE | WM_DPICHANGED => self.relocate()?,
             WM_APPBAR if w.0 as u32 == ABN_FULLSCREENAPP => {
                 self.fullscreen = l.0 != 0;
-                unsafe {
-                    for h in [self.render, self.input] {
-                        let _ = ShowWindow(h, if self.fullscreen { SW_HIDE } else { SW_SHOWNOACTIVATE });
-                    }
-                }
-                self.apply_style();
-                self.retarget();
+                self.show_windows();
             }
+            _ if m == config::changed_message() => self.reload()?,
             _ if m == taskbar_created() => {
                 self.tray(NIM_ADD);
                 self.appbar(ABM_NEW);
@@ -535,6 +761,24 @@ impl App {
         Ok(())
     }
 
+    fn take_media(&mut self) {
+        let new = self.media_slot.lock().unwrap().clone().filter(|_| self.cfg.music);
+        let title = |m: &Option<media::Media>| m.as_ref().map(|m| (m.title.clone(), m.artist.clone()));
+        let changed = title(&new) != title(&self.d.media);
+        let first = self.d.media.is_none();
+        let playing = new.as_ref().is_some_and(|m| m.playing);
+        let id = new.as_ref().map_or(0, |m| m.art_id);
+        self.d.media = new;
+        if id != self.art_id || (self.d.art.is_none() && self.d.media.is_some()) {
+            self.art_id = id;
+            self.load_art();
+        }
+        self.retarget();
+        if changed && playing && !first {
+            self.flash(Mode::Track, 2.6);
+        }
+    }
+
     fn menu(&mut self) {
         unsafe {
             let Ok(menu) = CreatePopupMenu() else { return };
@@ -542,6 +786,11 @@ impl App {
             let _ = AppendMenuW(menu, MF_STRING | check(self.d.glass), 1, w!("Liquid Glass"));
             let _ = AppendMenuW(menu, MF_STRING | check(!self.d.glass), 2, w!("Solid"));
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+            let settings = std::env::current_exe().ok().map(|p| p.with_file_name("UltraSettings.exe")).filter(|p| p.exists());
+            let _ = AppendMenuW(menu, MF_STRING, 4, if self.d.sk { w!("Otvoriť drawer") } else { w!("Open the drawer") });
+            if settings.is_some() {
+                let _ = AppendMenuW(menu, MF_STRING, 5, if self.d.sk { w!("Nastavenia…") } else { w!("Settings…") });
+            }
             let _ = AppendMenuW(menu, MF_STRING, 3, if self.d.sk { w!("Ukončiť Ultra Island") } else { w!("Quit Ultra Island") });
             let mut p = POINT::default();
             let _ = GetCursorPos(&mut p);
@@ -552,6 +801,8 @@ impl App {
                 1 => self.set_style(true),
                 2 => self.set_style(false),
                 3 => PostQuitMessage(0),
+                4 => self.shelf.show(6.0),
+                5 => settings.iter().for_each(|p| files::open(p)),
                 _ => {}
             }
         }
@@ -576,7 +827,7 @@ impl App {
     }
 
     fn bars_visible(&self) -> bool {
-        self.d.media.is_some() && matches!(self.mode, Mode::Compact | Mode::Track | Mode::Player) && !(self.mode == Mode::Compact && self.d.timer.is_some())
+        self.d.media.is_some() && matches!(self.mode, Mode::Compact | Mode::Track | Mode::Player) && !(self.mode == Mode::Compact && (self.d.timer.is_some() || self.d.stopwatch.is_some()))
     }
 
     /// Advances everything and draws if needed. Returns how long the loop may sleep.
@@ -589,6 +840,19 @@ impl App {
             (self.d.time, self.d.date) = (time, date);
             self.dirty = true;
         }
+        let t = unsafe { GetLocalTime() };
+        let minute = (t.wHour as u8, t.wMinute as u8);
+        if minute != self.minute {
+            self.minute = minute;
+            if let Some(i) = self.d.alarms.iter().position(|a| *a == minute) {
+                self.d.alarms.remove(i);
+                self.save_alarms();
+                self.ring(format!("{} {:02}:{:02}", if self.d.sk { "Budík" } else { "Alarm" }, minute.0, minute.1));
+            }
+        }
+        if self.stopwatch.is_some_and(|s| s.0.is_some()) {
+            self.sync_stopwatch();
+        }
         if self.timer.is_some() {
             let before = self.d.timer.map(|t| t.0.ceil() as i32);
             let after = self.timer.map(|(e, _)| (e.saturating_duration_since(now)).as_secs_f32().ceil() as i32);
@@ -597,12 +861,13 @@ impl App {
             }
         }
         if let Some(since) = self.hover_since {
-            let wait = if self.hover { 0.16 } else { 0.35 };
+            // Coming from behind the edge, the small island is seen first.
+            let wait = if self.hover && self.cfg.edge { 0.5 } else if self.hover { 0.16 } else { 0.35 };
             if (now - since).as_secs_f32() >= wait {
                 self.hover_since = None;
-                if self.hover && self.expanded.is_none() && self.mode != Mode::TimerDone {
+                if self.hover && self.expanded.is_none() && self.mode != Mode::Ring && self.cfg.hover {
                     self.expand();
-                } else if !self.hover && self.expanded.is_some() {
+                } else if !self.hover {
                     self.expanded = None;
                     self.retarget();
                 }
@@ -610,12 +875,14 @@ impl App {
         }
         if self.transient.is_some_and(|(_, until)| now >= until) {
             self.transient = None;
+            self.silence();
             self.retarget();
         }
 
+        let shelf_moving = self.shelf.tick(dt, self.reduced);
         let mut moving = false;
         if self.reduced {
-            for s in self.size.iter_mut().chain(&mut self.art).chain([&mut self.glass, &mut self.light, &mut self.tint]) {
+            for s in self.size.iter_mut().chain(&mut self.art).chain([&mut self.glass, &mut self.light, &mut self.tint, &mut self.attach, &mut self.away]) {
                 self.dirty |= s.x != s.to;
                 *s = Spring::at(s.to);
             }
@@ -626,7 +893,7 @@ impl App {
             for s in &mut self.art {
                 moving |= s.step(dt, 330.0, 30.0);
             }
-            for s in [&mut self.glass, &mut self.light, &mut self.tint] {
+            for s in [&mut self.glass, &mut self.light, &mut self.tint, &mut self.attach, &mut self.away] {
                 // Unit range, so settle on a finer threshold than sizes do.
                 let d = (s.to - s.x) * (1.0 - (-dt * 11.0).exp());
                 s.x += d;
@@ -640,7 +907,7 @@ impl App {
 
         let playing = self.d.media.as_ref().is_some_and(|m| m.playing);
         let mut bars = false;
-        if self.bars_visible() && !self.fullscreen {
+        if self.bars_visible() && !self.hidden() {
             let peak = if playing { self.audio.as_ref().map_or(0.0, |a| a.peak()).powf(0.7) } else { 0.0 };
             self.phase += dt;
             for (i, b) in self.d.bars.iter_mut().enumerate() {
@@ -655,35 +922,56 @@ impl App {
         }
 
         self.last = now;
-        if self.fullscreen {
-            return Ok(Duration::from_millis(500));
+        let away = self.away.x >= 1.0 && self.away.to >= 1.0;
+        capture::set_active(!away as u32 | (self.shelf.visible() as u32) << 1);
+        if self.mode == Mode::System && self.sampler.age() >= 1.0 {
+            self.d.load = self.sampler.sample();
+            self.dirty = true;
         }
-        if moving || bars || self.dirty {
+        let hidden = self.hidden() || away;
+        let shelf_draw = shelf_moving || (self.shelf.dirty && self.shelf.visible());
+        let draw = !hidden && (moving || bars || self.dirty);
+        if draw {
             self.dirty = false;
-            if let Err(e) = self.draw() {
-                log(&format!("render: {e}, restarting graphics"));
-                std::thread::sleep(Duration::from_millis(300));
-                self.rebuild()?;
-                self.apply_style();
-            }
+        }
+        let mut result = if draw { self.draw(!shelf_moving) } else { Ok(()) };
+        if shelf_draw && result.is_ok() {
+            result = self.shelf.draw(self.glass.x);
+        }
+        if let Err(e) = result {
+            log(&format!("render: {e}, restarting graphics"));
+            std::thread::sleep(Duration::from_millis(300));
+            self.shelf.reset();
+            self.rebuild()?;
+            self.apply_style();
+            self.shelf.relocate(self.shelf.area, self.shelf.scale);
         }
 
-        if moving || self.dirty {
+        if (moving && !hidden) || shelf_moving {
             // Present waits for the display; this is only a floor for when it does not.
             return Ok(Duration::from_millis(4).saturating_sub(now.elapsed()));
         }
         // Sleep until the next thing that has to change on screen.
         let mut wait = Duration::from_secs(1).max(Duration::from_millis(60_050 - (media::unix_like_now() * 1000.0) as u64 % 60_000));
-        if playing && self.bars_visible() {
+        if playing && self.bars_visible() && !hidden {
             wait = Duration::from_millis(if self.reduced { 500 } else { 33 });
         }
-        if self.mode == Mode::Player && playing {
+        if self.mode == Mode::Player && playing && !hidden {
             wait = wait.min(Duration::from_millis(500));
             self.dirty = true;
         }
         if let Some((end, _)) = self.timer {
             let left = end.saturating_duration_since(now);
             wait = wait.min(Duration::from_millis(left.subsec_millis() as u64 + 5));
+        }
+        if self.mode == Mode::System && !hidden {
+            wait = wait.min(Duration::from_secs_f32((1.0 - self.sampler.age()).clamp(0.02, 1.0)));
+        }
+        if let Some(w) = self.shelf.wait() {
+            wait = wait.min(w);
+        }
+        if let Some((secs, true)) = self.d.stopwatch.filter(|_| !hidden) {
+            wait = wait.min(Duration::from_millis(if self.mode == Mode::Clock { 100 } else { ((1.0 - secs.fract()) * 1000.0) as u64 + 5 }));
         }
         if let Some((_, until)) = self.transient {
             wait = wait.min(until.saturating_duration_since(now));
@@ -694,19 +982,22 @@ impl App {
         Ok(wait)
     }
 
-    fn draw(&self) -> Result<()> {
+    fn draw(&self, sync: bool) -> Result<()> {
         let hot = self.hot();
         let [w, h, r] = self.size.map(|s| s.x);
         draw_island(
             &self.gfx,
             &self.d,
-            Look { scale: self.scale, w, h, r, glass: self.glass.x, light: self.light.x * self.glass.x, tint: self.tint.x, art: self.art.map(|s| s.x), mode: self.mode, prev: self.prev, fade: self.fade, hot },
+            Look { scale: self.scale, w, h, r, glass: self.glass.x, light: self.light.x * self.glass.x, tint: self.tint.x, attach: self.attach.x, away: self.away.x, art: self.art.map(|s| s.x), mode: self.mode, prev: self.prev, fade: self.fade, hot },
+            sync,
         )
     }
 }
 
 pub struct Look {
     scale: f32,
+    attach: f32,
+    away: f32,
     w: f32,
     h: f32,
     r: f32,
@@ -720,11 +1011,15 @@ pub struct Look {
     hot: Option<Action>,
 }
 
-pub fn draw_island(gfx: &Gfx, d: &Model, k: Look) -> Result<()> {
+pub fn draw_island(gfx: &Gfx, d: &Model, k: Look, sync: bool) -> Result<()> {
     let (s, cx) = (k.scale, CANVAS.0 / 2.0);
+    let y = TOP * (1.0 - k.attach) - k.away * (k.h + TOP + 26.0);
+    // An attached island continues above the screen, which leaves its upper corners out of sight.
+    let up = k.attach * 40.0;
     let c = Consts {
-        c: [cx * s, (TOP + k.h / 2.0) * s],
-        h: [k.w / 2.0 * s, k.h / 2.0 * s],
+        c: [cx * s, (y + (k.h - up) / 2.0) * s],
+        h: [k.w / 2.0 * s, (k.h + up) / 2.0 * s],
+        fillet: k.attach * (1.0 - k.away) * 9.0 * s,
         r: k.r.min(k.h / 2.0).min(k.w / 2.0) * s,
         s,
         glass: k.glass,
@@ -732,10 +1027,10 @@ pub fn draw_island(gfx: &Gfx, d: &Model, k: Look) -> Result<()> {
         tint: k.tint,
         ..Default::default()
     };
-    gfx.frame(c, |g| {
+    gfx.frame(c, sync, |g| {
         // The old content leaves quickly, the new one follows; the artwork glides between them.
         let (out, inn) = ((1.0 - k.fade * 3.0).max(0.0), ((k.fade - 0.25) / 0.75).max(0.0));
-        let pen = |m: Mode, a: f32| Pen { g, x: cx - view::size(m, d).0 / 2.0, y: TOP, a, light: k.light };
+        let pen = |m: Mode, a: f32| Pen { g, x: cx - view::size(m, d).0 / 2.0, y, a, light: k.light };
         if k.prev != k.mode {
             pen(k.prev, out).draw(k.prev, d, None);
         }
@@ -748,9 +1043,42 @@ pub fn draw_island(gfx: &Gfx, d: &Model, k: Look) -> Result<()> {
             _ => 0.0,
         };
         if a > 0.0 {
-            Pen { g, x: cx, y: TOP, a, light: k.light }.art(k.art, d);
+            Pen { g, x: cx, y, a, light: k.light }.art(k.art, d);
         }
     })
+}
+
+/// 1 for a bright desktop, 0 for a dark one, `None` inside when it is in between and
+/// should stay as it is. The area is centred, vertically too unless `top` is given.
+fn brightness(bg: &[u8], (w, h): (u32, u32), (iw, ih): (f32, f32), top: Option<f32>) -> Option<Option<f32>> {
+    let (w, h, iw, ih) = (w as usize, h as usize, iw as usize, ih as usize);
+    if bg.len() != w * h * 4 {
+        return None;
+    }
+    let (x0, y0) = ((w - iw.min(w)) / 2, top.map_or((h - ih.min(h)) / 2, |t| t as usize));
+    let (mut sum, mut n) = (0.0f32, 0.0f32);
+    for y in (y0..(y0 + ih).min(h)).step_by(6) {
+        for x in (x0..(x0 + iw).min(w)).step_by(6) {
+            let p = &bg[(y * w + x) * 4..];
+            sum += 0.0722 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.2126 * p[2] as f32;
+            n += 255.0;
+        }
+    }
+    let l = sum / n.max(1.0);
+    Some(if l > 0.62 { Some(1.0) } else if l < 0.52 { Some(0.0) } else { None })
+}
+
+/// The drawer: middle of the right or left edge of the same monitor.
+fn shelf_place(island: RECT, s: f32, left: bool) -> RECT {
+    unsafe {
+        let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let _ = GetMonitorInfoW(MonitorFromPoint(POINT { x: island.left, y: island.top }, MONITOR_DEFAULTTOPRIMARY), &mut mi);
+        let m = mi.rcMonitor;
+        let (w, h) = (((shelf::CANVAS.0 * s) as i32).min(m.right - m.left), ((shelf::CANVAS.1 * s) as i32).min(m.bottom - m.top));
+        let x = if left { m.left } else { m.right - w };
+        let y = m.top + (m.bottom - m.top - h) / 2;
+        RECT { left: x, top: y, right: x + w, bottom: y + h }
+    }
 }
 
 /// Top centre of the primary monitor.
@@ -772,7 +1100,7 @@ fn place() -> (RECT, f32) {
 fn run() -> Result<()> {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+        OleInitialize(None)?;
         #[cfg(feature = "shots")]
         if let Some(dir) = std::env::args().nth(1) {
             return shots::run(&dir);
@@ -786,7 +1114,9 @@ fn run() -> Result<()> {
 
         let inst = GetModuleHandleW(None)?;
         let class = w!("UltraIsland");
-        RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: inst.into(), lpszClassName: class, hCursor: LoadCursorW(None, IDC_ARROW)?, ..Default::default() });
+        for name in [class, w!("UltraIslandInput")] {
+            RegisterClassW(&WNDCLASSW { style: CS_DBLCLKS, lpfnWndProc: Some(wndproc), hInstance: inst.into(), lpszClassName: name, hCursor: LoadCursorW(None, IDC_ARROW)?, ..Default::default() });
+        }
         let base = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED;
         // Drawing happens in a click-through window; a second, invisible one of the
         // island's exact size takes the mouse, so nothing around it is ever blocked.
@@ -796,12 +1126,22 @@ fn run() -> Result<()> {
             style &= !(WS_EX_LAYERED | WS_EX_NOREDIRECTIONBITMAP);
         }
         let render = CreateWindowExW(style, class, w!("Ultra Island"), WS_POPUP, 0, 0, 1, 1, None, None, Some(inst.into()), None)?;
-        let input = CreateWindowExW(base, class, w!("Ultra Island input"), WS_POPUP, 0, 0, 1, 1, None, None, Some(inst.into()), None)?;
+        let input = CreateWindowExW(base, w!("UltraIslandInput"), w!("Ultra Island input"), WS_POPUP, 0, 0, 1, 1, None, None, Some(inst.into()), None)?;
         let _ = SetLayeredWindowAttributes(render, COLORREF(0), 255, LWA_ALPHA);
         SetLayeredWindowAttributes(input, COLORREF(0), 1, LWA_ALPHA)?;
         INPUT.store(input.0 as isize, Ordering::Relaxed);
 
-        let mut app = App::new(render, input)?;
+        // The drawer is hidden while closed, so it can take the mouse itself.
+        let drawer = CreateWindowExW(style & !(WS_EX_LAYERED | WS_EX_TRANSPARENT), class, w!("Ultra Drawer"), WS_POPUP, 0, 0, 1, 1, None, None, Some(inst.into()), None)?;
+        SHELF.store(drawer.0 as isize, Ordering::Relaxed);
+        for h in [input, drawer] {
+            if let Err(e) = files::accept_drops(h, |d| push(Event::Drop(d))) {
+                log(&format!("drag and drop: {e}"));
+            }
+        }
+        let _ = AddClipboardFormatListener(input);
+
+        let mut app = App::new(render, input, drawer)?;
         'main: loop {
             let mut msg = MSG::default();
             while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
@@ -810,8 +1150,13 @@ fn run() -> Result<()> {
                 }
                 DispatchMessageW(&msg);
             }
-            while let Some((m, w, l)) = EVENTS.with_borrow_mut(|e| e.pop_front()) {
-                app.event(m, w, l)?;
+            while let Some(e) = EVENTS.with_borrow_mut(|e| e.pop_front()) {
+                match e {
+                    Event::Island(m, w, l) => app.event(m, w, l)?,
+                    Event::Shelf(m, w, l) => app.shelf.event(m, w, l),
+                    Event::Drop(files::Drop::Over) => app.shelf.show(5.0),
+                    Event::Drop(files::Drop::Files(f)) => app.shelf.add(f),
+                }
             }
             let wait = app.tick()?;
             if !wait.is_zero() {
@@ -819,6 +1164,7 @@ fn run() -> Result<()> {
             }
         }
         capture::stop();
+        app.silence();
         app.tray(NIM_DELETE);
         app.appbar(ABM_REMOVE);
         Ok(())

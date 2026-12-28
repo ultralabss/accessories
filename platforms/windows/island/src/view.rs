@@ -2,7 +2,7 @@
 use crate::{gfx::Gfx, media::Media};
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 
-/// Distance from the top of the screen, dips.
+/// Distance of a floating island from the top of the screen, dips.
 pub const TOP: f32 = 8.0;
 /// Size of the transparent window the island moves in, dips.
 pub const CANVAS: (f32, f32) = (460.0, 236.0);
@@ -17,9 +17,11 @@ pub enum Mode {
     Track,
     Volume,
     Power,
-    TimerDone,
+    Ring,
     Player,
     Home,
+    Clock,
+    System,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -32,6 +34,13 @@ pub enum Action {
     AddMinute,
     CancelTimer,
     Style,
+    Shelf,
+    StopwatchToggle,
+    StopwatchReset,
+    /// Hours and minutes to move the alarm being set by.
+    Shift(i32, i32),
+    AddAlarm,
+    RemoveAlarm(usize),
     Page(Mode),
 }
 
@@ -48,18 +57,36 @@ pub struct Model {
     /// Seconds left and total seconds.
     pub timer: Option<(f32, f32)>,
     pub glass: bool,
+    /// Seconds and whether it runs.
+    pub stopwatch: Option<(f32, bool)>,
+    pub load: crate::system::Load,
+    pub alarms: Vec<(u8, u8)>,
+    /// Time shown in the alarm editor.
+    pub setting: (u8, u8),
+    /// Heading of the ringing state.
+    pub ring: String,
 }
 
+pub const MAX_ALARMS: usize = 4;
+
 impl Model {
+    /// One decimal, with the local decimal mark.
+    fn num(&self, v: f64) -> String {
+        let s = format!("{v:.1}");
+        if self.sk { s.replace('.', ",") } else { s }
+    }
     fn t<'a>(&self, sk: &'a str, en: &'a str) -> &'a str {
         if self.sk { sk } else { en }
     }
 }
 
+/// Pages keep this much room for the dots above their content.
+const DOTS: f32 = 8.0;
+
 pub fn size(m: Mode, d: &Model) -> (f32, f32, f32) {
     match m {
         Mode::Compact => {
-            let w = match (d.media.is_some(), d.timer.is_some(), d.battery.is_some()) {
+            let w = match (d.media.is_some(), d.timer.is_some() || d.stopwatch.is_some(), d.battery.is_some()) {
                 (true, true, _) => 164.0,
                 (true, false, _) => 156.0,
                 (false, true, _) => 158.0,
@@ -71,9 +98,11 @@ pub fn size(m: Mode, d: &Model) -> (f32, f32, f32) {
         Mode::Track => (300.0, 56.0, 28.0),
         Mode::Volume => (264.0, 40.0, 20.0),
         Mode::Power => (250.0, 40.0, 20.0),
-        Mode::TimerDone => (250.0, 48.0, 24.0),
-        Mode::Player => (380.0, 170.0, 34.0),
-        Mode::Home => (380.0, if d.media.is_some() { 160.0 } else { 148.0 }, 34.0),
+        Mode::Ring => (250.0, 48.0, 24.0),
+        Mode::Player => (380.0, 168.0, 34.0),
+        Mode::Home => (380.0, 152.0, 34.0),
+        Mode::Clock => (380.0, if d.alarms.is_empty() { 162.0 } else { 202.0 }, 34.0),
+        Mode::System => (380.0, 140.0, 34.0),
     }
 }
 
@@ -83,14 +112,35 @@ pub fn art_rect(m: Mode, d: &Model) -> Option<[f32; 4]> {
     match m {
         Mode::Compact => Some([6.0, 6.0, 20.0, 6.0]),
         Mode::Track => Some([9.0, 9.0, 38.0, 12.0]),
-        Mode::Player => Some([18.0, 18.0, 62.0, 15.0]),
+        Mode::Player => Some([18.0, 18.0 + DOTS, 62.0, 15.0]),
         _ => None,
     }
 }
 
+/// Pages of the expanded island, left to right.
+pub fn pages(d: &Model) -> Vec<Mode> {
+    let mut v = vec![Mode::Player, Mode::Home, Mode::Clock, Mode::System];
+    if d.media.is_none() {
+        v.remove(0);
+    }
+    v
+}
+
+/// Every clickable area of a state.
 pub fn buttons(m: Mode, d: &Model) -> Vec<(Action, [f32; 4])> {
+    let mut v = inner_buttons(m, d);
+    let pages = pages(d);
+    if pages.contains(&m) {
+        v.iter_mut().for_each(|b| b.1[1] += DOTS);
+        for (i, p) in pages.iter().enumerate() {
+            v.push((Action::Page(*p), [size(m, d).0 / 2.0 + 16.0 * (i as f32 - pages.len() as f32 / 2.0), 0.0, 16.0, 18.0]));
+        }
+    }
+    v
+}
+
+fn inner_buttons(m: Mode, d: &Model) -> Vec<(Action, [f32; 4])> {
     let mut v = vec![];
-    let (w, h, _) = size(m, d);
     match m {
         Mode::Player => {
             v.push((Action::Prev, [112.0, 110.0, 40.0, 40.0]));
@@ -102,20 +152,32 @@ pub fn buttons(m: Mode, d: &Model) -> Vec<(Action, [f32; 4])> {
         }
         Mode::Home => {
             if d.timer.is_some() {
-                v.push((Action::AddMinute, [160.0, 98.0, 74.0, 32.0]));
-                v.push((Action::CancelTimer, [240.0, 98.0, 74.0, 32.0]));
+                v.push((Action::AddMinute, [130.0, 98.0, 68.0, 32.0]));
+                v.push((Action::CancelTimer, [204.0, 98.0, 74.0, 32.0]));
             } else {
                 for (i, n) in [5, 15, 25].into_iter().enumerate() {
                     v.push((Action::Timer(n), [22.0 + 80.0 * i as f32, 98.0, 74.0, 32.0]));
                 }
             }
+            v.push((Action::Shelf, [288.0, 98.0, 32.0, 32.0]));
             v.push((Action::Style, [326.0, 98.0, 32.0, 32.0]));
         }
+        Mode::Clock => {
+            v.push((Action::StopwatchToggle, [322.0, 20.0, 40.0, 40.0]));
+            if d.stopwatch.is_some() {
+                v.push((Action::StopwatchReset, [274.0, 20.0, 40.0, 40.0]));
+            }
+            for (x, a) in [(18.0, (-1, 0)), (72.0, (1, 0)), (106.0, (0, -5)), (160.0, (0, 5))] {
+                v.push((Action::Shift(a.0, a.1), [x, 110.0, 22.0, 30.0]));
+            }
+            if d.alarms.len() < MAX_ALARMS {
+                v.push((Action::AddAlarm, [252.0, 109.0, 110.0, 32.0]));
+            }
+            for i in 0..d.alarms.len() {
+                v.push((Action::RemoveAlarm(i), [18.0 + 87.0 * i as f32, 152.0, 82.0, 28.0]));
+            }
+        }
         _ => {}
-    }
-    if matches!(m, Mode::Player | Mode::Home) && d.media.is_some() {
-        v.push((Action::Page(Mode::Player), [w / 2.0 - 16.0, h - 18.0, 16.0, 18.0]));
-        v.push((Action::Page(Mode::Home), [w / 2.0, h - 18.0, 16.0, 18.0]));
     }
     v
 }
@@ -140,19 +202,19 @@ pub struct Pen<'a> {
 }
 
 impl Pen<'_> {
-    fn ink(&self) -> [f32; 3] {
+    pub fn ink(&self) -> [f32; 3] {
         mix([1.0; 3], [0.04, 0.04, 0.06], self.light)
     }
     fn accent(&self, c: [f32; 3]) -> [f32; 3] {
         mix(c, c.map(|v| v * 0.52), self.light)
     }
-    fn at(&self, r: [f32; 4]) -> [f32; 4] {
+    pub fn at(&self, r: [f32; 4]) -> [f32; 4] {
         [r[0] + self.x, r[1] + self.y, r[2], r[3]]
     }
-    fn text(&self, s: &str, r: [f32; 4], size: f32, weight: i32, align: i32, a: f32) {
+    pub fn text(&self, s: &str, r: [f32; 4], size: f32, weight: i32, align: i32, a: f32) {
         self.g.text(s, self.at(r), size, weight, align, self.ink(), a * self.a);
     }
-    fn fill(&self, r: [f32; 4], rad: f32, c: [f32; 3], a: f32) {
+    pub fn fill(&self, r: [f32; 4], rad: f32, c: [f32; 3], a: f32) {
         self.g.rrect(self.at(r), rad, c, a * self.a);
     }
     fn poly(&self, p: &[(f32, f32)], round: f32, a: f32) {
@@ -161,6 +223,20 @@ impl Pen<'_> {
     }
     fn arc(&self, c: (f32, f32), r: f32, from: f32, sweep: f32, w: f32, col: [f32; 3], a: f32) {
         self.g.arc((c.0 + self.x, c.1 + self.y), r, from, sweep, w, col, a * self.a);
+    }
+
+    pub fn cross(&self, c: (f32, f32), a: f32) {
+        for s in [-1.0, 1.0] {
+            self.poly(&[(c.0 - 4.1, c.1 - 3.0 * s), (c.0 - 3.0, c.1 - 4.1 * s), (c.0 + 4.1, c.1 + 3.0 * s), (c.0 + 3.0, c.1 + 4.1 * s)], 0.0, a);
+        }
+    }
+
+    fn stopwatch(&self, c: (f32, f32), r: f32, secs: f32, a: f32) {
+        self.arc(c, r, 0.0, 1.0, 1.6, self.ink(), a);
+        self.fill([c.0 - 1.4, c.1 - r - 3.0, 2.8, 2.0], 0.6, self.ink(), a);
+        let q = secs.floor() / 60.0 * std::f32::consts::TAU;
+        let (x, y) = (q.sin(), -q.cos());
+        self.poly(&[(c.0 - y * 0.7, c.1 + x * 0.7), (c.0 + x * 4.2 - y * 0.7, c.1 + y * 4.2 + x * 0.7), (c.0 + x * 4.2 + y * 0.7, c.1 + y * 4.2 - x * 0.7), (c.0 + y * 0.7, c.1 - x * 0.7)], 0.0, a);
     }
 
     fn bars(&self, x: f32, cy: f32, max: f32, d: &Model) {
@@ -221,14 +297,28 @@ impl Pen<'_> {
         if self.a <= 0.004 {
             return;
         }
+        let (w, _, _) = size(m, d);
+        let pages = pages(d);
+        if !pages.contains(&m) {
+            return self.content(m, d, hot);
+        }
+        // The dots stay at the same place when the height of the page changes.
+        for (i, p) in pages.iter().enumerate() {
+            let x = w / 2.0 + 16.0 * (i as f32 + 0.5 - pages.len() as f32 / 2.0);
+            self.fill([x - 2.5, 7.0, 5.0, 5.0], 2.5, self.ink(), if *p == m { 0.95 } else { 0.3 });
+        }
+        Pen { y: self.y + DOTS, ..*self }.content(m, d, hot);
+    }
+
+    fn content(&self, m: Mode, d: &Model, hot: Option<Action>) {
         let (w, h, _) = size(m, d);
-        for (act, r) in buttons(m, d) {
+        for (act, r) in inner_buttons(m, d) {
             let on = hot == Some(act);
             match act {
                 Action::Seek | Action::Page(_) => {}
-                Action::Prev | Action::Next | Action::Toggle => {
+                Action::Prev | Action::Next | Action::Toggle | Action::Shift(..) => {
                     if on {
-                        self.fill(r, r[3] / 2.0, self.ink(), 0.13);
+                        self.fill(r, r[2].min(r[3]) / 2.0, self.ink(), 0.13);
                     }
                 }
                 _ => self.fill(r, r[3] / 2.0, self.ink(), if on { 0.24 } else { 0.12 }),
@@ -236,7 +326,7 @@ impl Pen<'_> {
         }
         match m {
             Mode::Compact => {
-                match (&d.media, d.timer) {
+                match (&d.media, d.timer.map(|t| t.0).or(d.stopwatch.map(|t| t.0))) {
                     (None, None) => {
                         if let Some((p, c)) = d.battery {
                             self.text(&d.time, [13.0, 0.0, 70.0, h], 13.0, 600, -1, 1.0);
@@ -255,6 +345,10 @@ impl Pen<'_> {
                     self.arc((w - 18.0, h / 2.0), 6.5, 0.0, 1.0, 2.2, c, 0.25);
                     self.arc((w - 18.0, h / 2.0), 6.5, 0.0, left / total, 2.2, c, 1.0);
                     self.g.text(&clock(left.ceil()), self.at([60.0, 0.0, w - 60.0 - 31.0, h]), 13.0, 600, 1, c, self.a);
+                } else if let Some((secs, on)) = d.stopwatch {
+                    let a = if on { 1.0 } else { 0.55 };
+                    self.stopwatch((w - 18.0, h / 2.0 + 1.0), 6.0, secs, a);
+                    self.text(&clock(secs), [60.0, 0.0, w - 60.0 - 31.0, h], 13.0, 600, 1, a);
                 }
             }
             Mode::Track => {
@@ -278,12 +372,12 @@ impl Pen<'_> {
                 self.text(&format!("{p} %"), [120.0, 0.0, w - 120.0 - 52.0, h], 13.0, 600, 1, 1.0);
                 self.battery(w - 43.0, h / 2.0, p, c);
             }
-            Mode::TimerDone => {
+            Mode::Ring => {
                 let c = self.accent(ORANGE);
                 self.arc((28.0, h / 2.0), 8.5, 0.0, 1.0, 2.4, c, 1.0);
                 self.fill([26.9, h / 2.0 - 5.0, 2.2, 6.0], 1.1, c, 1.0);
                 self.fill([26.9, h / 2.0 - 1.0, 5.4, 2.2], 1.1, c, 1.0);
-                self.text(d.t("Čas vypršal", "Time's up"), [48.0, 0.0, w - 70.0, h], 14.0, 600, -1, 1.0);
+                self.text(&d.ring, [48.0, 0.0, w - 70.0, h], 14.0, 600, -1, 1.0);
             }
             Mode::Player => {
                 if let Some(m) = &d.media {
@@ -319,7 +413,7 @@ impl Pen<'_> {
                     self.battery(w - 47.0, 39.0, p, c);
                     self.text(&format!("{p} %"), [w - 120.0, 29.0, 66.0, 20.0], 13.0, 600, 1, 1.0);
                 }
-                for (act, r) in buttons(m, d) {
+                for (act, r) in inner_buttons(m, d) {
                     match act {
                         Action::Timer(n) => self.text(&format!("{n} min"), r, 13.0, 600, 0, 1.0),
                         Action::AddMinute => self.text("+1 min", r, 13.0, 600, 0, 1.0),
@@ -334,6 +428,15 @@ impl Pen<'_> {
                                 self.fill([c.0 - 6.0, c.1 - 6.0, 12.0, 12.0], 6.0, self.ink(), 0.9);
                             }
                         }
+                        Action::Shelf => {
+                            // Tray with an arrow into it.
+                            let (x, y) = (r[0] + 16.0, r[1] + 16.0);
+                            self.fill([x - 7.0, y + 4.5, 14.0, 1.8], 0.9, self.ink(), 1.0);
+                            self.fill([x - 7.0, y + 0.5, 1.8, 5.8], 0.9, self.ink(), 1.0);
+                            self.fill([x + 5.2, y + 0.5, 1.8, 5.8], 0.9, self.ink(), 1.0);
+                            self.fill([x - 0.9, y - 7.0, 1.8, 6.0], 0.9, self.ink(), 1.0);
+                            self.poly(&[(x - 3.4, y - 2.6), (x + 3.4, y - 2.6), (x, y + 1.4)], 0.8, 1.0);
+                        }
                         _ => {}
                     }
                 }
@@ -344,11 +447,60 @@ impl Pen<'_> {
                     self.g.text(&clock(left.ceil()), self.at([58.0, 98.0, 100.0, 32.0]), 20.0, 600, -1, c, self.a);
                 }
             }
-        }
-        if matches!(m, Mode::Player | Mode::Home) && d.media.is_some() {
-            for (i, p) in [Mode::Player, Mode::Home].into_iter().enumerate() {
-                let x = w / 2.0 - 8.0 + 16.0 * i as f32;
-                self.fill([x - 2.5, h - 12.0, 5.0, 5.0], 2.5, self.ink(), if p == m { 0.95 } else { 0.3 });
+            Mode::Clock => {
+                let (secs, on) = d.stopwatch.unwrap_or((0.0, false));
+                self.text(d.t("Stopky", "Stopwatch"), [20.0, 14.0, 120.0, 18.0], 12.0, 500, -1, 0.7);
+                self.text(&format!("{}{}{}", clock(secs), d.t(",", "."), (secs * 10.0) as u32 % 10), [20.0, 32.0, 200.0, 40.0], 30.0, 600, -1, 1.0);
+                if on {
+                    self.fill([336.0, 33.0, 4.2, 14.0], 1.4, self.ink(), 1.0);
+                    self.fill([343.8, 33.0, 4.2, 14.0], 1.4, self.ink(), 1.0);
+                } else {
+                    self.poly(&[(337.0, 33.0), (349.5, 40.0), (337.0, 47.0)], 1.6, 1.0);
+                }
+                if d.stopwatch.is_some() {
+                    self.cross((294.0, 40.0), 1.0);
+                }
+                self.fill([20.0, 79.0, w - 40.0, 1.0], 0.5, self.ink(), 0.14);
+                self.text(d.t("Budík", "Alarm"), [20.0, 88.0, 120.0, 18.0], 12.0, 500, -1, 0.7);
+                self.text(&format!("{:02}", d.setting.0), [40.0, 107.0, 32.0, 36.0], 24.0, 600, 0, 1.0);
+                self.text(":", [94.0, 105.0, 12.0, 36.0], 24.0, 600, 0, 0.7);
+                self.text(&format!("{:02}", d.setting.1), [128.0, 107.0, 32.0, 36.0], 24.0, 600, 0, 1.0);
+                for (act, r) in inner_buttons(m, d) {
+                    match act {
+                        Action::Shift(a, b) => {
+                            let (x, y, s) = (r[0] + 11.0, r[1] + 15.0, (a + b).signum() as f32);
+                            self.poly(&[(x - 2.4 * s, y - 4.5), (x + 3.0 * s, y), (x - 2.4 * s, y + 4.5)], 1.2, 1.0);
+                        }
+                        Action::AddAlarm => self.text(d.t("Nastaviť", "Set"), r, 13.0, 600, 0, 1.0),
+                        Action::RemoveAlarm(i) => {
+                            let (h, m) = d.alarms[i];
+                            self.text(&format!("{h:02}:{m:02}"), [r[0] + 11.0, r[1], 44.0, r[3]], 13.0, 600, -1, 1.0);
+                            self.cross((r[0] + 67.0, r[1] + 14.0), if hot == Some(act) { 1.0 } else { 0.55 });
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            Mode::System => {
+                let l = &d.load;
+                let gb = l.ram_used as f64 / (1u64 << 30) as f64;
+                for (cx, v, name) in [(66.0, l.cpu, d.t("Procesor", "CPU").to_string()), (172.0, l.ram, format!("RAM {} GB", d.num(gb)))] {
+                    let c = if v > 0.85 { self.accent(RED) } else { self.accent(GREEN) };
+                    self.arc((cx, 48.0), 28.0, 0.0, 1.0, 5.0, self.ink(), 0.16);
+                    self.arc((cx, 48.0), 28.0, 0.0, v, 5.0, c, 1.0);
+                    self.text(&format!("{:.0} %", v * 100.0), [cx - 40.0, 34.0, 80.0, 28.0], 14.0, 600, 0, 1.0);
+                    self.text(&name, [cx - 53.0, 88.0, 106.0, 18.0], 12.0, 500, 0, 0.75);
+                }
+                for (y, up, v) in [(24.0, false, l.down), (52.0, true, l.up)] {
+                    let s = if up { -1.0 } else { 1.0 };
+                    let c = y + 11.0;
+                    self.fill([245.1, c - 5.5, 1.8, 11.0], 0.9, self.ink(), 0.8);
+                    self.poly(&[(241.6, c + 1.6 * s), (250.4, c + 1.6 * s), (246.0, c + 6.6 * s)], 0.0, 0.8);
+                    let (n, u) = if v >= 1e6 { (v / 1e6, "MB/s") } else { (v / 1e3, "kB/s") };
+                    let n = if u == "kB/s" { format!("{n:.0}") } else { d.num(n) };
+                    self.text(&format!("{n} {u}"), [260.0, y, 108.0, 22.0], 14.0, 600, -1, 1.0);
+                }
+                self.text(d.t("Sieť", "Network"), [240.0, 88.0, 120.0, 18.0], 12.0, 500, -1, 0.75);
             }
         }
     }
