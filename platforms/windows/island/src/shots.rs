@@ -38,6 +38,7 @@ pub fn run(dir: &str) -> Result<()> {
             ("hs-track", Mode::Track, true, false),
             ("att-hs", Mode::Compact, true, false),
             ("hs-charge", Mode::Headset, true, false),
+            ("hs-weak", Mode::Headset, true, false),
             ("hs-home", Mode::Home, false, false),
             ("att-music", Mode::Compact, true, false),
             ("att-player", Mode::Player, true, false),
@@ -53,6 +54,7 @@ pub fn run(dir: &str) -> Result<()> {
             d.headset = match name {
                 "hs-low" => Some((8, false)),
                 "hs-full" => Some((100, true)),
+                "hs-weak" => Some((20, false)),
                 "hs-charge" | "hs-idle" | "hs-home" => Some((23, true)),
                 _ => name.contains("hs").then_some((84, false)),
             };

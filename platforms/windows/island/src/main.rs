@@ -11,6 +11,7 @@ mod media;
 #[cfg(feature = "shots")]
 mod shots;
 mod shelf;
+mod sound;
 mod system;
 mod view;
 
@@ -18,6 +19,7 @@ use gfx::{Consts, Gfx, Target};
 use config::Config;
 use media::Cmd;
 use shelf::Shelf;
+use sound::Sound;
 use std::{
     cell::RefCell,
     collections::VecDeque,
@@ -36,8 +38,7 @@ use windows::{
         Foundation::*,
         Globalization::*,
         Graphics::Gdi::*,
-        Media::Audio::*,
-        System::{DataExchange::AddClipboardFormatListener, Diagnostics, LibraryLoader::GetModuleHandleW, Ole::OleInitialize, Power::*, SystemInformation::GetLocalTime, Threading::{CreateMutexW, WaitForSingleObject}},
+        System::{DataExchange::AddClipboardFormatListener, LibraryLoader::GetModuleHandleW, Ole::OleInitialize, Power::*, SystemInformation::GetLocalTime, Threading::{CreateMutexW, WaitForSingleObject}},
         UI::{Controls::WM_MOUSELEAVE, HiDpi::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
     },
 };
@@ -177,6 +178,9 @@ struct App {
     /// Running since, and seconds collected before that.
     stopwatch: Option<(Option<Instant>, f32)>,
     ringing: bool,
+    /// The low level was announced: headphones, this computer.
+    low: (bool, bool),
+    headset_seen: Instant,
     sampler: system::Sampler,
     minute: (u8, u8),
     /// Last reading, also while it is turned off in the settings.
@@ -254,6 +258,8 @@ impl App {
             clipboard: None,
             stopwatch: None,
             ringing: false,
+            low: (false, false),
+            headset_seen: Instant::now(),
             sampler: system::Sampler::new(),
             minute: {
                 let t = unsafe { GetLocalTime() };
@@ -368,6 +374,9 @@ config::set("style", if glass { "glass" } else { "solid" });
         // The reader notices within a minute, the island at once.
         headset::ENABLED.store(new.headset, Ordering::Relaxed);
         self.d.headset = self.headset.filter(|_| new.headset);
+        if new.sounds != old.sounds {
+            self.play(Sound::Charge);
+        }
         if new.fullscreen_hide != old.fullscreen_hide {
             self.show_windows();
         }
@@ -415,7 +424,7 @@ config::set("style", if glass { "glass" } else { "solid" });
         }
         // The same copied thing is taken only once.
         self.clipboard = None;
-        if f.is_empty() { self.shelf.toggle() } else { self.shelf.add(f) }
+        if f.is_empty() { self.shelf.toggle() } else { self.stash_files(f) }
     }
 
     fn save_alarms(&mut self) {
@@ -432,20 +441,26 @@ config::set("style", if glass { "glass" } else { "solid" });
         self.hover_since = None;
         self.flash(Mode::Ring, 60.0);
         // A game in front hides the island, so do not loop a sound that has no visible off switch.
-        let looped = if self.hidden() { SND_ASYNC } else { SND_ASYNC | SND_LOOP };
         self.ringing = true;
-        unsafe {
-            let dir = std::env::var("SystemRoot").unwrap_or("C:\\Windows".into());
-            let file = HSTRING::from(format!("{dir}\\Media\\Alarm01.wav"));
-            if !PlaySoundW(&file, None, SND_FILENAME | SND_NODEFAULT | looped).as_bool() {
-                let _ = Diagnostics::Debug::MessageBeep(MB_ICONINFORMATION);
-            }
+        sound::play(self.cfg.sounds.unwrap_or(sound::Kit::Glass), Sound::Timer, !self.hidden());
+    }
+
+    fn play(&self, s: Sound) {
+        // Never over an alarm, nor into a game that hides the island.
+        if let Some(kit) = self.cfg.sounds.filter(|_| !self.ringing && !self.hidden()) {
+            sound::play(kit, s, false);
+        }
+    }
+
+    fn stash_files(&mut self, f: Vec<std::path::PathBuf>) {
+        if self.shelf.add(f) {
+            self.play(Sound::Drop);
         }
     }
 
     fn silence(&mut self) {
         if std::mem::take(&mut self.ringing) {
-            let _ = unsafe { PlaySoundW(PCWSTR::null(), None, SND_ASYNC) };
+            sound::stop();
         }
     }
 
@@ -749,9 +764,20 @@ config::set("style", if glass { "glass" } else { "solid" });
                 let was = self.d.headset;
                 self.d.headset = self.headset.filter(|_| self.cfg.headset);
                 self.retarget();
-                // Only when the cable goes in, not when a charging headset is first seen.
-                if matches!((was, self.d.headset), (Some((_, false)), Some((_, true)))) {
+                let now = Instant::now();
+                let mut s = sound::battery(was, self.d.headset, &mut self.low.0);
+                if matches!(s, Some(Sound::Charge | Sound::Low)) {
                     self.flash(Mode::Headset, 2.8);
+                }
+                if self.d.headset.is_some() {
+                    // A short radio dropout is not a new connection.
+                    if was.is_none() && now - self.headset_seen > Duration::from_secs(30) {
+                        s = Some(Sound::Connect);
+                    }
+                    self.headset_seen = now;
+                }
+                if let Some(s) = s {
+                    self.play(s);
                 }
                 self.dirty = true;
             }
@@ -778,9 +804,13 @@ config::set("style", if glass { "glass" } else { "solid" });
             WM_POWERBROADCAST if w.0 as u32 == PBT_APMPOWERSTATUSCHANGE => {
                 let old = self.d.battery;
                 self.d.battery = battery();
-                if let (Some((_, a)), Some((_, b))) = (old, self.d.battery) {
-                    if a != b && self.cfg.power {
+                let s = sound::battery(old, self.d.battery, &mut self.low.1);
+                if let (Some((_, a)), Some((_, b)), true) = (old, self.d.battery, self.cfg.power) {
+                    if a != b || s == Some(Sound::Low) {
                         self.flash(Mode::Power, 2.8);
+                    }
+                    if let Some(s) = s {
+                        self.play(s);
                     }
                 }
                 self.dirty = true;
@@ -825,6 +855,11 @@ config::set("style", if glass { "glass" } else { "solid" });
             let _ = AppendMenuW(menu, MF_STRING | check(self.d.glass), 1, w!("Liquid Glass"));
             let _ = AppendMenuW(menu, MF_STRING | check(!self.d.glass), 2, w!("Solid"));
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+            let kit = self.cfg.sounds;
+            let _ = AppendMenuW(menu, MF_STRING | check(kit == Some(sound::Kit::Glass)), 6, if self.d.sk { w!("Zvuky: sklo") } else { w!("Sounds: glass") });
+            let _ = AppendMenuW(menu, MF_STRING | check(kit == Some(sound::Kit::Soft)), 7, if self.d.sk { w!("Zvuky: jemné") } else { w!("Sounds: soft") });
+            let _ = AppendMenuW(menu, MF_STRING | check(kit.is_none()), 8, if self.d.sk { w!("Bez zvukov") } else { w!("No sounds") });
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
             let settings = std::env::current_exe().ok().map(|p| p.with_file_name("UltraSettings.exe")).filter(|p| p.exists());
             let _ = AppendMenuW(menu, MF_STRING, 4, if self.d.sk { w!("Otvoriť drawer") } else { w!("Open the drawer") });
             if settings.is_some() {
@@ -841,6 +876,10 @@ config::set("style", if glass { "glass" } else { "solid" });
                 2 => self.set_style(false),
                 3 => PostQuitMessage(0),
                 4 => self.shelf.show(6.0),
+                // The program hears of its own change and plays a sample.
+                6 => config::set("sounds", sound::Kit::name(Some(sound::Kit::Glass))),
+                7 => config::set("sounds", sound::Kit::name(Some(sound::Kit::Soft))),
+                8 => config::set("sounds", sound::Kit::name(None)),
                 5 => settings.iter().for_each(|p| files::open(p)),
                 _ => {}
             }
@@ -1228,7 +1267,7 @@ fn run() -> Result<()> {
                     Event::Island(m, w, l) => app.event(m, w, l)?,
                     Event::Shelf(m, w, l) => app.shelf.event(m, w, l),
                     Event::Drop(files::Drop::Over) => app.shelf.show(5.0),
-                    Event::Drop(files::Drop::Files(f)) => app.shelf.add(f),
+                    Event::Drop(files::Drop::Files(f)) => app.stash_files(f),
                 }
             }
             let wait = app.tick()?;
