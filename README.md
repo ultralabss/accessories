@@ -5,5 +5,6 @@ Small, fast tools that improve the desktop. One repository for all platforms.
 | Folder | Content |
 | --- | --- |
 | `platforms/windows/island` | Ultra Island, a Dynamic Island for Windows 11 (Rust, prototype) |
+| `platforms/windows/settings` | Ultra Settings, the settings window (Rust, Tauri 2) |
 | `platforms/linux` | not started |
 | `platforms/mac` | not started |

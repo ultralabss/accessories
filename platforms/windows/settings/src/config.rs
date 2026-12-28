@@ -1,0 +1,136 @@
+//! `island.cfg`: UTF-8, one `key=value` per line, shared with the island.
+//! Each side changes only its own keys and keeps every line it does not know.
+use std::{collections::BTreeMap, fs, io, path::Path};
+
+pub fn parse(text: &str) -> BTreeMap<String, String> {
+    text.trim_start_matches('\u{feff}').lines().filter_map(|l| l.split_once('=')).map(|(k, v)| (k.trim().into(), v.trim().into())).collect()
+}
+
+/// Returns `text` with `key` set to `value`; all other lines stay as they are.
+pub fn with(text: &str, key: &str, value: &str) -> String {
+    let mut out = String::new();
+    let mut done = false;
+    for line in text.trim_start_matches('\u{feff}').lines() {
+        let same = line.split_once('=').is_some_and(|(k, _)| k.trim() == key);
+        if !same {
+            out += line;
+            out.push('\n');
+        } else if !done {
+            out += &format!("{key}={value}\n");
+            done = true;
+        }
+    }
+    if !done {
+        out += &format!("{key}={value}\n");
+    }
+    out
+}
+
+/// Whether the island would accept this setting. Keeps a faulty page from writing nonsense.
+pub fn valid(key: &str, value: &str) -> bool {
+    match key {
+        "style" => matches!(value, "glass" | "solid"),
+        "lang" => matches!(value, "auto" | "sk" | "en"),
+        "placement" => matches!(value, "floating" | "attached"),
+        "visibility" => matches!(value, "always" | "edge"),
+        "shelf_side" => matches!(value, "left" | "right"),
+        "settings_theme" => matches!(value, "auto" | "light" | "dark"),
+        "music" | "volume" | "power" | "hover" | "fullscreen_hide" => matches!(value, "0" | "1"),
+        "alarms" => value.is_empty() || (value.split(',').all(time) && value.split(',').count() <= 4),
+        "shelf_hotkey" => value.is_empty() || hotkey(value).is_some(),
+        _ => false,
+    }
+}
+
+fn time(t: &str) -> bool {
+    let b = t.as_bytes();
+    let num = |i: usize| b[i].is_ascii_digit().then(|| b[i] - b'0');
+    b.len() == 5 && b[2] == b':' && matches!((num(0), num(1), num(3), num(4)), (Some(a), Some(b), Some(c), Some(_)) if a * 10 + b < 24 && c < 6)
+}
+
+/// `Win+Shift+Z` as `RegisterHotKey` modifiers and a virtual key code.
+/// It needs a modifier, and a letter or digit one other than Shift, or typing would trigger it.
+pub fn hotkey(s: &str) -> Option<(u32, u32)> {
+    let (mods, key) = s.rsplit_once('+').unwrap_or(("", s));
+    let mut m = 0;
+    for p in mods.split('+').filter(|p| !p.is_empty()) {
+        let bit = match p {
+            "Alt" => 1,
+            "Ctrl" => 2,
+            "Shift" => 4,
+            "Win" => 8,
+            _ => return None,
+        };
+        if m & bit != 0 {
+            return None;
+        }
+        m |= bit;
+    }
+    let b = key.as_bytes();
+    if b.len() == 1 && (b[0].is_ascii_uppercase() || b[0].is_ascii_digit()) {
+        return (m & !4 != 0).then_some((m, b[0] as u32));
+    }
+    let n: u32 = key.strip_prefix('F').filter(|n| !n.starts_with(['0', '+']))?.parse().ok()?;
+    (m != 0 && (1..=24).contains(&n)).then_some((m, 0x6f + n))
+}
+
+pub fn read(path: &Path) -> io::Result<String> {
+    match fs::read(path) {
+        Ok(b) => Ok(String::from_utf8_lossy(&b).into_owned()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(String::new()),
+        Err(e) => Err(e),
+    }
+}
+
+/// Replaces the file in one step, so the island never reads half of it.
+pub fn set(path: &Path, key: &str, value: &str) -> io::Result<()> {
+    let text = with(&read(path)?, key, value);
+    if let Some(d) = path.parent() {
+        fs::create_dir_all(d)?;
+    }
+    let tmp = path.with_extension("cfg.tmp");
+    fs::write(&tmp, text)?;
+    fs::rename(&tmp, path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keeps_unknown_lines() {
+        assert_eq!(with("a=1\n# note\nstyle=glass\nz=9", "style", "solid"), "a=1\n# note\nstyle=solid\nz=9\n");
+        assert_eq!(with("", "style", "solid"), "style=solid\n");
+        assert_eq!(with("style=a\r\nstyle=b\r\n", "style", "solid"), "style=solid\n");
+    }
+
+    #[test]
+    fn parses() {
+        let m = parse("\u{feff}style = solid\r\nalarms=07:00,08:30\nnonsense\n");
+        assert_eq!(m["style"], "solid");
+        assert_eq!(m["alarms"], "07:00,08:30");
+        assert_eq!(m.len(), 2);
+    }
+
+    #[test]
+    fn checks_values() {
+        for (k, v) in [("alarms", ""), ("alarms", "07:00,23:59"), ("shelf_hotkey", ""), ("shelf_hotkey", "Win+Shift+Z"), ("shelf_hotkey", "Shift+F9"), ("hover", "0"), ("placement", "attached")] {
+            assert!(valid(k, v), "{k}={v}");
+        }
+        for (k, v) in [("alarms", "24:00"), ("alarms", "7:00"), ("alarms", "07:60"), ("alarms", "07:00,"), ("shelf_hotkey", "Shift+Z"), ("shelf_hotkey", "Z"), ("shelf_hotkey", "Ctrl+Ctrl+Z"), ("shelf_hotkey", "F9"), ("shelf_hotkey", "Ctrl+F25"), ("alarms", "01:00,02:00,03:00,04:00,05:00"), ("style", "x\ny=1"), ("other", "1")] {
+            assert!(!valid(k, v), "{k}={v}");
+        }
+        assert_eq!(hotkey("Win+Shift+Z"), Some((12, 0x5a)));
+        assert_eq!(hotkey("Ctrl+F1"), Some((2, 0x70)));
+    }
+
+    #[test]
+    fn writes_file() {
+        let p = std::env::temp_dir().join(format!("ultra-settings-{}/island.cfg", std::process::id()));
+        set(&p, "style", "solid").unwrap();
+        set(&p, "hover", "0").unwrap();
+        set(&p, "style", "glass").unwrap();
+        assert_eq!(read(&p).unwrap(), "style=glass\nhover=0\n");
+        fs::remove_dir_all(p.parent().unwrap()).unwrap();
+    }
+}
