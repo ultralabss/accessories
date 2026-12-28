@@ -17,7 +17,7 @@ From Linux: install `gcc-mingw-w64-x86-64`, then
 - `capture.rs` desktop behind the glass (Desktop Duplication)
 - `media.rs`, `audio.rs` media session, volume and output level
 - `shelf.rs`, `files.rs` side drawer, drag and drop, Explorer selection, clipboard
-- `headset.rs` battery of wireless headphones (Razer Barracuda receiver, Bluetooth)
+- `headset/` battery of wireless headphones: `models.rs` table of receivers and Logitech, `razer.rs` Barracuda family, `hid.rs` device access, `mod.rs` Bluetooth and status files
 - `system.rs` processor, memory and network load
 - `config.rs` settings shared with the settings window
 - `shots.rs` renders all states to files: `cargo run --features shots -- <folder>` (needs `dark.png`, `light.png`, `photo.png`)
@@ -34,7 +34,7 @@ After a change, broadcast the registered window message `UltraAccessories.Settin
 | `visibility` | `always`, `edge` (only when the pointer reaches the top edge) |
 | `lang` | `auto`, `sk`, `en` |
 | `music`, `volume`, `power` | `1`, `0` |
-| `headset` | `1`, `0` (battery of wireless headphones) |
+| `headset` | `1`, `0` (battery of wireless headphones, in a small island beside the main one) |
 | `hover` | `1`, `0` (opens only on click); with `visibility=edge` it always opens only on click |
 | `fullscreen_hide` | `1`, `0` |
 | `shelf_hotkey` | `Win+Shift+Z`; empty turns it off |
@@ -42,6 +42,18 @@ After a change, broadcast the registered window message `UltraAccessories.Settin
 | `alarms` | up to 4 times such as `07:00,08:30`; each rings once |
 
 The input window has the class `UltraIslandInput`; `WM_CLOSE` on it quits the program.
+
+## Headphones
+
+Supported over a USB receiver: Razer Barracuda, Barracuda Pro, Barracuda X (2022), Barracuda X Chroma; SteelSeries Arctis 1, 7, 7+, Pro, Nova 3P, 5, 7 and Nova Pro Wireless; HyperX Cloud II and III S Wireless; Corsair Void and HS70; Logitech headsets with HID++. Over Bluetooth: any headset whose level Windows shows.
+Only the Barracuda X Chroma was checked on a real headset. Logitech levels read from voltage are estimates.
+
+The program sends only read commands and only to receivers it knows. It writes two files to `%APPDATA%\Ultra Accessories` when something changes:
+
+- `headset.txt`: `state` (`ok`, `off`, `error`, `unsupported`, `none`, `disabled`), `name`, `level`, `charging`, one `key=value` per line
+- `headset-report.txt`: USB sound devices and their HID interfaces, for a request to support another headset; no serial numbers or Bluetooth addresses
+
+A new headset with a simple question-and-answer protocol needs one entry in `MODELS`.
 
 ## Notes
 

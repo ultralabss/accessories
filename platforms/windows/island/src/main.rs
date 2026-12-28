@@ -80,7 +80,7 @@ fn push(e: Event) {
 extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     if h.0 as isize == INPUT.load(Ordering::Relaxed) {
         match m {
-            WM_MOUSEMOVE | WM_MOUSELEAVE | WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_RBUTTONUP | WM_MOUSEWHEEL | WM_DISPLAYCHANGE | WM_DPICHANGED | WM_POWERBROADCAST | WM_TIMECHANGE | WM_HOTKEY | WM_CLIPBOARDUPDATE | WM_BACKGROUND..=WM_THUMB => {
+            WM_MOUSEMOVE | WM_MOUSELEAVE | WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_RBUTTONUP | WM_MOUSEWHEEL | WM_DISPLAYCHANGE | WM_DPICHANGED | WM_POWERBROADCAST | WM_TIMECHANGE | WM_HOTKEY | WM_CLIPBOARDUPDATE | WM_BACKGROUND..=WM_HEADSET => {
                 push(Event::Island(m, w, l));
                 return LRESULT((m == WM_POWERBROADCAST) as _);
             }
@@ -179,6 +179,8 @@ struct App {
     ringing: bool,
     sampler: system::Sampler,
     minute: (u8, u8),
+    /// Last reading, also while it is turned off in the settings.
+    headset: Option<(u8, bool)>,
     media_tx: Sender<Cmd>,
     media_slot: media::Slot,
     bg_slot: capture::Slot,
@@ -202,6 +204,8 @@ struct App {
     away: Spring,
     /// 1 while the mouse button holds the island down
     press: Spring,
+    /// 0 the small island is inside the main one .. 100 beside it
+    split: Spring,
 
     expanded: Option<Mode>,
     transient: Option<(Mode, Instant)>,
@@ -256,6 +260,7 @@ impl App {
                 (t.wHour as u8, t.wMinute as u8)
             },
             audio,
+            headset: None,
             media_tx: media::start(input, WM_MEDIA, media_slot.clone()),
             media_slot,
             bg_slot: Default::default(),
@@ -273,6 +278,7 @@ impl App {
             attach: Spring::at(cfg_attached),
             away: Spring::at(cfg_edge),
             press: Spring::at(0.0),
+            split: Spring::at(0.0),
             expanded: None,
             transient: None,
             hover: false,
@@ -359,11 +365,9 @@ config::set("style", if glass { "glass" } else { "solid" });
         if new.music != old.music {
             self.take_media();
         }
-        // The reader notices within a minute; hide the old value at once.
+        // The reader notices within a minute, the island at once.
         headset::ENABLED.store(new.headset, Ordering::Relaxed);
-        if !new.headset {
-            self.d.headset = None;
-        }
+        self.d.headset = self.headset.filter(|_| new.headset);
         if new.fullscreen_hide != old.fullscreen_hide {
             self.show_windows();
         }
@@ -526,6 +530,8 @@ config::set("style", if glass { "glass" } else { "solid" });
                 if snap { *s = Spring::at(to) } else { s.to = to }
             }
         }
+        let side = view::side(m, &self.d);
+        self.split.to = if side { 100.0 } else { 0.0 };
         self.tint.to = view::pages(&self.d).contains(&m) as u8 as f32;
         self.attach.to = self.cfg.attached as u8 as f32;
         self.away.to = !self.shown() as u8 as f32;
@@ -535,8 +541,9 @@ config::set("style", if glass { "glass" } else { "solid" });
         let (s, cx) = (self.scale, (self.area.left + self.area.right) as f32 / 2.0);
         let hw = if self.cfg.edge && m == Mode::Compact { w.max(240.0) } else { w };
         let hh = if self.shown() { ((self.top() + h) * s) as i32 } else { (1.5 * s).ceil() as i32 };
+        let right = if side { (w / 2.0 + side_gap(self.attach.to) + view::side_width(&self.d)).max(hw / 2.0) } else { hw / 2.0 };
         unsafe {
-            let _ = SetWindowPos(self.input, Some(HWND_TOPMOST), (cx - hw / 2.0 * s) as i32, self.area.top, (hw * s) as i32, hh, SWP_NOACTIVATE);
+            let _ = SetWindowPos(self.input, Some(HWND_TOPMOST), (cx - hw / 2.0 * s) as i32, self.area.top, ((hw / 2.0 + right) * s) as i32, hh, SWP_NOACTIVATE);
         }
         self.hit_x = (hw - w) / 2.0;
         self.measure_light();
@@ -571,7 +578,9 @@ config::set("style", if glass { "glass" } else { "solid" });
     fn expand(&mut self) {
         self.transient = None;
         self.hover_since = None;
-        self.expanded = Some(if self.d.media.is_some() { Mode::Player } else { Mode::Home });
+        // The small island opens the page that shows the headphones.
+        let on_side = view::side(self.mode, &self.d) && self.pointer.0 > view::size(self.mode, &self.d).0;
+        self.expanded = Some(if self.d.media.is_some() && !on_side { Mode::Player } else { Mode::Home });
         self.retarget();
     }
 
@@ -736,8 +745,14 @@ config::set("style", if glass { "glass" } else { "solid" });
             WM_MEDIA => self.take_media(),
             WM_THUMB => self.shelf.take_thumbs(),
             WM_HEADSET => {
-                self.d.headset = headset::unpack(w).filter(|_| self.cfg.headset);
+                self.headset = headset::unpack(w);
+                let was = self.d.headset;
+                self.d.headset = self.headset.filter(|_| self.cfg.headset);
                 self.retarget();
+                // Only when the cable goes in, not when a charging headset is first seen.
+                if matches!((was, self.d.headset), (Some((_, false)), Some((_, true)))) {
+                    self.flash(Mode::Headset, 2.8);
+                }
                 self.dirty = true;
             }
             WM_HOTKEY => self.stash(),
@@ -906,7 +921,7 @@ config::set("style", if glass { "glass" } else { "solid" });
         let shelf_moving = self.shelf.tick(dt, self.reduced);
         let mut moving = false;
         if self.reduced {
-            for s in self.size.iter_mut().chain(&mut self.art).chain([&mut self.glass, &mut self.light, &mut self.tint, &mut self.attach, &mut self.away, &mut self.press]) {
+            for s in self.size.iter_mut().chain(&mut self.art).chain([&mut self.glass, &mut self.light, &mut self.tint, &mut self.attach, &mut self.away, &mut self.press, &mut self.split]) {
                 self.dirty |= s.x != s.to;
                 *s = Spring::at(s.to);
             }
@@ -916,6 +931,7 @@ config::set("style", if glass { "glass" } else { "solid" });
             }
             // Loose enough to swing past its rest once or twice.
             moving |= self.press.step(dt, 620.0, 17.0);
+            moving |= self.split.step(dt, 190.0, 19.0);
             for s in &mut self.art {
                 moving |= s.step(dt, 330.0, 30.0);
             }
@@ -1014,7 +1030,7 @@ config::set("style", if glass { "glass" } else { "solid" });
         draw_island(
             &self.gfx,
             &self.d,
-            Look { scale: self.scale, w, h, r, glass: self.glass.x, light: self.light.x * self.glass.x, tint: self.tint.x, attach: self.attach.x, away: self.away.x, press: self.press.x, art: self.art.map(|s| s.x), mode: self.mode, prev: self.prev, fade: self.fade, hot },
+            Look { scale: self.scale, w, h, r, glass: self.glass.x, light: self.light.x * self.glass.x, tint: self.tint.x, attach: self.attach.x, away: self.away.x, press: self.press.x, split: self.split.x, art: self.art.map(|s| s.x), mode: self.mode, prev: self.prev, fade: self.fade, hot },
             sync,
         )
     }
@@ -1022,6 +1038,7 @@ config::set("style", if glass { "glass" } else { "solid" });
 
 pub struct Look {
     scale: f32,
+    split: f32,
     attach: f32,
     away: f32,
     press: f32,
@@ -1038,6 +1055,11 @@ pub struct Look {
     hot: Option<Action>,
 }
 
+/// Space between the two islands; attached ones also need room for their curved corners.
+fn side_gap(attach: f32) -> f32 {
+    8.0 + 14.0 * attach
+}
+
 pub fn draw_island(gfx: &Gfx, d: &Model, k: Look, sync: bool) -> Result<()> {
     let (s, cx) = (k.scale, CANVAS.0 / 2.0);
     let y = TOP * (1.0 - k.attach) - k.away * (k.h + TOP + 26.0);
@@ -1047,7 +1069,16 @@ pub fn draw_island(gfx: &Gfx, d: &Model, k: Look, sync: bool) -> Result<()> {
     // middle, or towards the screen edge when attached.
     let zoom = 1.0 - k.press * (9.0 / k.w).min(0.06);
     let pivot = (y + k.h / 2.0) * (1.0 - k.attach);
+    // The small island grows out of the right end of the main one.
+    let (split, side_w) = (k.split / 100.0, view::side_width(d));
+    let side_x = cx + k.w / 2.0 - side_w + (side_w + side_gap(k.attach)) * split;
+    let side_y = y + (k.h - view::SIDE_H).max(0.0) / 2.0 * (1.0 - k.attach);
+    let grown = if split > 0.01 { 0.7 + 0.3 * split.min(1.0) } else { 0.0 };
     let c = Consts {
+        c2: [(cx + (side_x + side_w / 2.0 - cx) * zoom) * s, (pivot + (side_y + (view::SIDE_H - up) / 2.0 - pivot) * zoom) * s],
+        h2: [side_w / 2.0 * s * zoom * grown, (view::SIDE_H + up) / 2.0 * s * zoom * grown],
+        r2: view::SIDE_H / 2.0 * s * zoom * grown,
+        blend: (6.0 + 12.0 * (1.0 - split).clamp(0.0, 1.0)) * (split * 4.0).clamp(0.0, 1.0) * s,
         c: [cx * s, (pivot + (y + (k.h - up) / 2.0 - pivot) * zoom) * s],
         h: [k.w / 2.0 * s * zoom, (k.h + up) / 2.0 * s * zoom],
         fillet: k.attach * (1.0 - k.away) * 9.0 * s,
@@ -1076,6 +1107,10 @@ pub fn draw_island(gfx: &Gfx, d: &Model, k: Look, sync: bool) -> Result<()> {
         };
         if a > 0.0 {
             Pen { g, x: cx, y, a, light: k.light }.art(k.art, d);
+        }
+        let a = ((split - 0.55) / 0.4).clamp(0.0, 1.0);
+        if a > 0.0 {
+            Pen { g, x: side_x, y: side_y, a, light: k.light }.headset(side_w - 12.0, view::SIDE_H / 2.0, 12.0, d);
         }
     })
 }

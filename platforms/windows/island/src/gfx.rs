@@ -33,7 +33,11 @@ pub struct Consts {
     pub tint: f32,
     pub dir: [f32; 2],
     pub fillet: f32,
-    pub pad: f32,
+    pub blend: f32,
+    pub c2: [f32; 2],
+    pub h2: [f32; 2],
+    pub r2: f32,
+    pub pad: [f32; 3],
 }
 
 struct Tex {

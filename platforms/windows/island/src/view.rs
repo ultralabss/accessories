@@ -5,7 +5,9 @@ use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 /// Distance of a floating island from the top of the screen, dips.
 pub const TOP: f32 = 8.0;
 /// Size of the transparent window the island moves in, dips.
-pub const CANVAS: (f32, f32) = (460.0, 236.0);
+pub const CANVAS: (f32, f32) = (560.0, 236.0);
+/// Height of the small island beside the main one.
+pub const SIDE_H: f32 = 32.0;
 
 const GREEN: [f32; 3] = [0.20, 0.82, 0.38];
 const ORANGE: [f32; 3] = [1.0, 0.62, 0.10];
@@ -17,6 +19,8 @@ pub enum Mode {
     Track,
     Volume,
     Power,
+    /// The headphones started to charge.
+    Headset,
     Ring,
     Player,
     Home,
@@ -90,11 +94,8 @@ pub fn size(m: Mode, d: &Model) -> (f32, f32, f32) {
         Mode::Compact => {
             let w = match (d.media.is_some(), d.timer.is_some() || d.stopwatch.is_some(), d.battery.is_some()) {
                 (true, true, _) => 164.0,
-                (true, false, _) if d.headset.is_some() => 172.0,
                 (true, false, _) => 156.0,
                 (false, true, _) => 158.0,
-                (_, _, true) if d.headset.is_some() => 206.0,
-                _ if d.headset.is_some() => 136.0,
                 (_, _, true) => 146.0,
                 _ => 92.0,
             };
@@ -103,12 +104,27 @@ pub fn size(m: Mode, d: &Model) -> (f32, f32, f32) {
         Mode::Track => (300.0, 56.0, 28.0),
         Mode::Volume => (264.0, 40.0, 20.0),
         Mode::Power => (250.0, 40.0, 20.0),
+        Mode::Headset => (264.0, 40.0, 20.0),
         Mode::Ring => (250.0, 48.0, 24.0),
         Mode::Player => (380.0, 168.0, 34.0),
         Mode::Home => (380.0, 152.0, 34.0),
         Mode::Clock => (380.0, if d.alarms.is_empty() { 162.0 } else { 202.0 }, 34.0),
         Mode::System => (380.0, 140.0, 34.0),
     }
+}
+
+/// Room for the charging mark beside the headphones.
+const BOLT: f32 = 10.0;
+
+/// Width of the small island with the battery of the headphones.
+pub fn side_width(d: &Model) -> f32 {
+    let digits = d.headset.map_or(2, |h| h.0.to_string().len());
+    56.5 + 7.4 * digits as f32 + if d.headset.is_some_and(|h| h.1) { BOLT } else { 0.0 }
+}
+
+/// Whether the small island is out beside this state. The pages show the battery themselves.
+pub fn side(m: Mode, d: &Model) -> bool {
+    d.headset.is_some() && !matches!(m, Mode::Headset | Mode::Player | Mode::Home | Mode::Clock | Mode::System)
 }
 
 /// Artwork place inside a state, so that it can glide from one to another.
@@ -259,16 +275,29 @@ impl Pen<'_> {
         self.fill([x + 2.0, cy - 3.5, (18.0 * pct as f32 / 100.0).max(2.0), 7.0], 1.9, c, 1.0);
     }
 
-    /// Headphones and their battery, ending at `right`.
-    fn headset(&self, right: f32, cy: f32, size: f32, d: &Model) {
-        let Some((p, charging)) = d.headset else { return };
-        let c = if charging { self.accent(GREEN) } else if p <= 20 { self.accent(RED) } else { self.ink() };
-        let digits = p.to_string().len() as f32;
-        let x = right - size * (0.62 * digits + 1.15) - 13.0;
+    fn headphones(&self, x: f32, cy: f32, c: [f32; 3]) {
         self.arc((x, cy + 0.5), 5.4, 0.75, 0.5, 1.5, c, 1.0);
         for s in [-1.0, 1.0] {
             self.fill([x + s * 5.0 - 1.7, cy, 3.4, 5.6], 1.5, c, 1.0);
         }
+    }
+
+    fn bolt(&self, (x, y): (f32, f32), c: [f32; 3]) {
+        let p = [(1.4, -6.0), (-3.6, 1.0), (-0.4, 1.0), (-1.4, 6.0), (3.6, -1.2), (0.4, -1.2)].map(|p| (x + p.0 + self.x, y + p.1 + self.y));
+        self.g.poly(&p, 0.5, c, self.a);
+    }
+
+    /// Headphones and their battery, ending at `right`.
+    pub fn headset(&self, right: f32, cy: f32, size: f32, d: &Model) {
+        let Some((p, charging)) = d.headset else { return };
+        let c = if charging { self.accent(GREEN) } else if p <= 20 { self.accent(RED) } else { self.ink() };
+        let digits = p.to_string().len() as f32;
+        let mut x = right - size * (0.62 * digits + 1.15) - 13.0;
+        if charging {
+            self.bolt((x + 3.6, cy), c);
+            x -= BOLT;
+        }
+        self.headphones(x, cy, c);
         self.text(&format!("{p} %"), [right - 60.0, cy - 10.0, 60.0, 20.0], size, 600, 1, 1.0);
     }
 
@@ -346,14 +375,7 @@ impl Pen<'_> {
             Mode::Compact => {
                 match (&d.media, d.timer.map(|t| t.0).or(d.stopwatch.map(|t| t.0))) {
                     (None, None) => {
-                        if d.headset.is_some() {
-                            self.text(&d.time, [13.0, 0.0, 70.0, h], 13.0, 600, -1, 1.0);
-                            self.headset(if d.battery.is_some() { w - 76.0 } else { w - 13.0 }, h / 2.0, 12.0, d);
-                            if let Some((p, c)) = d.battery {
-                                self.text(&format!("{p}"), [w - 75.0, 0.0, 34.0, h], 12.0, 500, 1, 0.8);
-                                self.battery(w - 37.0, h / 2.0, p, c);
-                            }
-                        } else if let Some((p, c)) = d.battery {
+                        if let Some((p, c)) = d.battery {
                             self.text(&d.time, [13.0, 0.0, 70.0, h], 13.0, 600, -1, 1.0);
                             self.text(&format!("{p}"), [60.0, 0.0, w - 60.0 - 41.0, h], 12.0, 500, 1, 0.8);
                             self.battery(w - 37.0, h / 2.0, p, c);
@@ -362,10 +384,7 @@ impl Pen<'_> {
                         }
                     }
                     (None, Some(_)) => self.text(&d.time, [13.0, 0.0, 70.0, h], 13.0, 600, -1, 1.0),
-                    (Some(_), None) => {
-                        self.bars(w - 34.0, h / 2.0, 15.0, d);
-                        self.headset(w - 46.0, h / 2.0, 12.0, d);
-                    }
+                    (Some(_), None) => self.bars(w - 34.0, h / 2.0, 15.0, d),
                     _ => {}
                 }
                 if let Some((left, total)) = d.timer {
@@ -398,6 +417,13 @@ impl Pen<'_> {
                 let (p, c) = d.battery.unwrap_or((100, true));
                 self.text(if c { d.t("Nabíja sa", "Charging") } else { d.t("Na batérii", "On battery") }, [18.0, 0.0, 130.0, h], 13.0, 600, -1, 1.0);
                 self.text(&format!("{p} %"), [120.0, 0.0, w - 120.0 - 52.0, h], 13.0, 600, 1, 1.0);
+                self.battery(w - 43.0, h / 2.0, p, c);
+            }
+            Mode::Headset => {
+                let (p, c) = d.headset.unwrap_or((100, true));
+                self.headphones(24.0, h / 2.0, self.ink());
+                self.text(d.t("Nabíja sa", "Charging"), [42.0, 0.0, 110.0, h], 13.0, 600, -1, 1.0);
+                self.text(&format!("{p} %"), [134.0, 0.0, w - 134.0 - 52.0, h], 13.0, 600, 1, 1.0);
                 self.battery(w - 43.0, h / 2.0, p, c);
             }
             Mode::Ring => {

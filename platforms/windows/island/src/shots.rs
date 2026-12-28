@@ -31,6 +31,13 @@ pub fn run(dir: &str) -> Result<()> {
             ("hs-full", Mode::Compact, true, false),
             ("hs-idle", Mode::Compact, false, false),
             ("hs-pc", Mode::Compact, false, false),
+            ("hs-a", Mode::Compact, true, false),
+            ("hs-b", Mode::Compact, true, false),
+            ("hs-c", Mode::Compact, true, false),
+            ("hs-timer", Mode::Compact, true, true),
+            ("hs-track", Mode::Track, true, false),
+            ("att-hs", Mode::Compact, true, false),
+            ("hs-charge", Mode::Headset, true, false),
             ("hs-home", Mode::Home, false, false),
             ("att-music", Mode::Compact, true, false),
             ("att-player", Mode::Player, true, false),
@@ -46,7 +53,8 @@ pub fn run(dir: &str) -> Result<()> {
             d.headset = match name {
                 "hs-low" => Some((8, false)),
                 "hs-full" => Some((100, true)),
-                _ => name.starts_with("hs").then_some((84, false)),
+                "hs-charge" | "hs-idle" | "hs-home" => Some((23, true)),
+                _ => name.contains("hs").then_some((84, false)),
             };
             for (style, glass) in [("glass", 1.0), ("solid", 0.0)] {
                 d.glass = glass > 0.5;
@@ -55,7 +63,7 @@ pub fn run(dir: &str) -> Result<()> {
                 let light = if bg == "light" { glass } else { 0.0 };
                 let tint = pages(&d).contains(&mode) as u8 as f32;
                 let hot = (mode == Mode::Player).then_some(Action::Toggle);
-                draw_island(&g, &d, Look { scale, w: sw, h: sh, r, glass, light, tint, attach: name.starts_with("att") as u8 as f32, away: 0.0, press: 0.0, art: [a[0] - sw / 2.0, a[1], a[2], a[3]], mode, prev: mode, fade: 1.0, hot }, true)?;
+                draw_island(&g, &d, Look { scale, w: sw, h: sh, r, glass, light, tint, attach: name.starts_with("att") as u8 as f32, away: 0.0, press: 0.0, split: match name { "hs-a" => 25.0, "hs-b" => 50.0, "hs-c" => 75.0, _ if side(mode, &d) => 100.0, _ => 0.0 }, art: [a[0] - sw / 2.0, a[1], a[2], a[3]], mode, prev: mode, fade: 1.0, hot }, true)?;
                 save(&g, &px, &format!("{dir}/out-{bg}-{style}-{name}.ppm"))?;
             }
         }
