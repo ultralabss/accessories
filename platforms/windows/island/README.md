@@ -34,7 +34,7 @@ After a change, broadcast the registered window message `UltraAccessories.Settin
 | `visibility` | `always`, `edge` (only when the pointer reaches the top edge) |
 | `lang` | `auto`, `sk`, `en` |
 | `music`, `volume`, `power` | `1`, `0` |
-| `headset` | `1`, `0` (battery of wireless headphones) |
+| `headset` | `1`, `0` (battery of wireless headphones, in a small island beside the main one) |
 | `hover` | `1`, `0` (opens only on click); with `visibility=edge` it always opens only on click |
 | `fullscreen_hide` | `1`, `0` |
 | `shelf_hotkey` | `Win+Shift+Z`; empty turns it off |

@@ -10,7 +10,11 @@ cbuffer C : register(b0) {
   float tint;     // extra tint for text-heavy layouts
   float2 dir;     // blur direction, uv
   float fillet;   // px, rounds the corner between an attached island and the screen edge
-  float pad;
+  float blend;    // px, how far the two shapes flow into each other
+  float2 c2;      // small island beside it: centre, half size and radius; no size hides it
+  float2 h2;
+  float r2;
+  float3 pad;
 };
 Texture2D bg : register(t0);
 Texture2D blurred : register(t1);
@@ -32,14 +36,23 @@ float4 blur(V i) : SV_Target {
   return float4(a / w, 1);
 }
 
-float sd(float2 p) {
+float box(float2 p, float2 h, float r) {
   float2 q = abs(p) - h + r;
   return min(max(q.x, q.y), 0) + length(max(q, 0)) - r;
 }
 
-// The box joined with the screen edge above it.
+// The island and the small one, joined by a neck while they are close.
+float sd(float2 px) {
+  float a = box(px - c, h, r);
+  if (h2.x < 0.5) return a;
+  float b = box(px - c2, h2, r2);
+  float k = max(blend, 1e-3), u = max(k - abs(a - b), 0) / k;
+  return min(a, b) - u * u * k * 0.25;
+}
+
+// The same joined with the screen edge above.
 float shape(float2 px) {
-  float d = sd(px - c);
+  float d = sd(px);
   float2 u = max(fillet - float2(d, px.y), 0);
   return max(fillet, min(d, px.y)) - length(u);
 }
@@ -51,18 +64,18 @@ float3 behind(float2 px, float sharp) {
 
 float4 ps(V i) : SV_Target {
   float2 p = i.p.xy - c;
-  float d = fillet > 0.5 ? shape(i.p.xy) : sd(p);
+  float d = fillet > 0.5 ? shape(i.p.xy) : sd(i.p.xy);
   float inside = saturate(0.5 - d);
 
   // Soft drop shadow, only outside the shape.
-  float ds = max(sd(p - float2(0, 5 * s)), 0) / (13 * s);
+  float ds = max(sd(i.p.xy - float2(0, 5 * s)), 0) / (13 * s);
   float sh = 0.30 * exp(-ds * ds * 2.2);
 
   float2 e = float2(1, 0);
   float2 q = i.p.xy;
   float2 n = fillet > 0.5
     ? float2(shape(q + e.xy) - shape(q - e.xy), shape(q + e.yx) - shape(q - e.yx))
-    : float2(sd(p + e.xy) - sd(p - e.xy), sd(p + e.yx) - sd(p - e.yx));
+    : float2(sd(q + e.xy) - sd(q - e.xy), sd(q + e.yx) - sd(q - e.yx));
   n /= max(length(n), 1e-3);
 
   // --- Liquid glass: a convex bezel bends the desktop behind it.
