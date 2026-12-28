@@ -57,6 +57,8 @@ const TEXT = {
   volumeNote: ["Krátko sa ukáže pri zmene", "Shown briefly when it changes"],
   power: ["Nabíjanie", "Charging"],
   powerNote: ["Po pripojení a odpojení nabíjačky", "When the charger is connected or removed"],
+  headset: ["Batéria slúchadiel", "Headphone battery"],
+  headsetNote: ["Len bezdrôtové slúchadlá", "Wireless headphones only"],
   hover: ["Roztiahnuť pri prejdení myšou", "Expand when the pointer is over it"],
   hoverNote: ["Ak je vypnuté, island sa otvorí kliknutím.", "When off, the island opens with a click."],
   fullscreen: ["Skryť pri appke na celú obrazovku", "Hide while an app is full screen"],

@@ -36,7 +36,7 @@ pub fn valid(key: &str, value: &str) -> bool {
         "visibility" => matches!(value, "always" | "edge"),
         "shelf_side" => matches!(value, "left" | "right"),
         "settings_theme" => matches!(value, "auto" | "light" | "dark"),
-        "music" | "volume" | "power" | "hover" | "fullscreen_hide" => matches!(value, "0" | "1"),
+        "music" | "volume" | "power" | "headset" | "hover" | "fullscreen_hide" => matches!(value, "0" | "1"),
         "alarms" => value.is_empty() || (value.split(',').all(time) && value.split(',').count() <= 4),
         "shelf_hotkey" => value.is_empty() || hotkey(value).is_some(),
         _ => false,

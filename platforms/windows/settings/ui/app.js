@@ -1,5 +1,5 @@
 "use strict";
-const DEFAULTS = { style: "glass", lang: "auto", settings_theme: "auto", accent: "blue", music: "1", volume: "1", power: "1", hover: "1", fullscreen_hide: "1", placement: "floating", visibility: "always", shelf_hotkey: "Win+Shift+Z", shelf_side: "right", alarms: "" };
+const DEFAULTS = { style: "glass", lang: "auto", settings_theme: "auto", accent: "blue", music: "1", volume: "1", power: "1", headset: "1", hover: "1", fullscreen_hide: "1", placement: "floating", visibility: "always", shelf_hotkey: "Win+Shift+Z", shelf_side: "right", alarms: "" };
 const $ = id => document.getElementById(id);
 const systemDark = matchMedia("(prefers-color-scheme: dark)");
 let state, page = "general", recording = false;
@@ -257,7 +257,7 @@ const PAGES = {
     gap: true,
     color: "#007aff",
     icon: '<rect class="f" x="1.5" y="4.6" width="13" height="6.8" rx="3.4"/>',
-    finds: ["show", "placement", "visibility", "music", "volume", "power", "hover", "fullscreen"],
+    finds: ["show", "placement", "visibility", "music", "volume", "power", "headset", "hover", "fullscreen"],
     body: () => [
       card(
         el("div", { class: "hero" + (state.running ? "" : " off"), "aria-hidden": "true" }, islandPicture(val("style"), val("placement"))),
@@ -265,7 +265,7 @@ const PAGES = {
       ),
       card(pictures("placement", "placement", ["floating", "attached"].map(p => [p, el("span", { class: "pic" }, islandPicture(val("style"), p)), tr(p)])), row("visibility", tr("visibility"), tr("edgeNote"), segments("visibility", tr("visibility"), [["always", tr("always")], ["edge", tr("edge")]])), val("visibility") === "edge" ? null : flag("hover", "hover", "hoverNote"), flag("fullscreen_hide", "fullscreen")),
       head("contents"),
-      card(flag("music", "music", "musicNote"), flag("volume", "volume", "volumeNote"), flag("power", "power", "powerNote")),
+      card(flag("music", "music", "musicNote"), flag("volume", "volume", "volumeNote"), flag("power", "power", "powerNote"), flag("headset", "headset", "headsetNote")),
     ],
   },
   alarms: {
