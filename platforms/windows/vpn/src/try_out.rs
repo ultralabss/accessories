@@ -22,6 +22,12 @@ pub fn try_out() {
     watch(true);
     if std::env::args().nth(1).as_deref() == Some("after") {
         until("tunnel gone after a crash, VPNs kept", |v| v.known && !v.on());
+        // WireGuard goes on without us.
+        if let Some(o) = view().other() {
+            switch_other(o);
+            sleep(Duration::from_millis(500));
+            until("WireGuard off", |v| !v.busy && v.other().is_none());
+        }
         for p in view().profiles {
             remove(&p.id);
         }
@@ -66,18 +72,26 @@ pub fn try_out() {
     let find = |v: &View, n: &str| v.others.iter().find(|o| o.name == n).cloned().unwrap();
     println!("      {:?}", view().others);
     switch_other(&find(&view(), "Praca"));
-    until("WireGuard on, ours off", |v| !v.on() && find(v, "Praca").phase == Some(Phase::Connected));
+    until("WireGuard on, ours stays", |v| v.on() && find(v, "Praca").phase == Some(Phase::Connected));
     until("counts", |v| find(v, "Praca").seconds.is_some_and(|s| (2..60).contains(&s)));
     switch_other(&find(&view(), "Zle"));
-    until("another one that fails", |v| v.trouble == Some(Trouble::Other("Zle".into())) && v.other().is_none());
+    until("another one that fails", |v| v.trouble == Some(Trouble::Other("Zle".into())) && find(v, "Praca").phase == Some(Phase::Connected));
+    disconnect();
+    until("only WireGuard", |v| !v.busy && !v.on() && v.other().is_some());
+    assert!(!toggle());
     switch_other(&find(&view(), "Praca"));
-    until("on again", |v| find(v, "Praca").phase == Some(Phase::Connected));
-    assert!(toggle());
-    until("off by the tile", |v| !v.busy && v.other().is_none());
+    sleep(Duration::from_millis(500));
+    until("none", |v| !v.busy && v.other().is_none());
     switch_other(&find(&view(), "Praca"));
     until("on", |v| find(v, "Praca").phase == Some(Phase::Connected));
     connect(&v.profiles[0].id);
-    until("ours again, WireGuard off", |v| v.other().is_none() && v.active.as_ref().is_some_and(|a| a.phase == Phase::Connected));
+    let shown = || windows_registry::CURRENT_USER.open(crate::sys::KEY).and_then(|k| k.get_string("Connected")).ok();
+    until("both", |v| v.other().is_some() && v.active.as_ref().is_some_and(|a| a.phase == Phase::Connected));
+    until("published", |_| shown() == v.profiles.iter().find(|p| p.id == view().active.unwrap().id).map(|p| p.name.clone()));
+    disconnect();
+    until("published no more", |v| !v.on() && shown().is_none());
+    connect(&v.profiles[0].id);
+    until("on for the crash", |v| v.active.as_ref().is_some_and(|a| a.phase == Phase::Connected));
     // Ends without a word, like a crash.
     std::process::abort();
 }

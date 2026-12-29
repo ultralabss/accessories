@@ -1,5 +1,5 @@
 //! What the menus use. Every call returns at once; the work happens on a thread, which then calls `changed`.
-use crate::{install, model::*, others::{self, openvpn, wireguard}, pipe, sys::*};
+use crate::{install, model::*, others::{self, openvpn, windows_own, wireguard}, pipe, sys::*};
 use std::{
     fs::{File, OpenOptions},
     os::windows::{fs::OpenOptionsExt, io::AsRawHandle},
@@ -54,6 +54,8 @@ impl View {
 enum Do {
     Other(Other, bool),
     Setup,
+    /// A VPN of Windows, how it went.
+    Dialled(String, Result<(), Trouble>),
     Watch(bool),
     Ask(Request),
     Clear,
@@ -91,7 +93,7 @@ pub fn connect(id: &str) {
 pub fn disconnect() {
     job(Do::Ask(Request::Disconnect));
 }
-/// Clicked: switches the VPN of another program, or does what has to come first. One VPN at a time, so the one in use ends.
+/// Clicked: switches the VPN of another program, or does what has to come first. Nothing else is switched off: others may well be in use together.
 pub fn switch_other(o: &Other) {
     match o.reach {
         Reach::Full => {
@@ -113,13 +115,14 @@ pub fn switch_other(o: &Other) {
 pub fn show_other(o: &Other) {
     others::show(o);
 }
-/// Switches the VPN used last on or off; false when there is none and the menu should open instead.
+/// Switches the VPN used last on or off; false when the menu should open instead.
 pub fn toggle() -> bool {
     let v = view();
     if v.on() {
         disconnect();
-    } else if let Some(o) = v.other() {
-        switch_other(o);
+    } else if v.other().is_some() {
+        // Perhaps several, and not ours to end with one click.
+        return false;
     } else if let Some(p) = v.profiles.iter().find(|p| p.id == v.last).or(v.profiles.first()) {
         connect(&p.id);
     } else {
@@ -150,12 +153,13 @@ struct Worker {
     used: Instant,
     /// A VPN of WireGuard on its way, and since when.
     want: Option<(String, Instant)>,
-    /// What OpenVPN was told and may not have done yet.
+    /// What OpenVPN or Windows was told and may not have done yet.
     sent: Vec<(String, bool, Instant)>,
     changed: Box<dyn Fn() + Send>,
 }
 impl Worker {
     fn run(mut self, jobs: Receiver<Do>) {
+        publish(None);
         // After a crash of this program its tunnel is still there for a while.
         let running = service(SERVICE_QUERY_STATUS).ok().flatten().is_some_and(|s| status(&s).is_ok_and(|s| s.dwCurrentState == SERVICE_RUNNING));
         if running {
@@ -196,6 +200,13 @@ impl Worker {
                     self.set(|v| v.busy = false);
                     self.look();
                 }
+                Ok(Do::Dialled(name, r)) => {
+                    self.sent.retain(|s| s.0 != name);
+                    if let Err(t) = r {
+                        self.set(|v| v.trouble = Some(t));
+                    }
+                    self.look();
+                }
                 Ok(Do::Setup) => {
                     let r = prepare();
                     self.set(|v| v.trouble = r.err());
@@ -203,21 +214,12 @@ impl Worker {
                     self.set(|v| v.busy = false);
                 }
                 Ok(Do::Other(o, on)) => {
-                    if on {
-                        self.leave(Some(&o));
-                        if view().active.is_some() {
-                            self.ask(&Request::Disconnect, false);
-                        }
-                    }
                     self.switch(&o, on);
                     self.look();
                 }
                 Ok(Do::Ask(r)) => {
                     let save = matches!(r, Request::Save(_));
                     self.set(|v| (v.busy, v.trouble) = (true, None));
-                    if matches!(r, Request::Connect(_)) {
-                        self.leave(None);
-                    }
                     let done = match if save { prepare() } else { Ok(()) } {
                         Ok(()) => self.ask(&r, true),
                         Err(t) => {
@@ -239,7 +241,12 @@ impl Worker {
         let old = v.clone();
         f(v);
         let new = *v != old;
+        let up = |v: &View| v.active.as_ref().filter(|a| a.phase != Phase::Connecting).and_then(|_| v.name().map(String::from));
+        let (was, is) = (up(&old), up(v));
         drop(g);
+        if was != is {
+            publish(is.as_deref());
+        }
         if new {
             (self.changed)();
         }
@@ -255,10 +262,11 @@ impl Worker {
             });
         }
         // The rest can be seen without the service.
-        let mut rest: Vec<Other> = openvpn::list().into_iter().chain(others::connect()).collect();
+        let mut rest: Vec<Other> = windows_own::list().into_iter().chain(openvpn::list()).chain(others::connect()).collect();
         self.sent.retain(|(id, on, since)| {
-            let Some(o) = rest.iter_mut().find(|o| o.app == App::OpenVpn && o.id == *id) else { return false };
-            if o.phase.is_some() == *on || since.elapsed() > Duration::from_secs(5) {
+            let Some(o) = rest.iter_mut().find(|o| o.app != App::WireGuard && o.id == *id) else { return false };
+            let long = if o.app == App::Windows { 90 } else { 5 };
+            if o.phase.is_some() == *on || since.elapsed() > Duration::from_secs(long) {
                 return false;
             }
             (o.phase, o.seconds) = (on.then_some(Phase::Connecting), None);
@@ -290,20 +298,25 @@ impl Worker {
                     self.want = Some((o.id.clone(), Instant::now()));
                 }
             }
-            App::OpenVpn => {
-                openvpn::switch(&o.id, on);
+            App::Windows if !on => {
+                if let Err(t) = windows_own::switch(&o.id, false) {
+                    self.set(|v| v.trouble = Some(t));
+                }
+            }
+            App::Windows | App::OpenVpn => {
+                if o.app == App::OpenVpn {
+                    openvpn::switch(&o.id, on);
+                } else {
+                    let id = o.id.clone();
+                    std::thread::spawn(move || {
+                        let r = windows_own::switch(&id, true);
+                        job(Do::Dialled(id, r));
+                    });
+                }
                 self.sent.retain(|s| s.0 != o.id);
                 self.sent.push((o.id.clone(), on, Instant::now()));
             }
             App::OpenVpnConnect => {}
-        }
-    }
-    /// Ends the VPNs of other programs before one of ours or `but` begins.
-    fn leave(&mut self, but: Option<&Other>) {
-        for o in view().others {
-            if o.phase.is_some() && o.reach == Reach::Full && but.is_none_or(|b| (b.app, &b.id) != (o.app, &o.id)) {
-                self.switch(&o, false);
-            }
         }
     }
     /// True when the service did what was asked. `asked`: by the user, so a failure is worth showing.
@@ -351,6 +364,15 @@ impl Worker {
     }
 }
 
+/// For the other parts of the app: the name of our VPN while its server has answered, in the registry of the user.
+/// Left behind by a crash, so it counts only while the adapter `ADAPTER` is up.
+fn publish(name: Option<&str>) {
+    use windows_registry::CURRENT_USER;
+    let _ = match name {
+        Some(n) => CURRENT_USER.create(KEY).and_then(|k| k.set_string("Connected", n)),
+        None => CURRENT_USER.remove_tree(KEY),
+    };
+}
 fn installed() -> bool {
     my_sid().is_ok_and(|s| install::ready(&s))
 }
