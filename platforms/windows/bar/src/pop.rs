@@ -58,6 +58,7 @@ pub enum Content {
     Network,
     Outputs,
     Weather,
+    Vpn,
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Act {
@@ -70,9 +71,10 @@ pub enum Act {
     /// The list of devices.
     Devices,
     Vpn,
+    /// Inside the page of the VPN.
+    InVpn(crate::vpn::Act),
     VpnMenu,
     Airplane,
-    AirplaneSettings,
     Night,
     Mic,
     Dark,
@@ -111,11 +113,11 @@ fn wide(c: f32, r: f32) -> [f32; 4] {
     [12.0 + c * 152.0, 12.0 + r * 60.0, 144.0, 52.0]
 }
 fn small(c: f32, r: f32) -> [f32; 4] {
-    [12.0 + c * 76.0, 132.0 + r * 72.0, 68.0, 64.0]
+    [12.0 + c * 76.0, 132.0 + r * (SMALL + GAP), 68.0, SMALL]
 }
 /// Brightness only where it can be set.
 fn sliders(m: &Model) -> (Option<[f32; 4]>, [f32; 4]) {
-    let at = |n: f32| [12.0, 276.0 + n * (SLIDER + GAP), 296.0, SLIDER];
+    let at = |n: f32| [12.0, 132.0 + 2.0 * (SMALL + GAP) + n * (SLIDER + GAP), 296.0, SLIDER];
     if m.bright.is_some() { (Some(at(0.0)), at(1.0)) } else { (None, at(0.0)) }
 }
 /// The slider above the sound devices.
@@ -130,7 +132,7 @@ fn lines(m: &Model) -> usize {
 
 impl Content {
     pub fn is_panel(&self) -> bool {
-        matches!(self, Content::Control | Content::Bluetooth | Content::Network | Content::Outputs | Content::Weather | Content::Menu(_))
+        matches!(self, Content::Control | Content::Bluetooth | Content::Network | Content::Outputs | Content::Weather | Content::Vpn | Content::Menu(_))
     }
     /// Width, height and corner radius.
     pub fn size(&self, m: &Model, text: impl Fn(&str, f32, i32) -> f32) -> (f32, f32, f32) {
@@ -141,6 +143,7 @@ impl Content {
             }
             Content::Label(s) => (text(s, 12.5, 600).min(340.0) + 24.0, 28.0, 14.0),
             Content::Preview(w, _) => (w.iter().map(|w| thumb_width(w.2) + 10.0).sum::<f32>() + 10.0, THUMB + 42.0, 18.0),
+            Content::Vpn => m.vpn.size(),
             Content::Control => (320.0, sliders(m).1[1] + SLIDER + 12.0, 28.0),
             Content::Network => (264.0, 104.0 + 32.0 * lines(m).max(1) as f32, 24.0),
             Content::Outputs => (300.0, 144.0 + 36.0 * m.status.outputs.len().clamp(1, 6) as f32, 24.0),
@@ -153,6 +156,7 @@ impl Content {
     pub fn buttons(&self, m: &Model) -> Vec<(Act, [f32; 4])> {
         match self {
             Content::Label(_) => vec![],
+            Content::Vpn => m.vpn.buttons().into_iter().map(|(a, r)| (Act::InVpn(a), r)).collect(),
             // As wide as the widest bubble; the pointer is inside anyway.
             Content::Menu(l) => rows(l).enumerate().filter(|(n, _)| !l[*n].text.is_empty() && !l[*n].off).map(|(n, (y, h))| (Act::Item(n), [0.0, y, 360.0, h])).collect(),
             Content::Preview(w, _) => {
@@ -169,9 +173,12 @@ impl Content {
             Content::Control => {
                 // What lies on top of another button comes before it.
                 let mut v = vec![];
-                for (n, (icon, body)) in [(Act::Wifi, Act::Network), (Act::Bluetooth, Act::Devices), (Act::Vpn, Act::VpnMenu), (Act::Airplane, Act::AirplaneSettings)].into_iter().enumerate() {
+                for (n, (icon, body)) in [(Act::Wifi, Act::Network), (Act::Bluetooth, Act::Devices), (Act::Vpn, Act::VpnMenu), (Act::Airplane, Act::Airplane)].into_iter().enumerate() {
                     let r = wide((n % 2) as f32, (n / 2) as f32);
-                    v.extend([(icon, icon_part(r)), (body, r)]);
+                    if icon != body {
+                        v.push((icon, icon_part(r)));
+                    }
+                    v.push((body, r));
                 }
                 for (n, act) in [Act::Night, Act::Dark, Act::Mic, Act::Access, Act::Share, Act::Shot, Act::Lock, Act::Settings].into_iter().enumerate() {
                     v.push((act, small((n % 4) as f32, (n / 4) as f32)));
@@ -216,7 +223,8 @@ pub fn lit(act: Act, m: &Model, dark: bool) -> bool {
     match act {
         Act::Wifi => st.wifi.unwrap_or(st.net != crate::status::Net::None),
         Act::Bluetooth => st.bluetooth == Some(true),
-        Act::Vpn => st.vpn.is_some(),
+        Act::Vpn => m.vpn.on() || st.vpn.is_some(),
+        Act::InVpn(a) => m.vpn.lit(a),
         Act::Airplane => st.airplane == Some(true),
         Act::Dark => dark,
         Act::Mute => m.volume.is_some_and(|v| !v.1),
@@ -624,11 +632,11 @@ pub fn tiles(m: &Model, f: Option<&Feels<Act>>, view: View, a: f32) -> Vec<Tile>
         }
     };
     let mut v = vec![];
-    for (n, act) in [Act::Network, Act::Devices, Act::VpnMenu, Act::AirplaneSettings].into_iter().enumerate() {
+    for (n, act) in [Act::Network, Act::Devices, Act::VpnMenu, Act::Airplane].into_iter().enumerate() {
         v.push(glass(wide((n % 2) as f32, (n / 2) as f32), &f.get(act), 0.0, view, a));
     }
     for (act, r) in Content::Control.buttons(m) {
-        if r[3] == 64.0 {
+        if r[3] == SMALL {
             let f = f.get(act);
             v.push(glass(r, &f, f.on.x, view, a));
         }
@@ -654,6 +662,7 @@ pub fn draw(i: &Ink, view: View, content: &Content, m: &Model, (w, h): (f32, f32
         i.g.text(s, [42.0, 12.0, 160.0, 26.0], 14.0, 600, -1, c, a);
     };
     match content {
+        Content::Vpn => crate::vpn::draw(&kit, &m.vpn, |a| f.get(Act::InVpn(a))),
         Content::Label(s) => i.g.text(s, [10.0, 0.0, w - 20.0, h], 12.5, 600, 0, c, 0.96 * a),
         Content::Menu(l) => {
             for (n, (item, (y, h))) in l.iter().zip(rows(l)).enumerate() {
@@ -721,8 +730,9 @@ pub fn draw(i: &Ink, view: View, content: &Content, m: &Model, (w, h): (f32, f32
                 (b, _) => onoff(b),
             };
             tile(Act::Bluetooth, Act::Devices, m.bluetooth_icon(), "Bluetooth", note);
-            tile(Act::Vpn, Act::VpnMenu, icons::SHIELD_CHECK, "VPN", st.vpn.as_deref().unwrap_or(t("Nepripojené", "Not connected")));
-            tile(Act::Airplane, Act::AirplaneSettings, icons::PLANE, t("Lietadlo", "Airplane"), onoff(st.airplane));
+            let below = m.vpn.tile();
+            tile(Act::Vpn, Act::VpnMenu, icons::SHIELD_CHECK, "VPN", below.as_deref().or(st.vpn.as_deref()).unwrap_or(t("Nepripojené", "Not connected")));
+            kit.plain(at(Act::Airplane), icons::PLANE, t("Lietadlo", "Airplane"), onoff(st.airplane), &f.get(Act::Airplane));
             let small = |act: Act, picture, name: &str| kit.small(at(act), picture, name, &f.get(act));
             small(Act::Night, icons::SUNSET, t("Nočné svetlo", "Night light"));
             small(Act::Dark, icons::MOON, t("Tmavý režim", "Dark mode"));

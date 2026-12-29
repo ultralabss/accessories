@@ -311,7 +311,7 @@ enum Reach {
 }
 
 /// Name of a program's file, also of those that may not be opened.
-fn name_of(pid: u32) -> String {
+pub fn name_of(pid: u32) -> String {
     unsafe {
         let Ok(s) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return String::new() };
         let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
@@ -689,6 +689,14 @@ mod tests {
                     SetWindowLongPtrW(h, GWLP_USERDATA, id as isize + 1000);
                     return LRESULT(0);
                 }
+                // One whose only entry has no name.
+                if m == WM_APP + 1 && l.0 as u32 & 0xffff == WM_RBUTTONUP {
+                    let m = CreatePopupMenu().unwrap();
+                    AppendMenuW(m, MF_OWNERDRAW, 1, None).unwrap();
+                    let _ = SetForegroundWindow(h);
+                    let _ = TrackPopupMenu(m, TPM_RETURNCMD, 50, 50, None, h, None);
+                    return LRESULT(0);
+                }
                 DefWindowProcW(h, m, w, l)
             }
         }
@@ -736,6 +744,13 @@ mod tests {
             std::thread::sleep(Duration::from_millis(700));
             assert_eq!(GetWindowLongPtrW(HWND(hwnd as _), GWLP_USERDATA), 0, "opened again later");
             assert!(!windows_of(std::process::id()).into_iter().any(|h| native(HWND(h as _))));
+            // Cannot be read: closed again, and the short menu is asked for.
+            for _ in 0..3 {
+                tx.send(Cmd::Open(tray::Icon { callback: WM_APP + 1, ..icon.clone() })).unwrap();
+                std::thread::sleep(Duration::from_millis(900));
+                assert!(matches!(slot.lock().unwrap().take(), Some((_, None))));
+                assert!(!windows_of(std::process::id()).into_iter().any(|h| native(HWND(h as _))));
+            }
         }
     }
 }
