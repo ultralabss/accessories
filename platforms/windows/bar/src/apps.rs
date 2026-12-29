@@ -1,0 +1,371 @@
+//! Running and pinned programs: which windows belong to which, their names, icons and starting.
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::{
+        mpsc::{channel, Sender},
+        Arc, Mutex,
+    },
+};
+use windows::{
+    core::*,
+    Win32::{
+        Foundation::*,
+        Graphics::{Dwm::*, Gdi::*, Imaging::*},
+        Storage::Packaging::Appx::GetApplicationUserModelId,
+        System::{Com::{StructuredStorage::PropVariantToStringAlloc, *}, Threading::*},
+        UI::{Input::KeyboardAndMouse::IsWindowEnabled, Shell::{PropertiesSystem::*, *}, WindowsAndMessaging::*},
+    },
+};
+
+const PKEY_AUMID: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0x9f4c2855_9f79_4b39_a8d0_e1d42de1d5f3), pid: 5 };
+const PKEY_DESCRIPTION: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0x0cef7d53_fa64_11d1_a203_0000f81fedee), pid: 3 };
+
+/// What a program is recognised by.
+#[derive(Clone, Default, Debug, PartialEq)]
+pub struct Ident {
+    pub aumid: Option<String>,
+    pub exe: String,
+}
+impl Ident {
+    /// Two different application ids are two programs even when they share an exe, such as web apps in a browser.
+    pub fn same(&self, o: &Ident) -> bool {
+        match (&self.aumid, &o.aumid) {
+            (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+            _ => !self.exe.is_empty() && self.exe.to_lowercase() == o.exe.to_lowercase(),
+        }
+    }
+    /// What the shell can open and draw an icon for.
+    fn source(&self) -> String {
+        match &self.aumid {
+            Some(a) if self.exe.is_empty() || a.contains('!') => format!("shell:AppsFolder\\{a}"),
+            _ => self.exe.clone(),
+        }
+    }
+}
+
+#[derive(Clone, Default, Debug, PartialEq)]
+pub struct App {
+    pub id: Ident,
+    /// Shortcut, exe or `shell:AppsFolder\…`; starts it and gives the icon.
+    pub open: String,
+    pub name: String,
+    pub pinned: bool,
+    pub windows: Vec<isize>,
+}
+
+fn pins_path() -> PathBuf {
+    crate::data_dir().join("dock.txt")
+}
+fn write_pins(apps: &[App]) -> String {
+    apps.iter().filter(|a| a.pinned).map(|a| format!("{}\t{}\t{}\t{}\n", a.name, a.open, a.id.aumid.as_deref().unwrap_or(""), a.id.exe)).collect()
+}
+fn read_pins(s: &str) -> Vec<App> {
+    s.lines()
+        .filter_map(|l| {
+            let mut p = l.split('\t');
+            let (name, open, aumid, exe) = (p.next()?, p.next()?, p.next()?, p.next()?);
+            (!open.is_empty()).then(|| App { id: Ident { aumid: Some(aumid.to_string()).filter(|a| !a.is_empty()), exe: exe.into() }, open: open.into(), name: name.into(), pinned: true, windows: vec![] })
+        })
+        .collect()
+}
+
+fn property(s: &IPropertyStore, key: &PROPERTYKEY) -> Option<String> {
+    unsafe {
+        let v = s.GetValue(key).ok()?;
+        let p = PropVariantToStringAlloc(&v).ok()?;
+        let t = p.to_string().ok();
+        CoTaskMemFree(Some(p.0 as _));
+        t.filter(|t| !t.is_empty())
+    }
+}
+
+/// The programs pinned to the Windows taskbar, as far as they are shortcuts.
+fn windows_pins() -> Vec<App> {
+    let dir = PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join(r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar");
+    let mut files: Vec<_> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk"))).collect();
+    files.sort_by_key(|p| p.metadata().and_then(|m| m.created()).ok());
+    let one = |p: &PathBuf| -> Result<App> {
+        unsafe {
+            let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+            link.cast::<IPersistFile>()?.Load(&HSTRING::from(p.as_os_str()), STGM_READ)?;
+            let mut b = [0u16; 1024];
+            let _ = link.GetPath(&mut b, std::ptr::null_mut(), 0);
+            let exe = String::from_utf16_lossy(&b[..b.iter().position(|c| *c == 0).unwrap_or(0)]);
+            let aumid = link.cast::<IPropertyStore>().ok().and_then(|s| property(&s, &PKEY_AUMID));
+            Ok(App { id: Ident { aumid, exe }, open: p.to_string_lossy().into(), name: p.file_stem().unwrap_or_default().to_string_lossy().into(), pinned: true, windows: vec![] })
+        }
+    };
+    let mut list = vec![App { id: Ident { aumid: Some("Microsoft.Windows.Explorer".into()), exe: format!("{}\\explorer.exe", std::env::var("WINDIR").unwrap_or(r"C:\Windows".into())) }, ..Default::default() }];
+    list[0].open = list[0].id.exe.clone();
+    list[0].name = if crate::slovak() { "Prieskumník" } else { "File Explorer" }.into();
+    list[0].pinned = true;
+    for a in files.iter().filter_map(|p| one(p).ok()) {
+        if !list.iter().any(|b| b.id.same(&a.id)) {
+            list.push(a);
+        }
+    }
+    list
+}
+
+/// Whether a window belongs on a taskbar.
+pub fn is_app(h: HWND) -> bool {
+    unsafe {
+        let style = GetWindowLongW(h, GWL_STYLE) as u32;
+        let ex = GetWindowLongW(h, GWL_EXSTYLE) as u32;
+        if !IsWindowVisible(h).as_bool() || style & WS_CHILD.0 != 0 {
+            return false;
+        }
+        let listed = ex & WS_EX_APPWINDOW.0 != 0;
+        if !listed && (ex & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE).0 != 0 || GetWindow(h, GW_OWNER).is_ok_and(|o| IsWindowVisible(o).as_bool())) {
+            return false;
+        }
+        let mut cloaked = 0u32;
+        let _ = DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut cloaked as *mut _ as _, 4);
+        cloaked == 0 && GetWindowTextLengthW(h) > 0
+    }
+}
+
+pub fn title(h: isize) -> String {
+    let mut b = [0u16; 256];
+    let n = unsafe { GetWindowTextW(HWND(h as _), &mut b) };
+    String::from_utf16_lossy(&b[..n.max(0) as usize])
+}
+
+fn identify(h: HWND) -> Ident {
+    unsafe {
+        let mut pid = 0;
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        let mut id = Ident { aumid: SHGetPropertyStoreForWindow::<IPropertyStore>(h).ok().and_then(|s| property(&s, &PKEY_AUMID)), ..Default::default() };
+        if let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
+            let (mut b, mut n) = ([0u16; 1024], 1024);
+            if QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(b.as_mut_ptr()), &mut n).is_ok() {
+                id.exe = String::from_utf16_lossy(&b[..n as usize]);
+            }
+            let mut n = 512;
+            if id.aumid.is_none() && GetApplicationUserModelId(p, &mut n, Some(PWSTR(b.as_mut_ptr()))) == ERROR_SUCCESS {
+                id.aumid = Some(String::from_utf16_lossy(&b[..n.saturating_sub(1) as usize]));
+            }
+            let _ = CloseHandle(p);
+        }
+        // Store apps share one host process, which says nothing about them.
+        if id.aumid.is_some() && id.exe.to_lowercase().ends_with("\\applicationframehost.exe") {
+            id.exe.clear();
+        }
+        id
+    }
+}
+
+fn describe(source: &str, exe: bool) -> Option<String> {
+    unsafe {
+        let i: IShellItem2 = SHCreateItemFromParsingName(&HSTRING::from(source), None).ok()?;
+        let s = if exe { i.GetString(&PKEY_DESCRIPTION).ok()? } else { i.GetDisplayName(SIGDN_NORMALDISPLAY).ok()? };
+        let t = s.to_string().ok();
+        CoTaskMemFree(Some(s.0 as _));
+        t.map(|t| t.trim().to_string()).filter(|t| !t.is_empty())
+    }
+}
+
+/// Pinned programs in their order, then the others in the order they were opened.
+pub struct Apps {
+    pub list: Vec<App>,
+    known: HashMap<isize, (u32, Ident)>,
+}
+
+impl Apps {
+    pub fn load() -> Apps {
+        let list = match std::fs::read_to_string(pins_path()) {
+            Ok(s) => read_pins(&s),
+            Err(_) => windows_pins(),
+        };
+        let a = Apps { list, known: Default::default() };
+        a.save();
+        a
+    }
+    pub fn save(&self) {
+        let new = write_pins(&self.list);
+        if std::fs::read_to_string(pins_path()).ok().as_deref() != Some(&new) {
+            if let Err(e) = std::fs::write(pins_path(), new) {
+                crate::log(&format!("dock.txt: {e}"));
+            }
+        }
+    }
+
+    /// Reads the open windows again. True when the dock has to change.
+    pub fn refresh(&mut self) -> bool {
+        extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
+            if is_app(h) {
+                unsafe { &mut *(l.0 as *mut Vec<isize>) }.push(h.0 as isize);
+            }
+            true.into()
+        }
+        let mut now: Vec<isize> = vec![];
+        let _ = unsafe { EnumWindows(Some(each), LPARAM(&mut now as *mut _ as isize)) };
+        let mut found = vec![];
+        for h in now {
+            let pid = {
+                let mut p = 0;
+                unsafe { GetWindowThreadProcessId(HWND(h as _), Some(&mut p)) };
+                p
+            };
+            // Handles are reused, so the process has to match too.
+            if self.known.get(&h).is_none_or(|k| k.0 != pid) {
+                self.known.insert(h, (pid, identify(HWND(h as _))));
+            }
+            found.push((h, self.known[&h].1.clone()));
+        }
+        self.known.retain(|h, _| found.iter().any(|f| f.0 == *h));
+        let old = self.list.clone();
+        merge(&mut self.list, found);
+        for a in self.list.iter_mut().filter(|a| a.name.is_empty()) {
+            let src = a.id.source();
+            let stem = || std::path::Path::new(&a.id.exe).file_stem().map(|s| s.to_string_lossy().to_string());
+            a.name = describe(&src, !src.starts_with("shell:")).or_else(stem).unwrap_or_else(|| a.windows.first().map_or(String::new(), |h| title(*h)));
+        }
+        old != self.list
+    }
+}
+
+/// Sorts windows into the list: known windows keep their order, new ones go last.
+fn merge(list: &mut Vec<App>, found: Vec<(isize, Ident)>) {
+    for a in list.iter_mut() {
+        a.windows.retain(|w| found.iter().any(|f| f.0 == *w));
+    }
+    for (h, id) in found {
+        if list.iter().any(|a| a.windows.contains(&h)) {
+            continue;
+        }
+        match list.iter_mut().find(|a| a.id.same(&id)) {
+            Some(a) => a.windows.push(h),
+            None => list.push(App { open: id.source(), id, windows: vec![h], ..Default::default() }),
+        }
+    }
+    list.retain(|a| a.pinned || !a.windows.is_empty());
+}
+
+pub fn open(what: &str) {
+    let what = HSTRING::from(what);
+    unsafe {
+        let r = ShellExecuteW(None, w!("open"), &what, None, None, SW_SHOWNORMAL);
+        if r.0 as isize <= 32 {
+            crate::log(&format!("open {what}: {}", r.0 as isize));
+        }
+    }
+}
+
+pub fn activate(h: isize) {
+    let h = HWND(h as _);
+    unsafe {
+        if IsIconic(h).as_bool() {
+            let _ = ShowWindowAsync(h, SW_RESTORE);
+        }
+        // A window blocked by a dialog hands over to that dialog.
+        let p = GetLastActivePopup(h);
+        let to = if !IsWindowEnabled(h).as_bool() && IsWindowVisible(p).as_bool() { p } else { h };
+        let _ = SetForegroundWindow(to);
+    }
+}
+pub fn minimize(h: isize) {
+    let _ = unsafe { ShowWindowAsync(HWND(h as _), SW_MINIMIZE) };
+}
+pub fn close(h: isize) {
+    let _ = unsafe { PostMessageW(Some(HWND(h as _)), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+}
+
+pub type Pixels = (u32, u32, Vec<u8>);
+/// Finished icons, waiting to become bitmaps.
+pub type IconSlot = Arc<Mutex<Vec<(String, Pixels)>>>;
+
+/// Loads icons on its own thread, because shell extensions can be slow.
+pub fn icon_loader(owner: HWND, msg: u32, slot: IconSlot) -> Sender<String> {
+    let (tx, rx) = channel::<String>();
+    let owner = owner.0 as isize;
+    std::thread::spawn(move || {
+        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        for what in rx {
+            match icon(&what) {
+                Ok(p) => {
+                    slot.lock().unwrap().push((what, p));
+                    let _ = unsafe { PostMessageW(Some(HWND(owner as _)), msg, WPARAM(0), LPARAM(0)) };
+                }
+                Err(e) => crate::log(&format!("icon {what}: {e}")),
+            }
+        }
+    });
+    tx
+}
+
+fn icon(what: &str) -> Result<Pixels> {
+    unsafe {
+        // The shortcut's target draws the icon without the little arrow.
+        let f: IShellItemImageFactory = SHCreateItemFromParsingName(&HSTRING::from(what), None)?;
+        let bmp = f.GetImage(SIZE { cx: 256, cy: 256 }, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK)?;
+        let read = || -> Result<Pixels> {
+            let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+            let src = wic.CreateBitmapFromHBITMAP(bmp, HPALETTE::default(), WICBitmapUsePremultipliedAlpha)?;
+            let (mut w, mut h) = (0, 0);
+            src.GetSize(&mut w, &mut h)?;
+            let mut px = vec![0; (w * h * 4) as usize];
+            src.CopyPixels(std::ptr::null(), w * 4, &mut px)?;
+            Ok((w, h, px))
+        };
+        let r = read();
+        let _ = DeleteObject(bmp.into());
+        r.map(trim)
+    }
+}
+
+/// Old programs have only small icons, which the shell puts in the middle of a large empty square.
+fn trim((w, h, px): Pixels) -> Pixels {
+    let (mut l, mut t, mut r, mut b) = (w, h, 0, 0);
+    for y in 0..h {
+        for x in 0..w {
+            if px[((y * w + x) * 4 + 3) as usize] > 8 {
+                (l, t, r, b) = (l.min(x), t.min(y), r.max(x + 1), b.max(y + 1));
+            }
+        }
+    }
+    let side = (r.saturating_sub(l)).max(b.saturating_sub(t));
+    if side == 0 || side * 10 > w.min(h) * 7 {
+        return (w, h, px);
+    }
+    let (ox, oy) = ((l + r).saturating_sub(side) / 2, (t + b).saturating_sub(side) / 2);
+    let mut out = vec![0; (side * side * 4) as usize];
+    for y in 0..side.min(h - oy) {
+        for x in 0..side.min(w - ox) {
+            let (a, c) = (((y * side + x) * 4) as usize, (((y + oy) * w + x + ox) * 4) as usize);
+            out[a..a + 4].copy_from_slice(&px[c..c + 4]);
+        }
+    }
+    (side, side, out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn id(aumid: &str, exe: &str) -> Ident {
+        Ident { aumid: Some(aumid.to_string()).filter(|a| !a.is_empty()), exe: exe.into() }
+    }
+
+    #[test]
+    fn windows_find_their_program() {
+        let mut list = read_pins("Chrome\tC:\\Chrome.lnk\tChrome\tC:\\chrome.exe\nPoznámky\tC:\\n.lnk\t\tC:\\Notepad.exe\n");
+        merge(&mut list, vec![(1, id("Chrome", "C:\\chrome.exe")), (2, id("Chrome._crx_a", "C:\\chrome.exe")), (3, id("", "c:\\NOTEPAD.exe")), (4, id("", "C:\\notepad.exe"))]);
+        assert_eq!(list.iter().map(|a| a.windows.clone()).collect::<Vec<_>>(), [vec![1], vec![3, 4], vec![2]]);
+        // The web app closes and disappears, the pinned ones stay.
+        merge(&mut list, vec![(4, id("", "C:\\notepad.exe"))]);
+        assert_eq!(list.iter().map(|a| a.windows.clone()).collect::<Vec<_>>(), [vec![], vec![4]]);
+        assert_eq!(read_pins(&write_pins(&list)).len(), 2);
+    }
+
+    #[test]
+    fn small_icons_fill_their_square() {
+        let mut px = vec![0u8; 16 * 16 * 4];
+        for (x, y) in [(6, 6), (9, 9)] {
+            px[(y * 16 + x) * 4 + 3] = 255;
+        }
+        let (w, h, out) = trim((16, 16, px));
+        assert_eq!((w, h, out[3], out[(3 * 4 + 3) * 4 + 3]), (4, 4, 255, 255));
+        assert_eq!(trim((2, 2, vec![255; 16])).0, 2);
+    }
+}
