@@ -43,37 +43,74 @@ pub fn run(dir: &str) -> Result<()> {
         ("Súbory", (0..4).map(|n| file(n, ["spolu.docx", "Správa o projekte s veľmi dlhým názvom, ktorý sa do riadka celkom určite nezmestí.docx", "sprievodca.pdf", "Správy"][n], "Dokumenty › Projekty")).collect()),
         ("Web", vec![Item { name: "sp".into(), detail: "Hľadať na webe".into(), pic: Pic::Line(icons::GLOBE), act: Do::Web("sp".into()) }]),
     ]);
-    let none = Layout::default();
+    let mut none = Layout::default();
+    none.body = 74.0;
+    let row = |i, s: &str, d: &str, act| Item { name: s.into(), detail: d.into(), pic: Pic::Line(i), act };
+    let clip = |n: u32, pic, s: &str, d: &str| Item { name: s.into(), detail: d.into(), pic, act: Do::Clip(n) };
+    let clear = || (row(icons::TRASH, "Vymazať všetko", "", Do::ClearClips), 150.0);
+    let clips = Layout::list(vec![(
+        "História schránky",
+        vec![
+            clip(1, Pic::Line(icons::FILE), "Ahoj, posielam ti tie podklady k projektu", "Text · 132 znakov · pred chvíľou"),
+            clip(2, Pic::Shell("clip:2".into()), "Obrázok", "1920 × 1080 · pred 4 min"),
+            clip(3, Pic::Line(icons::LINK), "https://github.com/microsoft/PowerToys", "Odkaz · pred 12 min"),
+            clip(4, Pic::Line(icons::FOLDER), "Faktúra december 2026.pdf + 2", "Súbory · pred 1 h"),
+        ],
+    )])
+    .footer(clear(), vec![]);
+    let place = |n: usize, s: &str| Item { name: s.into(), detail: String::new(), pic: Pic::Shell(n.to_string()), act: Do::Dir(s.into()) };
+    let files = Layout::default()
+        .tiles("Miesta", ["Plocha", "Stiahnuté", "Dokumenty", "Obrázky", "Hudba", "Videá"].iter().enumerate().map(|(n, s)| place(n, s)).collect())
+        .rows("Disky", vec![row(icons::DRIVE, "Disk C:", "212 GB voľných z 931 GB", Do::Dir("C:".into())), row(icons::DRIVE, "Disk D:", "1,4 TB voľných z 1,8 TB", Do::Dir("D:".into()))])
+        .end()
+        .footer((row(icons::FOLDER, "Otvoriť Prieskumníka", "", Do::Up), 190.0), vec![]);
+    let ring = |i, k, s: &str, d: &str| Item { name: s.into(), detail: d.into(), pic: Pic::Ring(i, k), act: Do::Link(s.into()) };
+    let load = Layout::list(vec![("Výkon počítača", vec![ring(icons::CPU, 23, "Procesor", "23 %"), ring(icons::MEMORY, 61, "Pamäť", "19,5 GB použitých z 32 GB"), ring(icons::DRIVE, 93, "Disk C:", "61 GB voľných z 931 GB")])]).footer((row(icons::CPU, "Otvoriť Správcu úloh", "", Do::Up), 190.0), vec![]);
     let text = |s: &str| {
         let mut f = Field::default();
         f.insert(s);
         f
     };
     let last = home.cells.len() - 1;
-    // Name, layout, text, selection, second button, asked once, glass, scrolled.
+    let still = Morph::default();
+    let there = Morph::new(&still, 1.0, &home, 0.0, &clips, 0.0, 1.0);
+    let found = Morph::new(&still, 1.0, &home, 0.0, &list, 0.0, 0.0);
+    // Name, layout, text, selection, second button, asked once, glass, scrolled, way, chosen
+    // button and the one under the pointer.
     let cases = [
-        ("home", &home, text(""), None, false, false, true, 0.0),
-        ("tile", &home, text(""), Some(4), false, false, false, 0.0),
-        ("off", &home, text(""), Some(last), false, true, true, 0.0),
-        ("results", &list, text("sp"), Some(0), false, false, true, 0.0),
-        ("scrolled", &list, text("sprava"), Some(5), true, false, true, 120.0),
-        ("nothing", &none, text("qwertz a ešte niečo veľmi dlhé, čo sa do poľa celkom určite nezmestí nijako"), None, false, false, true, 0.0),
+        ("home", &home, text(""), None, false, false, true, 0.0, (&still, 1.0), None, None),
+        ("off", &home, text(""), Some(last), false, true, true, 0.0, (&still, 1.0), None, Some(2)),
+        ("results", &list, text("sp"), Some(0), false, false, true, 0.0, (&still, 1.0), None, None),
+        ("scrolled", &list, text("sprava"), Some(5), true, false, false, 120.0, (&still, 1.0), None, None),
+        ("nothing", &none, text("qwertz a ešte niečo veľmi dlhé, čo sa do poľa celkom určite nezmestí nijako"), None, false, false, true, 0.0, (&still, 1.0), None, None),
+        ("clip", &clips, text(""), Some(1), false, false, true, 0.0, (&still, 1.0), Some(3), Some(3)),
+        ("files", &files, text(""), Some(1), false, false, true, 0.0, (&still, 1.0), Some(1), None),
+        ("load", &load, text(""), Some(0), false, false, true, 0.0, (&still, 1.0), None, None),
+        ("way1", &clips, text(""), None, false, false, true, 0.0, (&there, 0.2), Some(3), None),
+        ("way2", &clips, text(""), None, false, false, true, 0.0, (&there, 0.6), Some(3), None),
+        ("found1", &list, text("sp"), None, false, false, true, 0.0, (&found, 0.2), None, None),
+        ("found2", &list, text("sp"), None, false, false, true, 0.0, (&found, 0.6), None, None),
     ];
     for back in ["dark", "light"] {
         let (w, h, px) = decode_pixels(&std::fs::read(format!("{dir}/{back}.png")).expect("background"), None)?;
         let light = (back == "light") as u8 as f32;
-        for (name, l, field, sel, side, armed, glass, scroll) in &cases {
+        for (name, l, field, sel, side, armed, glass, scroll, way, tool, over) in &cases {
             let mut g = Gfx::new(Target::Offscreen, w, h)?;
             g.set_background(&px);
             let i = Ink::new(g, S);
+            let mut tools = crate::controls::Feels::default();
+            tools.step(0.0, false, (0..TOOLS).map(|n| (n, *tool == Some(n))), *over);
+            let view = View { k: 1.0, x: MARGIN, y: MARGIN };
+            let hint = match tool { Some(3) => "Hľadať v schránke", Some(_) => "Hľadať súbory a priečinky", _ => "Hľadať aplikácie, súbory…" };
             let empty = l.cells.is_empty().then_some("Nič sa nenašlo");
-            let tall = if empty.is_some() { FIELD + 74.0 } else { l.height(999.0) };
-            let look = Look { sk: true, field, caret: true, l, scroll: *scroll, sel: *sel, mark: (sel.map_or([0.0; 4], |s| l.cells[s].rect), sel.is_some() as u8 as f32), side: *side, armed: *armed, h: tall, most: 999.0, fresh: 1.0, empty };
+            let to = l.height(999.0);
+            let tall = if way.1 < 1.0 { home.height(999.0) + (to - home.height(999.0)) * way.1 } else { to };
+            let look = Look { sk: true, field, hint, caret: true, l, scroll: *scroll, sel: *sel, mark: (sel.map_or([0.0; 4], |s| l.cells[s].rect), sel.is_some() as u8 as f32), side: *side, armed: *armed, h: tall, most: 999.0, morph: way.0, fresh: way.1, empty, tools: &tools, over: *over, view };
             let li = if *glass { light } else { 0.0 };
             i.g.frame(consts(view::shape(1.0, tall, 1.0), S, *glass as u8 as f32, li), true, |_| {
-                i.view(View { k: 1.0, x: MARGIN, y: MARGIN });
+                i.view(view);
                 view::draw(&i, &look, li, &|p| {
-                    let (w, h, px) = app_icon(p.parse().unwrap());
+                    let (w, h, px) = if p.starts_with("clip") { (160, 90, [180u8, 120, 60, 255].repeat(160 * 90)) } else { app_icon(p.parse().unwrap()) };
                     i.g.bitmap(w, h, &px).ok()
                 })
             })?;

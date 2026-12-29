@@ -3,7 +3,7 @@
 //! out other disks.
 use crate::find;
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -17,13 +17,25 @@ struct Entry {
     len: u16,
     depth: u8,
     dir: bool,
+    /// Its contents are only in the cloud, so it is not opened.
+    away: bool,
     /// Days since 1970.
     day: u16,
+}
+/// A folder that was read: its entry, where its contents are in the list, and its own time of
+/// change, which moves whenever something in it is added, renamed or removed.
+#[derive(Clone, Copy)]
+struct Dir {
+    entry: u32,
+    first: u32,
+    count: u32,
+    stamp: Option<SystemTime>,
 }
 #[derive(Default)]
 pub struct Index {
     names: String,
     list: Vec<Entry>,
+    dirs: Vec<Dir>,
 }
 #[derive(Clone, PartialEq, Debug)]
 pub struct Found {
@@ -68,42 +80,74 @@ impl Index {
         if self.list.len() >= MOST || name.len() > u16::MAX as usize {
             return None;
         }
-        self.list.push(Entry { parent, at: self.names.len() as u32, len: name.len() as u16, depth, dir, day });
+        self.list.push(Entry { parent, at: self.names.len() as u32, len: name.len() as u16, depth, dir, away: false, day });
         self.names.push_str(name);
         Some(self.list.len() as u32 - 1)
     }
 
     /// Reads the folders level by level, so that what does not fit is what lies deepest.
     pub fn read(roots: &[Root], deepest: u8) -> Index {
+        Self::update(&Index::default(), roots, deepest).0
+    }
+
+    /// The same, but takes the contents of folders that have not changed from an older index.
+    /// Also tells how many folders had to be read.
+    pub fn update(old: &Index, roots: &[Root], deepest: u8) -> (Index, usize) {
         let mut x = Index::default();
-        let mut todo = VecDeque::new();
+        let mut read = 0;
+        let known: HashMap<u32, Dir> = old.dirs.iter().map(|d| (d.entry, *d)).collect();
+        // Entry here, entry in the old index, path, top of the disk with Windows, depth.
+        let mut todo: VecDeque<(u32, Option<u32>, PathBuf, bool, u8)> = VecDeque::new();
         for r in roots {
-            if let Some(i) = x.add(ROOT, &r.path.to_string_lossy(), 0, true, 0) {
-                todo.push_back((i, r.path.clone(), r.system, 0u8));
+            let name = r.path.to_string_lossy();
+            if let Some(i) = x.add(ROOT, &name, 0, true, 0) {
+                let was = old.list.iter().position(|e| e.parent == ROOT && old.name(e) == name).map(|i| i as u32);
+                todo.push_back((i, was, r.path.clone(), r.system, 0u8));
             }
         }
-        while let Some((parent, path, top, depth)) = todo.pop_front() {
+        while let Some((parent, was, path, top, depth)) = todo.pop_front() {
             if x.list.len() >= MOST {
                 break;
             }
-            for e in std::fs::read_dir(&path).into_iter().flatten().flatten() {
-                // Neither needs another question to the disk on Windows.
-                let (Ok(t), Ok(m)) = (e.file_type(), e.metadata()) else { continue };
-                let (hidden, away) = skip(&m);
-                let name = e.file_name();
-                let Some(name) = name.to_str().filter(|n| !hidden && !t.is_symlink() && !boring(n)) else { continue };
-                if top && t.is_dir() && system(name) {
-                    continue;
+            let stamp = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+            let first = x.list.len() as u32;
+            let before = was.and_then(|w| known.get(&w));
+            if let Some(d) = before.filter(|d| stamp.is_some() && d.stamp == stamp) {
+                for n in d.first..d.first + d.count {
+                    let e = &old.list[n as usize];
+                    let name = old.name(e);
+                    let Some(i) = x.add(parent, name, depth + 1, e.dir, e.day) else { break };
+                    if e.dir && !e.away && depth + 1 < deepest {
+                        todo.push_back((i, Some(n), path.join(name), false, depth + 1));
+                    }
+                    x.list[i as usize].away = e.away;
                 }
-                let Some(i) = x.add(parent, name, depth + 1, t.is_dir(), m.modified().map_or(0, day)) else { break };
-                if t.is_dir() && !away && depth + 1 < deepest {
-                    todo.push_back((i, e.path(), false, depth + 1));
+            } else {
+                read += 1;
+                // Folders inside a changed one may still be as they were.
+                let olds: HashMap<&str, u32> = before.map(|d| (d.first..d.first + d.count).filter(|n| old.list[*n as usize].dir).map(|n| (old.name(&old.list[n as usize]), n)).collect()).unwrap_or_default();
+                for e in std::fs::read_dir(&path).into_iter().flatten().flatten() {
+                    // Neither needs another question to the disk on Windows.
+                    let (Ok(t), Ok(m)) = (e.file_type(), e.metadata()) else { continue };
+                    let (hidden, away) = skip(&m);
+                    let name = e.file_name();
+                    let Some(name) = name.to_str().filter(|n| !hidden && !t.is_symlink() && !boring(n)) else { continue };
+                    if top && t.is_dir() && system(name) {
+                        continue;
+                    }
+                    let Some(i) = x.add(parent, name, depth + 1, t.is_dir(), m.modified().map_or(0, day)) else { break };
+                    x.list[i as usize].away = away;
+                    if t.is_dir() && !away && depth + 1 < deepest {
+                        todo.push_back((i, olds.get(name).copied(), e.path(), false, depth + 1));
+                    }
                 }
             }
+            x.dirs.push(Dir { entry: parent, first, count: x.list.len() as u32 - first, stamp });
         }
         x.names.shrink_to_fit();
         x.list.shrink_to_fit();
-        x
+        x.dirs.shrink_to_fit();
+        (x, read)
     }
 
     fn name(&self, e: &Entry) -> &str {
@@ -114,8 +158,8 @@ impl Index {
         if e.parent == ROOT { PathBuf::from(self.name(e)) } else { self.path(e.parent as usize).join(self.name(e)) }
     }
 
-    /// The best `n` for a folded query.
-    pub fn search(&self, q: &str, n: usize, today: u16) -> Vec<Found> {
+    /// The best `n` for a folded query, everywhere or only somewhere inside a folder.
+    pub fn search(&self, q: &str, under: Option<&Path>, n: usize, today: u16) -> Vec<Found> {
         let mut best: Vec<(i32, usize)> = vec![];
         let mut name = String::new();
         for (i, e) in self.list.iter().enumerate().filter(|e| e.1.parent != ROOT) {
@@ -129,7 +173,7 @@ impl Index {
                 32..=180 => 10,
                 _ => 0,
             } - 4 * e.depth as i32;
-            if best.len() < n || s > best[n - 1].0 {
+            if (best.len() < n || s > best[n - 1].0) && under.is_none_or(|u| self.path(i).starts_with(u)) {
                 best.insert(best.partition_point(|b| b.0 >= s), (s, i));
                 best.truncate(n);
             }
@@ -146,17 +190,13 @@ pub fn today() -> u16 {
 }
 
 /// Joins the answers of more indexes and leaves out what has been deleted meanwhile.
-pub fn search(all: &[std::sync::Arc<Index>], q: &str, n: usize) -> Vec<Found> {
-    let mut out: Vec<Found> = all.iter().flat_map(|x| x.search(q, n * 2, today())).collect();
+pub fn search(all: &[std::sync::Arc<Index>], q: &str, under: Option<&Path>, n: usize) -> Vec<Found> {
+    let mut out: Vec<Found> = all.iter().flat_map(|x| x.search(q, under, n * 2, today())).collect();
     out.sort_by_key(|f| -f.score);
     let mut seen = std::collections::HashSet::new();
     out.into_iter().filter(|f| seen.insert(f.path.clone()) && f.path.exists()).take(n).collect()
 }
 
-/// Where new files usually appear.
-pub fn fresh(home: &Path) -> Vec<Root> {
-    ["Desktop", "Downloads", "Documents", "Pictures", r"Pictures\Screenshots", "Videos"].iter().map(|d| Root { path: home.join(d), system: false }).filter(|r| r.path.is_dir()).collect()
-}
 
 #[cfg(test)]
 mod tests {
@@ -171,12 +211,41 @@ mod tests {
         }
         let roots = [Root { path: d.clone(), system: true }];
         let x = std::sync::Arc::new(Index::read(&roots, 20));
-        let names = |q: &str| search(&[x.clone(), x.clone()], q, 9).iter().map(|f| f.path.file_name().unwrap().to_string_lossy().to_string()).collect::<Vec<_>>();
+        let names = |q: &str| search(&[x.clone(), x.clone()], q, None, 9).iter().map(|f| f.path.file_name().unwrap().to_string_lossy().to_string()).collect::<Vec<_>>();
         assert_eq!(names("faktura"), ["faktura.txt", "Faktúra december.pdf"]);
         assert_eq!(names("faktury"), ["Faktúry"]);
         std::fs::remove_file(d.join("sub/other.txt")).unwrap();
         assert!(names("other").is_empty());
-        assert_eq!(Index::read(&roots, 1).search("faktura", 9, today()), []);
+        assert_eq!(Index::read(&roots, 1).search("faktura", None, 9, today()), []);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn reads_only_what_changed() {
+        let d = std::env::temp_dir().join(format!("ultra-update-{}", std::process::id()));
+        for p in ["a/b/c/one.txt", "a/two.txt", "x/y/three.txt"] {
+            std::fs::create_dir_all(d.join(p).parent().unwrap()).unwrap();
+            std::fs::write(d.join(p), "").unwrap();
+        }
+        let roots = [Root { path: d.clone(), system: false }];
+        let names = |x: &Index| {
+            let mut l: Vec<_> = (0..x.list.len()).map(|i| x.path(i)).collect();
+            l.sort();
+            l
+        };
+        let (x, all) = Index::update(&Index::default(), &roots, 20);
+        assert_eq!(all, 6);
+        let (same, n) = Index::update(&x, &roots, 20);
+        assert_eq!((names(&same), n), (names(&x), 0));
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        std::fs::write(d.join("a/b/c/new.txt"), "").unwrap();
+        std::fs::remove_file(d.join("a/two.txt")).unwrap();
+        std::fs::rename(d.join("x/y"), d.join("x/z")).unwrap();
+        // Changed: a, a/b/c, x, and the folder with a new name.
+        let (now, n) = Index::update(&same, &roots, 20);
+        assert_eq!((names(&now), n), (names(&Index::read(&roots, 20)), 4));
+        let inside = now.search("txt", Some(&d.join("x")), 9, 0);
+        assert_eq!(inside.iter().map(|f| f.path.clone()).collect::<Vec<_>>(), [d.join("x/z/three.txt")]);
         std::fs::remove_dir_all(d).unwrap();
     }
 
