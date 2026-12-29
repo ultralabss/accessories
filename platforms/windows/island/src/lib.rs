@@ -200,6 +200,7 @@ struct App {
     gfx: Gfx,
     d: Model,
     audio: Option<audio::Audio>,
+    audio_try: Instant,
     cfg: Config,
     clipboard: Option<Instant>,
     /// Running since, and seconds collected before that.
@@ -340,6 +341,7 @@ impl App {
                 (t.wHour as u8, t.wMinute as u8)
             },
             audio,
+            audio_try: Instant::now() + Duration::from_secs(5),
             headset: None,
             media_tx: media::start(input, WM_MEDIA, media_slot.clone()),
             media_slot,
@@ -1430,6 +1432,14 @@ config::set("style", if glass { "glass" } else { "solid" });
             }
         }
         self.follow_drag();
+        // Sound may not be ready yet when Windows has just started.
+        if self.audio.is_none() && now >= self.audio_try {
+            self.audio_try = now + Duration::from_secs(10);
+            self.audio = audio::Audio::new(self.input, WM_VOLUME, WM_AUDIODEV).ok();
+            if let Some(v) = self.audio.as_ref().and_then(|a| a.volume()) {
+                (self.d.volume, self.d.muted) = v;
+            }
+        }
         if self.moved.is_some_and(|t| now >= t) {
             self.moved = None;
             if place() != (self.area, self.scale) {
