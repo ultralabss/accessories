@@ -39,6 +39,8 @@ pub struct Config {
     pub edge: Edge,
     pub size: f32,
     pub zoom: bool,
+    /// A click beside the dock shows the desktop.
+    pub desktop: bool,
     pub preview: bool,
     pub hide_taskbar: bool,
     pub block: bool,
@@ -88,6 +90,7 @@ impl Config {
             },
             size: get("dock_size").and_then(|v| v.parse().ok()).filter(|v: &f32| v.is_finite()).unwrap_or(48.0).clamp(SIZES.0, SIZES.1),
             zoom: on("dock_zoom"),
+            desktop: on("dock_desktop"),
             preview: on("dock_preview"),
             hide_taskbar: get("taskbar") != Some("keep"),
             block: on("block"),

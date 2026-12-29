@@ -10,7 +10,6 @@ mod media;
 #[cfg(feature = "shots")]
 mod shots;
 mod shelf;
-#[allow(dead_code)]
 mod slide;
 mod snap;
 mod sound;
@@ -22,6 +21,7 @@ use config::Config;
 use fullscreen::{State, POLL};
 use media::Cmd;
 use shelf::Shelf;
+use slide::{Act, Slide, Way};
 use sound::Sound;
 use std::{
     cell::RefCell,
@@ -250,8 +250,12 @@ struct App {
     watch: fullscreen::Watch,
     screen: State,
     checked: Instant,
-    /// The windows are hidden, after the island has left the screen.
+    /// The picture is hidden, after the island has left the screen.
     off: bool,
+    /// The window for the mouse is there.
+    input_on: bool,
+    /// Moves the island over a program in full screen, instead of the springs.
+    slide: Slide,
     reduced: bool,
     dirty: bool,
     phase: f32,
@@ -333,6 +337,8 @@ impl App {
             screen: State::Shown,
             checked: Instant::now(),
             off: false,
+            input_on: true,
+            slide: Slide::default(),
             reduced: !anim.as_bool(),
             dirty: true,
             phase: 0.0,
@@ -376,9 +382,7 @@ impl App {
             capture::start(self.input, WM_BACKGROUND, vec![(self.area, self.bg_slot.clone())]);
         }
         if self.screen == State::Called {
-            self.gfx.has_bg = false;
-            self.bg.clear();
-            self.light = Spring::at(0.0);
+            self.plain();
         }
         if !self.d.glass {
             self.light.to = 0.0;
@@ -468,20 +472,83 @@ config::set("style", if glass { "glass" } else { "solid" });
         if new == State::Hidden {
             (self.expanded, self.hover, self.hover_since, self.hold, self.dots) = (None, false, None, None, None);
             self.press.to = 0.0;
-            // It no longer takes the mouse; the picture follows once it has left the screen.
-            let _ = unsafe { ShowWindow(self.input, SW_HIDE) };
-        } else if old == State::Hidden {
-            self.off = false;
-            for h in [self.render, self.input] {
-                unsafe {
-                    let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
-                    // What covers the screen can be topmost as well.
-                    let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-                }
+        }
+        // Over the program the slide has its own ways; it begins once the usual animation has left.
+        if new == State::Shown && self.slide.active() {
+            if !self.slide.end(None) {
+                // Out of sight by itself before the picture goes back to its place.
+                self.away = Spring::at(1.0);
+                let _ = self.draw();
             }
+            self.gfx.offset(true, 0.0);
+        } else if self.slides() {
+            return self.retarget();
+        }
+        if old == State::Hidden {
+            self.off = false;
+            self.raise(self.render);
         }
         self.apply_style();
         self.retarget();
+    }
+
+    fn raise(&self, h: HWND) {
+        // What covers the screen can be topmost as well.
+        let _ = unsafe { SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW) };
+    }
+
+    /// Whether Windows moves the finished picture, as it does over a program in full screen.
+    fn slides(&self) -> bool {
+        self.screen != State::Shown && !self.reduced && self.gfx.slides() && (self.slide.active() || self.off)
+    }
+
+    fn step_slide(&mut self, now: Instant) -> Result<()> {
+        if self.slides() {
+            let way = Way { vertical: true, far: -(TOP + self.size[1].to + 26.0) * self.scale };
+            match self.slide.step(&self.gfx, way, self.screen == State::Called, self.watch.ready(), now) {
+                Act::Show => {
+                    self.plain();
+                    self.retarget();
+                    self.settle();
+                    self.off = false;
+                    self.draw()?;
+                    self.raise(self.render);
+                }
+                Act::Hide => {
+                    self.off = true;
+                    self.away = Spring::at(1.0);
+                    let _ = unsafe { ShowWindow(self.render, SW_HIDE) };
+                }
+                Act::Keep => {}
+            }
+        }
+        // It takes the mouse only while it is in its place, never on the way or while it is gone.
+        let on = match self.screen {
+            State::Shown => true,
+            State::Called => !self.slide.active() && !self.off || self.slide.here(),
+            State::Hidden => false,
+        };
+        if on != self.input_on {
+            self.input_on = on;
+            if on { self.raise(self.input) } else { let _ = unsafe { ShowWindow(self.input, SW_HIDE) }; }
+        }
+        Ok(())
+    }
+
+    /// Glass without the desktop behind it.
+    fn plain(&mut self) {
+        self.gfx.has_bg = false;
+        self.bg.clear();
+        self.light = Spring::at(0.0);
+    }
+
+    /// Ends every animation at once.
+    fn settle(&mut self) {
+        for s in self.size.iter_mut().chain(&mut self.art).chain([&mut self.glass, &mut self.light, &mut self.tint, &mut self.attach, &mut self.away, &mut self.press, &mut self.split, &mut self.spread]).chain(&mut self.lit) {
+            self.dirty |= s.x != s.to;
+            *s = Spring::at(s.to);
+        }
+        self.fade = 1.0;
     }
 
     /// The shortcut: keeps what is selected in Explorer or was just copied, else opens or closes the files.
@@ -639,6 +706,11 @@ config::set("style", if glass { "glass" } else { "solid" });
     fn rebuild(&mut self) -> Result<()> {
         // A window can hold only one composition target, so release the old one first.
         // Direct2D bitmaps belong to the old device as well.
+        if self.slide.active() && !self.slide.end(None) {
+            self.off = true;
+            self.away = Spring::at(1.0);
+            let _ = unsafe { ShowWindow(self.render, SW_HIDE) };
+        }
         self.d.art = None;
         self.d.shelf.forget_bitmaps();
         self.gfx.release();
@@ -703,7 +775,7 @@ config::set("style", if glass { "glass" } else { "solid" });
         self.spread.to = if m == Mode::Pick { 100.0 } else { 0.0 };
         self.tint.to = view::expanded(m) as u8 as f32;
         self.attach.to = self.cfg.attached as u8 as f32;
-        self.away.to = !self.shown() as u8 as f32;
+        self.away.to = (!self.shown() && !self.slide.active()) as u8 as f32;
         capture::set_active((self.shown() || self.away.x < 1.0) as u32);
         // The hit area reaches the top screen edge, so a fast flick upwards also lands on it.
         // While the island is away, only a thin strip of the edge listens for the pointer.
@@ -1212,6 +1284,7 @@ config::set("style", if glass { "glass" } else { "solid" });
         }
         self.follow_drag();
         self.check_screen(false);
+        self.step_slide(now)?;
         if self.dots.is_some_and(|(_, t)| now - t >= HOLD) {
             self.split_pages();
         }
@@ -1251,10 +1324,7 @@ config::set("style", if glass { "glass" } else { "solid" });
 
         let mut moving = false;
         if self.reduced {
-            for s in self.size.iter_mut().chain(&mut self.art).chain([&mut self.glass, &mut self.light, &mut self.tint, &mut self.attach, &mut self.away, &mut self.press, &mut self.split, &mut self.spread]).chain(&mut self.lit) {
-                self.dirty |= s.x != s.to;
-                *s = Spring::at(s.to);
-            }
+            self.settle();
         } else {
             for s in &mut self.size {
                 moving |= s.step(dt, 330.0, 27.0);
@@ -1297,12 +1367,14 @@ config::set("style", if glass { "glass" } else { "solid" });
         self.last = now;
         let away = self.away.x >= 1.0 && self.away.to >= 1.0;
         capture::set_active(!away as u32);
-        if away && self.screen == State::Hidden && !self.off {
+        if away && self.screen == State::Hidden && !self.off && !self.slide.active() {
             self.off = true;
             let _ = unsafe { ShowWindow(self.render, SW_HIDE) };
         }
         let hidden = self.off || away;
-        let draw = !hidden && (moving || bars || self.dirty);
+        // On its way it stays as it was drawn, so that nothing waits for a busy graphics card.
+        let still = self.slide.active() && !self.slide.here();
+        let draw = !hidden && !still && (moving || bars || self.dirty);
         if draw {
             self.dirty = false;
         }
@@ -1342,6 +1414,9 @@ config::set("style", if glass { "glass" } else { "solid" });
         }
         if self.cfg.fullscreen_hide {
             wait = wait.min(if self.screen == State::Shown { Duration::from_secs(1) } else { POLL });
+        }
+        if let Some(t) = self.slide.wait(now) {
+            wait = wait.min(t);
         }
         if let Some((_, t)) = self.dots {
             wait = wait.min((t + HOLD).saturating_duration_since(now));

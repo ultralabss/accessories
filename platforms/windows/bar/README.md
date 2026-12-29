@@ -35,6 +35,7 @@ In `%APPDATA%\Ultra Accessories\island.cfg`, shared with the island, default fir
 | `dock_size` | `48`, from 28 to 80 |
 | `dock_zoom` | `1`, `0` (icons grow under the pointer) |
 | `dock_preview` | `1`, `0` (windows of the program after a longer hover, with the name below) |
+| `dock_desktop` | `1`, `0` (a click in the dock's strip beside it shows the desktop, another click there or on the dock, Esc, or going to any program brings all windows back, that program on top) |
 | `bar` | `1`, `0` |
 | `bar_place` | `corner`, `island` (bubble beside it), `dock` (directly beside the dock; needs the dock) |
 | `bar_date` | `ddd dd MM` |
@@ -42,7 +43,7 @@ In `%APPDATA%\Ultra Accessories\island.cfg`, shared with the island, default fir
 | `weather` | `1`, `0` |
 | `weather_place` | empty for the location from Windows, or `lat,lon` |
 | `taskbar` | `hide`, `keep` |
-| `block` | `1`, `0` (windows cannot be dragged over the bar and the dock) |
+| `block` | `1`, `0` (windows cannot be dragged over the bar and the dock). A window dragged to the top gets our own choice of layouts below the strip, because Windows' own sits at the very edge of the screen and cannot be moved |
 
 `style`, `placement`, `lang` and `fullscreen_hide` are the island's.
 
