@@ -101,6 +101,16 @@ pub fn log(s: &str) {
         let _ = writeln!(f, "{s}");
     }
 }
+/// The island shows a microphone, or no longer does; what exactly is a property of its window.
+fn microphone_message() -> u32 {
+    static ID: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *ID.get_or_init(|| unsafe { RegisterWindowMessageW(w!("UltraAccessories.Microphone")) })
+}
+/// The island asks for the menu of the tray icon of a program (its process), at the pointer.
+fn tray_menu_message() -> u32 {
+    static ID: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *ID.get_or_init(|| unsafe { RegisterWindowMessageW(w!("UltraAccessories.TrayMenu")) })
+}
 pub fn taskbar_created() -> u32 {
     static ID: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     *ID.get_or_init(|| unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) })
@@ -193,7 +203,7 @@ extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                 let p = ICONS.with_borrow(|i| i.iter().find(|i| i.0 == w.0 as isize).copied());
                 return LRESULT(p.map_or(0, |(_, x, y)| 1 << 32 | (y as u16 as isize) << 16 | x as u16 as isize));
             }
-            _ if win == Win::Bar && (m == taskbar_created() || m == config::changed_message()) => push(Event::Input(win, m, w, l)),
+            _ if win == Win::Bar && (m == taskbar_created() || m == config::changed_message() || m == microphone_message() || m == tray_menu_message()) => push(Event::Input(win, m, w, l)),
             _ => {}
         }
     }
@@ -300,6 +310,8 @@ enum Menu {
     /// Key of an icon in the dock and the windows its program had.
     App(String, Vec<isize>),
     Tray(tray::Icon),
+    /// Stands in for a menu that cannot be read.
+    Short(tray::Icon),
 }
 struct OpenMenu {
     menu: Menu,
@@ -330,6 +342,8 @@ struct App {
     panel: Pop,
     d: bar::Model,
     layout: Layout,
+    /// The bar without and with its tray icons, while they go in or come out.
+    fold: Option<(Layout, Layout)>,
     bar_x: Spring,
     bar_len: Spring,
     bar_show: Spring,
@@ -438,6 +452,7 @@ impl App {
             panel: Pop::new(panel, panel_in),
             d: bar::Model { sk: slovak(), vpn: vpn::Menu::new(slovak()), open: cfg.tray_open, battery: status::battery(), lang: status::language(), ..Default::default() },
             layout: Layout { size: (0.0, bar::LINE), items: vec![] },
+            fold: None,
             bar_x: Spring::at(0.0),
             bar_len: Spring::at(0.0),
             bar_show: Spring::at(0.0),
@@ -834,6 +849,11 @@ impl App {
         set_language(&new.lang);
         self.d.sk = slovak();
             self.d.vpn.sk = slovak();
+        if self.d.open != new.tray_open && !self.d.tray.is_empty() {
+            // Filled by the layout that follows.
+            let none = || Layout { size: (0.0, 0.0), items: vec![] };
+            self.fold = Some((none(), none()));
+        }
         self.d.open = new.tray_open;
         self.size = new.size;
         if (new.weather, new.weather_place) != (old.weather, old.weather_place) {
@@ -880,9 +900,9 @@ impl App {
         let _ = self.weather_tx.send(self.cfg.weather.then_some(self.cfg.weather_place));
     }
 
-    /// Follows the island only while the bar stands next to it.
+    /// Follows the island only while the bar shares the top of the screen with it.
     fn follow_island(&mut self) {
-        let want = (self.cfg.bar && self.cfg.place == Place::Island).then(|| unsafe { FindWindowW(w!("UltraIslandInput"), None) }.ok()).flatten().map(|h| h.0 as isize);
+        let want = (self.cfg.bar && self.cfg.place != Place::Dock).then(|| unsafe { FindWindowW(w!("UltraIslandInput"), None) }.ok()).flatten().map(|h| h.0 as isize);
         if self.island.map(|i| i.0) != want {
             unsafe {
                 if let Some((_, k)) = self.island.take() {
@@ -910,6 +930,13 @@ impl App {
     }
 
     /// Resting places of the dock and the bar.
+    /// How far the island reaches to the right of the middle of the screen.
+    fn island_reach(&self) -> Option<f32> {
+        let mut r = RECT::default();
+        unsafe { GetWindowRect(HWND(self.island?.0 as _), &mut r) }.ok()?;
+        Some((r.right - self.screen.m.left) as f32 / self.screen.s - self.screen.w() / 2.0)
+    }
+
     fn relayout(&mut self) {
         let size = self.size;
         self.relayout_once();
@@ -923,14 +950,22 @@ impl App {
         let form = self.form();
         let half = self.screen.w() / 2.0;
         let max = match form {
-            // The resting island with its side bubble stays free; an open one lies above.
-            Form::Line if self.cfg.place == Place::Corner => half - 150.0,
+            // The resting island stays free with all it has beside it; an open one lies above.
+            Form::Line if self.cfg.place == Place::Corner => half - self.island_reach().map_or(150.0, |r| (r + 12.0).clamp(150.0, 290.0)),
             Form::Line => half - HALF - 60.0,
             Form::Row(_) => half * 0.9,
             Form::Column(_) => self.screen.h() * 0.5,
         };
         if let Some(ink) = &self.bar.ink {
-            self.layout = bar::layout(&self.d, form, max, |s, z, b| ink.g.text_width(s, z, b));
+            let measure = |s: &str, z: f32, b| ink.g.text_width(s, z, b);
+            self.layout = bar::layout(&self.d, form, max, measure);
+            if self.fold.is_some() {
+                let was = std::mem::replace(&mut self.d.open, false);
+                let closed = bar::layout(&self.d, form, max, measure);
+                self.d.open = true;
+                self.fold = Some((closed, bar::layout(&self.d, form, max, measure)));
+                self.d.open = was;
+            }
         }
         let long = if let Form::Column(_) = form { self.layout.size.1 } else { self.layout.size.0 };
         let first = self.bar_len.x == 0.0 || self.bar_show.x == 0.0;
@@ -951,12 +986,7 @@ impl App {
             Place::Dock => self.dock_mid.to + len / 2.0 + dock::GAP,
             Place::Corner => half - HALF - 8.0 - long,
             Place::Island => {
-                let right = self.island.and_then(|(h, _)| {
-                    let mut r = RECT::default();
-                    unsafe { GetWindowRect(HWND(h as _), &mut r) }.ok()?;
-                    Some((r.right - self.screen.m.left) as f32 / self.screen.s - half)
-                });
-                (right.unwrap_or(46.0) - HALF + 8.0).clamp(4.0, half - HALF - 8.0 - long)
+                (self.island_reach().unwrap_or(46.0) - HALF + 8.0).clamp(4.0, half - HALF - 8.0 - long)
             }
         };
         if first {
@@ -1523,9 +1553,7 @@ impl App {
             WM_RBUTTONUP => match self.bar_hit() {
                 Some(Hit::Tray(i)) if self.d.tray.len() > i => {
                     self.panel.close();
-                    let icon = self.d.tray[i].clone();
-                    self.tray_icon = Some(icon.clone());
-                    if self.cfg.tray_glass { drop(self.tray_tx.send(traymenu::Cmd::Open(icon))) } else { tray::click(&icon, true, false) }
+                    self.open_tray_menu(self.d.tray[i].clone());
                 }
                 _ => self.menu(Win::Panel),
             },
@@ -1535,6 +1563,11 @@ impl App {
             }
             _ => {}
         }
+    }
+
+    fn open_tray_menu(&mut self, icon: tray::Icon) {
+        self.tray_icon = Some(icon.clone());
+        if self.cfg.tray_glass { drop(self.tray_tx.send(traymenu::Cmd::Open(icon))) } else { tray::click(&icon, true, false) }
     }
 
     fn show_bar_label(&mut self) {
@@ -1726,7 +1759,6 @@ impl App {
                 }
                 None => apps::open("ms-settings:network-airplanemode"),
             },
-            Act::AirplaneSettings => apps::open("ms-settings:network-airplanemode"),
             Act::Night => apps::open("ms-settings:nightlight"),
             Act::Access => apps::open("ms-settings:easeofaccess"),
             Act::Share => apps::open("ms-settings:crossdevice"),
@@ -1760,7 +1792,7 @@ impl App {
         if let Some(o) = order {
             let _ = self.status_tx.send(o);
         }
-        if matches!(a, Act::Settings | Act::NetSettings | Act::AirplaneSettings | Act::Night | Act::Access | Act::Share | Act::Shot | Act::SoundSettings | Act::Lock | Act::BluetoothSettings | Act::LocationSettings) || (a == Act::Wifi && st.wifi.is_none()) || (a == Act::Airplane && st.airplane.is_none()) {
+        if matches!(a, Act::Settings | Act::NetSettings | Act::Night | Act::Access | Act::Share | Act::Shot | Act::SoundSettings | Act::Lock | Act::BluetoothSettings | Act::LocationSettings) || (a == Act::Wifi && st.wifi.is_none()) || (a == Act::Airplane && st.airplane.is_none()) {
             self.panel.close();
         }
         self.panel.surface.dirty = true;
@@ -1875,6 +1907,8 @@ impl App {
             Menu::Tray(icon) => {
                 let _ = self.tray_tx.send(traymenu::Cmd::Choose(icon, m.items, m.path));
             }
+            Menu::Short(icon) if id == 2 => tray::click(&icon, true, false),
+            Menu::Short(icon) => tray::open(&icon),
             Menu::Ours => self.menu_choice(id),
             Menu::App(key, windows) => {
                 if let Some(n) = self.cells.iter().find(|c| c.key == key).and_then(|c| if let Kind::App(n) = c.kind { Some(n) } else { None }) {
@@ -2029,7 +2063,16 @@ impl App {
                 }
                 self.bar.dirty = true;
             }
-            WM_TRAYICONS => {
+            _ if m == microphone_message() && !tray::look_elsewhere() => {}
+            _ if m == tray_menu_message() => {
+                // Another process of the same program may use the microphone.
+                let name = traymenu::name_of(w.0 as u32);
+                if let Some(icon) = tray::all().into_iter().find(|i| !name.is_empty() && tray::owner(i) == name) {
+                    self.panel.close();
+                    self.open_tray_menu(icon);
+                }
+            }
+            _ if m == WM_TRAYICONS || m == microphone_message() => {
                 self.d.tray = tray::icons();
                 self.relayout();
             }
@@ -2038,10 +2081,27 @@ impl App {
                 // Only for the icon clicked last.
                 let read = read.filter(|r| self.tray_icon.as_ref().is_some_and(|i| (i.hwnd, i.uid) == (r.0.hwnd, r.0.uid)));
                 if let (Some((icon, items)), true) = (read, self.bar_on()) {
-                    // The icon may have moved meanwhile, or gone.
-                    if let Some(i) = self.d.tray.iter().position(|t| (t.hwnd, t.uid) == (icon.hwnd, icon.uid)) {
-                        let at = self.anchor(Hit::Tray(i));
-                        self.popup(Win::Panel, at, items, Menu::Tray(icon));
+                    // The icon may have moved meanwhile, or gone. One the island stands in for has its menu at the pointer.
+                    let same = |t: &tray::Icon| (t.hwnd, t.uid) == (icon.hwnd, icon.uid);
+                    let at = self.d.tray.iter().position(same).map(|i| self.anchor(Hit::Tray(i))).or_else(|| {
+                        let mut p = POINT::default();
+                        let _ = unsafe { GetCursorPos(&mut p) };
+                        let a = self.panel.surface.area;
+                        tray::all().iter().any(same).then_some((((p.x - a.left) as f32 / self.screen.s, self.top() + bar::LINE + 8.0), Dir::Down))
+                    });
+                    if let Some(at) = at {
+                        match items {
+                            Some(items) => self.popup(Win::Panel, at, items, Menu::Tray(icon)),
+                            None => {
+                                let sk = self.d.sk;
+                                let name = icon.tip.lines().next().unwrap_or("").trim().to_string();
+                                let mut items = vec![Item::new(1, if sk { "Otvoriť" } else { "Open" }, false), Item::new(2, if sk { "Pôvodné menu programu" } else { "The program's own menu" }, false)];
+                                if !name.is_empty() {
+                                    items.splice(0..0, [Item { off: true, ..Item::new(0, &name, false) }, Item::default()]);
+                                }
+                                self.popup(Win::Panel, at, items, Menu::Short(icon));
+                            }
+                        }
                     }
                 }
             }
@@ -2320,6 +2380,10 @@ impl App {
             }
             self.check_fullscreen();
             self.keep_shown();
+            if tray::look_elsewhere() {
+                self.d.tray = tray::icons();
+                self.relayout();
+            }
             self.follow_island();
         }
         if self.refresh_at.is_some_and(|t| t <= now) {
@@ -2471,15 +2535,20 @@ impl App {
                 s.step(dt, k, d, eps)
             }
         };
-        moving[0] |= go(&mut self.bar_x, 300.0, 28.0, 0.05);
-        moving[0] |= go(&mut self.bar_len, 300.0, 28.0, 0.05);
+        // Slower with tray icons on their way, so they can be seen to go one by one.
+        let (k, damp) = if self.fold.is_some() { (150.0, 23.0) } else { (300.0, 28.0) };
+        moving[0] |= go(&mut self.bar_x, k, damp, 0.05);
+        moving[0] |= go(&mut self.bar_len, k, damp, 0.05);
+        if self.bar_len.x == self.bar_len.to {
+            self.fold = None;
+        }
         moving[0] |= go(&mut self.bar_show, 210.0, 21.0, 0.002);
         moving[0] |= go(&mut self.bar.light, 120.0, 22.0, 0.004);
         if let Some((_, s)) = &mut self.hot {
             moving[0] |= go(s, 420.0, 38.0, 0.01);
         }
         moving[1] |= go(&mut self.dock_len, 300.0, 27.0, 0.05);
-        moving[1] |= go(&mut self.dock_mid, 300.0, 27.0, 0.05);
+        moving[1] |= go(&mut self.dock_mid, k, damp - 1.0, 0.05);
         moving[1] |= go(&mut self.dock_show, 210.0, 21.0, 0.002);
         moving[1] |= go(&mut self.dock.light, 120.0, 22.0, 0.004);
         self.started.retain(|_, t| (now - *t).as_secs_f32() < 9.0);
@@ -2632,9 +2701,22 @@ impl App {
                 let right = self.cfg.place == Place::Corner;
                 let slip = if right { self.bar_len.x - self.bar_len.to } else { 0.0 };
                 let at = if self.vertical() && form != Form::Line { (r[0], r[1]) } else { (r[0] + slip, r[1]) };
+                let folding = match &self.fold {
+                    Some((closed, open)) => {
+                        let column = matches!(form, Form::Column(_));
+                        let len = |l: &Layout| if column { l.size.1 } else { l.size.0 };
+                        let (a, b) = (len(closed), len(open));
+                        let p = if b > a { (self.bar_len.x - a) / (b - a) } else { self.d.open as u8 as f32 };
+                        let (l, out) = bar::folding(closed, open, p, self.bar_len.x, right, column);
+                        (Some(l), out)
+                    }
+                    None => (None, vec![]),
+                };
+                let at = if self.fold.is_some() { (r[0], r[1]) } else { at };
                 self.bar.frame(shape, glass, sync, |ink, light| {
                     ink.view(v);
-                    bar::draw(&self.bar, ink, &self.d, &self.layout, form, at, self.hot.map(|h| (h.0, h.1.x)), light, 1.0);
+                    let (l, out) = &folding;
+                    bar::draw(&self.bar, ink, &self.d, l.as_ref().unwrap_or(&self.layout), out, form, at, self.hot.map(|h| (h.0, h.1.x)), light, 1.0);
                 })
             }
             1 => {
@@ -2762,7 +2844,9 @@ fn run(prefix: &[&str]) -> Result<()> {
         for (n, (win, name)) in [(Win::Bar, w!("Ultra Bar")), (Win::Dock, w!("Ultra Dock")), (Win::Tip, w!("Ultra Preview")), (Win::Panel, w!("Ultra Panel"))].into_iter().enumerate() {
             // Drawing happens in a click-through window, an invisible one of the exact size takes the mouse.
             let render = CreateWindowExW(style, class, name, WS_POPUP, 0, 0, 1, 1, None, None, Some(inst.into()), None)?;
-            let input = CreateWindowExW(base, if win == Win::Bar { CLASS } else { class }, name, WS_POPUP, 0, 0, 1, 1, None, None, Some(inst.into()), None)?;
+            // The island looks for the bar by this name.
+            let (class, name) = if win == Win::Bar { (CLASS, w!("Ultra Bar input")) } else { (class, name) };
+            let input = CreateWindowExW(base, class, name, WS_POPUP, 0, 0, 1, 1, None, None, Some(inst.into()), None)?;
             let _ = SetLayeredWindowAttributes(render, COLORREF(0), 255, LWA_ALPHA);
             SetLayeredWindowAttributes(input, COLORREF(0), 1, LWA_ALPHA)?;
             INPUTS.with_borrow_mut(|i| i.push((input.0 as isize, win)));

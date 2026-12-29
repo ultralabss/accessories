@@ -75,7 +75,6 @@ pub enum Act {
     InVpn(crate::vpn::Act),
     VpnMenu,
     Airplane,
-    AirplaneSettings,
     Night,
     Mic,
     Dark,
@@ -114,11 +113,11 @@ fn wide(c: f32, r: f32) -> [f32; 4] {
     [12.0 + c * 152.0, 12.0 + r * 60.0, 144.0, 52.0]
 }
 fn small(c: f32, r: f32) -> [f32; 4] {
-    [12.0 + c * 76.0, 132.0 + r * 72.0, 68.0, 64.0]
+    [12.0 + c * 76.0, 132.0 + r * (SMALL + GAP), 68.0, SMALL]
 }
 /// Brightness only where it can be set.
 fn sliders(m: &Model) -> (Option<[f32; 4]>, [f32; 4]) {
-    let at = |n: f32| [12.0, 276.0 + n * (SLIDER + GAP), 296.0, SLIDER];
+    let at = |n: f32| [12.0, 132.0 + 2.0 * (SMALL + GAP) + n * (SLIDER + GAP), 296.0, SLIDER];
     if m.bright.is_some() { (Some(at(0.0)), at(1.0)) } else { (None, at(0.0)) }
 }
 /// The slider above the sound devices.
@@ -174,9 +173,12 @@ impl Content {
             Content::Control => {
                 // What lies on top of another button comes before it.
                 let mut v = vec![];
-                for (n, (icon, body)) in [(Act::Wifi, Act::Network), (Act::Bluetooth, Act::Devices), (Act::Vpn, Act::VpnMenu), (Act::Airplane, Act::AirplaneSettings)].into_iter().enumerate() {
+                for (n, (icon, body)) in [(Act::Wifi, Act::Network), (Act::Bluetooth, Act::Devices), (Act::Vpn, Act::VpnMenu), (Act::Airplane, Act::Airplane)].into_iter().enumerate() {
                     let r = wide((n % 2) as f32, (n / 2) as f32);
-                    v.extend([(icon, icon_part(r)), (body, r)]);
+                    if icon != body {
+                        v.push((icon, icon_part(r)));
+                    }
+                    v.push((body, r));
                 }
                 for (n, act) in [Act::Night, Act::Dark, Act::Mic, Act::Access, Act::Share, Act::Shot, Act::Lock, Act::Settings].into_iter().enumerate() {
                     v.push((act, small((n % 4) as f32, (n / 4) as f32)));
@@ -630,11 +632,11 @@ pub fn tiles(m: &Model, f: Option<&Feels<Act>>, view: View, a: f32) -> Vec<Tile>
         }
     };
     let mut v = vec![];
-    for (n, act) in [Act::Network, Act::Devices, Act::VpnMenu, Act::AirplaneSettings].into_iter().enumerate() {
+    for (n, act) in [Act::Network, Act::Devices, Act::VpnMenu, Act::Airplane].into_iter().enumerate() {
         v.push(glass(wide((n % 2) as f32, (n / 2) as f32), &f.get(act), 0.0, view, a));
     }
     for (act, r) in Content::Control.buttons(m) {
-        if r[3] == 64.0 {
+        if r[3] == SMALL {
             let f = f.get(act);
             v.push(glass(r, &f, f.on.x, view, a));
         }
@@ -730,7 +732,7 @@ pub fn draw(i: &Ink, view: View, content: &Content, m: &Model, (w, h): (f32, f32
             tile(Act::Bluetooth, Act::Devices, m.bluetooth_icon(), "Bluetooth", note);
             let below = m.vpn.tile();
             tile(Act::Vpn, Act::VpnMenu, icons::SHIELD_CHECK, "VPN", below.as_deref().or(st.vpn.as_deref()).unwrap_or(t("Nepripojené", "Not connected")));
-            tile(Act::Airplane, Act::AirplaneSettings, icons::PLANE, t("Lietadlo", "Airplane"), onoff(st.airplane));
+            kit.plain(at(Act::Airplane), icons::PLANE, t("Lietadlo", "Airplane"), onoff(st.airplane), &f.get(Act::Airplane));
             let small = |act: Act, picture, name: &str| kit.small(at(act), picture, name, &f.get(act));
             small(Act::Night, icons::SUNSET, t("Nočné svetlo", "Night light"));
             small(Act::Dark, icons::MOON, t("Tmavý režim", "Dark mode"));
