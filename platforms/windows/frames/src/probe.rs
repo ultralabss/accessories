@@ -3,6 +3,7 @@
 //! Windows asks every window what lies at a point (`WM_NCHITTEST`), also the ones that draw their
 //! title bar themselves, because the snap menu depends on it. The same question finds the buttons
 //! here. Programs that do not answer it keep what they have.
+use crate::paint::{self, Rgb};
 use windows::{
     core::*,
     Win32::{
@@ -27,6 +28,8 @@ pub struct Look {
     pub height: i32,
     /// Close, minimize, maximize.
     pub has: [bool; 3],
+    /// Found by their looks, because the program does not tell.
+    pub drawn: bool,
 }
 
 pub fn class(h: HWND) -> String {
@@ -110,27 +113,39 @@ pub fn game(h: HWND) -> bool {
     if matches!(class(h).as_str(), "UnrealWindow" | "UnityWndClass" | "SDL_app" | "GLFW30" | "Valve001" | "RiotWindowClass") {
         return true;
     }
+    game_path(&path(h))
+}
+fn path(h: HWND) -> String {
     unsafe {
         let (mut pid, mut b, mut n) = (0, [0u16; 512], 512);
         GetWindowThreadProcessId(h, Some(&mut pid));
-        let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return false };
+        let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return String::new() };
         let ok = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(b.as_mut_ptr()), &mut n).is_ok();
         let _ = CloseHandle(p);
-        ok && game_path(&String::from_utf16_lossy(&b[..n as usize]))
+        if ok { String::from_utf16_lossy(&b[..n as usize]) } else { String::new() }
     }
+}
+/// Name of the program's file, for the log.
+pub fn program(h: HWND) -> String {
+    path(h).rsplit('\\').next().unwrap_or_default().into()
 }
 fn game_path(p: &str) -> bool {
     let p = p.to_lowercase();
     ["\\riot games\\", "\\riot vanguard\\", "\\steamapps\\common\\"].iter().any(|d| p.contains(d))
 }
 
+/// The program did not answer in time; that says nothing about its buttons.
+#[derive(Debug, PartialEq)]
+pub struct Busy;
+type Asked<T> = std::result::Result<T, Busy>;
+
 /// Asks one window what is at a point of the screen.
-fn hit(h: HWND, x: i32, y: i32) -> Option<u32> {
+fn hit(h: HWND, x: i32, y: i32) -> Asked<u32> {
     let l = LPARAM(((y as u16 as u32) << 16 | x as u16 as u32) as isize);
     let mut r = 0usize;
     // An answer takes microseconds; a program that is busy is asked again later.
     let ok = unsafe { SendMessageTimeoutW(h, WM_NCHITTEST, WPARAM(0), l, SMTO_ABORTIFHUNG, 40, Some(&mut r)) };
-    (ok.0 != 0).then_some(r as u32)
+    if ok.0 != 0 { Ok(r as u32) } else { Err(Busy) }
 }
 fn button(code: u32) -> Option<usize> {
     match code {
@@ -147,34 +162,97 @@ unsafe extern "system" fn child(h: HWND, l: LPARAM) -> BOOL {
     (list.len() < 400).into()
 }
 
-/// Finds the buttons; `None` when the window does not tell or is busy.
-pub fn look(h: HWND, s: f32) -> Option<Look> {
+/// Finds the buttons; `None` when the window does not tell.
+pub fn look(h: HWND, s: f32) -> Asked<Option<Look>> {
     if unsafe { GetWindowLongW(h, GWL_EXSTYLE) } as u32 & WS_EX_LAYOUTRTL.0 != 0 {
-        return None;
+        return Ok(None);
     }
     let r = frame(h);
     hit(h, r.right - 1, r.top + 1)?;
     let direct = |p: POINT| p;
-    // Older programs that Windows enlarges may expect their own, smaller coordinates.
-    let own = |mut p: POINT| {
-        let _ = unsafe { PhysicalToLogicalPointForPerMonitorDPI(Some(h), &mut p) };
-        p
-    };
-    let enlarged = (unsafe { GetDpiForWindow(h) } as f32 / 96.0 - s).abs() > 0.01;
-    find(h, r, s, &direct).or_else(|| enlarged.then(|| find(h, r, s, &own)).flatten()).or_else(|| {
-        // The title bar may be a window of its own inside.
-        let (x, y) = (r.right - (20.0 * s) as i32, r.top + (12.0 * s) as i32);
-        let mut list: Vec<HWND> = vec![];
-        let _ = unsafe { EnumChildWindows(Some(h), Some(child), LPARAM(&mut list as *mut _ as _)) };
-        list.retain(|c| unsafe {
-            let mut q = RECT::default();
-            IsWindowVisible(*c).as_bool() && GetWindowRect(*c, &mut q).is_ok() && q.left <= x && x < q.right && q.top <= y && y < q.bottom
-        });
-        list.into_iter().take(12).find_map(|c| find(c, r, s, &direct)).map(|l| Look { plain: false, ..l })
-    })
+    if let Some(l) = find(h, r, s, &direct)? {
+        return Ok(Some(l));
+    }
+    if (unsafe { GetDpiForWindow(h) } as f32 / 96.0 - s).abs() > 0.01 {
+        // Older programs that Windows enlarges may expect their own, smaller coordinates.
+        let own = |mut p: POINT| {
+            let _ = unsafe { PhysicalToLogicalPointForPerMonitorDPI(Some(h), &mut p) };
+            p
+        };
+        if let Some(l) = find(h, r, s, &own)? {
+            return Ok(Some(l));
+        }
+    }
+    // The title bar may be a window of its own inside, as in File Explorer.
+    let (x, y) = (r.right - (20.0 * s) as i32, r.top + (12.0 * s) as i32);
+    let mut list: Vec<HWND> = vec![];
+    let _ = unsafe { EnumChildWindows(Some(h), Some(child), LPARAM(&mut list as *mut _ as _)) };
+    list.retain(|c| unsafe {
+        let mut q = RECT::default();
+        IsWindowVisible(*c).as_bool() && GetWindowRect(*c, &mut q).is_ok() && q.left <= x && x < q.right && q.top <= y && y < q.bottom
+    });
+    for c in list.into_iter().take(12) {
+        if let Some(l) = find(c, r, s, &direct)? {
+            return Ok(Some(Look { plain: false, ..l }));
+        }
+    }
+    Ok(seen(h, r, s))
 }
 
-fn find(h: HWND, r: RECT, s: f32, at: &dyn Fn(POINT) -> POINT) -> Option<Look> {
+/// Programs such as Discord and Razer Synapse draw their buttons as part of a web page and tell
+/// nobody. Theirs are found in the picture on the screen.
+fn seen(h: HWND, r: RECT, s: f32) -> Option<Look> {
+    if !class(h).starts_with("Chrome_WidgetWin") {
+        return None;
+    }
+    let (w, n) = ((170.0 * s) as i32, (44.0 * s) as i32);
+    let uncovered = |x: i32, y: i32| unsafe { GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT) == h };
+    if ![(2, 2), (2, n - 1), (w / 2, n / 2), (w - 1, 2), (w - 1, n - 1)].iter().all(|(x, y)| uncovered(r.right - x, r.top + y)) {
+        return None;
+    }
+    symbols(&paint::screen(r.right - w, r.top, w, n)?, w, n, s)
+}
+
+/// Looks for a cross, a square and a flat line, evenly spaced from the right side.
+fn symbols(px: &[Rgb], w: i32, n: i32, s: f32) -> Option<Look> {
+    // The border of the window and the line under a title bar are no symbols.
+    let edge = (3.0 * s) as i32;
+    let bg = paint::main_colour(&px[(edge * w) as usize..(n / 2 * w) as usize])?;
+    let ink = |x: i32, y: i32| px[(y * w + x) as usize].iter().zip(bg).map(|(a, b)| a.abs_diff(b) as i32).sum::<i32>() > 60;
+    let bottom = (32.0 * s) as i32;
+    let filled = |x: i32| (edge..bottom).any(|y| ink(x, y));
+    let mut found: Vec<[f32; 4]> = vec![];
+    let mut x = w - 1 - edge;
+    while x > 0 && found.len() < 3 {
+        if !filled(x) {
+            x -= 1;
+            continue;
+        }
+        let right = x;
+        let mut gap = 0;
+        while x > 0 && gap <= (3.0 * s) as i32 {
+            gap = if filled(x) { 0 } else { gap + 1 };
+            x -= 1;
+        }
+        let left = x + 1 + gap;
+        let rows: Vec<i32> = (edge..bottom).filter(|y| (left..=right).any(|x| ink(x, *y))).collect();
+        found.push([(left + right) as f32 / 2.0 / s, (right - left + 1) as f32 / s, (rows[0] + rows[rows.len() - 1]) as f32 / 2.0 / s, (rows[rows.len() - 1] - rows[0] + 1) as f32 / s]);
+    }
+    let [cross, square, line] = found[..] else { return None };
+    let pitch = cross[0] - square[0];
+    let like = |a: f32, b: f32, by: f32| (a - b).abs() <= by;
+    let boxy = |c: [f32; 4]| (6.0..=16.0).contains(&c[1]) && like(c[1], c[3], 2.5);
+    let ok = boxy(cross) && boxy(square) && (6.0..=16.0).contains(&line[1]) && line[3] <= 3.0
+        && (22.0..=52.0).contains(&pitch) && like(square[0] - line[0], pitch, 2.5) && like(cross[2], square[2], 2.5)
+        && w as f32 / s - cross[0] <= pitch * 0.75 + 4.0;
+    if !ok {
+        return None;
+    }
+    let left = w - ((line[0] - pitch / 2.0) * s) as i32;
+    Some(Look { plain: false, left, right: 0, height: (cross[2].min(22.0) * 2.0 * s) as i32, has: [true; 3], drawn: true })
+}
+
+fn find(h: HWND, r: RECT, s: f32, at: &dyn Fn(POINT) -> POINT) -> Asked<Option<Look>> {
     let ask = |x: i32, y: i32| {
         let p = at(POINT { x, y });
         hit(h, p.x, p.y)
@@ -187,7 +265,7 @@ fn find(h: HWND, r: RECT, s: f32, at: &dyn Fn(POINT) -> POINT) -> Option<Look> {
     search(r, s, client, &ask)
 }
 
-fn search(r: RECT, s: f32, client: i32, ask: &dyn Fn(i32, i32) -> Option<u32>) -> Option<Look> {
+fn search(r: RECT, s: f32, client: i32, ask: &dyn Fn(i32, i32) -> Asked<u32>) -> Asked<Option<Look>> {
     let (y, step) = (r.top + (12.0 * s) as i32, (5.0 * s) as i32);
     let (mut has, mut left, mut right, mut close) = ([false; 3], 0, 0, 0);
     let mut x = r.right - 1;
@@ -204,13 +282,13 @@ fn search(r: RECT, s: f32, client: i32, ask: &dyn Fn(i32, i32) -> Option<u32>) -
             }
             // A thin gap between buttons is not the end.
             None if right != 0 && left - x > (12.0 * s) as i32 => break,
-            None if right == 0 && r.right - x > (40.0 * s) as i32 => return None,
+            None if right == 0 && r.right - x > (40.0 * s) as i32 => return Ok(None),
             None => {}
         }
         x -= step;
     }
     if !has[CLOSE] {
-        return None;
+        return Ok(None);
     }
     while left > r.left && button(ask(left - 1, y)?).is_some() {
         left -= 1;
@@ -225,7 +303,7 @@ fn search(r: RECT, s: f32, client: i32, ask: &dyn Fn(i32, i32) -> Option<u32>) -
     }
     let mut height = bottom + 1 - r.top;
     if height < (14.0 * s) as i32 {
-        return None;
+        return Ok(None);
     }
     // The title bar belongs to Windows when the program's own area begins below it and nothing
     // in it is anything but a handle to drag.
@@ -243,7 +321,7 @@ fn search(r: RECT, s: f32, client: i32, ask: &dyn Fn(i32, i32) -> Option<u32>) -
         }
         height = height.max(b + 1 - r.top);
     }
-    Some(Look { plain, left: r.right - left, right: r.right - right, height, has })
+    Ok(Some(Look { plain, left: r.right - left, right: r.right - right, height, has, drawn: false }))
 }
 
 #[cfg(test)]
@@ -264,20 +342,43 @@ mod tests {
 
     #[test]
     fn windows_title_bar() {
-        let l = search(R, 1.0, 31, &|x, y| Some(bar(x, y, HTCAPTION)));
-        assert_eq!(l, Some(Look { plain: true, left: 138, right: 0, height: 30, has: [true; 3] }));
+        let l = search(R, 1.0, 31, &|x, y| Ok(bar(x, y, HTCAPTION)));
+        assert_eq!(l, Ok(Some(Look { plain: true, left: 138, right: 0, height: 30, has: [true; 3], drawn: false })));
     }
     #[test]
     fn own_title_bar_with_tabs() {
-        let l = search(R, 1.0, 0, &|x, y| Some(bar(x, y, if x < 500 { HTCLIENT } else { HTCAPTION }))).unwrap();
+        let l = search(R, 1.0, 0, &|x, y| Ok(bar(x, y, if x < 500 { HTCLIENT } else { HTCAPTION }))).unwrap().unwrap();
         assert!(!l.plain && l.left == 138);
     }
     #[test]
     fn silent_or_busy() {
-        assert_eq!(search(R, 1.0, 0, &|_, _| Some(HTCLIENT)), None);
-        assert_eq!(search(R, 1.0, 0, &|_, _| None), None);
+        assert_eq!(search(R, 1.0, 0, &|_, _| Ok(HTCLIENT)), Ok(None));
+        assert_eq!(search(R, 1.0, 0, &|_, _| Err(Busy)), Err(Busy));
         // A program that Windows enlarges, asked with the wrong coordinates.
-        assert_eq!(search(R, 1.0, 31, &|x, y| Some(bar(x + 100, y, HTCAPTION))), None);
+        assert_eq!(search(R, 1.0, 31, &|x, y| Ok(bar(x + 100, y, HTCAPTION))), Ok(None));
+    }
+    /// Buttons drawn into a page: 10 dips large in cells of `pitch`, beside another icon.
+    fn page(s: f32, pitch: f32, flat: bool) -> Option<Look> {
+        let (w, n) = ((170.0 * s) as i32, (44.0 * s) as i32);
+        let px: Vec<Rgb> = (0..w * n).map(|i| {
+            let (x, y) = (((w - i % w) as f32) / s, (i / w) as f32 / s - 16.0);
+            let at = |k: f32| (x - pitch * (k + 0.5)).abs();
+            let cross = at(0.0) <= 5.0 && (at(0.0) - y.abs()).abs() < 1.0;
+            let square = at(1.0).max(y.abs()) <= 5.0 && at(1.0).max(y.abs()) > 3.8;
+            let line = at(2.0) <= 5.0 && y.abs() < if flat { 0.8 } else { 5.0 };
+            let other = at(3.0).hypot(y) < 8.0;
+            if cross || square || line || other { [180, 182, 190] } else { [30, 31, 34] }
+        }).collect();
+        symbols(&px, w, n, s)
+    }
+    #[test]
+    fn buttons_in_a_page() {
+        for (s, pitch) in [(1.0, 46.0), (1.25, 46.0), (1.25, 28.0), (2.0, 36.0)] {
+            let l = page(s, pitch, true).unwrap();
+            assert!((l.left as f32 / s - 3.0 * pitch).abs() < 2.0 && (l.height as f32 / s - 32.0).abs() < 2.0, "{s} {pitch} {l:?}");
+        }
+        // Three other icons are not mistaken for them.
+        assert_eq!(page(1.25, 46.0, false), None);
     }
     #[test]
     fn games() {
