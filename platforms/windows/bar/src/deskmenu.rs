@@ -5,6 +5,9 @@
 //! meanwhile: a submenu is opened there and read when the pointer comes to its row, a choice is made there
 //! by keyboard, and whatever closes it closes ours. Nothing is loaded into Explorer.
 //!
+//! An open menu takes the mouse of the whole screen, so a click on ours closes it too. The desktop is then
+//! asked for the same menu again, which stays out of sight, and the choice is made there.
+//!
 //! Only the menu with our `Sort By` is touched, so menus of files stay as they are.
 use crate::{
     peek::Pixels,
@@ -45,16 +48,21 @@ pub struct Row {
     pub icon: Option<Pixels>,
 }
 pub enum Say {
-    /// Where the menu of Windows had its top left corner, in pixels of the screen.
-    Menu((i32, i32), Vec<Row>),
+    /// Where it was opened, in pixels of the screen.
+    Menu(POINT, Vec<Row>),
     /// The rows of the submenu at this path of `pos`.
     Sub(Vec<u32>, Vec<Row>),
+    /// The arrow keys, which go to the menu of Windows, went to the row at this path.
+    Mark(Vec<u32>),
     Closed,
 }
 pub enum Ask {
     Open(Vec<u32>),
-    Choose(Vec<u32>),
+    /// The text is compared, as the menu may be a new one by then.
+    Choose(Vec<u32>, String),
     Close,
+    /// Brings the menu of Windows back into sight.
+    Leave,
     /// Off leaves the menu to Windows.
     On(bool),
     /// Explorer has started anew.
@@ -71,6 +79,35 @@ impl Desk {
         // Wakes the thread, which waits for events of Windows.
         let _ = unsafe { PostThreadMessageW(self.thread, WM_NULL, WPARAM(0), LPARAM(0)) };
     }
+}
+
+/// Asks the desktop for its menu, as a right click at this point does.
+fn call(at: POINT) -> bool {
+    let shell = shell();
+    let place = LPARAM((at.y as u16 as isize) << 16 | at.x as u16 as isize);
+    unsafe {
+        #[cfg(feature = "shots")]
+        if std::env::var_os("ULTRA_TEST_SHELL").is_some() {
+            return PostMessageW(Some(shell), WM_CONTEXTMENU, WPARAM(shell.0 as _), place).is_ok();
+        }
+        // The icons may have moved from their old place to a window of their own.
+        let mut tops = vec![shell];
+        let mut w = HWND::default();
+        while let Ok(h) = FindWindowExW(None, Some(w).filter(|w| !w.is_invalid()), w!("WorkerW"), None) {
+            tops.push(h);
+            w = h;
+        }
+        let Some(view) = tops.into_iter().find_map(|t| FindWindowExW(Some(t), None, w!("SHELLDLL_DefView"), None).ok()) else { return false };
+        let icons = FindWindowExW(Some(view), None, w!("SysListView32"), None).unwrap_or(view);
+        PostMessageW(Some(view), WM_CONTEXTMENU, WPARAM(icons.0 as _), place).is_ok()
+    }
+}
+fn shell() -> HWND {
+    #[cfg(feature = "shots")]
+    if let Some(h) = std::env::var("ULTRA_TEST_SHELL").ok().and_then(|c| unsafe { FindWindowW(&HSTRING::from(c), None) }.ok()) {
+        return h;
+    }
+    unsafe { GetShellWindow() }
 }
 
 fn wait(ms: u64, done: impl Fn() -> bool) -> bool {
@@ -165,6 +202,11 @@ impl Shot {
         if w < tall / 6 || h < tall / 6 {
             return None;
         }
+        // The first letter of the text, where Windows leaves less room in front: the next one follows at once.
+        let next = (r + 1..(r + 1 + tall / 6).min(self.w)).flat_map(|x| (y0..y1).map(move |y| (x, y))).any(|(x, y)| off(x, y) > 16);
+        if next && w * 5 < tall * 3 {
+            return None;
+        }
         let px = (t..=d).flat_map(|y| (l..=r).map(move |x| (x, y))).flat_map(|(x, y)| {
             let (c, a) = (at(x, y), (off(x, y) as u32 * 6).min(255));
             // Premultiplied, blue first.
@@ -231,6 +273,16 @@ struct Session {
     open: Vec<(HWND, HMENU, u32)>,
     at: RECT,
 }
+/// The corner of a menu that lies at the pointer, if one does: opened by the mouse.
+pub fn corner(r: RECT, p: POINT) -> bool {
+    let near = |a: i32, b: i32| (a - b).abs() <= 6;
+    (near(r.left, p.x) || near(r.right, p.x)) && (near(r.top, p.y) || near(r.bottom, p.y))
+}
+/// Where it was opened, by mouse or keyboard.
+pub fn origin(r: RECT) -> POINT {
+    let mut p = POINT::default();
+    if unsafe { GetCursorPos(&mut p) }.is_ok() && corner(r, p) { p } else { POINT { x: r.left, y: r.top } }
+}
 impl Session {
     /// `None` when it is another menu; it stays as it is then.
     fn begin(h: HWND) -> Option<(Session, Vec<Row>)> {
@@ -248,6 +300,8 @@ impl Session {
         if !texts.iter().any(|t| t == OURS) && !(texts.iter().all(|t| t.is_empty()) && spoken(h).iter().any(|t| t == OURS)) {
             return None;
         }
+        // Its picture of the desktop is wanted as soon as the rows are read.
+        crate::capture::EAGER.store(true, std::sync::atomic::Ordering::Relaxed);
         let at = hide(h)?;
         let mut pid = 0;
         unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
@@ -286,8 +340,36 @@ impl Session {
         }
         None
     }
-    /// Makes the submenu at `path` the innermost open one.
+    /// Path of the marked row.
+    fn marked(&self) -> Option<Vec<u32>> {
+        let row = marked(self.open.last()?.1)?;
+        Some(self.open[1..].iter().map(|o| o.2).chain([row as u32]).collect())
+    }
+    /// The submenus that have been closed there by keyboard.
+    fn prune(&mut self) {
+        while self.open.len() > 1 && !unsafe { IsWindowVisible(self.open[self.open.len() - 1].0) }.as_bool() {
+            self.open.pop();
+        }
+    }
+    /// A submenu opened there by keyboard. False if it is none of this menu.
+    fn opened(&mut self, h: HWND) -> bool {
+        if !native(h) || self.open.iter().any(|o| o.0 == h) {
+            return false;
+        }
+        self.prune();
+        let (_, m, _) = self.open[self.open.len() - 1];
+        let Some(pos) = marked(m).filter(|p| handle(h) == Some(unsafe { GetSubMenu(m, *p) })) else { return false };
+        hide(h);
+        self.open.push((h, unsafe { GetSubMenu(m, pos) }, pos as u32));
+        true
+    }
+    /// Makes the submenu at `path` the innermost open one. The pointer, which is outside of the menu,
+    /// may take the mark away in between, so it is tried again.
     fn go(&mut self, path: &[u32]) -> Option<()> {
+        (0..5).find_map(|_| if self.alive() { self.walk(path) } else { None })
+    }
+    fn walk(&mut self, path: &[u32]) -> Option<()> {
+        self.prune();
         let same = self.open[1..].iter().zip(path).take_while(|(o, p)| o.2 == **p).count();
         while self.open.len() > same + 1 {
             let (h, ..) = *self.open.last()?;
@@ -310,7 +392,9 @@ impl Session {
                 if let Some(h) = new {
                     break h;
                 }
-                if start.elapsed() > Duration::from_millis(1500) {
+                // Without the mark it will not open; with it, Explorer may still be looking for the rows.
+                let lost = start.elapsed() > Duration::from_millis(60) && marked(self.open.last()?.1) != Some(*pos as i32);
+                if lost || start.elapsed() > Duration::from_millis(1500) {
                     return None;
                 }
                 std::thread::sleep(Duration::from_millis(1));
@@ -325,11 +409,19 @@ impl Session {
         let (h, m, _) = *self.open.last()?;
         read(h, m)
     }
-    fn choose(&mut self, path: &[u32]) -> Option<()> {
+    fn choose(&mut self, path: &[u32], text: &str) -> Option<()> {
         let (last, way) = path.split_last()?;
         self.go(way)?;
-        self.mark(*last)?;
-        self.key(VK_RETURN)
+        let (h, m, _) = *self.open.last()?;
+        read(h, m)?.iter().find(|r| r.pos == *last && r.text == text && !r.off)?;
+        for _ in 0..5 {
+            self.mark(*last)?;
+            // Only once the mark has stayed; Windows takes the key for the marked row.
+            if !wait(12, || marked(m) != Some(*last as i32)) {
+                return self.key(VK_RETURN);
+            }
+        }
+        None
     }
     fn close(&self) {
         // One for each level.
@@ -351,7 +443,7 @@ fn listen(old: Option<HWINEVENTHOOK>) -> Option<HWINEVENTHOOK> {
             let _ = UnhookWinEvent(h);
         }
         let mut pid = 0;
-        let thread = GetWindowThreadProcessId(GetShellWindow(), Some(&mut pid));
+        let thread = GetWindowThreadProcessId(shell(), Some(&mut pid));
         if thread == 0 {
             return None;
         }
@@ -383,9 +475,14 @@ fn run(rx: Receiver<Ask>, say: impl Fn(Say)) {
     let mut hook = listen(None);
     let mut on = true;
     let mut now: Option<Session> = None;
+    // The marked row, as far as it is known to ours.
+    let mut known = None;
+    // Where the last menu was opened, and what waits for it to come again.
+    let mut origin_at = POINT::default();
+    let mut again: Option<(Instant, Ask)> = None;
     loop {
         // Without an open menu this sleeps until Windows reports one, or looks for Explorer again.
-        let rest = if now.is_some() { 100 } else if hook.is_none() { 3000 } else { INFINITE };
+        let rest = if now.is_some() || again.is_some() || cfg!(feature = "shots") { 40 } else if hook.is_none() { 3000 } else { INFINITE };
         unsafe {
             MsgWaitForMultipleObjectsEx(None, rest, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
             let mut m = MSG::default();
@@ -396,14 +493,48 @@ fn run(rx: Receiver<Ask>, say: impl Fn(Say)) {
         if hook.is_none() {
             hook = listen(None);
         }
+        #[cfg(feature = "shots")]
+        if std::env::var_os("ULTRA_TEST_SHELL").is_some() {
+            // Wine does not report menus, so look for them.
+            thread_local!(static SEEN: RefCell<Vec<isize>> = const { RefCell::new(vec![]) });
+            let mut pid = 0;
+            unsafe { GetWindowThreadProcessId(shell(), Some(&mut pid)) };
+            let open: Vec<isize> = windows_of(pid).into_iter().filter(|w| native(HWND(*w as _))).collect();
+            let old = SEEN.replace(open.clone());
+            open.into_iter().filter(|h| !old.contains(h)).for_each(|h| EVENTS.with_borrow_mut(|v| v.push((EVENT_SYSTEM_MENUPOPUPSTART, h))));
+        }
         for (e, h) in EVENTS.take() {
-            if e == EVENT_SYSTEM_MENUPOPUPSTART && on && now.as_ref().is_none_or(|s| !s.alive()) {
+            if e != EVENT_SYSTEM_MENUPOPUPSTART {
+                continue;
+            }
+            if let Some(s) = now.as_mut().filter(|s| s.alive()) {
+                if s.opened(HWND(h as _)) {
+                    let (h, m, _) = s.open[s.open.len() - 1];
+                    if let Some(rows) = read(h, m) {
+                        say(Say::Sub(s.open[1..].iter().map(|o| o.2).collect(), rows));
+                    }
+                }
+                continue;
+            }
+            if on || again.is_some() {
                 let t = Instant::now();
                 if let Some((s, rows)) = Session::begin(HWND(h as _)) {
                     crate::log(&format!("desktop menu: {} rows, {} pictures, {} ms", rows.len(), rows.iter().filter(|r| r.icon.is_some()).count(), t.elapsed().as_millis()));
-                    say(Say::Menu((s.at.left, s.at.top), rows));
+                    known = s.marked();
+                    if again.is_none() {
+                        origin_at = origin(s.at);
+                        say(Say::Menu(origin_at, rows));
+                    }
                     now = Some(s);
                 }
+            }
+        }
+        if let Some(s) = now.as_mut().filter(|s| s.alive()) {
+            s.prune();
+            let mark = s.marked();
+            if mark != known {
+                known = mark.clone();
+                mark.into_iter().for_each(|p| say(Say::Mark(p)));
             }
         }
         // Only the row the pointer is on now matters.
@@ -414,7 +545,29 @@ fn run(rx: Receiver<Ask>, say: impl Fn(Say)) {
             n += 1;
             !matches!(a, Ask::Open(_)) || Some(n - 1) == last
         });
+        if again.as_ref().is_some_and(|a| a.0.elapsed() > Duration::from_secs(2)) {
+            crate::log("desktop menu: did not come again");
+            again = None;
+            say(Say::Closed);
+        }
+        if now.is_some() {
+            asks.splice(0..0, again.take().map(|a| a.1));
+        }
         for a in asks {
+            let alive = now.as_ref().is_some_and(|s| s.alive());
+            if !alive && matches!(a, Ask::Open(_) | Ask::Choose(..)) {
+                now = None;
+                if call(origin_at) {
+                    again = Some((Instant::now(), a));
+                } else {
+                    say(Say::Closed);
+                }
+                continue;
+            }
+            // Closed on purpose: nothing may open any more.
+            if matches!(a, Ask::Close | Ask::Leave | Ask::On(false)) {
+                again = None;
+            }
             match (a, &mut now) {
                 (Ask::On(x), _) => on = x,
                 (Ask::Explorer, _) => hook = listen(hook),
@@ -423,8 +576,8 @@ fn run(rx: Receiver<Ask>, say: impl Fn(Say)) {
                     None if s.alive() => crate::log(&format!("desktop menu: submenu {p:?} did not open")),
                     None => {}
                 },
-                (Ask::Choose(p), Some(s)) => {
-                    if s.choose(&p).is_none() {
+                (Ask::Choose(p, text), Some(s)) => {
+                    if s.choose(&p, &text).is_none() {
                         // Better the menu of Windows than a click without an effect.
                         crate::log(&format!("desktop menu: row {p:?} not reached"));
                         s.show();
@@ -433,10 +586,16 @@ fn run(rx: Receiver<Ask>, say: impl Fn(Say)) {
                     }
                 }
                 (Ask::Close, Some(s)) => s.close(),
+                (Ask::Leave, Some(s)) => {
+                    s.go(&[]);
+                    s.show();
+                    now = None;
+                }
                 _ => {}
             }
+            known = now.as_ref().and_then(|s| s.marked());
         }
-        if now.as_ref().is_some_and(|s| !s.alive()) {
+        if again.is_none() && now.as_ref().is_some_and(|s| !s.alive()) {
             now = None;
             say(Say::Closed);
         }
@@ -471,6 +630,10 @@ mod tests {
         }
         let (w, h, px) = s.icon(r).unwrap();
         assert_eq!((w, h, &px[..4]), (10, 10, &[0, 0, 255, 255][..]));
+        // A text that reaches in goes on right behind.
+        s.px = [40, 40, 40, 0].repeat(3400);
+        (0..10).flat_map(|y| (32..60).map(move |x| (x, y + 12))).for_each(|(x, y)| red(&mut s, x, y));
+        assert!(s.icon(r).is_none());
     }
 
     static CHOSEN: Mutex<Vec<u32>> = Mutex::new(vec![]);
@@ -508,6 +671,7 @@ mod tests {
     /// Needs a screen, so it runs only with `ULTRA_MENU_REAL=1`.
     #[test]
     fn reads_and_chooses() {
+        let _one = crate::traymenu::SCREEN.lock().unwrap_or_else(|e| e.into_inner());
         if std::env::var_os("ULTRA_MENU_REAL").is_none() {
             return;
         }
@@ -540,17 +704,18 @@ mod tests {
         let (mut s, rows) = open();
         println!("{:?}", rows.iter().map(|r| (&r.text, r.more, r.off, r.icon.as_ref().map(|i| (i.0, i.1, i.2[..4].to_vec())))).collect::<Vec<_>>());
         assert_eq!(rows.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(), ["Sort By", "Paste", "", "New", "Personalize"]);
-        assert!(rows[4].icon.is_some() && rows[3].icon.is_none() && rows[3].more && rows[1].off);
+        // Wine leaves so little room that a picture and the text run together, see `cuts_out_a_picture`.
+        assert!(rows[3].icon.is_none() && rows[3].more && rows[1].off);
         assert_eq!((s.at.left, s.at.top), (100, 100));
         let sub = s.sub(&[3]).unwrap();
         assert_eq!(sub.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(), ["Loading", "Folder", "Text"]);
         // The pointer goes to the other submenu and back.
         assert_eq!(s.sub(&[0]).unwrap().len(), 1);
-        s.choose(&[3, 2]).unwrap();
+        s.choose(&[3, 2], "Text").unwrap();
         assert_eq!(results(1), [22]);
         assert!(wait(500, || !s.alive()));
         let (mut s, _) = open();
-        s.choose(&[4]).unwrap();
+        s.choose(&[4], "Personalize").unwrap();
         assert_eq!(results(2), [22, 5]);
         let (mut s, _) = open();
         s.sub(&[3]).unwrap();

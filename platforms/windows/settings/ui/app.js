@@ -1,5 +1,5 @@
 "use strict";
-const DEFAULTS = { style: "glass", lang: "auto", settings_theme: "auto", accent: "windows", music: "1", volume: "1", power: "1", headset: "1", mic: "1", sharing: "1", sounds: "glass", dock: "1", dock_pos: "bottom", dock_size: "48", dock_zoom: "1", dock_preview: "1", dock_desktop: "1", bar: "1", bar_place: "corner", bar_date: "ddd dd MM", weather: "1", taskbar: "hide", block: "1", control_center: "own", tray_menus: "1", win_mac: "1", win_round: "1", win_buttons: "left", win_grow: "1", desktop: "1", desktop_sort: "", search: "1", search_key: "1", search_files: "1", search_web: "1", search_clip: "1", hover: "1", fullscreen_hide: "1", placement: "floating", visibility: "always", shelf_hotkey: "Win+Shift+Z", alarms: "" };
+const DEFAULTS = { style: "glass", lang: "auto", settings_theme: "auto", accent: "windows", music: "1", volume: "1", power: "1", headset: "1", mic: "1", sharing: "1", sounds: "glass", dock: "1", dock_pos: "bottom", dock_size: "48", dock_zoom: "1", dock_preview: "1", dock_desktop: "1", bar: "1", bar_place: "corner", bar_date: "ddd dd MM", weather: "1", taskbar: "hide", block: "1", control_center: "own", tray_menus: "1", win_mac: "1", win_round: "1", win_buttons: "left", win_grow: "1", desktop: "1", desktop_menu: "1", desktop_sort: "", search: "1", search_key: "1", search_files: "1", search_web: "1", search_clip: "1", hover: "1", fullscreen_hide: "1", placement: "floating", visibility: "always", shelf_hotkey: "Win+Shift+Z", alarms: "" };
 const $ = id => document.getElementById(id);
 const systemDark = matchMedia("(prefers-color-scheme: dark)");
 let state, page = "general", recording = false;
@@ -432,9 +432,10 @@ const PAGES = {
     parent: "desk",
     color: "#ff9500",
     icon: '<rect x="2.6" y="2.6" width="4.4" height="4.4" rx="1.3"/><rect x="9" y="2.6" width="4.4" height="4.4" rx="1.3"/><rect x="2.6" y="9" width="4.4" height="4.4" rx="1.3"/><rect x="9" y="9" width="4.4" height="4.4" rx="1.3"/>',
-    finds: ["desktop", "desktop_sort"],
+    finds: ["desktop", "desktop_sort", "desktop_menu"],
     body: () => [
-      card(flag("desktop", "desktop", "desktopNote"), val("desktop") === "1" ? row("desktop_sort", tr("desktop_sort"), null, menu("desktop_sort", tr("desktop_sort"), ["", "none", "grid", "name", "kind", "opened", "added", "modified", "created", "size", "tags", "az", "za"].map(v => [v, tr("sort_" + v)]))) : null),
+      card(flag("desktop", "desktop", "desktopNote"), val("desktop") === "1" ? row("desktop_sort", tr("desktop_sort"), null, menu("desktop_sort", tr("desktop_sort"), ["", "none", "grid", "name", "kind", "opened", "added", "modified", "created", "size", "tags", "az", "za"].map(v => [v, tr("sort_" + v)]))) : null,
+        val("desktop") === "1" ? flag("desktop_menu", "desktop_menu", "desktop_menuNote") : null),
     ],
   },
   frames: {

@@ -15,8 +15,10 @@ mod capture;
 mod config;
 #[path = "../../ui/controls.rs"]
 mod controls;
-#[allow(dead_code)]
 mod deskmenu;
+mod deskpop;
+#[cfg(feature = "shots")]
+mod fakeshell;
 mod dock;
 mod draw;
 #[path = "../../island/src/fullscreen.rs"]
@@ -94,7 +96,8 @@ const WM_TRAYMENU: u32 = WM_APP + 8;
 const WM_VPN: u32 = WM_APP + 9;
 const WM_BRIGHT: u32 = WM_APP + 10;
 const WM_PEEK: u32 = WM_APP + 11;
-const WM_APPBAR: u32 = WM_APP + 12;
+const WM_DESKMENU: u32 = WM_APP + 12;
+const WM_APPBAR: u32 = WM_APP + 13;
 
 pub fn data_dir() -> PathBuf {
     let d = PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("Ultra Accessories");
@@ -159,6 +162,8 @@ thread_local! {
     static EVENTS: RefCell<VecDeque<Event>> = const { RefCell::new(VecDeque::new()) };
     /// Window, x and y of its icon in the dock.
     static ICONS: RefCell<Vec<(isize, i32, i32)>> = const { RefCell::new(vec![]) };
+    /// Windows that take clicks without doing anything.
+    static QUIET: RefCell<Vec<isize>> = const { RefCell::new(vec![]) };
     static INPUTS: RefCell<Vec<(isize, Win)>> = const { RefCell::new(vec![]) };
 }
 /// Sent to the window of class `CLASS` with a window as WPARAM: the middle of its program's icon
@@ -215,6 +220,9 @@ extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             _ => {}
         }
     }
+    if m == WM_MOUSEACTIVATE && QUIET.with_borrow(|q| q.contains(&(h.0 as isize))) {
+        return LRESULT(MA_NOACTIVATE as _);
+    }
     unsafe { DefWindowProcW(h, m, w, l) }
 }
 extern "system" fn thumbproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -253,7 +261,7 @@ fn date_time(format: &str) -> (String, String) {
     }
 }
 
-/// The primary monitor.
+/// A monitor, mostly the primary one.
 #[derive(Clone, Copy, PartialEq)]
 struct Screen {
     m: RECT,
@@ -261,8 +269,12 @@ struct Screen {
 }
 impl Screen {
     fn read() -> Screen {
+        Screen::at(POINT::default())
+    }
+    /// The monitor at a point.
+    fn at(p: POINT) -> Screen {
         unsafe {
-            let mon = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
+            let mon = MonitorFromPoint(p, MONITOR_DEFAULTTOPRIMARY);
             let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
             let _ = GetMonitorInfoW(mon, &mut mi);
             let (mut x, mut y) = (96, 96);
@@ -433,6 +445,7 @@ struct App {
     /// What the pointer has just moved to, and when: that row, or none.
     side_next: Option<(Option<usize>, Instant)>,
     /// Tray icon whose menu was asked for.
+    desk: deskpop::DeskPop,
     tray_icon: Option<tray::Icon>,
     tray_tx: Sender<traymenu::Cmd>,
     tray_slot: traymenu::Slot,
@@ -469,8 +482,8 @@ struct App {
 }
 
 impl App {
-    fn new(w: [HWND; 11]) -> Result<App> {
-        let [bar, bar_in, dock, dock_in, tip, tip_in, panel, panel_in, side, side_in, edges] = w;
+    fn new(w: [HWND; 15]) -> Result<App> {
+        let [bar, bar_in, dock, dock_in, tip, tip_in, panel, panel_in, side, side_in, edges, desk, desk_in, desk_side, desk_side_in] = w;
         let cfg = Config::load();
         set_language(&cfg.lang);
         let mut anim = BOOL(1);
@@ -491,6 +504,7 @@ impl App {
             side: Pop::new(side, side_in),
             side_of: None,
             side_next: None,
+            desk: deskpop::DeskPop::new([desk, desk_in, desk_side, desk_side_in], bar_in, WM_DESKMENU, 5),
             d: bar::Model { sk: slovak(), vpn: vpn::Menu::new(slovak()), open: cfg.tray_open, battery: status::battery(), lang: status::language(), ..Default::default() },
             layout: Layout { size: (0.0, bar::LINE), items: vec![] },
             tail: None,
@@ -654,6 +668,9 @@ impl App {
         if self.cfg.dock {
             self.dock.place(sc.along(self.cfg.edge, depth), sc.s)?;
             self.tip.surface.place(sc.along(self.cfg.edge, depth + 170.0 + if self.vertical() { 740.0 } else { 0.0 }), sc.s)?;
+        }
+        if let Err(e) = self.desk.arrange(self.cfg.desk_glass, sc) {
+            log(&format!("desktop menu: {e}"));
         }
         self.relayout();
         self.show_windows();
@@ -846,7 +863,7 @@ impl App {
         let ok = self.affinity(mode) || !capture::hides();
         self.edges.exclude(self.cfg.glass);
         if !self.cfg.glass {
-            for s in [&mut self.bar, &mut self.dock, &mut self.tip.surface, &mut self.panel.surface, &mut self.side.surface] {
+            for s in [&mut self.bar, &mut self.dock, &mut self.tip.surface, &mut self.panel.surface, &mut self.side.surface, &mut self.desk.menu.surface, &mut self.desk.side.surface] {
                 s.light.to = 0.0;
             }
         } else if !ok {
@@ -864,22 +881,23 @@ impl App {
             let all = [&self.bar, &self.dock, &self.tip.surface, &self.panel.surface, &self.side.surface];
             // Unused ones have no size; a harmless corner stands in, their bit is never set.
             let spare = RECT { left: self.screen.m.left, top: self.screen.m.top, right: self.screen.m.left + 1, bottom: self.screen.m.top + 1 };
-            let areas = all.iter().map(|s| (if s.ink.is_some() { s.area } else { spare }, s.slot.clone())).collect();
+            let desk = (self.desk.captured().unwrap_or(spare), self.desk.menu.surface.slot.clone());
+            let areas = all.iter().map(|s| (if s.ink.is_some() { s.area } else { spare }, s.slot.clone())).chain([desk]).collect();
             self.capture_mask();
             capture::start(self.bar_in, WM_BACKGROUND, areas);
         }
         self.dirty_all();
     }
     fn plain_glass(&mut self) {
-        for s in [&mut self.bar, &mut self.dock, &mut self.tip.surface, &mut self.panel.surface, &mut self.side.surface] {
+        for s in [&mut self.bar, &mut self.dock, &mut self.tip.surface, &mut self.panel.surface, &mut self.side.surface, &mut self.desk.menu.surface, &mut self.desk.side.surface] {
             s.plain();
         }
     }
     fn affinity(&self, mode: WINDOW_DISPLAY_AFFINITY) -> bool {
-        [self.bar.hwnd, self.dock.hwnd, self.tip.surface.hwnd, self.panel.surface.hwnd, self.side.surface.hwnd].into_iter().all(|h| unsafe { SetWindowDisplayAffinity(h, mode) }.is_ok())
+        [self.bar.hwnd, self.dock.hwnd, self.tip.surface.hwnd, self.panel.surface.hwnd, self.side.surface.hwnd, self.desk.menu.surface.hwnd, self.desk.side.surface.hwnd].into_iter().all(|h| unsafe { SetWindowDisplayAffinity(h, mode) }.is_ok())
     }
     fn capture_mask(&self) {
-        let on = [self.bar_on(), self.dock_on(), self.dock_on() && self.tip.visible(), self.bar_on() && self.panel.visible(), self.bar_on() && self.side.visible()];
+        let on = [self.bar_on(), self.dock_on(), self.dock_on() && self.tip.visible(), self.bar_on() && self.panel.visible(), self.bar_on() && self.side.visible(), self.desk.looks()];
         capture::set_active(on.iter().enumerate().map(|(i, b)| (*b as u32) << i).sum());
     }
     /// A screenshot is being taken: be visible in it.
@@ -892,7 +910,7 @@ impl App {
         }
     }
     fn dirty_all(&mut self) {
-        for s in [&mut self.bar, &mut self.dock, &mut self.tip.surface, &mut self.panel.surface, &mut self.side.surface] {
+        for s in [&mut self.bar, &mut self.dock, &mut self.tip.surface, &mut self.panel.surface, &mut self.side.surface, &mut self.desk.menu.surface, &mut self.desk.side.surface] {
             s.dirty = true;
         }
     }
@@ -934,7 +952,7 @@ impl App {
         if new.dock && (new.edge != old.edge || !old.dock) {
             self.clear_dock();
         }
-        if moved || new.glass != old.glass || new.fullscreen_hide != old.fullscreen_hide {
+        if moved || new.glass != old.glass || new.fullscreen_hide != old.fullscreen_hide || new.desk_glass != old.desk_glass {
             self.apply_style();
         }
         self.dirty_all();
@@ -2243,6 +2261,7 @@ impl App {
                             let r = self.panel.target();
                             self.panel.surface.take_background(r);
                         }
+                        5 => self.desk.background(&self.d),
                         _ => {
                             let r = self.side.target();
                             self.side.surface.take_background(r);
@@ -2254,6 +2273,10 @@ impl App {
                 self.d.volume = (w.0 != sound::NONE).then_some((w.0 as f32 / 1000.0, l.0 != 0));
                 self.bar.dirty = true;
                 self.panel.surface.dirty = true;
+            }
+            WM_DESKMENU => {
+                self.desk.hear(&self.d, self.cfg.glass && self.exposed.is_none() && !self.full() && !self.hidden());
+                self.capture_mask();
             }
             WM_AUDIODEV => _ = self.sound_tx.send(sound::Cmd::Renew),
             _ if m == microphone_message() && !tray::look_elsewhere() => {}
@@ -2358,6 +2381,7 @@ impl App {
                 // We send this message ourselves once, so look whether the taskbar is really a new one.
                 let now = taskbar::real().map_or(0, |h| h.0 as isize);
                 if now != 0 && now != self.real_taskbar {
+                    self.desk.ask(deskmenu::Ask::Explorer);
                     self.taskbar_mode();
                     self.strips.iter_mut().for_each(|s| s.again());
                 }
@@ -2725,12 +2749,15 @@ impl App {
         if let Some(w) = self.submenu(now) {
             wait = wait.min(w);
         }
+        if let Some(w) = self.desk.tick(now, &self.d) {
+            wait = wait.min(w);
+        }
         self.away.step(now);
         if let Some(w) = self.away.wait(now) {
             wait = wait.min(w);
         }
 
-        let mut moving = [false; 5];
+        let mut moving = [false; 7];
         let r = self.reduced;
         let go = |s: &mut Spring, k: f32, d: f32, eps: f32| {
             if r {
@@ -2793,10 +2820,14 @@ impl App {
         moving[3] = self.d.vpn.step(dt, r);
         moving[3] |= self.panel.step(dt, r, self.cfg.glass, &self.d);
         moving[4] = self.side.step(dt, r, self.cfg.glass, &self.d);
+        moving[5] = self.desk.menu.step(dt, r, self.cfg.glass, &self.d);
+        moving[6] = self.desk.side.step(dt, r, self.cfg.glass, &self.d);
         self.capture_mask();
         let mut out = [self.bar_on(), self.dock_on()];
         self.panel.show_window(out[0]);
         self.side.show_window(out[0]);
+        self.desk.menu.show_window(true);
+        self.desk.side.show_window(true);
         self.tip.show_window(out[1]);
         for (n, (h, show)) in [(self.bar.hwnd, self.bar_show.x), (self.dock.hwnd, self.dock_show.x)].into_iter().enumerate() {
             out[n] |= self.up[n] && show > 0.01;
@@ -2810,9 +2841,9 @@ impl App {
             }
         }
 
-        let on = [out[0], out[1], self.dock_on() && (self.tip.visible() || moving[2]), self.bar_on() && (self.panel.visible() || moving[3]), self.bar_on() && (self.side.visible() || moving[4])];
-        let dirty = [self.bar.dirty, self.dock.dirty, self.tip.surface.dirty, self.panel.surface.dirty, self.side.surface.dirty];
-        let mut draw: Vec<usize> = (0..5).filter(|i| on[*i] && (moving[*i] || dirty[*i])).collect();
+        let on = [out[0], out[1], self.dock_on() && (self.tip.visible() || moving[2]), self.bar_on() && (self.panel.visible() || moving[3]), self.bar_on() && (self.side.visible() || moving[4]), self.desk.menu.visible() || moving[5], self.desk.side.visible() || moving[6]];
+        let dirty = [self.bar.dirty, self.dock.dirty, self.tip.surface.dirty, self.panel.surface.dirty, self.side.surface.dirty, self.desk.menu.surface.dirty, self.desk.side.surface.dirty];
+        let mut draw: Vec<usize> = (0..7).filter(|i| on[*i] && (moving[*i] || dirty[*i])).collect();
         // Magnification moves the bubble beside the dock as well.
         if draw.contains(&1) && self.cfg.place == Place::Dock && on[0] && !draw.contains(&0) {
             draw.push(0);
@@ -2828,7 +2859,7 @@ impl App {
                 log(&format!("render {i}: {e}, restarting graphics"));
                 self.end_slides();
                 std::thread::sleep(Duration::from_millis(300));
-                for s in [&mut self.bar, &mut self.dock, &mut self.tip.surface, &mut self.panel.surface, &mut self.side.surface] {
+                for s in [&mut self.bar, &mut self.dock, &mut self.tip.surface, &mut self.panel.surface, &mut self.side.surface, &mut self.desk.menu.surface, &mut self.desk.side.surface] {
                     if s.ink.is_some() {
                         s.build()?;
                     }
@@ -2841,13 +2872,15 @@ impl App {
                 1 => self.dock.dirty = false,
                 2 => self.tip.surface.dirty = false,
                 3 => self.panel.surface.dirty = false,
+                5 => self.desk.menu.surface.dirty = false,
+                6 => self.desk.side.surface.dirty = false,
                 _ => self.side.surface.dirty = false,
             }
         }
         if !self.counts && !self.full() {
             self.counts = [&self.bar, &self.dock].iter().any(|s| s.ink.as_ref().and_then(|i| i.g.shown()).is_some_and(|c| c.0 > 0));
         }
-        let mut busy = (0..5).any(|i| on[i] && moving[i]);
+        let mut busy = (0..7).any(|i| on[i] && moving[i]);
         busy |= self.edges.step(dt, r);
         if self.room.contains(&State::Called) {
             let shown = self.dock.ink.as_ref().and_then(|i| i.g.shown());
@@ -3001,6 +3034,8 @@ impl App {
             }
             2 => self.tip.draw(&self.d, glass, sync),
             3 => self.panel.draw(&self.d, glass, sync),
+            5 => self.desk.menu.draw(&self.d, glass, sync),
+            6 => self.desk.side.draw(&self.d, glass, sync),
             _ => self.side.draw(&self.d, glass, sync),
         }
     }
@@ -3101,7 +3136,7 @@ fn run(prefix: &[&str]) -> Result<()> {
                 style &= !WS_EX_LAYERED;
             }
         }
-        let mut wins = [HWND::default(); 11];
+        let mut wins = [HWND::default(); 15];
         // The input window of the bar comes first in the search for the class, see `CLASS`.
         for (n, (win, name)) in [(Win::Bar, w!("Ultra Bar")), (Win::Dock, w!("Ultra Dock")), (Win::Tip, w!("Ultra Preview")), (Win::Panel, w!("Ultra Panel")), (Win::Side, w!("Ultra Submenu"))].into_iter().enumerate() {
             // Drawing happens in a click-through window, an invisible one of the exact size takes the mouse.
@@ -3116,6 +3151,15 @@ fn run(prefix: &[&str]) -> Result<()> {
         }
         wins[10] = CreateWindowExW(style, class, w!("Ultra Layouts"), WS_POPUP, 0, 0, 1, 1, None, None, Some(inst.into()), None)?;
         let _ = SetLayeredWindowAttributes(wins[10], COLORREF(0), 255, LWA_ALPHA);
+        for (n, name) in [w!("Ultra Desktop Menu"), w!("Ultra Desktop Submenu")].into_iter().enumerate() {
+            let render = CreateWindowExW(style, class, name, WS_POPUP, 0, 0, 1, 1, None, None, Some(inst.into()), None)?;
+            let input = CreateWindowExW(base, class, name, WS_POPUP, 0, 0, 1, 1, None, None, Some(inst.into()), None)?;
+            let _ = SetLayeredWindowAttributes(render, COLORREF(0), 255, LWA_ALPHA);
+            SetLayeredWindowAttributes(input, COLORREF(0), 1, LWA_ALPHA)?;
+            // It only keeps clicks from what lies below; `deskpop.rs` looks for the mouse itself.
+            QUIET.with_borrow_mut(|q| q.push(input.0 as isize));
+            (wins[11 + n * 2], wins[12 + n * 2]) = (render, input);
+        }
         if let Err(e) = snap::listen(wins[1]) {
             log(&format!("screenshot keys: {e}"));
         }
@@ -3124,6 +3168,11 @@ fn run(prefix: &[&str]) -> Result<()> {
         SetLayeredWindowAttributes(row, COLORREF(0), 1, LWA_ALPHA)?;
         INPUTS.with_borrow_mut(|i| i.push((row.0 as isize, Win::Row)));
 
+        #[cfg(feature = "shots")]
+        if std::env::var_os("ULTRA_TEST_SHELL").is_some() {
+            std::thread::spawn(fakeshell::main);
+            std::thread::sleep(Duration::from_millis(500));
+        }
         watch::start();
         watch::at("start", 0);
         let mut app = App::new(wins)?;

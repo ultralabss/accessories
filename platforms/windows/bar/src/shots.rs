@@ -79,7 +79,7 @@ pub fn run(dir: &str) -> Result<()> {
         vpn: crate::vpn::Menu::new(true),
     };
     let icons: HashMap<String, _> = (0..9).map(|i| (i.to_string(), app_icon(i))).collect();
-    let item = |t: &str, on, off, sub: bool| crate::pop::Item { id: 0, text: t.into(), on, off, sub: if sub { vec![Default::default()] } else { vec![] } };
+    let item = |t: &str, on, off, sub: bool| crate::pop::Item { id: 0, text: t.into(), on, off, sub: if sub { vec![Default::default()] } else { vec![] }, ..Default::default() };
     let menu = vec![item("Razer Central", false, false, false), item("Razer Cortex", false, false, true), item("Razer Axon", true, false, false), item("", false, false, false), item("Check for Updates", false, true, false), item("Exit All Apps", false, false, false)];
     let cases: [(&str, Edge, bool, bool, bool, f32, Option<Content>); 9] = [
         ("corner", Edge::Bottom, false, false, true, 1.0, Some(Content::Control)),
@@ -224,6 +224,31 @@ pub fn run(dir: &str) -> Result<()> {
         let mut f = format!("P6 {} {} 255\n", d.w, d.h).into_bytes();
         f.extend(d.px.chunks(4).flat_map(|p| [p[2], p[1], p[0]]));
         std::fs::write(format!("{dir}/out-{back}-side.ppm"), f).unwrap();
+        // The menu of the desktop with its submenu.
+        let mut d = Desk { w, h, back: px.clone(), px: px.clone() };
+        let pic = |s: &str, n: usize| Item { icon: Some(std::sync::Arc::new(app_icon(n))), ..t(s, false) };
+        let more = |i: Item| Item { more: true, ..i };
+        let order = ["None", "Snap to Grid", "", "Name", "Kind", "Date Last Opened", "Date Added", "Date Modified", "Date Created", "Size", "Tags", "", "A-Z", "Z-A"].iter().enumerate().map(|(n, s)| t(s, n == 0)).collect();
+        let menu = vec![more(t("Sort By", false)), more(t("Zobraziť", false)), t("Obnoviť", false), Item::default(), Item { off: true, ..t("Prilepiť", false) }, Item { off: true, ..t("Prilepiť odkaz", false) }, Item::default(), pic("NVIDIA Control Panel", 1), more(t("Nové", false)), Item::default(), pic("Nastavenie obrazovky", 0), pic("Prispôsobiť", 3)];
+        let mut x = 60.0;
+        for (list, row) in [(menu, 0), (order, 3)] {
+            let c = Content::Menu(list);
+            let s = d.surface([x - 24.0, 36.0, 420.0, 460.0], light)?;
+            let (pw, ph, pr) = c.size(&m, |s_, z, b| s.ink.as_ref().unwrap().g.text_width(s_, z, b));
+            let mut f = crate::controls::Feels::default();
+            f.step(0.0, true, c.buttons(&m).into_iter().map(|b| (b.0, false)), Some(Act::Item(row)));
+            let still: Vec<Still> = if let Content::Menu(l) = &c { l.iter().enumerate().map(|(n, i)| (i.icon.as_ref().and_then(|p| s.bitmap(&n.to_string(), 0, p)), None, 1.0)).collect() } else { vec![] };
+            s.frame(Shape { rect: [24.0, 24.0, pw, ph], r: pr, attached: false, alpha: 1.0, tint: 1.0 }, 1.0, true, |i, li| {
+                let v = View { k: 1.0, x: 24.0, y: 24.0 };
+                i.view(v);
+                crate::pop::draw(i, v, &c, &m, (pw, ph), &f, li, 1.0, &still)
+            })?;
+            d.put(&s)?;
+            x += pw + 6.0;
+        }
+        let mut f = format!("P6 {} {} 255\n", d.w, d.h).into_bytes();
+        f.extend(d.px.chunks(4).flat_map(|p| [p[2], p[1], p[0]]));
+        std::fs::write(format!("{dir}/out-{back}-desk.ppm"), f).unwrap();
         for (name, edge, beside, attached, glass, z, panel) in &cases {
             let mut d = Desk { w, h, back: px.clone(), px: px.clone() };
             let (sw, sh, g) = (w as f32 / S, h as f32 / S, *glass as u8 as f32);

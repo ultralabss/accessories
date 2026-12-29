@@ -38,6 +38,18 @@ pub fn set_active(mask: u32) {
     ACTIVE.store(mask, Ordering::Relaxed);
 }
 
+/// Areas that lie elsewhere from now on.
+static MOVED: Mutex<Vec<(usize, RECT)>> = Mutex::new(vec![]);
+/// An area is about to move: look every few milliseconds instead of sleeping while nothing changes.
+#[allow(dead_code)]
+pub static EAGER: AtomicBool = AtomicBool::new(false);
+/// Moves an area to another place on the same monitor, without a new start. Its size stays.
+/// The next picture always comes, also when it is the same.
+#[allow(dead_code)]
+pub fn move_area(i: usize, to: RECT) {
+    MOVED.lock().unwrap().push((i, to));
+}
+
 pub fn stop() {
     GENERATION.fetch_add(1, Ordering::SeqCst);
     settled();
@@ -78,6 +90,7 @@ fn hide(why: &str) {
 pub fn start(hwnd: HWND, msg: u32, areas: Vec<(RECT, Slot)>) {
     let gen = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
     let hwnd = hwnd.0 as isize;
+    MOVED.lock().unwrap().clear();
     std::thread::spawn(move || {
         let alive = || GENERATION.load(Ordering::SeqCst) == gen;
         let mut last_err = HRESULT(0);
@@ -150,6 +163,19 @@ fn run(mut eye: Option<Eye>, hwnd: HWND, msg: u32, areas: &[(RECT, Slot)], alive
         let mut seen = 0;
         while alive() {
             let mask = ACTIVE.load(Ordering::Relaxed);
+            for (i, a) in std::mem::take(&mut *MOVED.lock().unwrap()) {
+                let Some(r) = regions.get_mut(i) else { continue };
+                let (x, y) = ((a.left - screen.left) as u32, (a.top - screen.top) as u32);
+                r.src = D3D11_BOX { left: x, top: y, right: x + r.w, bottom: y + r.h, ..r.src };
+                r.last.clear();
+                seen &= !(1 << i);
+                EAGER.store(false, Ordering::Relaxed);
+                match &mut eye {
+                    Some(e) => e.glasses[i].0 = a,
+                    // Only a new duplication starts with the whole screen.
+                    None => dup = None,
+                }
+            }
             if mask == 0 {
                 // Nothing of ours may hold the screen while a game takes it over.
                 (seen, dup) = (0, None);
@@ -216,7 +242,7 @@ fn run(mut eye: Option<Eye>, hwnd: HWND, msg: u32, areas: &[(RECT, Slot)], alive
             };
             let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
             let mut res = None;
-            match dup.AcquireNextFrame(eye.as_ref().filter(|e| e.due != 0).map_or(100, |_| 15), &mut info, &mut res) {
+            match dup.AcquireNextFrame(eye.as_ref().filter(|e| e.due != 0).map_or(if EAGER.load(Ordering::Relaxed) { 5 } else { 100 }, |_| 15), &mut info, &mut res) {
                 Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => continue,
                 r => r?,
             }

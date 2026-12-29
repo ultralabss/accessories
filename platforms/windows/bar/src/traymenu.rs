@@ -225,7 +225,7 @@ fn read(m: HMENU, deep: usize) -> Option<Vec<Item>> {
                 continue;
             }
             let sub = if x.hSubMenu.is_invalid() { vec![] } else { read(x.hSubMenu, deep + 1)? };
-            v.push(Item { id: i, text, on: x.fState.0 & MFS_CHECKED.0 != 0, off: x.fState.0 & MFS_DISABLED.0 != 0, sub });
+            v.push(Item { id: i, text, on: x.fState.0 & MFS_CHECKED.0 != 0, off: x.fState.0 & MFS_DISABLED.0 != 0, sub, ..Default::default() });
         }
         Some(v)
     }
@@ -283,7 +283,7 @@ fn automation(h: HWND, strict: bool) -> Option<(Vec<Item>, Vec<IUIAutomationElem
             // Its submenu comes in the program's own look, which the dots announce.
             let sub = expands(&e).is_some();
             let on = e.GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId).and_then(|p| p.CurrentToggleState()).is_ok_and(|s| s == ToggleState_On);
-            items.push(Item { id: items.len() as u32, text: if sub { format!("{text} \u{2026}") } else { text }, on, off: !e.CurrentIsEnabled().ok()?.as_bool(), sub: vec![] });
+            items.push(Item { id: items.len() as u32, text: if sub { format!("{text} \u{2026}") } else { text }, on, off: !e.CurrentIsEnabled().ok()?.as_bool(), ..Default::default() });
             parts.push(e);
             places.push(r);
         }
@@ -709,6 +709,10 @@ pub fn start(owner: HWND, msg: u32, slot: Slot) -> Sender<Cmd> {
     tx
 }
 
+/// Tests with real menus take the foreground from each other.
+#[cfg(test)]
+pub(crate) static SCREEN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -754,6 +758,7 @@ mod tests {
 
     #[test]
     fn reads_an_ordinary_menu() {
+        let _one = SCREEN.lock().unwrap_or_else(|e| e.into_inner());
         assert_eq!((clean("E&xit\tAlt+F4"), clean("Save && close")), ("Exit".into(), "Save & close".into()));
         unsafe {
             let (m, s) = (CreatePopupMenu().unwrap(), CreatePopupMenu().unwrap());
@@ -776,6 +781,7 @@ mod tests {
     /// A program with an icon, here in our own process: Wine shares no menus between two.
     #[test]
     fn stands_in_for_a_menu() {
+        let _one = SCREEN.lock().unwrap_or_else(|e| e.into_inner());
         extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             unsafe {
                 if m == WM_APP && l.0 as u32 & 0xffff == WM_RBUTTONUP {
