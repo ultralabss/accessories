@@ -14,6 +14,8 @@ mod capture;
 mod config;
 #[path = "../../ui/controls.rs"]
 mod controls;
+#[allow(dead_code)]
+mod deskmenu;
 mod dock;
 mod draw;
 #[path = "../../island/src/fullscreen.rs"]

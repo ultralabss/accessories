@@ -131,7 +131,7 @@ struct Open {
     kind: Kind,
 }
 
-fn windows_of(pid: u32) -> Vec<isize> {
+pub(crate) fn windows_of(pid: u32) -> Vec<isize> {
     extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
         let v = unsafe { &mut *(l.0 as *mut (u32, Vec<isize>)) };
         let mut p = 0;
@@ -147,7 +147,7 @@ fn windows_of(pid: u32) -> Vec<isize> {
 }
 
 /// Without the underline mark and the shortcut behind the tab.
-fn clean(s: &str) -> String {
+pub(crate) fn clean(s: &str) -> String {
     let s = s.split('\t').next().unwrap_or("");
     let mut out = String::new();
     let mut c = s.chars();
@@ -192,7 +192,7 @@ fn read(m: HMENU, deep: usize) -> Option<Vec<Item>> {
         Some(v)
     }
 }
-fn handle(h: HWND) -> Option<HMENU> {
+pub(crate) fn handle(h: HWND) -> Option<HMENU> {
     let mut r = 0;
     unsafe { SendMessageTimeoutW(h, MN_GETHMENU, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 200, Some(&mut r)) };
     (r != 0).then_some(HMENU(r as _))
@@ -277,7 +277,7 @@ fn act(e: &IUIAutomationElement) -> Result<()> {
 }
 
 /// Out of sight; gives the place it had.
-fn hide(h: HWND) -> Option<RECT> {
+pub(crate) fn hide(h: HWND) -> Option<RECT> {
     let mut r = RECT::default();
     unsafe {
         GetWindowRect(h, &mut r).ok()?;
@@ -294,7 +294,7 @@ fn like_menu(h: HWND) -> bool {
     let mut r = RECT::default();
     unsafe { GetWindowRect(h, &mut r).is_ok() && GetWindowLongW(h, GWL_STYLE) as u32 & WS_CAPTION.0 != WS_CAPTION.0 && (24..900).contains(&(r.right - r.left)) && (24..1300).contains(&(r.bottom - r.top)) }
 }
-fn native(h: HWND) -> bool {
+pub(crate) fn native(h: HWND) -> bool {
     crate::class(h) == "#32768"
 }
 
@@ -484,7 +484,7 @@ fn open(icon: &tray::Icon, q: &mut Queue, dear: bool) -> Answer {
     Answer::Closed
 }
 
-fn press(h: HWND, k: VIRTUAL_KEY) -> Result<()> {
+pub(crate) fn press(h: HWND, k: VIRTUAL_KEY) -> Result<()> {
     unsafe { PostMessageW(Some(h), WM_KEYDOWN, WPARAM(k.0 as usize), LPARAM(1)) }
 }
 
