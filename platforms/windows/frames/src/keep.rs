@@ -1,9 +1,9 @@
 //! Undoes what was changed on other programs' windows, also after a crash.
 //!
 //! What we draw belongs to our process and vanishes with it. In the other windows live on the corner
-//! preference, a switched off transition, the transparency for glass and the folder tree's style. Their handles are noted in
+//! preference, a switched off transition and the folder tree's style. Their handles are noted in
 //! `frames.restore`; a second small process waits for this one to end and resets them.
-use crate::{glass, tree};
+use crate::tree;
 use std::{collections::{BTreeMap, BTreeSet}, path::PathBuf, time::Duration};
 use windows::{
     core::BOOL,
@@ -17,7 +17,6 @@ fn marker() -> PathBuf {
 #[derive(Default)]
 pub struct Kept {
     windows: BTreeSet<isize>,
-    glass: BTreeSet<isize>,
     /// Folder trees, and whether they moved sideways by themselves.
     trees: BTreeMap<isize, bool>,
 }
@@ -38,10 +37,8 @@ impl Kept {
     /// Written before anything is changed. Without it nothing may be changed.
     fn note(&mut self) -> bool {
         self.windows.retain(there);
-        self.glass.retain(there);
         self.trees.retain(|h, _| there(h));
         let mut s: String = self.windows.iter().map(|h| format!("{h}\n")).collect();
-        s.extend(self.glass.iter().map(|h| format!("glass {h}\n")));
         s.extend(self.trees.iter().map(|(h, a)| format!("{} {h}\n", if *a { "tree-auto" } else { "tree" })));
         std::fs::write(marker(), s).map_err(|e| crate::log(&format!("no note, windows stay as they are: {e}"))).is_ok()
     }
@@ -57,9 +54,6 @@ impl Kept {
                 let _ = prefer(*h, DWMWCP_ROUND);
             }
         }
-    }
-    pub fn glass(&mut self, h: HWND) -> bool {
-        !self.glass.insert(h.0 as isize) || self.note()
     }
     pub fn trees(&mut self, new: &[(HWND, bool)]) {
         self.trees.extend(new.iter().map(|(h, a)| (h.0 as isize, *a)));
@@ -79,7 +73,6 @@ pub fn restore() {
         let (kind, h) = l.split_once(' ').unwrap_or(("", l));
         let Some(h) = h.parse::<isize>().ok().filter(there).map(|h| HWND(h as _)) else { continue };
         match kind {
-            "glass" if glass::layered(h) => glass::undo(h),
             "tree" | "tree-auto" => tree::sideways(h, false, kind == "tree-auto"),
             "" => {
                 let _ = prefer(h, DWMWCP_DEFAULT);

@@ -34,6 +34,13 @@ impl Wall {
         self.0.clear();
     }
 
+    fn file(&mut self, screen: RECT) -> &Option<Small> {
+        self.0.entry((screen.left, screen.top)).or_insert_with(|| load(screen).map_err(|e| crate::log(&format!("wallpaper: {e}"))).ok())
+    }
+    pub fn tint(&mut self, screen: RECT) -> Tint {
+        self.file(screen).as_ref().map_or_else(|| Small { screen, w: 1, h: 1, px: vec![[128; 3]] }.tint(), |s| s.tint())
+    }
+
     /// `n` × `n` pixels for a corner at `x`, `y`. Beside a strip kept free for the bar or the dock
     /// the desktop itself is in sight, and what is seen there is continued into the corner. That
     /// suits any wallpaper, moving ones too. Elsewhere there is nothing to compare it with, so the
@@ -52,12 +59,65 @@ impl Wall {
                 return at(v, false);
             }
         }
-        let s = self.0.entry((screen.left, screen.top)).or_insert_with(|| load(screen).map_err(|e| crate::log(&format!("wallpaper: {e}"))).ok());
+        let s = self.file(screen);
         (0..n * n).map(|i| s.as_ref().map_or([0; 3], |s| s.at(x + i % n, y + i / n))).collect()
     }
 }
 
+/// The wallpaper of a monitor so blurred that only its light is left.
+pub struct Tint {
+    screen: RECT,
+    /// 0 to 1, `GRID` across and down.
+    px: Vec<[f32; 3]>,
+    /// The brightest place.
+    top: f32,
+}
+const GRID: (i32, i32) = (12, 8);
+
+fn light(c: [f32; 3]) -> f32 {
+    c[0].max(c[1]).max(c[2])
+}
+
+impl Tint {
+    /// Colour at full brightness and how strong the glass is there.
+    pub fn at(&self, x: f32, y: f32) -> ([f32; 3], f32) {
+        let (sw, sh) = ((self.screen.right - self.screen.left) as f32, (self.screen.bottom - self.screen.top) as f32);
+        let u = ((x - self.screen.left as f32) / sw * GRID.0 as f32 - 0.5).clamp(0.0, GRID.0 as f32 - 1.001);
+        let v = ((y - self.screen.top as f32) / sh * GRID.1 as f32 - 0.5).clamp(0.0, GRID.1 as f32 - 1.001);
+        let (i, fu, fv) = ((v as i32 * GRID.0 + u as i32) as usize, u.fract(), v.fract());
+        let (p, n) = (&self.px, GRID.0 as usize);
+        let c: [f32; 3] = std::array::from_fn(|k| (p[i][k] * (1.0 - fu) + p[i + 1][k] * fu) * (1.0 - fv) + (p[i + n][k] * (1.0 - fu) + p[i + n + 1][k] * fu) * fv);
+        let top = light(c).max(0.004);
+        // Dark wallpapers have colour too; it only has to be brought up.
+        let vivid = c.map(|v| (1.0 - (1.0 - v / top) * 1.25).clamp(0.0, 1.0));
+        let colour = 1.0 - vivid[0].min(vivid[1]).min(vivid[2]);
+        (vivid, (0.10 + 0.14 * colour) * (0.6 + 0.4 * (top / self.top).min(1.0)))
+    }
+}
+
 impl Small {
+    fn tint(&self) -> Tint {
+        let n = (GRID.0 * GRID.1) as usize;
+        let mut sum = vec![([0f32; 3], 0f32); n];
+        for i in 0..self.w.max(GRID.0) * self.h.max(GRID.1) {
+            let (w, h) = (self.w.max(GRID.0), self.h.max(GRID.1));
+            let (x, y) = (i % w, i / w);
+            let c = self.px[(y * self.h / h * self.w + x * self.w / w) as usize];
+            let s = &mut sum[(y * GRID.1 / h * GRID.0 + x * GRID.0 / w) as usize];
+            (0..3).for_each(|k| s.0[k] += c[k] as f32 / 255.0);
+            s.1 += 1.0;
+        }
+        let mut px: Vec<_> = sum.iter().map(|(c, n)| c.map(|v| v / n)).collect();
+        for _ in 0..3 {
+            let old = px.clone();
+            for (i, p) in (0..).zip(px.iter_mut()) {
+                let near = |dx: i32, dy: i32| old[((i / GRID.0 + dy).clamp(0, GRID.1 - 1) * GRID.0 + (i % GRID.0 + dx).clamp(0, GRID.0 - 1)) as usize];
+                *p = std::array::from_fn(|k| (-1..2).flat_map(|y| (-1..2).map(move |x| (x, y))).map(|(x, y)| near(x, y)[k]).sum::<f32>() / 9.0);
+            }
+        }
+        Tint { screen: self.screen, top: px.iter().map(|c| light(*c)).fold(0.004, f32::max), px }
+    }
+
     fn at(&self, x: i32, y: i32) -> Rgb {
         let (sw, sh) = (self.screen.right - self.screen.left, self.screen.bottom - self.screen.top);
         let u = ((x - self.screen.left) * self.w / sw.max(1)).clamp(0, self.w - 1);
@@ -125,6 +185,13 @@ fn load(screen: RECT) -> Result<Small> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_dark_blue_wallpaper_gives_blue_glass() {
+        let t = Small { screen: RECT { left: 0, top: 0, right: 3440, bottom: 1440 }, w: 2, h: 1, px: vec![[4, 6, 20], [20, 30, 100]] }.tint();
+        let ((c, a), (_, b)) = (t.at(100.0, 700.0), t.at(3400.0, 700.0));
+        assert!(c[2] > 0.99 && c[0] < 0.2 && a > 0.1 && b > a, "{c:?} {a} {b}");
+    }
 
     #[test]
     fn wide_monitor_cuts_top_and_bottom() {
