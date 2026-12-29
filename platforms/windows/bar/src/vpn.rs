@@ -23,6 +23,8 @@ pub enum Act {
     /// The arrow of a line: our VPN to edit, or the program another one belongs to.
     Edit(usize),
     Windows,
+    /// Removes the service, the driver and all stored VPNs, after a second click.
+    Clean,
     Focus(usize),
     Copy,
     /// The user has a private key already.
@@ -73,6 +75,8 @@ pub struct Menu {
     form: Option<Form>,
     /// First line in sight.
     from: usize,
+    /// Asked once whether to remove everything.
+    clean: bool,
     typed: Option<Instant>,
 }
 
@@ -144,7 +148,7 @@ impl Menu {
         use ultra_vpn::model::{Active, App, Summary};
         let p = |id: &str, name: &str, end: &str| Summary { id: id.into(), name: name.into(), endpoint: end.into(), public_key: "loVSWh+3DIMR6Le2LYzsBTXuiv7/lp2q7VKm1nvmXQY=".into(), server_key: "bAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=".into(), address: "10.8.0.3/32".into(), dns: "10.8.0.1".into(), allowed: "10.8.0.0/24, 192.168.1.0/24".into(), keepalive: 25, ..Default::default() };
         let other = |app, name: &str, reach, s: Option<u64>| Other { app, id: name.into(), name: name.into(), reach, phase: s.map(|_| Phase::Connected), seconds: s };
-        let list = State { known: true, profiles: vec![p("a", "Domov", "vpn.example.com:51820"), p("b", "Ultra Labs", "185.12.44.7:51820")], active: Some(Active { id: "a".into(), phase: Phase::Connected, seconds: 4000, received: 1_240_000_000, sent: 86_000_000 }), others: vec![other(App::WireGuard, "Praca", Reach::Full, Some(93_000)), other(App::WireGuard, "Berlin", Reach::Full, None), other(App::OpenVpn, "klient-ba", Reach::Full, None), other(App::OpenVpnConnect, "OpenVPN Connect", Reach::Open, None)], ..Default::default() };
+        let list = State { known: true, installed: true, profiles: vec![p("a", "Domov", "vpn.example.com:51820"), p("b", "Ultra Labs", "185.12.44.7:51820")], active: Some(Active { id: "a".into(), phase: Phase::Connected, seconds: 4000, received: 1_240_000_000, sent: 86_000_000 }), others: vec![other(App::WireGuard, "Praca", Reach::Full, Some(93_000)), other(App::WireGuard, "Berlin", Reach::Full, None), other(App::OpenVpn, "klient-ba", Reach::Full, None), other(App::OpenVpnConnect, "OpenVPN Connect", Reach::Open, None)], ..Default::default() };
         let locked = State { others: vec![other(App::WireGuard, "WireGuard", Reach::Ask, None)], ..Default::default() };
         let menu = |state: State| Menu { sk: true, state, ..Default::default() };
         let (mut new, mut edit) = (menu(State::default()), menu(list.clone()));
@@ -155,6 +159,10 @@ impl Menu {
         edit.act(Act::Edit(0), None, HWND::default(), 0.0);
         edit.act(Act::More, None, HWND::default(), 0.0);
         [menu(list), menu(locked), new, edit]
+    }
+    /// The page went out of sight.
+    pub fn rest(&mut self) {
+        self.clean = false;
     }
     pub fn typing(&self) -> bool {
         self.form.is_some()
@@ -226,7 +234,14 @@ impl Menu {
         match &self.form {
             None => {
                 v.push((Act::Add, if self.count() == 0 { [12.0, h - 46.0, half, 34.0] } else { [W - 40.0, 11.0, 28.0, 28.0] }));
-                v.push((Act::Windows, if self.count() == 0 { [20.0 + half, h - 46.0, half, 34.0] } else { [12.0, h - 46.0, W - 24.0, 34.0] }));
+                let (left, right, whole) = ([12.0, h - 46.0, half, 34.0], [20.0 + half, h - 46.0, half, 34.0], [12.0, h - 46.0, W - 24.0, 34.0]);
+                // An empty list has the button to add in the left place.
+                match (self.count() == 0, self.state.installed) {
+                    (true, true) => v.push((Act::Clean, right)),
+                    (true, false) => v.push((Act::Windows, right)),
+                    (_, true) => v.extend([(Act::Windows, left), (Act::Clean, right)]),
+                    _ => v.push((Act::Windows, whole)),
+                }
                 for (at, n) in self.rows().enumerate() {
                     let y = top + ROW * at as f32;
                     if self.other(n).is_none_or(|o| o.reach == Reach::Full) {
@@ -277,6 +292,15 @@ impl Menu {
     /// `x` is the pointer inside the page.
     pub fn act(&mut self, a: Act, i: Option<&Ink>, h: HWND, x: f32) -> Then {
         self.typed = Some(Instant::now());
+        let clean = std::mem::take(&mut self.clean);
+        if a == Act::Clean {
+            if clean {
+                client::uninstall();
+                self.state = client::view();
+            }
+            self.clean = !clean;
+            return Then::Reopen;
+        }
         if let Act::Row(n) | Act::Edit(n) = a {
             if let Some(o) = self.other(n).cloned() {
                 if matches!(a, Act::Edit(_)) { client::show_other(&o) } else { client::switch_other(&o) }
@@ -310,7 +334,7 @@ impl Menu {
                 if self.state.active.as_ref().is_some_and(|a| a.id == p.id) { client::disconnect() } else { client::connect(&p.id) }
                 self.state.trouble = None;
             }
-            (_, None) => return Then::Nothing,
+            (Act::Clean, _) | (_, None) => return Then::Nothing,
             (Act::Focus(n), Some(f)) => {
                 f.focus = n;
                 if let Some(i) = i {
@@ -446,6 +470,14 @@ pub fn draw(k: &Kit, m: &Menu, feel: impl Fn(Act) -> Feel) {
     let button = |act: Act, s: &str| k.button(at(act), s, &feel(act));
     let main_button = |act: Act, s: &str| k.main_button(at(act), s, &feel(act));
 
+    let warn = |act: Act, s: &str| {
+        let (r, h) = (at(act), feel(act));
+        i.view(pressed(r, &h).within(k.view));
+        g.piece(r, r[3] / 2.0, RED, POUR, h.hover.x, a);
+        g.text(s, r, 12.0, 600, 0, WHITE, a);
+        i.view(k.view);
+    };
+
     k.back(at(Act::Back), &feel(Act::Back));
     let title = match &m.form {
         None => "VPN",
@@ -467,7 +499,16 @@ pub fn draw(k: &Kit, m: &Menu, feel: impl Fn(Act) -> Feel) {
     }
 
     let Some(f) = &m.form else {
-        button(Act::Windows, t("VPN vo Windowse", "VPN in Windows"));
+        if !m.state.installed || m.count() > 0 {
+            button(Act::Windows, t("VPN vo Windowse", "VPN in Windows"));
+        }
+        if m.state.installed {
+            if m.clean {
+                warn(Act::Clean, t("Aj s uloženými VPN?", "Stored VPNs too?"));
+            } else {
+                button(Act::Clean, t("Odstrániť službu", "Remove service"));
+            }
+        }
         if m.count() == 0 {
             i.icon(icons::SHIELD_CHECK, (W / 2.0, top + 30.0), 30.0, 1.6, c, 0.5 * a);
             g.text(t("Zatiaľ tu nemáš žiadnu VPN", "You have no VPN yet"), [16.0, top + 54.0, W - 32.0, 24.0], 12.5, 500, 0, c, 0.62 * a);
@@ -556,12 +597,8 @@ pub fn draw(k: &Kit, m: &Menu, feel: impl Fn(Act) -> Feel) {
         }
     }
     if !f.id.is_empty() {
-        let (r, h) = (at(Act::Remove), feel(Act::Remove));
         if f.sure {
-            i.view(pressed(r, &h).within(k.view));
-            g.piece(r, r[3] / 2.0, RED, POUR, h.hover.x, a);
-            g.text(t("Naozaj odstrániť", "Really remove"), r, 12.0, 600, 0, WHITE, a);
-            i.view(k.view);
+            warn(Act::Remove, t("Naozaj odstrániť", "Really remove"));
         } else {
             button(Act::Remove, t("Odstrániť", "Remove"));
         }
@@ -628,5 +665,17 @@ mod tests {
         assert!(b.iter().any(|b| b.0 == Act::Edit(8)) && b.iter().any(|b| b.0 == Act::Row(9)) && !b.iter().any(|b| b.0 == Act::Edit(9)));
         m.state.others.clear();
         assert_eq!(m.rows(), 0..1);
+        // Removing everything takes two clicks in a row.
+        let h = HWND::default();
+        assert!(!m.buttons().iter().any(|b| b.0 == Act::Clean));
+        m.state.installed = true;
+        assert!(m.buttons().iter().any(|b| b.0 == Act::Clean));
+        let own = std::mem::take(&mut m.state.profiles);
+        assert!(m.buttons().iter().any(|b| b.0 == Act::Clean), "also when the list is empty");
+        m.state.profiles = own;
+        m.act(Act::Clean, None, h, 0.0);
+        assert!(m.clean);
+        m.act(Act::Add, None, h, 0.0);
+        assert!(!m.clean);
     }
 }
