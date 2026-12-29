@@ -227,7 +227,7 @@ extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                 // The process ends when this returns, so the taskbar has to be back by then.
                 if win == Win::Bar {
                     tray::stop();
-                    snapbar::restore();
+                    snapbar::restore(true);
                     taskbar::restore();
                 }
                 return LRESULT(0);
@@ -442,6 +442,8 @@ struct App {
     left_at: Option<Instant>,
     hold: Hold,
     started: HashMap<String, Instant>,
+    /// When Windows' bar of layouts gets its place back after a drag.
+    bar_back: Option<Instant>,
     recent: Vec<isize>,
     icons: HashMap<String, apps::Pixels>,
     icon_slot: apps::IconSlot,
@@ -594,6 +596,7 @@ impl App {
             left_at: None,
             hold: Hold::None,
             started: Default::default(),
+            bar_back: None,
             recent: vec![],
             icons: Default::default(),
             icon_tx: apps::icon_loader(bar_in, WM_ICON, icon_slot.clone()),
@@ -1119,7 +1122,7 @@ impl App {
         } else {
             aside::run(taskbar::restore);
         }
-        if self.cfg.block { snapbar::hide() } else { snapbar::restore() }
+        if self.cfg.block { snapbar::hide() } else { snapbar::restore(false) }
         self.real_taskbar = taskbar::real().map_or(0, |h| h.0 as isize);
     }
 
@@ -2972,6 +2975,7 @@ impl App {
                 return;
             }
             EVENT_SYSTEM_MOVESIZEEND => {
+                self.bar_back = Some(now + Duration::from_millis(600));
                 if self.paused.take().is_some() {
                     snapbar::resume();
                 }
@@ -2996,6 +3000,9 @@ impl App {
             EVENT_OBJECT_SHOW | EVENT_OBJECT_UNCLOAKED if block::moving().is_some() => {
                 // Says how the layouts still get on the screen, should they.
                 let c = class(hwnd);
+                if self.cfg.block && snapbar::is_bar(&c) {
+                    snapbar::send_away(hwnd);
+                }
                 if !self.came.contains(&c) && self.came.len() < 20 && !c.starts_with("Ultra") {
                     log(&format!("came up during a drag: {c}"));
                     self.came.push(c);
@@ -3159,9 +3166,18 @@ impl App {
             }
             wait = wait.min(Duration::from_millis(200));
         }
+        if let Some(t) = self.bar_back {
+            // Explorer has put it away by then.
+            if t <= now && block::moving().is_none() {
+                self.bar_back = None;
+                snapbar::come_back();
+            }
+            wait = wait.min(Duration::from_millis(100));
+        }
         if block::check() {
             wait = wait.min(Duration::from_millis(40));
             if self.edges.follow(now, self.screen.s)? {
+                snapbar::keep_away();
                 wait = wait.min(Duration::from_millis(12));
             }
         }
@@ -3326,7 +3342,8 @@ impl App {
             // Lands with a trace of a swing, goes back without one.
             moving[1] |= if c.mag.to > 0.0 { go(&mut c.mag, 340.0, 27.0, 0.003) } else { go(&mut c.mag, 260.0, 31.0, 0.003) };
             if let Some(t) = self.started.get(&c.key).filter(|_| !r) {
-                c.hop = Spring::at(hop((now - *t).as_secs_f32()));
+                // On the way down to its place from wherever it is when the window comes.
+                c.hop = Spring { x: hop((now - *t).as_secs_f32()), v: 0.0, to: 0.0 };
                 moving[1] = true;
             } else {
                 moving[1] |= go(&mut c.hop, 500.0, 40.0, 0.004);
@@ -3809,7 +3826,7 @@ fn run(prefix: &[&str]) -> Result<()> {
         // before the taskbar comes, or it would lie beside them.
         block::end();
         tray::stop();
-        snapbar::restore();
+        snapbar::restore(false);
         app.strips.iter_mut().for_each(|s| s.set(None));
         aside::run(taskbar::restore);
         if !aside::finish(Duration::from_secs(8)) {
@@ -3832,7 +3849,7 @@ pub fn main(prefix: &[&str], args: &[String]) {
         ["--guard", pid] => return taskbar::guard(pid.parse().unwrap_or(0), prefix),
         ["--menu", pid] => return appmenu::main(pid.parse().unwrap_or(0)),
         ["--restore"] => {
-            snapbar::restore();
+            snapbar::restore(false);
             return taskbar::restore();
         }
         #[cfg(feature = "shots")]

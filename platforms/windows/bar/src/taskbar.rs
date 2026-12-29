@@ -90,7 +90,7 @@ pub fn start_guard(prefix: &[&str]) {
 fn restore_all() {
     // The pointer may have been held out of the strip.
     let _ = unsafe { ClipCursor(None) };
-    crate::snapbar::restore();
+    crate::snapbar::restore(false);
     restore();
 }
 /// How often the dock may come back by itself, and in what time.

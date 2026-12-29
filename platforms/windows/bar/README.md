@@ -53,7 +53,7 @@ In `%APPDATA%\Ultra Accessories\island.cfg`, shared with the island, default fir
 | `weather` | `1`, `0` |
 | `weather_place` | empty for the location from Windows, or `lat,lon` |
 | `taskbar` | `hide`, `keep` |
-| `block` | `1`, `0` (a strip as deep as the island stays free at the top wherever the bar is; windows cannot be dragged into it, but they can go under the dock. When the dock comes to another edge, windows it would cover become smaller beside it). Holding a dragged window at the top maximizes it, and the bar of layouts Windows shows there is switched off while we run. During a drag Windows' own arranging is off as well (`snapbar.rs`), so left and right halves come from us; Win+arrows keep working |
+| `block` | `1`, `0` (a strip as deep as the island stays free at the top wherever the bar is; windows cannot be dragged into it. New and maximized ones end above the dock, by hand they can be moved under it. When the dock comes to another edge, windows it would cover become smaller beside it). Holding a dragged window at the top maximizes it, and the bar of layouts Windows shows there is switched off while we run. Explorer reads that only at its start, so it stays off over a restart of the PC where we start with Windows, and until then the bar is moved off the screen as it comes up. During a drag Windows' own arranging is off as well (`snapbar.rs`), so left and right halves come from us; Win+arrows keep working |
 
 `style`, `placement`, `lang` and `fullscreen_hide` are the island's.
 

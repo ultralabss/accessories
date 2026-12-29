@@ -285,7 +285,7 @@ pub fn start(owner: HWND, msg: u32, slot: Slot) -> Sender<Cmd> {
                     }
                     Ok(())
                 }
-                Ok(Cmd::Output(id)) => output::choose(&id).inspect_err(|_| crate::apps::open("ms-settings:sound")),
+                Ok(Cmd::Output(id)) => output::choose(&id).inspect(|_| crate::log("sound output chosen in our panel")).inspect_err(|_| crate::apps::open("ms-settings:sound")),
                 Ok(_) => Ok(()),
             };
             if let Err(e) = r {
