@@ -66,7 +66,7 @@ use fullscreen::State;
 use pop::{Act, Content, Dir, Item, Pop};
 use std::{
     cell::RefCell,
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     io::Write,
     path::PathBuf,
     sync::{
@@ -460,6 +460,12 @@ struct App {
     room_for: Option<(RECT, Instant, u8)>,
     /// Windows that were minimized then.
     room_later: (RECT, Vec<isize>),
+    /// Windows there have been, and when to look whether a new one lies on the dock.
+    seen: Option<HashSet<isize>>,
+    fresh: Vec<(Instant, isize)>,
+    /// How often in a row Windows did not know our strips, and the window moved last with how often.
+    forgot: u32,
+    kept: (isize, u32),
     /// The display mode has changed; looked at once it has settled.
     screen_at: Option<Instant>,
     /// Item of the bar the panel belongs to.
@@ -587,6 +593,10 @@ impl App {
             push_at: None,
             room_for: None,
             room_later: (RECT::default(), vec![]),
+            seen: None,
+            fresh: vec![],
+            forgot: 0,
+            kept: (0, 0),
             screen_at: None,
             panel_at: Hit::Control,
             vpn_seen: false,
@@ -2614,6 +2624,40 @@ impl App {
         }
         Ok(())
     }
+    /// New and maximized windows end above (beside) the dock.
+    fn keep_off(&mut self, h: isize, new: bool) {
+        if !(self.cfg.dock && self.cfg.block) || self.full() || block::animated() {
+            return;
+        }
+        // One that does not obey is not asked again and again.
+        let go = self.kept.0 != h || self.kept.1 < 3;
+        let covers = block::keep_off(HWND(h as _), self.dock_strip(), self.cfg.edge, self.free(), self.screen.m, new, go);
+        self.kept = if covers { (h, if self.kept.0 == h { self.kept.1 + 1 } else { 1 }) } else { (0, 0) };
+    }
+    fn look_at_new(&mut self, now: Instant) {
+        let all: HashSet<isize> = self.apps.list.iter().flat_map(|a| a.windows.iter().copied()).collect();
+        if let Some(seen) = &self.seen {
+            for h in all.difference(seen) {
+                // Some take their place only after a moment. The window look has the first word
+                // about those that open maximized.
+                self.fresh.extend([250, 1000].map(|ms| (now + Duration::from_millis(ms), *h)));
+            }
+        }
+        self.seen = Some(all);
+    }
+    /// Explorer sometimes gives the room of our strips back to the windows.
+    fn check_strips(&mut self) {
+        if self.full() || self.strips_hold() {
+            self.forgot = 0;
+            return;
+        }
+        self.forgot += 1;
+        if [2, 5, 20, 120].contains(&self.forgot) {
+            log(&format!("Windows does not keep our strips free, asked again: {:?}", block::work(self.screen.m)));
+            self.strips.iter_mut().for_each(|s| s.anew());
+        }
+    }
+
     /// Whether Windows still keeps other windows out of our strips.
     fn strips_hold(&self) -> bool {
         let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
@@ -2733,6 +2777,11 @@ impl App {
             self.check_fullscreen();
             self.game = self.d.bright.is_some_and(|v| v < shade::LOW) && shade::game();
             self.keep_shown();
+            self.check_strips();
+            let front = unsafe { GetForegroundWindow() }.0 as isize;
+            if !self.fresh.iter().any(|f| f.1 == front) {
+                self.keep_off(front, false);
+            }
             if self.wide.0 != self.wide.1 && !(cfg!(feature = "shots") && std::env::var_os("ULTRA_WIDE").is_some()) {
                 self.arrange_all()?;
                 self.apply_style();
@@ -2751,6 +2800,7 @@ impl App {
             self.refresh_at = None;
             watch::at("windows", 0);
             self.refresh_apps();
+            self.look_at_new(now);
             // Windows that were minimized when the dock moved, now that they are back.
             let (old, late) = std::mem::take(&mut self.room_later);
             self.room_later = (old, late.into_iter().filter(|h| !self.give_room(*h, old)).collect());
@@ -2791,6 +2841,17 @@ impl App {
         if let Some(r) = self.room_for {
             self.clear_dock(now);
             wait = wait.min(due(self.room_for.map_or(r.1, |r| r.1)));
+        }
+        if self.fresh.iter().any(|f| f.0 <= now) {
+            let (due, later): (Vec<_>, Vec<_>) = std::mem::take(&mut self.fresh).into_iter().partition(|f| f.0 <= now);
+            // Only the second look is meant for maximized ones.
+            for (_, h) in due {
+                if later.iter().any(|l| l.1 == h) && unsafe { IsZoomed(HWND(h as _)) }.as_bool() {
+                    continue;
+                }
+                self.keep_off(h, true);
+            }
+            self.fresh = later;
         }
         if let Some((_, h)) = self.push_at.filter(|p| p.0 <= now) {
             self.push_at = None;
@@ -3057,7 +3118,7 @@ impl App {
         if busy {
             return Ok(Duration::from_millis(4).saturating_sub(now.elapsed()));
         }
-        for t in [self.refresh_at, self.screen_at, self.room_for.map(|r| r.1), self.quick.filter(|q| q.1).map(|q| q.0), self.push_at.map(|p| p.0)].into_iter().flatten() {
+        for t in [self.refresh_at, self.screen_at, self.room_for.map(|r| r.1), self.quick.filter(|q| q.1).map(|q| q.0), self.push_at.map(|p| p.0), self.fresh.iter().map(|f| f.0).min()].into_iter().flatten() {
             wait = wait.min(due(t) + Duration::from_millis(1));
         }
         Ok(wait)

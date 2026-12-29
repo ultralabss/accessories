@@ -205,6 +205,13 @@ impl Strip {
     pub fn rect(&self) -> Option<RECT> {
         self.rect
     }
+    /// Explorer still knows the window, but not its place.
+    pub fn anew(&mut self) {
+        if self.rect.is_some() {
+            self.send(ABM_REMOVE, RECT::default());
+            self.again();
+        }
+    }
     /// Explorer has restarted and forgotten everything.
     pub fn again(&mut self) {
         if let Some(rc) = self.rect.take() {
