@@ -19,6 +19,8 @@ pub struct Field {
     anchor: usize,
     /// Shown as dots and never copied.
     pub secret: bool,
+    /// Signs it takes; 0 is the usual number.
+    pub most: usize,
 }
 /// Without the text, which can be a secret.
 impl std::fmt::Debug for Field {
@@ -51,7 +53,7 @@ impl Field {
     /// Replaces the selection.
     pub fn insert(&mut self, s: &str) {
         let (a, b) = self.range();
-        let new: Vec<char> = s.trim_end_matches(['\r', '\n']).chars().map(|c| if c == '\n' || c == '\t' { ' ' } else { c }).filter(|c| !c.is_control()).take(300usize.saturating_sub(self.text.len() - (b - a))).collect();
+        let new: Vec<char> = s.trim_end_matches(['\r', '\n']).chars().map(|c| if c == '\n' || c == '\t' { ' ' } else { c }).filter(|c| !c.is_control()).take(if self.most == 0 { 300 } else { self.most }.saturating_sub(self.text.len() - (b - a))).collect();
         self.caret = a + new.len();
         self.anchor = self.caret;
         self.text.splice(a..b, new);
@@ -209,7 +211,7 @@ pub fn paste(h: HWND) -> Option<String> {
             if p.is_null() {
                 return None;
             }
-            let all = std::slice::from_raw_parts(p, (GlobalSize(m) / 2).min(600));
+            let all = std::slice::from_raw_parts(p, (GlobalSize(m) / 2).min(4000));
             let s = String::from_utf16_lossy(&all[..all.iter().position(|c| *c == 0).unwrap_or(all.len())]);
             let _ = GlobalUnlock(m);
             Some(s)
