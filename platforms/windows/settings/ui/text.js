@@ -100,7 +100,7 @@ const TEXT = {
   win_open: ["Otvárať appky v bežnej veľkosti", "Open apps at normal size"],
   win_openNote: ["Appka sa po spustení neotvorí na celú plochu.", "An app does not fill the screen when it starts."],
   win_glass: ["Liquid Glass v oknách Windowsu", "Liquid Glass in the windows of Windows"],
-  win_glassNote: ["Prieskumník, Nastavenia a ďalšie okná samotného Windowsu.", "File Explorer, Settings and other windows of Windows itself."],
+  win_glassNote: ["Prieskumník, Nastavenia, Poznámkový blok, Kalkulačka a Hodiny. Trochu priehľadný je aj text.", "File Explorer, Settings, Notepad, Calculator and Clock. The text becomes slightly see-through too."],
   tree_scroll: ["Posúvať strom priečinkov do strán", "Scroll the folder tree sideways"],
   win_mac: ["Mac režim", "Mac mode"],
   win_macNote: ["Zapne alebo vypne naraz všetko na tejto stránke.", "Turns everything on this page on or off at once."],

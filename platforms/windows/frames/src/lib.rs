@@ -5,15 +5,21 @@
 #[cfg(windows)]
 mod config;
 #[cfg(windows)]
+mod glass;
+#[cfg(windows)]
 mod grow;
 #[cfg(windows)]
 mod keep;
 #[cfg(windows)]
 mod layer;
 #[cfg(windows)]
+mod open;
+#[cfg(windows)]
 mod paint;
 #[cfg(windows)]
 mod probe;
+#[cfg(windows)]
+mod tree;
 #[cfg(windows)]
 mod wall;
 
@@ -26,16 +32,19 @@ use app::{command, data_dir, log, INPUT};
 mod app {
     use super::{
         config::{self, Buttons, Config},
+        glass::{self, Glass},
         grow::{self, Grow},
         keep,
         layer::{self, Layer},
+        open,
         paint::{self, Pic, Rgb},
         probe::{self, Look, CLOSE, MAX, MIN},
+        tree,
         wall::Wall,
     };
     use std::{
         cell::RefCell,
-        collections::HashMap,
+        collections::{HashMap, HashSet},
         time::{Duration, Instant},
     };
     use windows::{
@@ -152,6 +161,12 @@ mod app {
         look: Option<Look>,
         tries: usize,
         ask_at: Option<Instant>,
+        glass: Option<Glass>,
+        /// Belongs to Windows itself, so it gets glass.
+        system: bool,
+        refused: bool,
+        /// First seen then; `None` when it is not new.
+        born: Option<Instant>,
         /// Title bar with our title; only over title bars of Windows.
         cover: Option<Layer>,
         /// Keeps the old buttons from being clicked through the cover.
@@ -250,17 +265,20 @@ mod app {
     impl Frame {
         fn new(h: HWND) -> Frame {
             let now = Instant::now();
-            Frame { h, rect: probe::frame(h), zoomed: false, square: false, s: probe::scale(h), look: None, tries: 0, ask_at: Some(now), cover: None, guard: None, lights: None, corners: vec![], colour: None, sample_at: vec![], hover: None, inside: false, down: None, active: false, title: probe::title(h), show_at: Some(now + SETTLE), fade: None, dirty: true, desk_dirty: true }
+            Frame { h, rect: probe::frame(h), zoomed: false, square: false, s: probe::scale(h), look: None, tries: 0, ask_at: Some(now), glass: None, system: glass::wanted(h), refused: false, born: None, cover: None, guard: None, lights: None, corners: vec![], colour: None, sample_at: vec![], hover: None, inside: false, down: None, active: false, title: probe::title(h), show_at: Some(now + SETTLE), fade: None, dirty: true, desk_dirty: true }
         }
         fn layers(&self) -> Vec<HWND> {
             // From the lowest up.
-            [&self.cover, &self.guard, &self.lights].into_iter().flatten().chain(&self.corners).filter(|l| l.shown).map(|l| l.hwnd).collect()
+            self.glass.iter().flat_map(|g| g.layers()).chain([&self.cover, &self.guard, &self.lights].into_iter().flatten()).chain(&self.corners).filter(|l| l.shown).map(|l| l.hwnd).collect()
         }
         fn each(&mut self, mut f: impl FnMut(&mut Layer)) {
             [&mut self.cover, &mut self.guard, &mut self.lights].into_iter().flatten().chain(&mut self.corners).for_each(&mut f);
         }
         fn hide(&mut self) {
             self.each(|l| l.show(false));
+            if let Some(g) = &mut self.glass {
+                g.turn(false);
+            }
             (self.hover, self.down, self.inside) = (None, None, false);
         }
         fn settle(&mut self) {
@@ -395,7 +413,13 @@ mod app {
         hooks: Vec<HWINEVENTHOOK>,
         moves: HashMap<u32, HWINEVENTHOOK>,
         wall: Wall,
-        kept: keep::Rounded,
+        kept: keep::Kept,
+        /// Every window seen so far; only others are new.
+        met: HashSet<isize>,
+        /// The next look around does not take what it finds for new.
+        settling: bool,
+        /// Windows whose own transitions come back then.
+        later: Vec<(Instant, isize)>,
         scan_at: Option<Instant>,
         dragged: Option<isize>,
         front: isize,
@@ -459,6 +483,7 @@ mod app {
                 self.rest = rest;
                 if rest {
                     self.grow = None;
+                    self.settling = true;
                 }
                 self.hook();
                 self.scan_at = Some(Instant::now());
@@ -506,11 +531,14 @@ mod app {
             });
             known.retain(|h, _| unsafe { IsWindow(Some(HWND(*h as _))) }.as_bool());
             self.kept.add(&all, self.cfg.round);
+            self.met.retain(|h| unsafe { IsWindow(Some(HWND(*h as _))) }.as_bool());
+            let settling = std::mem::take(&mut self.settling);
             for h in all {
                 let id = h.0 as isize;
+                let new = self.met.insert(id) && !settling;
                 let (front, known) = (self.front, &mut self.known);
                 self.frames.entry(id).or_insert_with(|| {
-                    let mut f = Frame { active: id == front, ..Frame::new(h) };
+                    let mut f = Frame { active: id == front, born: new.then(Instant::now), ..Frame::new(h) };
                     if let Some((l, c)) = known.remove(&id) {
                         // Back from the dock: its buttons are there with it, not a moment later.
                         (f.look, f.colour, f.show_at) = (Some(l), Some(c), None);
@@ -578,7 +606,12 @@ mod app {
                     return;
                 }
                 EVENT_SYSTEM_FOREGROUND => self.front(),
-                EVENT_SYSTEM_MOVESIZESTART => self.dragged = Some(id),
+                EVENT_SYSTEM_MOVESIZESTART => {
+                    self.dragged = Some(id);
+                    if let Some(g) = self.frames.get_mut(&id).and_then(|f| f.glass.as_mut()) {
+                        g.turn(false);
+                    }
+                }
                 EVENT_SYSTEM_MOVESIZEEND => {
                     self.dragged = None;
                     self.follow(id);
@@ -654,7 +687,7 @@ mod app {
                     match if b == MAX { Grow::size(h) } else { Grow::away(h) } {
                         Ok(g) => {
                             if let Some(f) = self.frames.get_mut(&(h.0 as isize)) {
-                                f.each(|l| l.show(false));
+                                f.hide();
                                 (f.show_at, f.fade, f.hover, f.inside) = (None, None, None, false);
                             }
                             self.grow = Some(g);
@@ -727,7 +760,58 @@ mod app {
             self.draw_all(now, slow);
         }
 
+        /// Programs of Windows, new windows and folder trees.
+        fn extras(&mut self, now: Instant, slow: bool) {
+            self.later.retain(|(t, h)| {
+                let wait = *t > now;
+                if !wait {
+                    keep::transitions(HWND(*h as _), true);
+                }
+                wait
+            });
+            let growing = self.grow.as_ref().map(|g| g.target);
+            for f in self.frames.values_mut() {
+                if let Some(t) = f.born {
+                    if now - t > Duration::from_millis(700) || !self.cfg.open {
+                        f.born = None;
+                    } else if unsafe { IsZoomed(f.h) }.as_bool() && probe::style(f.h) & WS_THICKFRAME.0 != 0 {
+                        f.born = None;
+                        self.later.push((now + Duration::from_millis(400), f.h.0 as isize));
+                        if let Err(e) = open::shrink(f.h) {
+                            log(&format!("stays maximized: {e}"));
+                        }
+                    }
+                }
+                if !f.system {
+                    continue;
+                }
+                if self.cfg.tree && (slow || f.dirty) && probe::class(f.h) == "CabinetWClass" {
+                    let t = tree::find(f.h);
+                    if !t.is_empty() {
+                        self.kept.trees(&t);
+                        log(&format!("folder tree scrolls sideways: {}", tree::find(f.h).is_empty()));
+                    }
+                }
+                let on = self.cfg.glass && f.show_at.is_none() && self.dragged != Some(f.h.0 as isize) && growing != Some(f.h);
+                if f.glass.is_none() && on && !f.refused {
+                    // Its colour tells which theme it uses. Whoever is transparent already has a reason.
+                    let dark = f.colour.is_none_or(|c| !paint::bright(c));
+                    let made = if glass::layered(f.h) || !self.kept.glass(f.h) { Err(E_ACCESSDENIED.into()) } else { Glass::new(f.h, dark) };
+                    f.refused = made.is_err();
+                    f.glass = made.map_err(|e| log(&format!("no glass for {}: {e}", probe::program(f.h)))).ok();
+                }
+                if let Some(g) = &mut f.glass {
+                    g.turn(on);
+                    if let Err(e) = g.follow(f.rect, f.s, f.square && self.cfg.round) {
+                        log(&format!("glass: {e}"));
+                        (f.glass, f.refused) = (None, true);
+                    }
+                }
+            }
+        }
+
         fn draw_all(&mut self, now: Instant, slow: bool) {
+            self.extras(now, slow);
             let growing = self.grow.as_ref().map(|g| g.target);
             for f in self.frames.values_mut().filter(|f| Some(f.h) != growing) {
                 // Buttons that are only drawn may appear at any time, such as after signing in.
@@ -805,9 +889,12 @@ mod app {
                 }
             };
             due(self.scan_at);
+            self.later.iter().for_each(|l| due(Some(l.0)));
             if !self.rest {
                 for f in self.frames.values() {
                     due(f.show_at);
+                    due(f.glass.as_ref().is_some_and(|g| g.fading()).then(|| now + Duration::from_millis(8)));
+                    due(f.born.map(|_| now + Duration::from_millis(60)));
                     due(f.ask_at);
                     f.sample_at.iter().for_each(|t| due(Some(*t)));
                     due((f.dirty && f.show_at.is_none() || f.fade.is_some()).then(|| now + Duration::from_millis(8)));
@@ -817,12 +904,13 @@ mod app {
         }
 
         fn apply(&mut self, cfg: Config) {
-            if self.cfg.round != cfg.round {
+            self.grow = None;
+            self.frames.clear();
+            if self.cfg != cfg {
                 self.kept.undo();
             }
             self.cfg = cfg;
-            self.grow = None;
-            self.frames.clear();
+            self.settling = true;
             self.known.clear();
             if cfg.off() {
                 self.unhook();
@@ -845,7 +933,7 @@ mod app {
             }
             let i: HINSTANCE = GetModuleHandleW(None)?.into();
             let arrow = LoadCursorW(None, IDC_ARROW)?;
-            for (name, p) in [(INPUT, input_proc as extern "system" fn(_, _, _, _) -> _), (layer::CLASS, proc), (grow::CLASS, proc)] {
+            for (name, p) in [(INPUT, input_proc as extern "system" fn(_, _, _, _) -> _), (layer::CLASS, proc), (grow::CLASS, proc), (glass::CLASS, glass::proc)] {
                 RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(std::mem::transmute::<extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT, unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT>(p)), hInstance: i, hCursor: arrow, lpszClassName: name, ..Default::default() });
             }
             CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, INPUT, None, WS_POPUP, 0, 0, 0, 0, None, None, Some(i), None)
@@ -860,7 +948,7 @@ mod app {
             // Left behind by a crash that took the guard with it.
             keep::restore();
             keep::start_guard(prefix);
-            let mut a = App { cfg: Config { round: false, buttons: Buttons::Off, grow: false }, frames: HashMap::new(), games: HashMap::new(), known: HashMap::new(), hooks: vec![], moves: HashMap::new(), wall: Wall::default(), kept: Default::default(), scan_at: None, dragged: None, front: 0, rest: false, grow: None, tick: Instant::now() };
+            let mut a = App { cfg: Config::default(), frames: HashMap::new(), games: HashMap::new(), known: HashMap::new(), hooks: vec![], moves: HashMap::new(), wall: Wall::default(), kept: Default::default(), met: HashSet::new(), settling: true, later: vec![], scan_at: None, dragged: None, front: 0, rest: false, grow: None, tick: Instant::now() };
             a.apply(Config::load());
             'run: loop {
                 let ms = a.wait(Instant::now()).as_millis() as u32;
