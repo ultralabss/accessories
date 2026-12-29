@@ -16,27 +16,71 @@ use windows::{
     },
 };
 
+/// A line of a menu; without text it is a dividing line.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Item {
+    pub id: u32,
+    pub text: String,
+    /// Ticked.
+    pub on: bool,
+    /// Cannot be chosen.
+    pub off: bool,
+    pub sub: Vec<Item>,
+}
+impl Item {
+    pub fn new(id: u32, text: &str, on: bool) -> Item {
+        Item { id, text: text.into(), on, ..Default::default() }
+    }
+}
+const ROW: f32 = 28.0;
+const LINE: f32 = 9.0;
+/// Top and height of every line of a menu.
+fn rows(list: &[Item]) -> impl Iterator<Item = (f32, f32)> + '_ {
+    let mut y = 7.0;
+    list.iter().map(move |i| {
+        let h = if i.text.is_empty() { LINE } else { ROW };
+        y += h;
+        (y - h, h)
+    })
+}
+
 #[derive(Clone, PartialEq, Debug)]
 pub enum Content {
+    Menu(Vec<Item>),
     Label(String),
     /// Window, title and width divided by height; the name of the program.
     Preview(Vec<(isize, String, f32)>, String),
     Control,
     Bluetooth,
+    Outputs,
     Weather,
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Act {
     Wifi,
+    NetSettings,
     Bluetooth,
+    /// The list of devices.
+    Devices,
+    Vpn,
+    Airplane,
+    Night,
     Mic,
     Dark,
+    Access,
+    Share,
+    Shot,
     Volume,
+    /// The list of sound outputs.
+    Outputs,
+    Output(usize),
+    SoundSettings,
+    Back,
     Settings,
-    Quick,
     Lock,
     BluetoothSettings,
     LocationSettings,
+    Item(usize),
     Window(usize),
     Close(usize),
 }
@@ -51,17 +95,24 @@ pub enum Dir {
 
 const THUMB: f32 = 112.0;
 const SHADOW: f32 = 22.0;
+/// Left end and length of the volume slider.
+const TRACK: (f32, f32) = (50.0, 206.0);
 
 impl Content {
     pub fn is_panel(&self) -> bool {
-        matches!(self, Content::Control | Content::Bluetooth | Content::Weather)
+        matches!(self, Content::Control | Content::Bluetooth | Content::Outputs | Content::Weather | Content::Menu(_))
     }
     /// Width, height and corner radius.
     pub fn size(&self, m: &Model, text: impl Fn(&str, f32, i32) -> f32) -> (f32, f32, f32) {
         match self {
+            Content::Menu(l) => {
+                let w = l.iter().map(|i| text(&i.text, 12.5, 500)).fold(0.0, f32::max);
+                ((w + 68.0).clamp(150.0, 360.0), rows(l).map(|r| r.1).sum::<f32>() + 14.0, 16.0)
+            }
             Content::Label(s) => (text(s, 12.5, 600).min(340.0) + 24.0, 28.0, 14.0),
             Content::Preview(w, _) => (w.iter().map(|w| thumb_width(w.2) + 10.0).sum::<f32>() + 10.0, THUMB + 42.0, 18.0),
-            Content::Control => (300.0, 234.0, 26.0),
+            Content::Control => (320.0, 334.0, 26.0),
+            Content::Outputs => (300.0, 104.0 + 36.0 * m.status.outputs.len().clamp(1, 6) as f32, 24.0),
             Content::Bluetooth => (264.0, 104.0 + 30.0 * m.status.devices.len().clamp(1, 6) as f32, 24.0),
             Content::Weather if matches!(m.weather, Some(Weather::Ready(_))) => (308.0, 184.0, 26.0),
             Content::Weather => (264.0, 104.0, 24.0),
@@ -71,6 +122,8 @@ impl Content {
     pub fn buttons(&self, m: &Model) -> Vec<(Act, [f32; 4])> {
         match self {
             Content::Label(_) => vec![],
+            // As wide as the widest bubble; the pointer is inside anyway.
+            Content::Menu(l) => rows(l).enumerate().filter(|(n, _)| !l[*n].text.is_empty() && !l[*n].off).map(|(n, (y, h))| (Act::Item(n), [0.0, y, 360.0, h])).collect(),
             Content::Preview(w, _) => {
                 let mut x = 10.0;
                 let mut v = vec![];
@@ -83,13 +136,27 @@ impl Content {
                 v
             }
             Content::Control => {
-                let t = |c: f32, r: f32| [12.0 + c * 142.0, 12.0 + r * 60.0, 134.0, 52.0];
-                let b = |c: f32| [12.0 + c * 94.0, 188.0, 88.0, 34.0];
-                vec![(Act::Wifi, t(0.0, 0.0)), (Act::Bluetooth, t(1.0, 0.0)), (Act::Mic, t(0.0, 1.0)), (Act::Dark, t(1.0, 1.0)), (Act::Volume, [12.0, 134.0, 276.0, 42.0]), (Act::Settings, b(0.0)), (Act::Quick, b(1.0)), (Act::Lock, b(2.0))]
+                let t = |c: f32, r: f32| [12.0 + c * 152.0, 12.0 + r * 60.0, 144.0, 52.0];
+                let more = |c: f32, r: f32| [12.0 + c * 152.0 + 116.0, 12.0 + r * 60.0, 28.0, 52.0];
+                let s = |c: f32, r: f32| [12.0 + c * 76.0, 132.0 + r * 72.0, 68.0, 64.0];
+                // What lies on top of another button comes before it.
+                vec![
+                    (Act::NetSettings, more(0.0, 0.0)), (Act::Wifi, t(0.0, 0.0)), (Act::Devices, more(1.0, 0.0)), (Act::Bluetooth, t(1.0, 0.0)),
+                    (Act::Vpn, t(0.0, 1.0)), (Act::Airplane, t(1.0, 1.0)),
+                    (Act::Night, s(0.0, 0.0)), (Act::Dark, s(1.0, 0.0)), (Act::Mic, s(2.0, 0.0)), (Act::Access, s(3.0, 0.0)),
+                    (Act::Share, s(0.0, 1.0)), (Act::Shot, s(1.0, 1.0)), (Act::Lock, s(2.0, 1.0)), (Act::Settings, s(3.0, 1.0)),
+                    (Act::Outputs, [270.0, 280.0, 38.0, 42.0]), (Act::Volume, [12.0, 280.0, 296.0, 42.0]),
+                ]
             }
             Content::Bluetooth => {
                 let h = self.size(m, |_, _, _| 0.0).1;
-                vec![(Act::Bluetooth, [206.0, 12.0, 44.0, 26.0]), (Act::BluetoothSettings, [12.0, h - 46.0, 240.0, 34.0])]
+                vec![(Act::Back, [8.0, 11.0, 28.0, 28.0]), (Act::Bluetooth, [206.0, 12.0, 44.0, 26.0]), (Act::BluetoothSettings, [12.0, h - 46.0, 240.0, 34.0])]
+            }
+            Content::Outputs => {
+                let (n, h) = (m.status.outputs.len().min(6), self.size(m, |_, _, _| 0.0).1);
+                let mut v = vec![(Act::Back, [8.0, 11.0, 28.0, 28.0]), (Act::SoundSettings, [12.0, h - 46.0, 276.0, 34.0])];
+                v.extend((0..n).map(|i| (Act::Output(i), [8.0, 46.0 + 36.0 * i as f32, 284.0, 34.0])));
+                v
             }
             Content::Weather if m.weather == Some(Weather::NoPlace) => vec![(Act::LocationSettings, [12.0, 58.0, 240.0, 34.0])],
             Content::Weather => vec![],
@@ -196,6 +263,15 @@ impl Pop {
         }
     }
 
+    /// Whether a point on the screen is on the bubble or within `near` dips of it.
+    pub fn holds(&self, p: POINT, near: f32) -> bool {
+        let (r, n) = (self.px(self.target()), (near * self.surface.s) as i32);
+        self.open() && p.x >= r[0] - n && p.x < r[0] + r[2] + n && p.y >= r[1] - n && p.y < r[1] + r[3] + n
+    }
+    pub fn is_menu(&self) -> bool {
+        self.open() && matches!(self.content, Content::Menu(_))
+    }
+
     pub fn target(&self) -> [f32; 4] {
         self.rect.map(|s| s.to)
     }
@@ -222,7 +298,7 @@ impl Pop {
 
     /// Volume for a pointer on the slider.
     pub fn slider(&self) -> f32 {
-        ((self.pointer.0 - 48.0) / 226.0).clamp(0.0, 1.0)
+        ((self.pointer.0 - TRACK.0) / TRACK.1).clamp(0.0, 1.0)
     }
 
     fn make_thumbs(&mut self, glass: bool) {
@@ -356,8 +432,33 @@ pub fn draw(i: &Ink, content: &Content, m: &Model, (w, h): (f32, f32), hot: Opti
     };
     let buttons = content.buttons(m);
     let at = |act: Act| buttons.iter().find(|b| b.0 == act).map_or([0.0; 4], |b| b.1);
+    let back = || {
+        i.g.rrect(at(Act::Back), 14.0, c, 2.0 * over(Act::Back) * a);
+        i.icon(icons::CHEVRON_LEFT, (21.0, 25.0), 16.0, 1.8, c, 0.9 * a);
+    };
     match content {
         Content::Label(s) => i.g.text(s, [10.0, 0.0, w - 20.0, h], 12.5, 600, 0, c, 0.96 * a),
+        Content::Menu(l) => {
+            for (n, (item, (y, h))) in l.iter().zip(rows(l)).enumerate() {
+                if item.text.is_empty() {
+                    i.g.rrect([14.0, y + h / 2.0 - 0.5, w - 28.0, 1.0], 0.5, c, 0.16 * a);
+                    continue;
+                }
+                let on = hot == Some(Act::Item(n));
+                if on {
+                    i.g.rrect([6.0, y, w - 12.0, h], 9.0, BLUE, a);
+                }
+                let c = if on { WHITE } else { c };
+                let a = if item.off { 0.4 } else { 0.96 } * a;
+                if item.on {
+                    i.icon(icons::CHECK, (21.0, y + h / 2.0), 13.0, 2.2, c, a);
+                }
+                i.g.text(&item.text, [34.0, y, w - 64.0, h], 12.5, 500, -1, c, a);
+                if !item.sub.is_empty() {
+                    i.icon(icons::CHEVRON_RIGHT, (w - 20.0, y + h / 2.0), 14.0, 1.8, c, 0.8 * a);
+                }
+            }
+        }
         Content::Preview(list, name) => {
             for (n, (_, title, _)) in list.iter().enumerate() {
                 let (r, x) = (at(Act::Window(n)), at(Act::Close(n)));
@@ -376,15 +477,21 @@ pub fn draw(i: &Ink, content: &Content, m: &Model, (w, h): (f32, f32), hot: Opti
         }
         Content::Control => {
             let st = &m.status;
-            let tile = |act: Act, icon: &'static str, name: &str, on: Option<bool>, note: &str| {
+            let tile = |act: Act, icon: &'static str, name: &str, on: Option<bool>, note: &str, more: Option<Act>| {
+                let room = if more.is_some() { 76.0 } else { 54.0 };
                 let r = at(act);
                 i.g.rrect(r, 17.0, c, (0.09 + over(act)) * a);
                 let o = on == Some(true);
                 let mid = (r[0] + 26.0, r[1] + 26.0);
                 i.g.rrect([mid.0 - 16.0, mid.1 - 16.0, 32.0, 32.0], 16.0, if o { BLUE } else { c }, if o { 1.0 } else { 0.13 } * a);
                 i.icon(icon, mid, 16.0, 1.7, if o { WHITE } else { c }, a);
-                i.g.text(name, [r[0] + 49.0, r[1] + 9.0, r[2] - 53.0, 18.0], 12.5, 600, -1, c, 0.96 * a);
-                i.g.text(note, [r[0] + 49.0, r[1] + 26.0, r[2] - 53.0, 16.0], 11.0, 400, -1, c, 0.62 * a);
+                i.g.text(name, [r[0] + 49.0, r[1] + 9.0, r[2] - room, 18.0], 12.5, 600, -1, c, 0.96 * a);
+                i.g.text(note, [r[0] + 49.0, r[1] + 26.0, r[2] - room, 16.0], 11.0, 400, -1, c, 0.62 * a);
+                if let Some(m) = more {
+                    let q = at(m);
+                    i.g.rrect([q[0] + 1.0, q[1] + 12.0, 24.0, 28.0], 9.0, c, over(m) * 2.0 * a);
+                    i.icon(icons::CHEVRON_RIGHT, (q[0] + 13.0, q[1] + 26.0), 15.0, 1.7, c, 0.75 * a);
+                }
             };
             let onoff = |o: Option<bool>| match o {
                 Some(true) => t("Zapnuté", "On"),
@@ -392,51 +499,86 @@ pub fn draw(i: &Ink, content: &Content, m: &Model, (w, h): (f32, f32), hot: Opti
                 None => t("Nedostupné", "Not available"),
             };
             if st.wifi.is_some() {
-                tile(Act::Wifi, icons::WIFI, "Wi-Fi", st.wifi, onoff(st.wifi));
+                tile(Act::Wifi, icons::WIFI, "Wi-Fi", st.wifi, onoff(st.wifi), Some(Act::NetSettings));
             } else {
                 let on = st.net != crate::status::Net::None;
-                tile(Act::Wifi, m.net_icon(), t("Sieť", "Network"), Some(on), if on { "Ethernet" } else { t("Odpojené", "Offline") });
+                tile(Act::Wifi, m.net_icon(), t("Sieť", "Network"), Some(on), if on { "Ethernet" } else { t("Odpojené", "Offline") }, Some(Act::NetSettings));
             }
             let note = match (st.bluetooth, st.devices.first()) {
-                (Some(true), Some(d)) => d.as_str(),
+                (Some(true), Some((d, true))) => d.as_str(),
                 (b, _) => onoff(b),
             };
-            tile(Act::Bluetooth, m.bluetooth_icon(), "Bluetooth", st.bluetooth, note);
+            tile(Act::Bluetooth, m.bluetooth_icon(), "Bluetooth", st.bluetooth, note, Some(Act::Devices));
+            tile(Act::Vpn, icons::SHIELD_CHECK, "VPN", Some(st.vpn.is_some()), st.vpn.as_deref().unwrap_or(t("Nepripojené", "Not connected")), None);
+            tile(Act::Airplane, icons::PLANE, t("Lietadlo", "Airplane"), st.airplane, onoff(st.airplane), None);
+            let small = |act: Act, icon: &'static str, name: &str, on: bool| {
+                let r = at(act);
+                i.g.rrect(r, 16.0, if on { BLUE } else { c }, if on { 1.0 } else { 0.09 + over(act) } * a);
+                let ink = if on { WHITE } else { c };
+                i.icon(icon, (r[0] + r[2] / 2.0, r[1] + 24.0), 20.0, 1.6, ink, 0.95 * a);
+                i.g.text(name, [r[0] - 2.0, r[1] + 42.0, r[2] + 4.0, 14.0], 10.0, 600, 0, ink, 0.88 * a);
+            };
             let mic = st.mic_muted.map(|m| !m);
-            tile(Act::Mic, if mic == Some(true) { icons::MIC } else { icons::MIC_OFF }, t("Mikrofón", "Microphone"), mic, onoff(mic));
-            tile(Act::Dark, icons::MOON, t("Tmavý režim", "Dark mode"), Some(dark), onoff(Some(dark)));
+            small(Act::Night, icons::SUNSET, t("Nočné svetlo", "Night light"), false);
+            small(Act::Dark, icons::MOON, t("Tmavý režim", "Dark mode"), dark);
+            small(Act::Mic, if mic == Some(true) { icons::MIC } else { icons::MIC_OFF }, t("Mikrofón", "Mic"), mic == Some(true));
+            small(Act::Access, icons::PERSON, t("Prístupnosť", "Accessibility"), false);
+            small(Act::Share, icons::SHARE, t("Zdieľanie", "Sharing"), false);
+            small(Act::Shot, icons::CAMERA, t("Snímka", "Screenshot"), false);
+            small(Act::Lock, icons::LOCK, t("Zamknúť", "Lock"), false);
+            small(Act::Settings, icons::SETTINGS, t("Nastavenia", "Settings"), false);
 
             let r = at(Act::Volume);
             i.g.rrect(r, 17.0, c, 0.09 * a);
             i.icon(m.volume_icon(), (r[0] + 21.0, r[1] + 21.0), 17.0, 1.6, c, 0.95 * a);
             let v = m.volume.map_or(0.0, |v| if v.1 { 0.0 } else { v.0 });
-            let bar = [48.0, r[1] + 17.5, 226.0, 7.0];
+            let bar = [TRACK.0, r[1] + 17.5, TRACK.1, 7.0];
             i.g.rrect(bar, 3.5, c, 0.18 * a);
             i.g.rrect([bar[0], bar[1], (bar[2] * v).max(7.0), 7.0], 3.5, c, 0.92 * a);
             let k = if hot == Some(Act::Volume) { 9.5 } else { 8.0 };
             i.g.rrect([bar[0] + (bar[2] - 8.0) * v + 4.0 - k, bar[1] + 3.5 - k, 2.0 * k, 2.0 * k], k, [0.0; 3], 0.18 * a);
             i.g.rrect([bar[0] + (bar[2] - 8.0) * v + 5.0 - k, bar[1] + 4.5 - k, 2.0 * k - 2.0, 2.0 * k - 2.0], k, WHITE, a);
-
-            button(Act::Settings, at(Act::Settings), t("Nastavenia", "Settings"));
-            button(Act::Quick, at(Act::Quick), t("Viac", "More"));
-            button(Act::Lock, at(Act::Lock), t("Zamknúť", "Lock"));
+            let r = at(Act::Outputs);
+            i.g.rrect([r[0] + 3.0, r[1] + 6.0, 30.0, 30.0], 10.0, c, (0.10 + 2.0 * over(Act::Outputs)) * a);
+            i.icon(icons::SPEAKER, (r[0] + 18.0, r[1] + 21.0), 16.0, 1.6, c, 0.95 * a);
         }
         Content::Bluetooth => {
             let on = m.status.bluetooth == Some(true);
-            i.g.text("Bluetooth", [16.0, 12.0, 150.0, 26.0], 14.0, 600, -1, c, a);
+            back();
+            i.g.text("Bluetooth", [38.0, 12.0, 150.0, 26.0], 14.0, 600, -1, c, a);
             let r = at(Act::Bluetooth);
             i.g.rrect(r, 13.0, if on { BLUE } else { c }, if on { 1.0 } else { 0.22 } * a);
             i.g.rrect([r[0] + if on { 20.0 } else { 2.0 }, r[1] + 2.0, 22.0, 22.0], 11.0, WHITE, a);
             if m.status.devices.is_empty() {
-                let s = if on { t("Žiadne pripojené zariadenie", "No connected device") } else { t("Vypnuté", "Off") };
+                let s = if on { t("Žiadne spárované zariadenie", "No paired device") } else { t("Vypnuté", "Off") };
                 i.g.text(s, [16.0, 48.0, w - 32.0, 30.0], 12.5, 400, -1, c, 0.62 * a);
             }
-            for (n, d) in m.status.devices.iter().take(6).enumerate() {
+            for (n, (d, on)) in m.status.devices.iter().take(6).enumerate() {
                 let y = 48.0 + 30.0 * n as f32;
-                i.icon(icons::BLUETOOTH, (25.0, y + 15.0), 15.0, 1.6, BLUE, a);
-                i.g.text(d, [42.0, y, w - 58.0, 30.0], 12.5, 600, -1, c, 0.95 * a);
+                i.icon(icons::BLUETOOTH, (25.0, y + 15.0), 15.0, 1.6, if *on { BLUE } else { c }, if *on { 1.0 } else { 0.5 } * a);
+                i.g.text(d, [42.0, y, w - if *on { 128.0 } else { 58.0 }, 30.0], 12.5, if *on { 600 } else { 500 }, -1, c, if *on { 0.95 } else { 0.62 } * a);
+                if *on {
+                    i.g.text(t("Pripojené", "Connected"), [w - 84.0, y, 68.0, 30.0], 11.5, 500, 1, c, 0.62 * a);
+                }
             }
             button(Act::BluetoothSettings, at(Act::BluetoothSettings), t("Nastavenia Bluetooth", "Bluetooth settings"));
+        }
+        Content::Outputs => {
+            back();
+            i.g.text(t("Výstup zvuku", "Sound output"), [38.0, 12.0, 220.0, 26.0], 14.0, 600, -1, c, a);
+            if m.status.outputs.is_empty() {
+                i.g.text(t("Žiadne zariadenie", "No device"), [16.0, 48.0, w - 32.0, 30.0], 12.5, 400, -1, c, 0.62 * a);
+            }
+            for (n, o) in m.status.outputs.iter().take(6).enumerate() {
+                let r = at(Act::Output(n));
+                i.g.rrect(r, 11.0, c, (if o.on { 0.10 } else { 0.0 } + over(Act::Output(n))) * a);
+                i.icon(icons::SPEAKER, (r[0] + 19.0, r[1] + 17.0), 16.0, 1.5, if o.on { BLUE } else { c }, 0.95 * a);
+                i.g.text(&o.name, [r[0] + 38.0, r[1], r[2] - 72.0, r[3]], 12.5, 600, -1, c, 0.95 * a);
+                if o.on {
+                    i.icon(icons::CHECK, (r[0] + r[2] - 18.0, r[1] + 17.0), 15.0, 2.0, BLUE, a);
+                }
+            }
+            button(Act::SoundSettings, at(Act::SoundSettings), t("Nastavenia zvuku", "Sound settings"));
         }
         Content::Weather => match &m.weather {
             Some(Weather::Ready(hours)) => {
@@ -480,10 +622,11 @@ mod tests {
     #[test]
     fn buttons_lie_inside_their_bubble() {
         let mut m = Model::default();
-        m.status.devices = vec!["AirPods".into(); 9];
+        m.status.devices = vec![("AirPods".into(), true); 9];
+        m.status.outputs = vec![Default::default(); 9];
         m.weather = Some(Weather::NoPlace);
         let wins = vec![(1, "a".into(), 1.7), (2, "b".into(), 0.4), (3, "c".into(), 9.0)];
-        for c in [Content::Control, Content::Bluetooth, Content::Weather, Content::Preview(wins, "App".into())] {
+        for c in [Content::Control, Content::Outputs, Content::Bluetooth, Content::Weather, Content::Preview(wins, "App".into())] {
             let (w, h, _) = c.size(&m, |_, _, _| 50.0);
             let b = c.buttons(&m);
             assert!(!b.is_empty());
