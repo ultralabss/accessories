@@ -35,7 +35,6 @@ pub struct Config {
     /// Hidden until the pointer reaches the top edge.
     pub edge: bool,
     pub hotkey: String,
-    pub shelf_left: bool,
     /// `None` is silent; alarms ring anyway.
     pub sounds: Option<Kit>,
     /// Hour and minute.
@@ -79,7 +78,6 @@ impl Config {
             attached: get("placement") == Some("attached"),
             edge: get("visibility") == Some("edge"),
             hotkey: get("shelf_hotkey").unwrap_or(DEFAULT_HOTKEY).into(),
-            shelf_left: get("shelf_side") == Some("left"),
             sounds: Kit::parse(get("sounds")),
             alarms,
         }

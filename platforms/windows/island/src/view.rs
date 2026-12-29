@@ -1,11 +1,16 @@
 //! What the island shows: sizes, drawing and clickable areas for every state.
-use crate::{gfx::Gfx, media::Media};
+use crate::{
+    gfx::Gfx,
+    headset::{Device, Kind},
+    media::Media,
+    shelf::{human, Shelf, SHOWN},
+};
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 
 /// Distance of a floating island from the top of the screen, dips.
 pub const TOP: f32 = 8.0;
 /// Size of the transparent window the island moves in, dips.
-pub const CANVAS: (f32, f32) = (560.0, 236.0);
+pub const CANVAS: (f32, f32) = (640.0, 284.0);
 /// Height of the small island beside the main one.
 pub const SIDE_H: f32 = 32.0;
 
@@ -22,10 +27,12 @@ pub enum Mode {
     /// The headphones started to charge.
     Headset,
     Ring,
-    Player,
-    Home,
-    Clock,
+    /// Music, or the time when nothing plays, and batteries of connected devices.
+    Main,
     System,
+    Files,
+    /// Timer, stopwatch and alarms; opened by the clock button of the main page.
+    Clock,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -37,8 +44,6 @@ pub enum Action {
     Timer(u32),
     AddMinute,
     CancelTimer,
-    Style,
-    Shelf,
     StopwatchToggle,
     StopwatchReset,
     /// Hours and minutes to move the alarm being set by.
@@ -46,6 +51,11 @@ pub enum Action {
     AddAlarm,
     RemoveAlarm(usize),
     Page(Mode),
+    File(usize),
+    RemoveFile(usize),
+    /// The heading, by which all files can be dragged at once.
+    AllFiles,
+    ClearFiles,
 }
 
 pub struct Model {
@@ -55,6 +65,9 @@ pub struct Model {
     pub battery: Option<(u8, bool)>,
     /// Battery of the headphones.
     pub headset: Option<(u8, bool)>,
+    /// Everything connected that has a battery.
+    pub devices: Vec<Device>,
+    pub shelf: Shelf,
     pub volume: f32,
     pub muted: bool,
     pub media: Option<Media>,
@@ -88,6 +101,9 @@ impl Model {
 
 /// Pages keep this much room for the dots above their content.
 const DOTS: f32 = 8.0;
+/// Parts of the main page: music or time, and the batteries.
+const LEFT: f32 = 380.0;
+const RIGHT: f32 = 184.0;
 
 pub fn size(m: Mode, d: &Model) -> (f32, f32, f32) {
     match m {
@@ -106,10 +122,10 @@ pub fn size(m: Mode, d: &Model) -> (f32, f32, f32) {
         Mode::Power => (250.0, 40.0, 20.0),
         Mode::Headset => (264.0, 40.0, 20.0),
         Mode::Ring => (250.0, 48.0, 24.0),
-        Mode::Player => (380.0, 168.0, 34.0),
-        Mode::Home => (380.0, 152.0, 34.0),
-        Mode::Clock => (380.0, if d.alarms.is_empty() { 162.0 } else { 202.0 }, 34.0),
-        Mode::System => (380.0, 140.0, 34.0),
+        Mode::Main => (if d.devices.is_empty() && d.battery.is_none() { LEFT } else { LEFT + RIGHT }, if d.media.is_some() { 168.0 } else { 160.0 }, 34.0),
+        Mode::System => (480.0, 178.0, 34.0),
+        Mode::Files => (480.0, 172.0, 34.0),
+        Mode::Clock => (LEFT, if d.alarms.is_empty() { 214.0 } else { 254.0 }, 34.0),
     }
 }
 
@@ -124,7 +140,7 @@ pub fn side_width(d: &Model) -> f32 {
 
 /// Whether the small island is out beside this state. The pages show the battery themselves.
 pub fn side(m: Mode, d: &Model) -> bool {
-    d.headset.is_some() && !matches!(m, Mode::Headset | Mode::Player | Mode::Home | Mode::Clock | Mode::System)
+    d.headset.is_some() && !matches!(m, Mode::Headset | Mode::Main | Mode::System | Mode::Files | Mode::Clock)
 }
 
 /// Artwork place inside a state, so that it can glide from one to another.
@@ -133,55 +149,67 @@ pub fn art_rect(m: Mode, d: &Model) -> Option<[f32; 4]> {
     match m {
         Mode::Compact => Some([6.0, 6.0, 20.0, 6.0]),
         Mode::Track => Some([9.0, 9.0, 38.0, 12.0]),
-        Mode::Player => Some([18.0, 18.0 + DOTS, 62.0, 15.0]),
+        Mode::Main => Some([18.0, 18.0 + DOTS, 62.0, 15.0]),
         _ => None,
     }
 }
 
 /// Pages of the expanded island, left to right.
-pub fn pages(d: &Model) -> Vec<Mode> {
-    let mut v = vec![Mode::Player, Mode::Home, Mode::Clock, Mode::System];
-    if d.media.is_none() {
-        v.remove(0);
-    }
-    v
+pub const PAGES: [Mode; 3] = [Mode::Main, Mode::System, Mode::Files];
+
+/// Whether this state is an expanded one.
+pub fn expanded(m: Mode) -> bool {
+    m == Mode::Clock || PAGES.contains(&m)
 }
 
 /// Every clickable area of a state.
 pub fn buttons(m: Mode, d: &Model) -> Vec<(Action, [f32; 4])> {
     let mut v = inner_buttons(m, d);
-    let pages = pages(d);
-    if pages.contains(&m) {
+    if expanded(m) {
         v.iter_mut().for_each(|b| b.1[1] += DOTS);
-        for (i, p) in pages.iter().enumerate() {
-            v.push((Action::Page(*p), [size(m, d).0 / 2.0 + 16.0 * (i as f32 - pages.len() as f32 / 2.0), 0.0, 16.0, 18.0]));
+        for (i, p) in PAGES.iter().enumerate() {
+            v.push((Action::Page(*p), [size(m, d).0 / 2.0 + 16.0 * (i as f32 - PAGES.len() as f32 / 2.0), 0.0, 16.0, 18.0]));
         }
     }
     v
 }
 
+const TILE: f32 = 88.0;
+
+/// Place of the n-th visible file.
+fn tile(n: usize) -> [f32; 4] {
+    [20.0 + TILE * n as f32, 38.0, TILE, 112.0]
+}
+
 fn inner_buttons(m: Mode, d: &Model) -> Vec<(Action, [f32; 4])> {
     let mut v = vec![];
     match m {
-        Mode::Player => {
-            v.push((Action::Prev, [112.0, 110.0, 40.0, 40.0]));
-            v.push((Action::Toggle, [168.0, 108.0, 44.0, 44.0]));
-            v.push((Action::Next, [228.0, 110.0, 40.0, 40.0]));
-            if d.media.as_ref().is_some_and(|m| m.duration > 1.0) {
-                v.push((Action::Seek, [64.0, 88.0, 252.0, 18.0]));
+        Mode::Main => {
+            if d.media.is_some() {
+                v.push((Action::Prev, [112.0, 110.0, 40.0, 40.0]));
+                v.push((Action::Toggle, [168.0, 108.0, 44.0, 44.0]));
+                v.push((Action::Next, [228.0, 110.0, 40.0, 40.0]));
+                v.push((Action::Page(Mode::Clock), [18.0, 114.0, 32.0, 32.0]));
+                if d.media.as_ref().is_some_and(|m| m.duration > 1.0) {
+                    v.push((Action::Seek, [64.0, 88.0, 252.0, 18.0]));
+                }
+            } else {
+                timer_buttons(&mut v, d, 104.0);
+                v.push((Action::Page(Mode::Clock), [326.0, 104.0, 32.0, 32.0]));
             }
         }
-        Mode::Home => {
-            if d.timer.is_some() {
-                v.push((Action::AddMinute, [130.0, 98.0, 68.0, 32.0]));
-                v.push((Action::CancelTimer, [204.0, 98.0, 74.0, 32.0]));
-            } else {
-                for (i, n) in [5, 15, 25].into_iter().enumerate() {
-                    v.push((Action::Timer(n), [22.0 + 80.0 * i as f32, 98.0, 74.0, 32.0]));
-                }
+        Mode::Files => {
+            let s = &d.shelf;
+            if !s.items.is_empty() {
+                v.push((Action::ClearFiles, [size(m, d).0 - 92.0, 6.0, 76.0, 26.0]));
+                v.push((Action::AllFiles, [16.0, 6.0, 180.0, 26.0]));
             }
-            v.push((Action::Shelf, [288.0, 98.0, 32.0, 32.0]));
-            v.push((Action::Style, [326.0, 98.0, 32.0, 32.0]));
+            for (n, i) in (s.first..s.items.len()).take(SHOWN).enumerate() {
+                let t = tile(n);
+                // The small cross lies over the file, so it has to be found first.
+                v.push((Action::RemoveFile(i), [t[0] + 62.0, t[1] - 2.0, 24.0, 24.0]));
+                v.push((Action::File(i), t));
+            }
         }
         Mode::Clock => {
             v.push((Action::StopwatchToggle, [322.0, 20.0, 40.0, 40.0]));
@@ -197,15 +225,37 @@ fn inner_buttons(m: Mode, d: &Model) -> Vec<(Action, [f32; 4])> {
             for i in 0..d.alarms.len() {
                 v.push((Action::RemoveAlarm(i), [18.0 + 87.0 * i as f32, 152.0, 82.0, 28.0]));
             }
+            timer_buttons(&mut v, d, clock_timer(d) + 8.0);
         }
         _ => {}
     }
     v
 }
 
+/// Where the timer starts below the alarms.
+fn clock_timer(d: &Model) -> f32 {
+    if d.alarms.is_empty() { 152.0 } else { 192.0 }
+}
+
+fn timer_buttons(v: &mut Vec<(Action, [f32; 4])>, d: &Model, y: f32) {
+    if d.timer.is_some() {
+        v.push((Action::AddMinute, [130.0, y, 68.0, 32.0]));
+        v.push((Action::CancelTimer, [204.0, y, 74.0, 32.0]));
+    } else {
+        for (i, n) in [5, 15, 25].into_iter().enumerate() {
+            v.push((Action::Timer(n), [22.0 + 80.0 * i as f32, y, 74.0, 32.0]));
+        }
+    }
+}
+
 pub fn clock(s: f32) -> String {
     let s = s.max(0.0) as u32;
     if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) }
+}
+
+/// Leaves out the maker, so that the model fits.
+fn short(name: &str) -> &str {
+    ["Razer ", "SteelSeries ", "Logitech ", "HyperX ", "Corsair "].iter().find_map(|m| name.strip_prefix(m)).unwrap_or(name)
 }
 
 fn mix(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
@@ -290,7 +340,7 @@ impl Pen<'_> {
     /// Headphones and their battery, ending at `right`.
     pub fn headset(&self, right: f32, cy: f32, size: f32, d: &Model) {
         let Some((p, charging)) = d.headset else { return };
-        let c = if charging { self.accent(GREEN) } else if p <= 20 { self.accent(RED) } else { self.ink() };
+        let c = self.level(p, charging);
         let digits = p.to_string().len() as f32;
         let mut x = right - size * (0.62 * digits + 1.15) - 13.0;
         if charging {
@@ -299,6 +349,146 @@ impl Pen<'_> {
         }
         self.headphones(x, cy, c);
         self.text(&format!("{p} %"), [right - 60.0, cy - 10.0, 60.0, 20.0], size, 600, 1, 1.0);
+    }
+
+    fn level(&self, p: u8, charging: bool) -> [f32; 3] {
+        if charging { self.accent(GREEN) } else if p <= 20 { self.accent(RED) } else { self.ink() }
+    }
+
+    /// Outline of a rounded box around a centre.
+    fn frame(&self, (cx, cy): (f32, f32), w: f32, h: f32, rad: f32, line: f32) {
+        self.g.rrect_line(self.at([cx - w / 2.0, cy - h / 2.0, w, h]), rad, line, self.ink(), self.a);
+    }
+
+    fn device(&self, (x, y): (f32, f32), kind: Kind) {
+        let dot = |dx: f32, dy: f32, w: f32, h: f32| self.fill([x + dx - w / 2.0, y + dy - h / 2.0, w, h], w.min(h) / 2.0, self.ink(), 1.0);
+        match kind {
+            Kind::Audio => self.headphones(x, y, self.ink()),
+            Kind::Mouse => {
+                self.frame((x, y), 9.0, 13.0, 4.5, 1.4);
+                dot(0.0, -2.8, 1.4, 3.0);
+            }
+            Kind::Keyboard => {
+                self.frame((x, y), 15.0, 10.0, 2.6, 1.4);
+                [-3.6, 0.0, 3.6].into_iter().for_each(|dx| dot(dx, -1.8, 1.5, 1.5));
+                dot(0.0, 1.8, 6.0, 1.4);
+            }
+            Kind::Gamepad => {
+                self.frame((x, y), 15.0, 10.0, 4.8, 1.4);
+                dot(-3.4, 0.0, 4.2, 1.3);
+                dot(-3.4, 0.0, 1.3, 4.2);
+                dot(3.4, 0.0, 2.0, 2.0);
+            }
+            Kind::Case => {
+                self.frame((x, y), 13.0, 10.0, 3.6, 1.4);
+                self.fill([x - 6.0, y - 1.6, 12.0, 1.2], 0.0, self.ink(), 1.0);
+                dot(0.0, 1.8, 1.6, 1.6);
+            }
+            Kind::Computer => {
+                self.frame((x, y - 1.2), 11.5, 8.0, 1.8, 1.4);
+                dot(0.0, 4.4, 15.0, 1.6);
+            }
+            Kind::Other => {
+                dot(0.0, 0.0, 3.2, 3.2);
+                self.arc((x, y), 6.0, 0.0, 1.0, 1.4, self.ink(), 0.9);
+            }
+        }
+    }
+
+    /// Batteries of all devices, as rings around their icons.
+    fn devices(&self, x: f32, h: f32, d: &Model) {
+        let mut all: Vec<(&str, u8, bool, Kind)> = d.devices.iter().map(|v| (short(&v.name), v.level.0, v.level.1, v.kind)).collect();
+        if let Some((p, c)) = d.battery {
+            all.push((d.t("Počítač", "Computer"), p, c, Kind::Computer));
+        }
+        self.fill([x, 14.0, 1.0, h - 28.0], 0.5, self.ink(), 0.16);
+        let ring = |cx: f32, cy: f32, v: &(&str, u8, bool, Kind)| {
+            let c = if v.2 || v.1 > 20 { self.accent(GREEN) } else { self.accent(RED) };
+            self.arc((cx, cy), 16.0, 0.0, 1.0, 3.2, self.ink(), 0.16);
+            self.arc((cx, cy), 16.0, 0.0, v.1 as f32 / 100.0, 3.2, c, 1.0);
+            self.device((cx, cy), v.3);
+        };
+        let percent = |v: &(&str, u8, bool, Kind), r: [f32; 4], align: i32| {
+            self.text(&format!("{} %", v.1), r, 13.0, 600, align, 1.0);
+            if v.2 {
+                let w = 13.0 * (0.62 * v.1.to_string().len() as f32 + 1.15);
+                self.bolt((if align < 0 { r[0] + w + 7.0 } else { r[0] + (r[2] + w) / 2.0 + 6.0 }, r[1] + r[3] / 2.0), self.accent(GREEN));
+            }
+        };
+        if all.len() <= 3 {
+            let (step, n) = (if all.len() == 3 { 45.0 } else { 52.0 }, all.len() as f32);
+            for (i, v) in all.iter().enumerate() {
+                let cy = h / 2.0 - 3.0 + step * (i as f32 - (n - 1.0) / 2.0);
+                ring(x + 32.0, cy, v);
+                self.text(v.0, [x + 58.0, cy - 17.0, RIGHT - 72.0, 17.0], 12.0, 500, -1, 0.75);
+                percent(v, [x + 58.0, cy - 1.0, RIGHT - 72.0, 18.0], -1);
+            }
+        } else {
+            // Too many for names.
+            for (i, v) in all.iter().take(4).enumerate() {
+                let (cx, cy) = (x + 48.0 + 74.0 * (i % 2) as f32, h / 2.0 - 44.0 + 68.0 * (i / 2) as f32);
+                ring(cx, cy, v);
+                percent(v, [cx - 34.0, cy + 19.0, 68.0, 18.0], 0);
+            }
+        }
+    }
+
+    /// Chip, graphics card, memory and drive, in this order.
+    fn part(&self, (x, y): (f32, f32), which: usize) {
+        let bar = |dx: f32, dy: f32, w: f32, h: f32| self.fill([x + dx - w / 2.0, y + dy - h / 2.0, w, h], 0.5, self.ink(), 1.0);
+        match which {
+            0 => {
+                self.frame((x, y), 10.0, 10.0, 2.4, 1.4);
+                bar(0.0, 0.0, 3.6, 3.6);
+                for k in [-2.6, 2.6] {
+                    for e in [-6.8, 6.8] {
+                        bar(k, e, 1.3, 2.4);
+                        bar(e, k, 2.4, 1.3);
+                    }
+                }
+            }
+            1 => {
+                self.frame((x + 0.6, y), 15.0, 10.0, 2.2, 1.4);
+                bar(-8.0, 0.6, 1.4, 12.0);
+                self.arc((x + 0.6, y), 2.5, 0.0, 1.0, 1.3, self.ink(), 1.0);
+            }
+            2 => {
+                self.frame((x, y - 1.0), 16.0, 8.0, 1.6, 1.4);
+                [-4.0, 0.0, 4.0].into_iter().for_each(|dx| bar(dx, -1.0, 1.8, 3.4));
+                [-4.8, -1.6, 1.6, 4.8].into_iter().for_each(|dx| bar(dx, 4.6, 1.4, 2.0));
+            }
+            _ => {
+                self.frame((x, y), 15.0, 10.0, 2.6, 1.4);
+                bar(-2.0, 1.8, 6.0, 1.3);
+                bar(4.0, 1.8, 1.9, 1.9);
+            }
+        }
+    }
+
+    fn dial(&self, (x, y): (f32, f32)) {
+        self.arc((x, y), 6.8, 0.0, 1.0, 1.5, self.ink(), 1.0);
+        self.fill([x - 0.75, y - 4.2, 1.5, 5.0], 0.7, self.ink(), 1.0);
+        self.fill([x - 0.75, y - 0.75, 4.2, 1.5], 0.7, self.ink(), 1.0);
+    }
+
+    fn timer_labels(&self, m: Mode, d: &Model) {
+        for (act, r) in inner_buttons(m, d) {
+            match act {
+                Action::Timer(n) => self.text(&format!("{n} min"), r, 13.0, 600, 0, 1.0),
+                Action::AddMinute => {
+                    self.text("+1 min", r, 13.0, 600, 0, 1.0);
+                    if let Some((left, total)) = d.timer {
+                        let (c, y) = (self.accent(ORANGE), r[1] + 16.0);
+                        self.arc((36.0, y), 11.0, 0.0, 1.0, 3.0, c, 0.25);
+                        self.arc((36.0, y), 11.0, 0.0, left / total, 3.0, c, 1.0);
+                        self.g.text(&clock(left.ceil()), self.at([58.0, y - 16.0, 100.0, 32.0]), 20.0, 600, -1, c, self.a);
+                    }
+                }
+                Action::CancelTimer => self.text(d.t("Zrušiť", "Cancel"), r, 13.0, 600, 0, 1.0),
+                Action::Page(Mode::Clock) => self.dial((r[0] + 16.0, r[1] + 16.0)),
+                _ => {}
+            }
+        }
     }
 
     fn speaker(&self, x: f32, cy: f32, level: f32, muted: bool) {
@@ -345,13 +535,12 @@ impl Pen<'_> {
             return;
         }
         let (w, _, _) = size(m, d);
-        let pages = pages(d);
-        if !pages.contains(&m) {
+        if !expanded(m) {
             return self.content(m, d, hot);
         }
         // The dots stay at the same place when the height of the page changes.
-        for (i, p) in pages.iter().enumerate() {
-            let x = w / 2.0 + 16.0 * (i as f32 + 0.5 - pages.len() as f32 / 2.0);
+        for (i, p) in PAGES.iter().enumerate() {
+            let x = w / 2.0 + 16.0 * (i as f32 + 0.5 - PAGES.len() as f32 / 2.0);
             self.fill([x - 2.5, 7.0, 5.0, 5.0], 2.5, self.ink(), if *p == m { 0.95 } else { 0.3 });
         }
         Pen { y: self.y + DOTS, ..*self }.content(m, d, hot);
@@ -362,7 +551,10 @@ impl Pen<'_> {
         for (act, r) in inner_buttons(m, d) {
             let on = hot == Some(act);
             match act {
-                Action::Seek | Action::Page(_) => {}
+                Action::Seek | Action::AllFiles | Action::ClearFiles | Action::RemoveFile(_) => {}
+                Action::File(_) if !on => {}
+                Action::File(_) => self.fill(r, 16.0, self.ink(), 0.10),
+                Action::Page(_) if d.media.is_some() && !on => {}
                 Action::Prev | Action::Next | Action::Toggle | Action::Shift(..) => {
                     if on {
                         self.fill(r, r[2].min(r[3]) / 2.0, self.ink(), 0.13);
@@ -400,7 +592,9 @@ impl Pen<'_> {
             }
             Mode::Track => {
                 if let Some(m) = &d.media {
-                    self.text(&m.title, [58.0, 10.0, w - 58.0 - 52.0, 19.0], 13.5, 600, -1, 1.0);
+                    // Plain audio often has no author; its name then takes the middle.
+                    let one = m.artist.trim().is_empty();
+                    self.text(&m.title, [58.0, if one { 0.0 } else { 10.0 }, w - 58.0 - 52.0, if one { h } else { 19.0 }], 13.5, 600, -1, 1.0);
                     self.text(&m.artist, [58.0, 28.0, w - 58.0 - 52.0, 18.0], 12.0, 400, -1, 0.68);
                     self.bars(w - 42.0, h / 2.0, 18.0, d);
                 }
@@ -433,9 +627,14 @@ impl Pen<'_> {
                 self.fill([26.9, h / 2.0 - 1.0, 5.4, 2.2], 1.1, c, 1.0);
                 self.text(&d.ring, [48.0, 0.0, w - 70.0, h], 14.0, 600, -1, 1.0);
             }
-            Mode::Player => {
+            Mode::Main => {
+                if w > LEFT {
+                    self.devices(LEFT, h - DOTS, d);
+                }
+                self.timer_labels(m, d);
+                let w = LEFT;
                 if let Some(m) = &d.media {
-                    self.text(&m.title, [94.0, 25.0, w - 94.0 - 56.0, 25.0], 16.5, 600, -1, 1.0);
+                    self.text(&m.title, [94.0, if m.artist.trim().is_empty() { 36.0 } else { 25.0 }, w - 94.0 - 56.0, 25.0], 16.5, 600, -1, 1.0);
                     self.text(&m.artist, [94.0, 50.0, w - 94.0 - 56.0, 20.0], 13.0, 400, -1, 0.68);
                     self.bars(w - 42.0, 48.0, 22.0, d);
                     if m.duration > 1.0 {
@@ -458,48 +657,50 @@ impl Pen<'_> {
                     } else {
                         self.poly(&[(184.0, y - 9.0), (199.5, y), (184.0, y + 9.0)], 2.0, 1.0);
                     }
+                } else {
+                    self.text(&d.time, [20.0, 14.0, 220.0, 50.0], 40.0, 600, -1, 1.0);
+                    self.text(&d.date, [22.0, 65.0, 260.0, 20.0], 13.0, 400, -1, 0.7);
                 }
             }
-            Mode::Home => {
-                self.text(&d.time, [20.0, 14.0, 220.0, 50.0], 40.0, 600, -1, 1.0);
-                self.text(&d.date, [22.0, 63.0, 260.0, 20.0], 13.0, 400, -1, 0.7);
-                if let Some((p, c)) = d.battery {
-                    self.battery(w - 47.0, 39.0, p, c);
-                    self.text(&format!("{p} %"), [w - 120.0, 29.0, 66.0, 20.0], 13.0, 600, 1, 1.0);
+            Mode::Files => {
+                let s = &d.shelf;
+                if s.items.is_empty() || s.over {
+                    let y = if s.items.is_empty() { 12.0 } else { 34.0 };
+                    self.g.rrect_line(self.at([13.0, y, w - 26.0, h - DOTS - 13.0 - y]), 22.0, 1.4, self.ink(), if s.over { 0.9 } else { 0.28 } * self.a);
                 }
-                self.headset(w - 22.0, if d.battery.is_some() { 73.0 } else { 39.0 }, 13.0, d);
-                for (act, r) in inner_buttons(m, d) {
-                    match act {
-                        Action::Timer(n) => self.text(&format!("{n} min"), r, 13.0, 600, 0, 1.0),
-                        Action::AddMinute => self.text("+1 min", r, 13.0, 600, 0, 1.0),
-                        Action::CancelTimer => self.text(d.t("Zrušiť", "Cancel"), r, 13.0, 600, 0, 1.0),
-                        Action::Style => {
-                            // Half-filled disc: switches between glass and solid.
-                            let c = (r[0] + 16.0, r[1] + 16.0);
-                            self.arc(c, 6.5, 0.0, 1.0, 1.5, self.ink(), 1.0);
-                            if d.glass {
-                                self.arc(c, 3.0, 0.0, 0.5, 6.0, self.ink(), 0.9);
-                            } else {
-                                self.fill([c.0 - 6.0, c.1 - 6.0, 12.0, 12.0], 6.0, self.ink(), 0.9);
-                            }
-                        }
-                        Action::Shelf => {
-                            // Tray with an arrow into it.
-                            let (x, y) = (r[0] + 16.0, r[1] + 16.0);
-                            self.fill([x - 7.0, y + 4.5, 14.0, 1.8], 0.9, self.ink(), 1.0);
-                            self.fill([x - 7.0, y + 0.5, 1.8, 5.8], 0.9, self.ink(), 1.0);
-                            self.fill([x + 5.2, y + 0.5, 1.8, 5.8], 0.9, self.ink(), 1.0);
-                            self.fill([x - 0.9, y - 7.0, 1.8, 6.0], 0.9, self.ink(), 1.0);
-                            self.poly(&[(x - 3.4, y - 2.6), (x + 3.4, y - 2.6), (x, y + 1.4)], 0.8, 1.0);
-                        }
-                        _ => {}
+                if s.items.is_empty() {
+                    let (x, y) = (w / 2.0, 52.0);
+                    self.fill([x - 11.0, y + 7.0, 22.0, 2.4], 1.2, self.ink(), 1.0);
+                    self.fill([x - 11.0, y + 1.0, 2.4, 8.0], 1.2, self.ink(), 1.0);
+                    self.fill([x + 8.6, y + 1.0, 2.4, 8.0], 1.2, self.ink(), 1.0);
+                    self.fill([x - 1.2, y - 12.0, 2.4, 10.0], 1.2, self.ink(), 1.0);
+                    self.poly(&[(x - 5.2, y - 5.0), (x + 5.2, y - 5.0), (x, y + 1.6)], 1.0, 1.0);
+                    self.text(d.t("Sem pusti súbory", "Drop files here"), [20.0, 72.0, w - 40.0, 22.0], 14.5, 600, 0, 1.0);
+                    if !s.hotkey.is_empty() {
+                        self.text(&format!("{} {}", d.t("alebo ich označ a stlač", "or select them and press"), s.hotkey), [20.0, 95.0, w - 40.0, 18.0], 12.0, 400, 0, 0.7);
                     }
-                }
-                if let Some((left, total)) = d.timer {
-                    let c = self.accent(ORANGE);
-                    self.arc((36.0, 114.0), 11.0, 0.0, 1.0, 3.0, c, 0.25);
-                    self.arc((36.0, 114.0), 11.0, 0.0, left / total, 3.0, c, 1.0);
-                    self.g.text(&clock(left.ceil()), self.at([58.0, 98.0, 100.0, 32.0]), 20.0, 600, -1, c, self.a);
+                } else {
+                    self.text(&format!("{} · {}", d.t("Súbory", "Files"), s.items.len()), [24.0, 8.0, 170.0, 22.0], 14.0, 600, -1, 1.0);
+                    self.text(d.t("Vyčistiť", "Clear"), [w - 100.0, 8.0, 76.0, 22.0], 12.0, 500, 1, if hot == Some(Action::ClearFiles) { 1.0 } else { 0.65 });
+                    for (n, i) in (s.first..s.items.len()).take(SHOWN).enumerate() {
+                        let (it, t) = (&s.items[i], tile(n));
+                        let pic = [t[0] + 18.0, t[1] + 12.0, 52.0, 52.0];
+                        match &it.bmp {
+                            Some(b) => self.g.image(b, self.at(pic), 11.0, self.a),
+                            None => self.fill(pic, 11.0, self.ink(), 0.14),
+                        }
+                        self.text(&it.name, [t[0] + 5.0, t[1] + 69.0, t[2] - 10.0, 17.0], 11.5, 600, 0, 1.0);
+                        self.text(&it.info, [t[0] + 5.0, t[1] + 85.0, t[2] - 10.0, 15.0], 10.5, 400, 0, 0.65);
+                        if matches!(hot, Some(Action::File(k) | Action::RemoveFile(k)) if k == i) {
+                            self.cross((t[0] + 74.0, t[1] + 10.0), if hot == Some(Action::RemoveFile(i)) { 1.0 } else { 0.6 });
+                        }
+                    }
+                    // More files wait on this side.
+                    for (more, x, k) in [(s.first > 0, 9.0, -1.0), (s.first + SHOWN < s.items.len(), w - 9.0, 1.0)] {
+                        if more {
+                            self.poly(&[(x - 2.0 * k, 78.0), (x + 2.6 * k, 83.0), (x - 2.0 * k, 88.0)], 1.0, 0.7);
+                        }
+                    }
                 }
             }
             Mode::Clock => {
@@ -535,27 +736,42 @@ impl Pen<'_> {
                         _ => {}
                     }
                 }
+                self.fill([20.0, clock_timer(d) - 1.0, w - 40.0, 1.0], 0.5, self.ink(), 0.14);
+                self.timer_labels(m, d);
             }
             Mode::System => {
                 let l = &d.load;
-                let gb = l.ram_used as f64 / (1u64 << 30) as f64;
-                for (cx, v, name) in [(66.0, l.cpu, d.t("Procesor", "CPU").to_string()), (172.0, l.ram, format!("RAM {} GB", d.num(gb)))] {
-                    let c = if v > 0.85 { self.accent(RED) } else { self.accent(GREEN) };
-                    self.arc((cx, 48.0), 28.0, 0.0, 1.0, 5.0, self.ink(), 0.16);
-                    self.arc((cx, 48.0), 28.0, 0.0, v, 5.0, c, 1.0);
-                    self.text(&format!("{:.0} %", v * 100.0), [cx - 40.0, 34.0, 80.0, 28.0], 14.0, 600, 0, 1.0);
-                    self.text(&name, [cx - 53.0, 88.0, 106.0, 18.0], 12.0, 500, 0, 0.75);
+                let gb = d.num(l.ram_used as f64 / (1u64 << 30) as f64);
+                let temp = |t: Option<f32>| t.map(|t| format!("{t:.0} °C"));
+                let free = format!("{} {}", human(l.disk_free), d.t("voľné", "free"));
+                let parts = [
+                    (d.t("Procesor", "CPU"), Some(l.cpu), temp(l.cpu_temp), l.cpu_temp),
+                    (d.t("Grafika", "GPU"), l.gpu, temp(l.gpu_temp), l.gpu_temp),
+                    (d.t("Pamäť", "Memory"), Some(l.ram), Some(format!("{gb} GB")), None),
+                    (d.t("Disk", "Disk"), Some(l.disk), Some(free), None),
+                ];
+                for (i, (name, v, below, t)) in parts.into_iter().enumerate() {
+                    let cx = w / 2.0 + 112.0 * (i as f32 - 1.5);
+                    let c = |bad: bool, warm: bool| self.accent(if bad { RED } else if warm { ORANGE } else { GREEN });
+                    let k = v.unwrap_or(0.0);
+                    self.arc((cx, 48.0), 31.0, 0.0, 1.0, 5.0, self.ink(), 0.16);
+                    self.arc((cx, 48.0), 31.0, 0.0, k, 5.0, c(k > 0.9, k > 0.75), 1.0);
+                    self.part((cx, 38.0), i);
+                    self.text(&v.map_or("–".into(), |v| format!("{:.0} %", v * 100.0)), [cx - 30.0, 47.0, 60.0, 20.0], 13.0, 600, 0, 1.0);
+                    self.text(name, [cx - 54.0, 86.0, 108.0, 18.0], 12.5, 600, 0, 1.0);
+                    let r = [cx - 54.0, 103.0, 108.0, 17.0];
+                    match (t, below) {
+                        (Some(t), Some(s)) if t >= 75.0 => self.g.text(&s, self.at(r), 12.0, 600, 0, c(t >= 88.0, true), self.a),
+                        (_, s) => self.text(s.as_deref().unwrap_or(d.t("teplota –", "temp –")), r, 12.0, 500, 0, 0.7),
+                    }
                 }
-                for (y, up, v) in [(24.0, false, l.down), (52.0, true, l.up)] {
-                    let s = if up { -1.0 } else { 1.0 };
-                    let c = y + 11.0;
-                    self.fill([245.1, c - 5.5, 1.8, 11.0], 0.9, self.ink(), 0.8);
-                    self.poly(&[(241.6, c + 1.6 * s), (250.4, c + 1.6 * s), (246.0, c + 6.6 * s)], 0.0, 0.8);
-                    let (n, u) = if v >= 1e6 { (v / 1e6, "MB/s") } else { (v / 1e3, "kB/s") };
-                    let n = if u == "kB/s" { format!("{n:.0}") } else { d.num(n) };
-                    self.text(&format!("{n} {u}"), [260.0, y, 108.0, 22.0], 14.0, 600, -1, 1.0);
+                for (x, up, v) in [(w / 2.0 - 92.0, false, l.down), (w / 2.0 + 20.0, true, l.up)] {
+                    let (s, c) = (if up { -1.0 } else { 1.0 }, 141.0);
+                    self.fill([x - 0.8, c - 5.0, 1.6, 9.0], 0.8, self.ink(), 0.75);
+                    self.poly(&[(x - 3.8, c + 0.8 * s), (x + 3.8, c + 0.8 * s), (x, c + 5.4 * s)], 0.0, 0.75);
+                    let (n, u) = if v >= 1e6 { (d.num(v / 1e6), "MB/s") } else { (format!("{:.0}", v / 1e3), "kB/s") };
+                    self.text(&format!("{n} {u}"), [x + 9.0, c - 10.0, 90.0, 20.0], 12.0, 600, -1, 0.85);
                 }
-                self.text(d.t("Sieť", "Network"), [240.0, 88.0, 120.0, 18.0], 12.0, 500, -1, 0.75);
             }
         }
     }
