@@ -1,0 +1,1281 @@
+//! Ultra Search: one glass box in the middle of the screen that finds programs, files and
+//! settings. The Windows key and the search button of the top bar open it instead of Start.
+#![allow(clippy::too_many_arguments)]
+
+mod calc;
+#[path = "../../island/src/capture.rs"]
+mod capture;
+mod config;
+mod field;
+mod files;
+mod find;
+#[allow(dead_code)]
+#[path = "../../island/src/fullscreen.rs"]
+mod fullscreen;
+#[allow(dead_code)]
+#[path = "../../island/src/gfx.rs"]
+mod gfx;
+mod icons;
+mod key;
+#[allow(dead_code)]
+#[path = "../../bar/src/icons.rs"]
+mod lucide;
+mod programs;
+mod settings;
+#[cfg(feature = "shots")]
+mod shots;
+#[allow(dead_code)]
+#[path = "../../island/src/slide.rs"]
+mod slide;
+#[path = "../../island/src/snap.rs"]
+mod snap;
+#[allow(dead_code)]
+#[path = "../../bar/src/apps.rs"]
+mod apps;
+#[allow(dead_code)]
+#[path = "../../bar/src/draw.rs"]
+mod draw;
+#[allow(dead_code)]
+#[path = "../../bar/src/surface.rs"]
+mod surface;
+mod view;
+
+use config::Config;
+use draw::{Spring, View};
+use field::Field;
+use files::{Found, Index, Root};
+use programs::{Program, Usage};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet, VecDeque},
+    io::Write,
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc::{channel, Receiver, Sender},
+        Arc, Mutex,
+    },
+    time::{Duration, Instant},
+};
+use surface::{height, width, Surface};
+use view::{Do, Item, Layout, Look, Pic, Power, MARGIN, W};
+use windows::{
+    core::*,
+    Win32::{
+        Foundation::*,
+        Globalization::GetUserDefaultLocaleName,
+        Graphics::Gdi::*,
+        System::{Com::*, DataExchange::*, LibraryLoader::GetModuleHandleW, Memory::*, Ole::CF_UNICODETEXT, Power::SetSuspendState, Shutdown::LockWorkStation, Threading::*},
+        UI::{HiDpi::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
+    },
+};
+
+/// The box. `WM_CLOSE` to a window of this class quits the program.
+pub const CLASS: PCWSTR = w!("UltraSearch");
+const WM_BACKGROUND: u32 = WM_APP + 1;
+const WM_ICON: u32 = WM_APP + 2;
+const WM_NEWS: u32 = WM_APP + 3;
+const HOTKEY: i32 = 1;
+/// How long to wait for the first picture of the desktop.
+const PATIENCE: Duration = Duration::from_millis(90);
+
+pub fn data_dir() -> PathBuf {
+    let d = PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("Ultra Accessories");
+    let _ = std::fs::create_dir_all(&d);
+    d
+}
+pub fn log(s: &str) {
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(data_dir().join("search.log")) {
+        let _ = writeln!(f, "{s}");
+    }
+}
+/// Sent, not posted, by the bar and the dock: opens or closes the box. Answers 0 while the
+/// search is switched off, 1 otherwise.
+pub fn toggle_message() -> u32 {
+    static ID: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *ID.get_or_init(|| unsafe { RegisterWindowMessageW(w!("UltraAccessories.Search")) })
+}
+
+static SLOVAK: AtomicBool = AtomicBool::new(false);
+static ON: AtomicBool = AtomicBool::new(false);
+pub fn slovak() -> bool {
+    SLOVAK.load(Ordering::Relaxed)
+}
+fn t(sk: &'static str, en: &'static str) -> &'static str {
+    if slovak() { sk } else { en }
+}
+fn set_language(lang: &str) {
+    let mut b = [0u16; 85];
+    unsafe { GetUserDefaultLocaleName(&mut b) };
+    SLOVAK.store(lang == "sk" || lang != "en" && b[0] == b's' as u16 && b[1] == b'k' as u16, Ordering::Relaxed);
+}
+
+// The window procedure only queues; the main loop owns all state, so nested messages never re-enter it.
+struct Event {
+    m: u32,
+    w: WPARAM,
+    l: LPARAM,
+    ctrl: bool,
+    shift: bool,
+}
+thread_local! {
+    static EVENTS: RefCell<VecDeque<Event>> = const { RefCell::new(VecDeque::new()) };
+}
+
+extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    let push = || {
+        let down = |k: VIRTUAL_KEY| unsafe { GetKeyState(k.0 as i32) } < 0;
+        EVENTS.with_borrow_mut(|q| q.push_back(Event { m, w, l, ctrl: down(VK_CONTROL), shift: down(VK_SHIFT) }));
+    };
+    match m {
+        WM_CHAR | WM_KEYDOWN | WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_RBUTTONUP | WM_MOUSEWHEEL | WM_ACTIVATE | WM_HOTKEY | WM_BACKGROUND | WM_ICON | WM_NEWS | key::WM_SHOT => {
+            push();
+            // Windows gives the keyboard to the window on activation.
+            if m == WM_ACTIVATE { unsafe { DefWindowProcW(h, m, w, l) } } else { LRESULT(0) }
+        }
+        // Alt+F4 closes the box, not the program.
+        WM_SYSCOMMAND if w.0 & 0xfff0 == SC_CLOSE as usize => {
+            push();
+            LRESULT(0)
+        }
+        // Alt with a letter would only beep.
+        WM_SYSCHAR => LRESULT(0),
+        WM_DISPLAYCHANGE => {
+            push();
+            LRESULT(0)
+        }
+        WM_CLOSE => {
+            unsafe { PostQuitMessage(0) };
+            LRESULT(0)
+        }
+        _ if m == toggle_message() => {
+            let on = ON.load(Ordering::Relaxed);
+            if on {
+                push();
+            }
+            LRESULT(on as isize)
+        }
+        _ if m == config::changed_message() => {
+            push();
+            LRESULT(0)
+        }
+        _ => unsafe { DefWindowProcW(h, m, w, l) },
+    }
+}
+
+/// What the other threads have found.
+#[derive(Default)]
+struct News {
+    programs: Option<(Vec<Program>, HashMap<String, u32>)>,
+    recent: Option<Vec<PathBuf>>,
+    /// The query and its files.
+    files: Option<(String, Vec<Found>)>,
+}
+type Board = Arc<Mutex<News>>;
+
+enum Ask {
+    /// Programs and files opened lately.
+    Lists,
+    Find(String),
+}
+/// Answers questions one after another; of several searches only the last one counts.
+fn librarian(owner: isize, rx: Receiver<Ask>, board: Board, shelf: Arc<Mutex<Vec<Arc<Index>>>>) {
+    let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+    let tell = || drop(unsafe { PostMessageW(Some(HWND(owner as _)), WM_NEWS, WPARAM(0), LPARAM(0)) });
+    while let Ok(first) = rx.recv() {
+        let (mut lists, mut find) = (false, None);
+        for a in std::iter::once(first).chain(rx.try_iter()) {
+            match a {
+                Ask::Lists => lists = true,
+                Ask::Find(q) => find = Some(q),
+            }
+        }
+        if let Some(q) = find {
+            let all = shelf.lock().unwrap().clone();
+            let f = files::search(&all, &q, 12);
+            board.lock().unwrap().files = Some((q, f));
+            tell();
+        }
+        if lists {
+            let r = programs::recent(3);
+            board.lock().unwrap().recent = Some(r);
+            tell();
+            let p = programs::list();
+            board.lock().unwrap().programs = Some((p, programs::windows_counts()));
+            tell();
+        }
+    }
+}
+
+fn home() -> PathBuf {
+    PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_default())
+}
+/// The user's folder first, then all built-in disks.
+fn roots() -> Vec<Root> {
+    let mut r = vec![Root { path: home(), system: false }];
+    let own = std::env::var("SystemDrive").unwrap_or("C:".into());
+    for c in 'A'..='Z' {
+        let d = format!("{c}:\\");
+        if unsafe { windows::Win32::Storage::FileSystem::GetDriveTypeW(&HSTRING::from(&d)) } == 3 {
+            r.push(Root { system: own.starts_with(c), path: d.into() });
+        }
+    }
+    r
+}
+/// Keeps the index: a quick look where new files appear on every message, everything when it is old.
+fn collector(rx: Receiver<()>, shelf: Arc<Mutex<Vec<Arc<Index>>>>) {
+    const OLD: Duration = Duration::from_secs(300);
+    unsafe {
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
+    }
+    let mut full: Option<Instant> = None;
+    // Something to search in while the disks are read.
+    let near = Arc::new(Index::read(&[Root { path: home(), system: false }], 3));
+    *shelf.lock().unwrap() = vec![near];
+    loop {
+        if full.is_none_or(|t| t.elapsed() > OLD) {
+            let start = Instant::now();
+            // Also gives way to other programs at the disk.
+            let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN) };
+            let x = Index::read(&roots(), 30);
+            let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_END) };
+            if full.is_none() {
+                log(&format!("files: {} in {} ms", x.len(), start.elapsed().as_millis()));
+            }
+            full = Some(Instant::now());
+            // Switched off meanwhile.
+            if rx.try_recv() == Err(std::sync::mpsc::TryRecvError::Disconnected) {
+                return;
+            }
+            *shelf.lock().unwrap() = vec![Arc::new(x)];
+        }
+        if rx.recv().is_err() {
+            return;
+        }
+        while rx.try_recv().is_ok() {}
+        let fresh = Arc::new(Index::read(&files::fresh(&home()), 1));
+        let mut s = shelf.lock().unwrap();
+        s.truncate(1);
+        s.push(fresh);
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Page {
+    Home,
+    All,
+    Results,
+}
+
+struct App {
+    hwnd: HWND,
+    cfg: Config,
+    surf: Surface,
+    monitor: RECT,
+    open: bool,
+    /// Waits for the first picture of the desktop.
+    waiting: Option<Instant>,
+    before: HWND,
+    show: Spring,
+    tall: Spring,
+    mark: [Spring; 4],
+    marked: Spring,
+    scroll: Spring,
+    fresh: Spring,
+    field: Field,
+    page: Page,
+    l: Layout,
+    sel: Option<usize>,
+    side: bool,
+    armed: Option<Instant>,
+    typed: Instant,
+    caret: bool,
+    pointer: Option<(f32, f32)>,
+    selecting: bool,
+    /// The glass may be seen by a screenshot until then.
+    exposed: Option<Instant>,
+    programs: Vec<Program>,
+    counts: HashMap<String, u32>,
+    recent: Vec<PathBuf>,
+    found: (String, Vec<Found>),
+    usage: Usage,
+    board: Board,
+    ask: Sender<Ask>,
+    look: Option<Sender<()>>,
+    shelf: Arc<Mutex<Vec<Arc<Index>>>>,
+    asked: Option<Instant>,
+    icons: Sender<String>,
+    icon_slot: apps::IconSlot,
+    pics: HashMap<String, (u32, u32, Vec<u8>)>,
+    wanted: RefCell<HashSet<String>>,
+    /// One picture for all files with the same ending.
+    endings: HashMap<String, String>,
+}
+
+/// Averages a picture down to about `side` pixels, so that hundreds of them stay small.
+fn shrink((w, h, px): apps::Pixels, side: u32) -> apps::Pixels {
+    let k = (w.max(h) as f32 / side as f32).max(1.0);
+    if k <= 1.0 {
+        return (w, h, px);
+    }
+    let (nw, nh) = (((w as f32 / k).round() as u32).max(1), ((h as f32 / k).round() as u32).max(1));
+    let mut out = Vec::with_capacity((nw * nh * 4) as usize);
+    for y in 0..nh {
+        let (y0, y1) = (y * h / nh, ((y + 1) * h).div_ceil(nh).min(h));
+        for x in 0..nw {
+            let (x0, x1) = (x * w / nw, ((x + 1) * w).div_ceil(nw).min(w));
+            let mut s = [0u32; 4];
+            for v in y0..y1 {
+                for u in x0..x1 {
+                    let p = ((v * w + u) * 4) as usize;
+                    for k in 0..4 {
+                        s[k] += px[p + k] as u32;
+                    }
+                }
+            }
+            let n = (y1 - y0) * (x1 - x0);
+            out.extend(s.map(|v| ((v + n / 2) / n) as u8));
+        }
+    }
+    (nw, nh, out)
+}
+
+fn encode(s: &str) -> String {
+    s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
+fn power_items() -> [(Power, &'static str, &'static str, &'static str, &'static str); 5] {
+    [
+        (Power::Lock, icons::LOCK, "Zamknúť", "Lock", "lock"),
+        (Power::Sleep, lucide::MOON, "Uspať", "Sleep", "spanok"),
+        (Power::Restart, icons::RESTART, "Reštartovať", "Restart", "reboot"),
+        (Power::Off, icons::POWER, "Vypnúť", "Shut down", "vypnut pocitac turn off"),
+        (Power::Leave, icons::LOG_OUT, "Odhlásiť sa", "Sign out", "log out"),
+    ]
+}
+fn power_item(p: &(Power, &'static str, &'static str, &'static str, &'static str)) -> Item {
+    Item { name: t(p.2, p.3).into(), detail: t("Počítač", "Computer").into(), pic: Pic::Line(p.1), act: Do::Power(p.0) }
+}
+
+/// By the name on screen, or by the start of a word of the one in the other language.
+fn by_name(q: &str, sk: &str, en: &str) -> Option<i32> {
+    let (own, other) = if slovak() { (sk, en) } else { (en, sk) };
+    find::score(q, &find::fold(own)).max(find::score(q, &find::fold(other)).filter(|s| *s >= 600))
+}
+
+impl App {
+    fn program_item(&self, p: &Program) -> Item {
+        Item { name: p.name.clone(), detail: t("Aplikácia", "App").into(), pic: Pic::Shell(p.open()), act: Do::Program(p.open()) }
+    }
+    fn file_item(&mut self, path: PathBuf, dir: bool) -> Item {
+        let whole = path.to_string_lossy().to_string();
+        let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+        // These carry a picture of their own.
+        let key = if !dir && ["exe", "lnk", "ico", "url", "scr", "msi"].contains(&ext.as_str()) { whole.clone() } else { self.endings.entry(if dir { "\\".into() } else { ext }).or_insert(whole).clone() };
+        let parent = path.parent().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
+        let own = home().to_string_lossy().to_string();
+        let detail = match parent.strip_prefix(&own) {
+            Some("") => own.rsplit('\\').next().unwrap_or("").to_string(),
+            Some(rest) => rest.trim_start_matches('\\').replace('\\', " › "),
+            None => parent.replace('\\', " › ").trim_end_matches(" › ").into(),
+        };
+        Item { name: path.file_name().unwrap_or_default().to_string_lossy().into(), detail, pic: Pic::Shell(key), act: Do::File(path) }
+    }
+
+    /// Programs for the first page: the most used ones, the rest by name.
+    fn favourites(&self) -> Vec<Item> {
+        let worth = |p: &Program| {
+            let seen = |k: &str| self.counts.get(k).copied().unwrap_or(0);
+            self.usage.boost(&p.open()) as u32 * 4 + seen(&p.id.to_lowercase()).max(seen(&p.name.to_lowercase())).min(2000)
+        };
+        let mut l: Vec<(u32, &Program)> = self.programs.iter().filter(|p| !p.minor()).map(|p| (worth(p), p)).collect();
+        l.sort_by_key(|p| std::cmp::Reverse(p.0));
+        l.iter().take(12).map(|p| self.program_item(p.1)).collect()
+    }
+
+    /// Everything that is known at once; files come a moment later.
+    fn results(&mut self) -> Layout {
+        let typed = self.field.string();
+        let q = find::fold(typed.trim());
+        let mut top: Vec<(i32, Item)> = vec![];
+        let mut list: Vec<(i32, Item)> = self
+            .programs
+            .iter()
+            .filter_map(|p| {
+                let s = find::score(&q, &p.folded).max(find::score(&q, &p.exe).map(|s| s - 20))?;
+                Some((s + self.usage.boost(&p.open()) - if p.minor() { 250 } else { 0 }, self.program_item(p)))
+            })
+            .collect();
+        list.sort_by_key(|i| -i.0);
+        list.truncate(6);
+        let mut pages: Vec<(i32, Item)> = settings::PAGES
+            .iter()
+            .filter_map(|p| {
+                let s = by_name(&q, p.sk, p.en).max(p.also.split(' ').filter_map(|w| w.starts_with(&q).then_some(600)).next()).max(find::score(&q, p.also).filter(|_| q.contains(' ')).map(|s| s.min(550)))?;
+                Some((s - 60 + self.usage.boost(p.open), Item { name: t(p.sk, p.en).into(), detail: t("Nastavenia", "Settings").into(), pic: Pic::Line(p.icon), act: Do::Page(p.open.into()) }))
+            })
+            .chain(power_items().iter().filter_map(|p| Some((by_name(&q, p.2, p.3).max(find::score(&q, p.4))? - 60, power_item(p)))))
+            .collect();
+        pages.sort_by_key(|i| -i.0);
+        pages.truncate(4);
+        // The last answer stays until the new one is here, without what no longer fits.
+        let found: Vec<Found> = if self.cfg.files { self.found.1.clone() } else { vec![] };
+        let same = self.found.0 == q;
+        let mut docs: Vec<(i32, Item)> = vec![];
+        for f in found {
+            let name = find::fold(&f.path.file_name().unwrap_or_default().to_string_lossy());
+            if same || find::score(&q, &name).is_some() {
+                let s = f.score - 160 + self.usage.boost(&f.path.to_string_lossy());
+                docs.push((s, self.file_item(f.path, f.dir)));
+            }
+        }
+        docs.sort_by_key(|i| -i.0);
+        docs.truncate(8);
+
+        // The best of all goes first, on its own.
+        if let Some(best) = [&mut list, &mut pages, &mut docs].into_iter().filter(|l| !l.is_empty()).max_by_key(|l| l[0].0) {
+            top.push(best.remove(0));
+        }
+        let mut first: Vec<Item> = vec![];
+        if let Some(r) = calc::eval(&typed) {
+            first.push(Item { name: r.clone(), detail: t("Enter skopíruje výsledok", "Enter copies the result").into(), pic: Pic::Line(icons::CALCULATOR), act: Do::Copy(r) });
+        }
+        if let Some(i) = self.command(typed.trim()) {
+            first.push(i);
+        }
+        let items = |l: Vec<(i32, Item)>| l.into_iter().map(|i| i.1).collect::<Vec<_>>();
+        first.extend(items(top));
+        let web = if self.cfg.web && !typed.trim().is_empty() { vec![Item { name: typed.trim().into(), detail: t("Hľadať na webe", "Search the web").into(), pic: Pic::Line(icons::GLOBE), act: Do::Web(typed.trim().into()) }] } else { vec![] };
+        Layout::list(vec![("", first), (t("Aplikácie", "Apps"), items(list)), (t("Nastavenia", "Settings"), items(pages)), (t("Súbory", "Files"), items(docs)), ("Web", web)])
+    }
+    /// A path, or a Windows tool typed by its file name that Start's list does not have.
+    fn command(&mut self, s: &str) -> Option<Item> {
+        if s.get(1..3) == Some(":\\") && s.is_char_boundary(1) {
+            let p = PathBuf::from(s);
+            return p.exists().then(|| {
+                let dir = p.is_dir();
+                let mut i = self.file_item(p, dir);
+                if i.name.is_empty() {
+                    i.name = s.into();
+                }
+                i
+            });
+        }
+        if s.len() < 3 || !s.chars().all(|c| c.is_ascii_alphanumeric() || c == '.') {
+            return None;
+        }
+        let q = s.to_lowercase();
+        let stem = q.trim_end_matches(".exe").trim_end_matches(".msc");
+        if self.programs.iter().any(|p| p.exe == stem) {
+            return None;
+        }
+        let dir = PathBuf::from(std::env::var_os("WINDIR")?).join("System32");
+        let p = [q.clone(), format!("{q}.msc"), format!("{q}.exe")].iter().filter(|n| n.ends_with(".exe") || n.ends_with(".msc")).map(|n| dir.join(n)).find(|p| p.is_file())?;
+        let path = p.to_string_lossy().to_string();
+        Some(Item { name: p.file_name()?.to_string_lossy().into(), detail: t("Nástroj Windowsu", "Windows tool").into(), pic: Pic::Shell(path.clone()), act: Do::Program(path) })
+    }
+
+    /// Lays the page out again. `keep` leaves the selection where it is.
+    fn fill(&mut self, keep: bool) {
+        let old = self.sel.and_then(|s| self.l.cells.get(s)).map(|c| c.item.act.clone());
+        self.l = match self.page {
+            Page::Home => {
+                let recent: Vec<Item> = self.recent.clone().into_iter().map(|p| self.file_item(p, false)).collect();
+                let all = Item { name: t("Všetky aplikácie", "All apps").into(), detail: String::new(), pic: Pic::Line(lucide::LAYOUT_GRID), act: Do::All };
+                let w = self.surf.ink.as_ref().map_or(140.0, |i| i.g.text_width(&all.name, 13.0, 500) + 48.0);
+                let mut right = vec![Item { name: t("Nastavenia Windowsu", "Windows Settings").into(), detail: String::new(), pic: Pic::Line(icons::SETTINGS), act: Do::Page("ms-settings:".into()) }];
+                right.extend(power_items()[..4].iter().map(power_item));
+                Layout::home(slovak(), self.favourites(), recent, (all, w), right)
+            }
+            Page::All => Layout::list(vec![(t("Všetky aplikácie", "All apps"), self.programs.iter().map(|p| self.program_item(p)).collect())]),
+            Page::Results => self.results(),
+        };
+        self.sel = match (keep, old) {
+            (true, Some(o)) => self.l.cells.iter().position(|c| c.item.act == o),
+            _ => None,
+        };
+        if self.sel.is_none() && self.page != Page::Home && !self.l.cells.is_empty() {
+            self.sel = Some(0);
+        }
+        if !keep {
+            self.scroll = Spring::at(0.0);
+            self.armed = None;
+        }
+        self.scroll.to = self.scroll.to.clamp(0.0, self.deepest());
+        self.aim(!keep);
+        let h = self.l.height(self.most()).max(if self.empty().is_some() { view::FIELD + 74.0 } else { 0.0 });
+        if self.open && self.show.x > 0.0 { self.tall.aim(h, 1.5) } else { self.tall = Spring::at(h) }
+        self.surf.dirty = true;
+    }
+    fn empty(&self) -> Option<&'static str> {
+        (self.page == Page::Results && self.l.cells.is_empty()).then(|| t("Nič sa nenašlo", "Nothing found"))
+    }
+    /// What the height of the screen leaves for the body.
+    fn most(&self) -> f32 {
+        ((height(self.monitor) as f32 / self.surf.s) - 2.0 * MARGIN - view::FIELD - view::FOOT).max(120.0)
+    }
+    fn deepest(&self) -> f32 {
+        (self.l.body - self.l.seen(self.most())).max(0.0)
+    }
+    /// Sends the highlight to the selected cell.
+    fn aim(&mut self, jump: bool) {
+        self.surf.dirty = true;
+        let Some(r) = self.sel.and_then(|s| self.l.cells.get(s)).filter(|c| !c.fixed()).map(|c| c.rect) else {
+            self.marked = Spring::at(0.0);
+            return;
+        };
+        for (s, v) in self.mark.iter_mut().zip(r) {
+            if jump || self.marked.to == 0.0 { *s = Spring::at(v) } else { s.to = v }
+        }
+        self.marked.to = 1.0;
+    }
+    fn select(&mut self, i: usize, follow: bool) {
+        if self.sel != Some(i) {
+            (self.sel, self.side, self.armed) = (Some(i), false, None);
+            self.aim(false);
+        }
+        if let Some(c) = self.l.cells.get(i).filter(|c| follow && !c.fixed()) {
+            let (r, seen) = (c.rect, self.l.seen(self.most()));
+            // The heading above the first rows comes along.
+            let top = if r[1] < 40.0 { 0.0 } else { r[1] - 8.0 };
+            self.scroll.to = self.scroll.to.clamp((r[1] + r[3] + 8.0 - seen).max(0.0), top.max(r[1] + r[3] + 8.0 - seen).max(0.0)).clamp(0.0, self.deepest());
+        }
+    }
+
+    fn toggle(&mut self) -> Result<()> {
+        if self.open {
+            self.close(true);
+            return Ok(());
+        }
+        unsafe {
+            let front = GetForegroundWindow();
+            // Opened again while still on its way out, it may be in front itself.
+            if front != self.hwnd {
+                self.before = front;
+            }
+            let mut p = POINT::default();
+            let _ = GetCursorPos(&mut p);
+            let mon = MonitorFromPoint(p, MONITOR_DEFAULTTOPRIMARY);
+            let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+            let _ = GetMonitorInfoW(mon, &mut m);
+            let (mut dx, mut dy) = (96, 96);
+            let _ = GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
+            self.monitor = m.rcMonitor;
+            self.surf.s = dx as f32 / 96.0;
+            self.place(self.surf.s)?;
+        }
+        (self.open, self.page, self.waiting, self.side, self.armed) = (true, Page::Home, Some(Instant::now()), false, None);
+        self.field.clear();
+        self.typed = Instant::now();
+        // The pointer selects something only once it moves.
+        self.pointer = None;
+        self.selecting = false;
+        (self.show, self.fresh, self.sel) = (Spring::at(0.0), Spring::at(1.0), None);
+        self.surf.plain();
+        self.fill(false);
+        self.draw(false)?;
+        unsafe {
+            let _ = ShowWindow(self.hwnd, SW_SHOW);
+            let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+            if !SetForegroundWindow(self.hwnd).as_bool() {
+                log("the keyboard stayed with another window");
+            }
+            let _ = SetFocus(Some(self.hwnd));
+        }
+        self.watch_background();
+        if self.asked.is_none_or(|t| t.elapsed() > Duration::from_secs(5)) {
+            self.asked = Some(Instant::now());
+            let _ = self.ask.send(Ask::Lists);
+            if let Some(l) = &self.look {
+                let _ = l.send(());
+            }
+        }
+        Ok(())
+    }
+    fn place(&mut self, s: f32) -> Result<()> {
+        let m = self.monitor;
+        let most = ((height(m) as f32 / s) - 2.0 * MARGIN - view::FIELD - view::FOOT).clamp(120.0, view::BODY);
+        let (w, h) = ((((W + 2.0 * MARGIN) * s) as i32).min(width(m)), (((view::FIELD + most + view::FOOT + 2.0 * MARGIN) * s) as i32).min(height(m)));
+        let (x, y) = (m.left + (width(m) - w) / 2, m.top + (height(m) - h) / 2);
+        self.surf.place(RECT { left: x, top: y, right: x + w, bottom: y + h }, s)
+    }
+    fn watch_background(&mut self) {
+        let hidden = self.cfg.glass && self.exposed.is_none() && unsafe { SetWindowDisplayAffinity(self.hwnd, WDA_EXCLUDEFROMCAPTURE) }.is_ok();
+        if hidden && self.open {
+            capture::start(self.hwnd, WM_BACKGROUND, vec![(self.surf.area, self.surf.slot.clone())]);
+            capture::set_active(1);
+        } else {
+            capture::stop();
+            capture::set_active(0);
+            // Without a picture behind it there is nothing to wait for.
+            self.waiting = self.waiting.map(|t| t - PATIENCE);
+        }
+    }
+    /// `back` returns the keyboard to where it was.
+    fn close(&mut self, back: bool) {
+        if !self.open {
+            return;
+        }
+        (self.open, self.waiting) = (false, None);
+        self.show.to = 0.0;
+        capture::stop();
+        capture::set_active(0);
+        if back && !self.before.is_invalid() {
+            let _ = unsafe { SetForegroundWindow(self.before) };
+        }
+    }
+
+    fn typing(&mut self) {
+        self.typed = Instant::now();
+        let q = find::fold(self.field.string().trim());
+        let page = if q.is_empty() { Page::Home } else { Page::Results };
+        if page != self.page {
+            self.fresh = Spring { x: 0.0, v: 0.0, to: 1.0 };
+        }
+        self.page = page;
+        if page == Page::Results && self.cfg.files {
+            let _ = self.ask.send(Ask::Find(q));
+        }
+        self.fill(false);
+    }
+
+    /// Does what the selected cell stands for. `side` is its second button.
+    fn go(&mut self, i: usize, side: bool) {
+        let Some(item) = self.l.cells.get(i).map(|c| c.item.clone()) else { return };
+        if let Do::Power(p) = item.act {
+            if p.risky() && self.armed.is_none() {
+                self.armed = Some(Instant::now());
+                self.surf.dirty = true;
+                return;
+            }
+        }
+        if item.act == Do::All {
+            self.page = Page::All;
+            self.fresh = Spring { x: 0.0, v: 0.0, to: 1.0 };
+            self.fill(false);
+            return;
+        }
+        if let Some(id) = item.id() {
+            self.usage.count(&id);
+        }
+        match item.act {
+            Do::Program(p) => run_shell(if side { "runas" } else { "open" }, p, None),
+            Do::File(p) if side => run_shell("open", "explorer.exe".into(), Some(format!("/select,\"{}\"", p.display()))),
+            Do::File(p) => run_shell("open", p.to_string_lossy().into(), None),
+            Do::Page(p) => run_shell("open", p, None),
+            Do::Web(q) => run_shell("open", format!("https://www.google.com/search?q={}", encode(&q)), None),
+            Do::Copy(s) => {
+                copy(self.hwnd, &s);
+                self.close(true);
+                return;
+            }
+            Do::Power(p) => power(p),
+            Do::All => {}
+        }
+        self.close(false);
+    }
+
+    fn key(&mut self, k: VIRTUAL_KEY, ctrl: bool, shift: bool) {
+        self.typed = Instant::now();
+        self.surf.dirty = true;
+        let seen = self.l.seen(self.most());
+        match k {
+            VK_ESCAPE if self.page == Page::Home => self.close(true),
+            VK_ESCAPE => {
+                self.field.clear();
+                self.typing();
+            }
+            VK_RETURN => {
+                if let Some(s) = self.sel {
+                    let side = ctrl && self.l.cells.get(s).is_some_and(|c| c.item.side().is_some());
+                    self.go(s, side);
+                }
+            }
+            VK_DOWN | VK_UP | VK_TAB => {
+                let down = k == VK_DOWN || k == VK_TAB && !shift;
+                match self.sel {
+                    None if !self.l.cells.is_empty() => self.select(0, true),
+                    Some(s) if k == VK_TAB => {
+                        let n = self.l.cells.len();
+                        self.select(if down { (s + 1) % n } else { (s + n - 1) % n }, true)
+                    }
+                    Some(s) => match self.l.next(s, 0.0, if down { 1.0 } else { -1.0 }) {
+                        Some(n) => self.select(n, true),
+                        // Up from the first row leads back to the field.
+                        None if !down && self.page == Page::Home => {
+                            self.sel = None;
+                            self.aim(false);
+                        }
+                        None => {}
+                    },
+                    None => {}
+                }
+            }
+            VK_NEXT | VK_PRIOR => {
+                let d = if k == VK_NEXT { 1.0 } else { -1.0 };
+                let mut s = self.sel.unwrap_or(0);
+                for _ in 0..(seen / 48.0) as usize - 1 {
+                    s = self.l.next(s, 0.0, d).unwrap_or(s);
+                }
+                self.select(s, true);
+            }
+            // With nothing typed the arrows move among the tiles.
+            VK_LEFT | VK_RIGHT if self.field.text.is_empty() && self.sel.is_some() => {
+                if let Some(n) = self.l.next(self.sel.unwrap(), if k == VK_RIGHT { 1.0 } else { -1.0 }, 0.0) {
+                    self.select(n, true);
+                }
+            }
+            VK_LEFT | VK_RIGHT => self.field.step(k == VK_LEFT, ctrl, shift),
+            VK_HOME => self.field.go(0, shift),
+            VK_END => self.field.go(usize::MAX, shift),
+            VK_BACK | VK_DELETE => {
+                let had = self.field.text.len();
+                self.field.delete(k == VK_BACK, ctrl);
+                if had != self.field.text.len() || self.page == Page::All {
+                    self.typing();
+                }
+            }
+            VK_A if ctrl => {
+                self.field.go(0, false);
+                self.field.go(usize::MAX, true);
+            }
+            VK_C | VK_X if ctrl => {
+                let s = self.field.selected();
+                if !s.is_empty() {
+                    copy(self.hwnd, &s);
+                    if k == VK_X {
+                        self.field.insert("");
+                        self.typing();
+                    }
+                }
+            }
+            VK_V if ctrl => {
+                if let Some(s) = paste(self.hwnd) {
+                    self.field.insert(s.trim_end_matches(['\r', '\n']));
+                    self.typing();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// A point of the window as a point of the box, in dips.
+    fn point(&self, l: LPARAM) -> (f32, f32) {
+        ((l.0 as i16) as f32 / self.surf.s - MARGIN, ((l.0 >> 16) as i16) as f32 / self.surf.s - MARGIN)
+    }
+    fn pointed(&mut self, p: (f32, f32)) {
+        let was = self.pointer.replace(p);
+        if was.is_none_or(|w| w == p) {
+            return;
+        }
+        if self.selecting {
+            if let Some(n) = self.surf.ink.as_ref().map(|i| view::letter(i, &self.field, p.0)) {
+                self.field.go(n, true);
+                self.surf.dirty = true;
+            }
+            return;
+        }
+        if let Some((i, side)) = self.l.at(p, self.scroll.x, self.most()) {
+            self.select(i, false);
+            if self.side != side {
+                (self.side, self.surf.dirty) = (side, true);
+            }
+        }
+    }
+
+    fn event(&mut self, e: Event, wide: &mut Option<u16>) -> Result<()> {
+        match e.m {
+            WM_HOTKEY if ON.load(Ordering::Relaxed) => self.toggle()?,
+            m if m == toggle_message() => self.toggle()?,
+            m if m == config::changed_message() => self.reload(),
+            WM_BACKGROUND if self.open => {
+                self.surf.take_background([MARGIN, MARGIN, W, self.tall.to]);
+                if self.waiting.take().is_some() {
+                    self.surf.light.x = self.surf.light.to;
+                    self.show.aim(1.0, 0.0);
+                }
+            }
+            WM_ICON => {
+                let side = (44.0 * self.surf.s).ceil() as u32;
+                for (what, px) in self.icon_slot.lock().unwrap().drain(..) {
+                    self.pics.insert(what, shrink(px, side));
+                }
+                self.surf.dirty = true;
+            }
+            WM_NEWS => self.news(),
+            key::WM_SHOT => {
+                self.exposed = Some(Instant::now() + Duration::from_secs_f32(snap::SECONDS));
+                let _ = unsafe { SetWindowDisplayAffinity(self.hwnd, WDA_NONE) };
+                if self.open {
+                    self.watch_background();
+                }
+            }
+            WM_DISPLAYCHANGE | WM_SYSCOMMAND => self.close(false),
+            // Asked again, because the message may be about the time before it was opened anew.
+            WM_ACTIVATE => {
+                if e.w.0 & 0xffff == 0 && unsafe { GetForegroundWindow() } != self.hwnd {
+                    self.close(false);
+                }
+            }
+            _ if !self.open => {}
+            WM_CHAR => {
+                let u = e.w.0 as u16;
+                let s = match (wide.take(), u) {
+                    (_, 0xd800..=0xdbff) => {
+                        *wide = Some(u);
+                        return Ok(());
+                    }
+                    (Some(h), 0xdc00..=0xdfff) => String::from_utf16_lossy(&[h, u]),
+                    // Shortcuts arrive as control characters.
+                    (_, 0..=0x1f | 0x7f) => return Ok(()),
+                    _ => String::from_utf16_lossy(&[u]),
+                };
+                // A space at the beginning would search for nothing.
+                if !(s == " " && self.field.text.is_empty()) {
+                    self.field.insert(&s);
+                    self.typing();
+                }
+            }
+            WM_KEYDOWN => self.key(VIRTUAL_KEY(e.w.0 as u16), e.ctrl, e.shift),
+            WM_MOUSEMOVE => self.pointed(self.point(e.l)),
+            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+                let p = self.point(e.l);
+                let k = self.tall.x;
+                if p.0 < 0.0 || p.1 < 0.0 || p.0 > W || p.1 > k {
+                    self.close(true);
+                } else if p.1 < view::FIELD {
+                    if e.m == WM_LBUTTONDBLCLK {
+                        self.field.go(0, false);
+                        self.field.go(usize::MAX, true);
+                    } else if let Some(n) = self.surf.ink.as_ref().map(|i| view::letter(i, &self.field, p.0)) {
+                        self.field.go(n, e.shift);
+                        self.selecting = true;
+                        unsafe { SetCapture(self.hwnd) };
+                    }
+                    self.typed = Instant::now();
+                    self.surf.dirty = true;
+                }
+            }
+            WM_LBUTTONUP | WM_RBUTTONUP => {
+                if std::mem::take(&mut self.selecting) {
+                    let _ = unsafe { ReleaseCapture() };
+                } else if let Some((i, side)) = self.l.at(self.point(e.l), self.scroll.x, self.most()) {
+                    self.select(i, false);
+                    // The right button does the second thing there is.
+                    let second = self.l.cells[i].item.side().is_some();
+                    if e.m == WM_LBUTTONUP || second {
+                        self.go(i, side || e.m == WM_RBUTTONUP);
+                    }
+                }
+            }
+            WM_MOUSEWHEEL => {
+                let d = (e.w.0 >> 16) as i16 as f32 / 120.0;
+                self.scroll.to = (self.scroll.to - d * 96.0).clamp(0.0, self.deepest());
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn news(&mut self) {
+        let n = std::mem::take(&mut *self.board.lock().unwrap());
+        let mut again = false;
+        if let Some((p, c)) = n.programs {
+            again |= p != self.programs;
+            (self.programs, self.counts) = (p, c);
+        }
+        if let Some(r) = n.recent {
+            again |= r != self.recent;
+            self.recent = r;
+        }
+        if let Some(f) = n.files {
+            again |= self.page == Page::Results && f.0 == find::fold(self.field.string().trim());
+            self.found = f;
+        }
+        if again {
+            // Whoever has not chosen anything yet gets the best answer, not the first that came.
+            let chosen = self.page != Page::Results || self.sel.is_some_and(|s| s > 0);
+            let (scroll, armed) = (self.scroll, self.armed);
+            self.fill(chosen);
+            if chosen {
+                (self.scroll, self.armed) = (scroll, armed);
+                self.scroll.to = self.scroll.to.clamp(0.0, self.deepest());
+            }
+        }
+        // Ready before the box opens for the first time.
+        if !self.open {
+            for c in &self.l.cells {
+                self.want(&c.item.pic);
+            }
+        }
+    }
+    fn want(&self, p: &Pic) {
+        if let Pic::Shell(p) = p {
+            if !self.pics.contains_key(p) && self.wanted.borrow_mut().insert(p.clone()) {
+                let _ = self.icons.send(p.clone());
+            }
+        }
+    }
+
+    fn reload(&mut self) {
+        let old = std::mem::replace(&mut self.cfg, Config::load());
+        if old != self.cfg {
+            self.apply();
+            if self.open {
+                self.watch_background();
+            }
+            self.fill(true);
+        }
+    }
+    fn apply(&mut self) {
+        set_language(&self.cfg.lang);
+        ON.store(self.cfg.on, Ordering::Relaxed);
+        key::enable(self.cfg.on && self.cfg.key);
+        if !self.cfg.on {
+            self.close(true);
+        }
+        match (self.cfg.on && self.cfg.files, self.look.is_some()) {
+            (true, false) => {
+                let (tx, rx) = channel();
+                let shelf = self.shelf.clone();
+                self.look = Some(tx);
+                std::thread::spawn(move || collector(rx, shelf));
+            }
+            (false, true) => {
+                // The thread ends with its channel, and the names go.
+                self.look = None;
+                *self.shelf.lock().unwrap() = vec![];
+                self.found = Default::default();
+            }
+            _ => {}
+        }
+        if self.cfg.on && self.asked.is_none() {
+            self.asked = Some(Instant::now());
+            let _ = self.ask.send(Ask::Lists);
+        }
+    }
+
+    /// Moves everything on. True while something still moves.
+    fn step(&mut self, dt: f32) -> bool {
+        if self.waiting.is_some_and(|t| t.elapsed() >= PATIENCE) {
+            self.waiting = None;
+            self.show.aim(1.0, 0.0);
+        }
+        let mut busy = if self.open { self.show.step(dt, 420.0, 27.0, 0.002) } else { self.show.step(dt, 700.0, 53.0, 0.01) };
+        busy |= self.tall.step(dt, 380.0, 31.0, 0.2);
+        for m in &mut self.mark {
+            busy |= m.step(dt, 700.0, 46.0, 0.2);
+        }
+        busy |= self.marked.step(dt, 500.0, 45.0, 0.01);
+        busy |= self.scroll.step(dt, 320.0, 36.0, 0.2);
+        busy |= self.fresh.step(dt, 260.0, 32.0, 0.01);
+        busy |= self.surf.light.step(dt, 120.0, 22.0, 0.01);
+        if busy && self.scroll.v != 0.0 {
+            // What passes under a resting pointer gets selected, as in every list.
+            if let Some((i, _)) = self.pointer.filter(|_| self.scroll.to != self.scroll.x).and_then(|p| self.l.at(p, self.scroll.x, self.most())) {
+                if !self.l.cells[i].fixed() && self.wheel() {
+                    self.select(i, false);
+                }
+            }
+        }
+        if self.armed.is_some_and(|t| t.elapsed() > Duration::from_secs(4)) {
+            self.armed = None;
+            self.surf.dirty = true;
+        }
+        let caret = self.open && self.typed.elapsed().as_millis() / 530 % 2 == 0;
+        if caret != self.caret {
+            self.caret = caret;
+            self.surf.dirty = true;
+        }
+        if self.exposed.is_some_and(|t| Instant::now() > t) {
+            self.exposed = None;
+            if self.open {
+                self.watch_background();
+            }
+        }
+        busy
+    }
+    /// The list was moved by the wheel, not by the keys.
+    fn wheel(&self) -> bool {
+        self.typed.elapsed() > Duration::from_millis(600)
+    }
+    /// How long nothing will happen by itself.
+    fn rest(&self) -> u32 {
+        let mut d = u32::MAX;
+        if self.open {
+            d = 530 - (self.typed.elapsed().as_millis() % 530) as u32;
+        }
+        if self.waiting.is_some() {
+            d = d.min(8);
+        }
+        if let Some(t) = self.exposed {
+            d = d.min(t.saturating_duration_since(Instant::now()).as_millis() as u32 + 1);
+        }
+        d
+    }
+
+    fn draw(&mut self, sync: bool) -> Result<()> {
+        self.surf.dirty = false;
+        for c in self.l.cells.iter().filter(|c| c.fixed() || c.rect[1] + c.rect[3] > self.scroll.x - 60.0 && c.rect[1] < self.scroll.x + view::BODY + 60.0) {
+            self.want(&c.item.pic);
+        }
+        let look = Look {
+            sk: slovak(),
+            field: &self.field,
+            caret: self.caret,
+            l: &self.l,
+            scroll: self.scroll.x,
+            sel: self.sel,
+            mark: (self.mark.map(|m| m.x), self.marked.x),
+            side: self.side,
+            armed: self.armed.is_some(),
+            h: self.tall.x,
+            most: self.most(),
+            fresh: self.fresh.x.clamp(0.0, 1.0),
+            empty: self.empty(),
+        };
+        let (k, a) = pose(self.show.x, self.open);
+        let s = &self.surf;
+        let pic = |p: &str| self.pics.get(p).and_then(|px| s.bitmap(p, 0, px));
+        s.frame(view::shape(k, self.tall.x, a), if self.cfg.glass { 1.0 } else { 0.0 }, sync, |i, light| {
+            i.view(View { k, x: MARGIN + W / 2.0 * (1.0 - k), y: MARGIN + self.tall.x / 2.0 * (1.0 - k) });
+            view::draw(i, &look, light, &pic);
+        })
+    }
+}
+
+/// Size and visibility of the box on its way in and out.
+fn pose(x: f32, open: bool) -> (f32, f32) {
+    // It grows from a little further away than it shrinks to.
+    let far = if open { 0.90 } else { 0.95 };
+    (far + (1.0 - far) * x, (x * if open { 1.6 } else { 1.0 }).clamp(0.0, 1.0))
+}
+
+/// Starts something without holding up the animation.
+fn run_shell(verb: &'static str, what: String, args: Option<String>) {
+    std::thread::spawn(move || unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        // What starts may come to the front.
+        let _ = AllowSetForegroundWindow(u32::MAX);
+        let (v, w, a) = (HSTRING::from(verb), HSTRING::from(&what), args.map(HSTRING::from));
+        let dir = std::path::Path::new(&what).parent().filter(|p| p.is_dir()).map(|p| HSTRING::from(p.as_os_str()));
+        let r = ShellExecuteW(None, &v, &w, a.as_ref().map_or(PCWSTR::null(), |a| PCWSTR(a.as_ptr())), dir.as_ref().map_or(PCWSTR::null(), |d| PCWSTR(d.as_ptr())), SW_SHOWNORMAL);
+        if r.0 as isize <= 32 {
+            // Without the name, which may be private.
+            log(&format!("{verb}: {}", r.0 as isize));
+        }
+        // Some programs are started by the shell only after the call returns.
+        std::thread::sleep(Duration::from_secs(5));
+        CoUninitialize();
+    });
+}
+fn power(p: Power) {
+    if cfg!(feature = "shots") {
+        return log(&format!("power: {p:?}"));
+    }
+    let shutdown = |a: &[&str]| {
+        use std::os::windows::process::CommandExt;
+        if let Err(e) = std::process::Command::new("shutdown.exe").args(a).creation_flags(CREATE_NO_WINDOW.0).spawn() {
+            log(&format!("shutdown: {e}"));
+        }
+    };
+    match p {
+        Power::Lock => drop(unsafe { LockWorkStation() }),
+        // Returns only after the computer has woken up.
+        Power::Sleep => drop(std::thread::spawn(|| unsafe { SetSuspendState(false, false, false) })),
+        Power::Restart => shutdown(&["/r", "/t", "0"]),
+        Power::Off => shutdown(&["/s", "/t", "0"]),
+        Power::Leave => shutdown(&["/l"]),
+    }
+}
+
+fn copy(h: HWND, s: &str) {
+    let u: Vec<u16> = s.encode_utf16().chain([0]).collect();
+    unsafe {
+        if OpenClipboard(Some(h)).is_err() {
+            return;
+        }
+        let _ = EmptyClipboard();
+        if let Ok(m) = GlobalAlloc(GMEM_MOVEABLE, u.len() * 2) {
+            let p = GlobalLock(m) as *mut u16;
+            if !p.is_null() {
+                std::ptr::copy_nonoverlapping(u.as_ptr(), p, u.len());
+                let _ = GlobalUnlock(m);
+                // Windows owns the memory from here on.
+                let _ = SetClipboardData(CF_UNICODETEXT.0 as u32, Some(HANDLE(m.0)));
+            }
+        }
+        let _ = CloseClipboard();
+    }
+}
+fn paste(h: HWND) -> Option<String> {
+    unsafe {
+        OpenClipboard(Some(h)).ok()?;
+        let s = (|| {
+            let m = HGLOBAL(GetClipboardData(CF_UNICODETEXT.0 as u32).ok()?.0);
+            let p = GlobalLock(m) as *const u16;
+            if p.is_null() {
+                return None;
+            }
+            let all = std::slice::from_raw_parts(p, (GlobalSize(m) / 2).min(600));
+            let s = String::from_utf16_lossy(&all[..all.iter().position(|c| *c == 0).unwrap_or(all.len())]);
+            let _ = GlobalUnlock(m);
+            Some(s)
+        })();
+        let _ = CloseClipboard();
+        s
+    }
+}
+
+fn run() -> Result<()> {
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+        // A new version takes over from the running one.
+        for _ in 0..40 {
+            let Ok(old) = FindWindowW(CLASS, None) else { break };
+            let _ = PostMessageW(Some(old), WM_CLOSE, WPARAM(0), LPARAM(0));
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let hi: HINSTANCE = GetModuleHandleW(None)?.into();
+        RegisterClassW(&WNDCLASSW { style: CS_DBLCLKS, lpfnWndProc: Some(wndproc), hInstance: hi, hCursor: LoadCursorW(None, IDC_ARROW)?, lpszClassName: CLASS, ..Default::default() });
+        let hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP, CLASS, w!("Ultra Search"), WS_POPUP, 0, 0, 10, 10, None, None, Some(hi), None)?;
+        if RegisterHotKey(Some(hwnd), HOTKEY, HOT_KEY_MODIFIERS(0), key::SIGNAL.0 as u32).is_err() {
+            log("the signal key is taken");
+        }
+        let board = Board::default();
+        let shelf: Arc<Mutex<Vec<Arc<Index>>>> = Default::default();
+        let (ask, rx) = channel();
+        let (o, b, s) = (hwnd.0 as isize, board.clone(), shelf.clone());
+        std::thread::spawn(move || librarian(o, rx, b, s));
+        let icon_slot = apps::IconSlot::default();
+        let icons = apps::icon_loader(hwnd, WM_ICON, icon_slot.clone());
+        let zero = Spring::at(0.0);
+        let mut a = App {
+            hwnd,
+            cfg: Config::load(),
+            surf: Surface::new(hwnd),
+            monitor: RECT { left: 0, top: 0, right: GetSystemMetrics(SM_CXSCREEN), bottom: GetSystemMetrics(SM_CYSCREEN) },
+            open: false,
+            waiting: None,
+            before: HWND::default(),
+            show: zero,
+            tall: Spring::at(300.0),
+            mark: [zero; 4],
+            marked: zero,
+            scroll: zero,
+            fresh: Spring::at(1.0),
+            field: Field::default(),
+            page: Page::Home,
+            l: Layout::default(),
+            sel: None,
+            side: false,
+            armed: None,
+            typed: Instant::now(),
+            caret: false,
+            pointer: None,
+            selecting: false,
+            exposed: None,
+            programs: vec![],
+            counts: HashMap::new(),
+            recent: vec![],
+            found: Default::default(),
+            usage: Usage::load(),
+            board,
+            ask,
+            look: None,
+            shelf,
+            asked: None,
+            icons,
+            icon_slot,
+            pics: HashMap::new(),
+            wanted: Default::default(),
+            endings: HashMap::new(),
+        };
+        // The renderer is made ahead, so that the first opening is as quick as the others.
+        a.surf.s = GetDpiForSystem() as f32 / 96.0;
+        a.place(a.surf.s)?;
+        a.apply();
+        a.fill(false);
+        key::start(hwnd);
+
+        let mut last = Instant::now();
+        let (mut visible, mut wide) = (false, None);
+        let mut lost = 0;
+        loop {
+            let mut m = MSG::default();
+            while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+                if m.message == WM_QUIT {
+                    capture::stop();
+                    let _ = UnregisterHotKey(Some(hwnd), HOTKEY);
+                    return Ok(());
+                }
+                let _ = TranslateMessage(&m);
+                DispatchMessageW(&m);
+            }
+            while let Some(e) = EVENTS.with_borrow_mut(|q| q.pop_front()) {
+                a.event(e, &mut wide)?;
+            }
+            let dt = last.elapsed().as_secs_f32().min(0.033);
+            last = Instant::now();
+            let busy = a.step(dt);
+            let now = a.open || a.show.x > 0.0;
+            if now && (busy || a.surf.dirty) {
+                match a.draw(true) {
+                    Ok(()) => lost = 0,
+                    // A driver update or a graphics card that went to sleep.
+                    Err(e) => {
+                        log(&format!("drawing: {e}"));
+                        lost += 1;
+                        if lost > 5 {
+                            return Err(e);
+                        }
+                        std::thread::sleep(Duration::from_millis(200));
+                        a.surf.build()?;
+                        a.watch_background();
+                    }
+                }
+            }
+            if visible && !now {
+                let _ = ShowWindow(hwnd, SW_HIDE);
+            }
+            visible = now;
+            if !(now && busy) && EVENTS.with_borrow(|q| q.is_empty()) {
+                MsgWaitForMultipleObjectsEx(None, a.rest(), QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+                // The time asleep is not a step of an animation.
+                last = Instant::now() - Duration::from_millis(8);
+            }
+        }
+    }
+}
+
+pub fn main(args: &[String]) {
+    match args.iter().map(|a| a.as_str()).collect::<Vec<_>>()[..] {
+        #[cfg(feature = "shots")]
+        ["--shots", dir] => return shots::run(dir).unwrap(),
+        _ => {}
+    }
+    let _ = std::fs::remove_file(data_dir().join("search.log"));
+    std::panic::set_hook(Box::new(|p| log(&format!("crash: {p}"))));
+    if let Err(e) = run() {
+        log(&format!("stopped: {e}"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pictures_shrink_evenly() {
+        let (w, h, px) = shrink((100, 50, [10, 20, 30, 255].repeat(5000)), 20);
+        assert_eq!((w, h, px.len()), (20, 10, 800));
+        assert!(px.chunks(4).all(|p| p == [10, 20, 30, 255]));
+        assert_eq!(shrink((8, 8, vec![1; 256]), 20).0, 8);
+    }
+
+    #[test]
+    fn questions_for_the_web() {
+        assert_eq!(encode("čo je C++?"), "%C4%8Do%20je%20C%2B%2B%3F");
+    }
+}
