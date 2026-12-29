@@ -158,7 +158,7 @@ impl Edges {
         let to = target(side, self.free);
         unsafe {
             if side == Side::Top {
-                let _ = ShowWindowAsync(h, SW_MAXIMIZE);
+                crate::apps::show(h, SW_MAXIMIZE);
                 return;
             }
             let (mut r, f) = (RECT::default(), block::frame(h));

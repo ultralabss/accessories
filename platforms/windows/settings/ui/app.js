@@ -312,7 +312,9 @@ function headsetRows() {
 // Pages
 
 const ACCENTS = { blue: "#3478f6", purple: "#9a55a3", pink: "#e55a9c", red: "#ec5f5d", orange: "#e8883a", yellow: "#f6c844", green: "#6fb24c", gray: "#8c8c8c" };
-const accent = a => ACCENTS[a] ?? state.windows_accent ?? ACCENTS.blue;
+/** With a grey Windows color, what is on would look off, so it is blue then, as in the dock. */
+const vivid = hex => { const c = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)); return Math.max(...c) - Math.min(...c) >= .14 * 255; };
+const accent = a => ACCENTS[a] ?? (state.windows_accent && vivid(state.windows_accent) ? state.windows_accent : ACCENTS.blue);
 /** Dark text on light accents such as yellow. */
 function inkOn(hex) {
   const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255);

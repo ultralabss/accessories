@@ -31,6 +31,9 @@
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; overflow: hidden; }
 body { display: flex; user-select: none; cursor: default; }
+/* The hand over everything that can be clicked or moved. */
+button, select, option, input:is([type=range], [type=checkbox], [type=radio], [type=color]) { cursor: pointer; }
+:is(button, select, option, input):disabled, [aria-disabled=true] { cursor: default; }
 button, input { font: inherit; letter-spacing: inherit; color: inherit; }
 button { border: 0; background: none; padding: 0; }
 :focus { outline: none; }
