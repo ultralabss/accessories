@@ -237,12 +237,12 @@ impl Auto {
         let pid = super::front::pid_of(h.0 as isize);
         let title = self.bar(h).into_iter().nth(i)?.1;
         let p = traymenu::expands(&title)?;
-        let before = traymenu::windows_of(pid);
+        let before = traymenu::windows_of(&[pid]);
         unsafe { p.Expand() }.ok()?;
         let start = Instant::now();
         let mut s = Shown { p, pid, windows: vec![], rows: vec![] };
         while start.elapsed() < Duration::from_millis(900) {
-            for w in traymenu::windows_of(pid).into_iter().filter(|w| !before.contains(w) && !s.windows.contains(w)).collect::<Vec<_>>() {
+            for w in traymenu::windows_of(&[pid]).into_iter().filter(|w| !before.contains(w) && !s.windows.contains(w)).collect::<Vec<_>>() {
                 if traymenu::like_menu(HWND(w as _)) {
                     traymenu::hide(HWND(w as _));
                     s.windows.push(w);
