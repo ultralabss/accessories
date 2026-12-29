@@ -263,7 +263,33 @@ pub fn stop() {
     }
 }
 
+/// Windows' own icon for a microphone in use.
+const MICROPHONE: u128 = 0x7820ae82_23e3_4229_82c1_e41cb67d5b9c;
+/// What the island shows in place of icons: 1 the microphone, 2 a call in Discord.
+static ELSEWHERE: AtomicU32 = AtomicU32::new(0);
+
+/// Asks the island what it shows; true when that has changed. Without it all icons are here.
+pub fn look_elsewhere() -> bool {
+    let now = unsafe { FindWindowW(w!("UltraIslandInput"), None) }.map_or(0, |h| unsafe { GetPropW(h, w!("UltraAccessories.Microphone")) }.0 as usize as u32);
+    ELSEWHERE.swap(now, Ordering::Relaxed) != now
+}
+fn is_elsewhere(i: &Icon, now: u32, owner: impl Fn(&Icon) -> String) -> bool {
+    (now & 1 != 0 && i.guid == Some(MICROPHONE)) || (now & 2 != 0 && owner(i).starts_with("discord"))
+}
+/// File name of the program an icon belongs to.
+pub fn owner(i: &Icon) -> String {
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(HWND(i.hwnd as _), Some(&mut pid)) };
+    crate::traymenu::name_of(pid)
+}
+
+/// The icons for the bar.
 pub fn icons() -> Vec<Icon> {
+    let now = ELSEWHERE.load(Ordering::Relaxed);
+    all().into_iter().filter(|i| !is_elsewhere(i, now, owner)).collect()
+}
+/// Also those the island stands in for.
+pub fn all() -> Vec<Icon> {
     ICONS.lock().unwrap().iter().filter(|i| !i.hidden && i.px.is_some()).cloned().collect()
 }
 
@@ -297,6 +323,12 @@ pub fn click(i: &Icon, right: bool, double: bool) {
             let _ = SendNotifyMessageW(h, i.callback, w, l);
         }
     }
+}
+
+/// A whole double click: some programs open with one, some with two.
+pub fn open(i: &Icon) {
+    click(i, false, false);
+    click(i, false, true);
 }
 
 /// Presses a key combination, for the parts of Windows that open only that way.
@@ -344,6 +376,15 @@ mod tests {
         assert_eq!(params(&list[0], WM_RBUTTONUP, (300, 20)), (WPARAM(300 | 20 << 16), LPARAM(0x0205 | 7 << 16)));
         assert!(apply(&mut list, parse(&packet(NIM_DELETE.0, 0, 7, "", None)).unwrap(), None));
         assert!(list.is_empty());
+    }
+
+    #[test]
+    fn the_island_stands_in_only_while_it_shows() {
+        let mic = Icon { guid: Some(MICROPHONE), ..Default::default() };
+        let of = |i: &Icon, now, name: &str| is_elsewhere(i, now, |_| name.into());
+        assert!(!of(&mic, 0, "explorer.exe") && of(&mic, 1, "explorer.exe") && !of(&mic, 2, "explorer.exe"));
+        let chat = Icon::default();
+        assert!(!of(&chat, 1, "discord.exe") && of(&chat, 3, "discord.exe") && !of(&chat, 3, "steam.exe"));
     }
 
     #[test]

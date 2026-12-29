@@ -12,6 +12,9 @@ pub const GAP: f32 = 8.0;
 pub const ICON: f32 = 48.0;
 /// Height of a slider tile, and where in it the track lies.
 pub const SLIDER: f32 = 62.0;
+/// Height of a tile with an icon over its name, and the size of the letters.
+pub const SMALL: f32 = 70.0;
+const NAME: f32 = 10.2;
 const TRACK_Y: f32 = 42.0;
 /// Note of a row that is the chosen one.
 pub const TICK: &str = "\u{2713}";
@@ -127,12 +130,19 @@ impl Kit<'_> {
     /// Icon in a disc, name and a line under it. The disc is a button of its own (`icon`), the
     /// rest of the tile (`body`) opens more, which the arrow says while the pointer is there.
     pub fn wide(&self, r: [f32; 4], picture: &'static str, name: &str, note: &str, icon: &Feel, body: &Feel) {
+        self.tile(r, picture, name, note, icon, body, 1.0);
+    }
+    /// The same with nothing more to open: all of it is one switch, without an arrow.
+    pub fn plain(&self, r: [f32; 4], picture: &'static str, name: &str, note: &str, f: &Feel) {
+        self.tile(r, picture, name, note, &Feel { press: Spring::at(0.0), ..*f }, f, 0.0);
+    }
+    fn tile(&self, r: [f32; 4], picture: &'static str, name: &str, note: &str, icon: &Feel, body: &Feel, arrow: f32) {
         let (i, c, a) = (self.i, self.c, self.a);
         self.bounce(r, body, || {
             i.g.text(name, [r[0] + 51.0, r[1] + 9.0, r[2] - 72.0, 18.0], 12.5, 600, -1, c, 0.96 * a);
             i.g.text(note, [r[0] + 51.0, r[1] + 26.0, r[2] - 72.0, 16.0], 11.0, 400, -1, c, 0.66 * a);
             let h = body.hover.x.max(icon.hover.x).clamp(0.0, 1.0);
-            i.icon(icons::CHEVRON_RIGHT, (r[0] + r[2] - 16.0 + 3.0 * h, r[1] + r[3] / 2.0), 14.0, 1.7, c, 0.75 * h * a);
+            i.icon(icons::CHEVRON_RIGHT, (r[0] + r[2] - 16.0 + 3.0 * h, r[1] + r[3] / 2.0), 14.0, 1.7, c, 0.75 * h * arrow * a);
         });
         let d = [r[0] + 9.0, r[1] + r[3] / 2.0 - 17.0, 34.0, 34.0];
         // Pressed with the tile as well.
@@ -160,12 +170,33 @@ impl Kit<'_> {
         let (w, h) = (w + 14.0 * press, h + 9.0 * press);
         self.i.g.bubble([x - w / 2.0, y - h / 2.0, w, h], h / 2.0, p * self.a);
     }
-    /// Icon over a name. Its glass takes the accent colour (`fill` = `f.on.x`).
+    /// Icon over a name of up to two rows, `SMALL` high. The icon is at the same height with one
+    /// row or two. A name that is longer still ends in dots; under the pointer the icon floats up
+    /// and makes room for all of it. The glass takes the accent colour (`fill` = `f.on.x`).
     pub fn small(&self, r: [f32; 4], picture: &'static str, name: &str, f: &Feel) {
+        let (g, a) = (&self.i.g, self.a);
         let c = mix(self.c, on_accent(), f.on.x);
+        let room = r[2] - 10.0;
+        let measure = |s: &str| g.text_width(s, NAME, 600);
+        let short = lines(name, room, 2, measure);
+        let h = if short.iter().any(|l| measure(l) > room) { f.hover.x.clamp(0.0, 1.0) } else { 0.0 };
         self.bounce(r, f, || {
-            self.i.icon(picture, (r[0] + r[2] / 2.0, r[1] + 24.0), 20.0 + 1.5 * f.hover.x, 1.6, c, 0.95 * self.a);
-            self.i.g.text(name, [r[0] - 2.0, r[1] + 42.0, r[2] + 4.0, 14.0], 9.6, 600, 0, c, 0.88 * self.a);
+            let mid = r[1] + SMALL / 2.0;
+            self.i.icon(picture, (r[0] + r[2] / 2.0, mid - 12.5 - 9.0 * h), 20.0 + 1.5 * f.hover.x - 5.0 * h, 1.6, c, 0.95 * a);
+            // In the middle of what is left under the icon.
+            let write = |l: &[String], at: f32, size: f32, step: f32, a: f32| {
+                let top = at - step * l.len() as f32 / 2.0;
+                for (n, l) in l.iter().enumerate() {
+                    g.text(l, [r[0] + 5.0, top + step * n as f32, room, step], size, 600, 0, c, 0.9 * a);
+                }
+            };
+            write(&short, mid + 15.0, NAME, 12.0, a * (1.0 - h * 2.0).max(0.0));
+            if h > 0.0 {
+                let all = lines(name, room, 4, measure);
+                // A word too long for the button gets smaller letters.
+                let k = all.iter().map(|l| room / measure(l)).fold(1.0, f32::min).max(0.68);
+                write(&all, mid + 10.0 - 2.0 * h, NAME * k, 11.5 * k, a * (h * 2.0 - 1.0).max(0.0));
+            }
         });
     }
     /// Two rows: the name, then icon, track and icon. `v` is 0..1; `more` is for a name that
@@ -247,6 +278,22 @@ impl Kit<'_> {
     }
 }
 
+/// Breaks a name between words into rows of `room`; whatever is left over ends up in the last one.
+pub fn lines(s: &str, room: f32, most: usize, measure: impl Fn(&str) -> f32) -> Vec<String> {
+    let mut v: Vec<String> = vec![];
+    for w in s.split_whitespace() {
+        let last = v.len() == most;
+        match v.last_mut() {
+            Some(l) if last || measure(&format!("{l} {w}")) <= room => {
+                l.push(' ');
+                l.push_str(w);
+            }
+            _ => v.push(w.into()),
+        }
+    }
+    v
+}
+
 /// Left end and length of the track in a slider tile.
 pub fn track(r: [f32; 4]) -> (f32, f32) {
     (r[0] + 44.0, r[2] - 88.0)
@@ -282,6 +329,16 @@ mod tests {
         // Past its size once, then exactly back.
         assert!(least < -0.05 && f.get(1).press.x == 0.0 && f.get(1).on.x == 0.0 && f.get(1).hover.x == 1.0);
         assert_eq!(f.get(9).on.x, 0.0);
+    }
+
+    #[test]
+    fn names_break_between_words() {
+        let by = |s: &str, most| lines(s, 10.0, most, |s| s.chars().count() as f32);
+        assert_eq!(by("Mic", 2), ["Mic"]);
+        assert_eq!(by("Nočné svetlo", 2), ["Nočné", "svetlo"]);
+        assert_eq!(by("On at the same time as all", 2), ["On at the", "same time as all"]);
+        assert_eq!(by("On at the same time as all", 4), ["On at the", "same time", "as all"]);
+        assert!(by("", 2).is_empty());
     }
 
     #[test]

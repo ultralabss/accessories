@@ -158,6 +158,47 @@ pub fn run(dir: &str) -> Result<()> {
         let mut f = format!("P6 {} {} 255\n", d.w, d.h).into_bytes();
         f.extend(d.px.chunks(4).flat_map(|p| [p[2], p[1], p[0]]));
         std::fs::write(format!("{dir}/out-{back}-morph.ppm"), f).unwrap();
+        // Tray icons on their way in, and names of every length on the small buttons.
+        let mut d = Desk { w, h, back: px.clone(), px: px.clone() };
+        for right in [true, false] {
+            let ink = d.surface([0.0, 0.0, 10.0, 10.0], 0.0)?;
+            let measure = |s: &str, z, b| ink.ink.as_ref().unwrap().g.text_width(s, z, b);
+            let form = bar::Form::Line;
+            let open = bar::layout(&m, form, 900.0, measure);
+            let shut = bar::Model { open: false, tray: m.tray.clone(), lang: m.lang.clone(), status: m.status.clone(), weather: m.weather.clone(), date: m.date.clone(), time: m.time.clone(), ..Default::default() };
+            let closed = bar::layout(&shut, form, 900.0, measure);
+            for (n, p) in [1.0f32, 0.8, 0.55, 0.3, 0.1, 0.0].into_iter().enumerate() {
+                let len = closed.size.0 + (open.size.0 - closed.size.0) * p;
+                let x = if right { 20.0 + open.size.0 - len } else { 40.0 + open.size.0 };
+                let s = d.surface([if right { 0.0 } else { 20.0 + open.size.0 }, 6.0 + 48.0 * n as f32, 460.0, 46.0], light)?;
+                let r = [if right { x } else { 20.0 }, 8.0, len, bar::LINE];
+                let (l, out) = bar::folding(&closed, &open, p, len, right, false);
+                s.frame(Shape { rect: r, r: 16.0, attached: false, alpha: 1.0, tint: 0.35 }, 1.0, true, |i, li| {
+                    i.view(View::NONE);
+                    bar::draw(&s, i, &shut, &l, &out, form, (r[0], r[1]), None, li, 1.0)
+                })?;
+                d.put(&s)?;
+            }
+        }
+        let names = ["Mikrofón", "Nočné svetlo", "Barrierefreiheit", "Zdieľanie s okolím", "Automatické nočné podsvietenie obrazovky"];
+        for hover in [0.0f32, 0.5, 1.0] {
+            let s = d.surface([20.0 + 430.0 * hover * 2.0, 310.0, 420.0, 100.0], light)?;
+            let v = View { k: 1.0, x: 0.0, y: 0.0 };
+            let mut f = crate::controls::Feels::default();
+            f.step(0.0, true, [(0u8, false)].into_iter(), (hover > 0.0).then_some(0));
+            let f = crate::controls::Feel { hover: Spring::at(hover), ..f.get(0) };
+            let at = |n: usize| [12.0 + 76.0 * n as f32, 12.0, 68.0, crate::controls::SMALL];
+            let list: Vec<_> = (0..names.len()).map(|n| crate::controls::glass(at(n), &f, 0.0, v, 1.0)).collect();
+            s.frame_tiles(Shape { rect: [12.0, 12.0, 380.0, 70.0], r: 18.0, attached: false, alpha: 1.0, tint: 1.0 }, 1.0, 0.0, &list, true, |i, li| {
+                i.view(v);
+                let kit = crate::controls::Kit { i, view: v, c: bar::fg(li), a: 1.0 };
+                names.iter().enumerate().for_each(|(n, s)| kit.small(at(n), [crate::icons::MIC, crate::icons::SUNSET, crate::icons::PERSON, crate::icons::SHARE, crate::icons::SUNSET][n], s, &f));
+            })?;
+            d.put(&s)?;
+        }
+        let mut f = format!("P6 {} {} 255\n", d.w, d.h).into_bytes();
+        f.extend(d.px.chunks(4).flat_map(|p| [p[2], p[1], p[0]]));
+        std::fs::write(format!("{dir}/out-{back}-fold.ppm"), f).unwrap();
         for (name, edge, beside, attached, glass, z, panel) in &cases {
             let mut d = Desk { w, h, back: px.clone(), px: px.clone() };
             let (sw, sh, g) = (w as f32 / S, h as f32 / S, *glass as u8 as f32);
@@ -221,7 +262,7 @@ pub fn run(dir: &str) -> Result<()> {
             let shape = Shape { rect: r, r: if form == bar::Form::Line { 16.0 } else { 20.0 }, attached: *attached, alpha: 1.0, tint: 0.35 };
             s.frame(shape, g, true, |i, li| {
                 i.view(View::NONE);
-                bar::draw(&s, i, &m, &l, form, (r[0], r[1]), Some((bar::Hit::Control, 1.0)), li, 1.0)
+                bar::draw(&s, i, &m, &l, &[], form, (r[0], r[1]), Some((bar::Hit::Control, 1.0)), li, 1.0)
             })?;
             d.put(&s)?;
 

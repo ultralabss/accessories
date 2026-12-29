@@ -218,13 +218,31 @@ pub fn layout(m: &Model, form: Form, max: f32, text: impl Fn(&str, f32, i32) -> 
     Layout { size: (x + pad, th), items }
 }
 
+/// The bar while its tray icons come out or go: `p` 0..1 is how far they are out, `len` how long
+/// the glass is now. `right`: the end on the right stays where it is, else the one on the left.
+/// The icons next to the end that moves go first, each as the glass reaches it.
+pub fn folding(closed: &Layout, open: &Layout, p: f32, len: f32, right: bool, column: bool) -> (Layout, Vec<f32>) {
+    let n = open.items.iter().filter(|i| matches!(i.0, Hit::Tray(_))).count();
+    let slip = if right && !column { len - open.size.0 } else { 0.0 };
+    let items = open.items.iter().map(|(h, r)| {
+        let mut r = *r;
+        match (h, closed.items.iter().find(|i| i.0 == *h)) {
+            (Hit::Tray(_), _) | (_, None) => r[0] += slip,
+            (_, Some((_, c))) => r = std::array::from_fn(|i| c[i] + (r[i] - c[i]) * p),
+        }
+        (*h, r)
+    });
+    let out = (0..n).map(|i| (p * n as f32 - if right && !column { n - 1 - i } else { i } as f32).clamp(0.0, 1.0)).collect();
+    (Layout { size: if column { (open.size.0, len) } else { (len, open.size.1) }, items: items.collect() }, out)
+}
+
 pub fn fg(light: f32) -> [f32; 3] {
     let k = 1.0 - light * 0.92;
     [k, k, k + 0.01 * light]
 }
 
-/// Draws the items; `at` is the upper left corner of the bubble.
-pub fn draw(s: &Surface, i: &Ink, m: &Model, l: &Layout, form: Form, at: (f32, f32), hot: Option<(Hit, f32)>, light: f32, a: f32) {
+/// Draws the items; `out` is how far each tray icon has come out (all of them if empty), `at` is the upper left corner of the bubble.
+pub fn draw(s: &Surface, i: &Ink, m: &Model, l: &Layout, out: &[f32], form: Form, at: (f32, f32), hot: Option<(Hit, f32)>, light: f32, a: f32) {
     let c = fg(light);
     for (h, r) in &l.items {
         let r = [at.0 + r[0], at.1 + r[1], r[2], r[3]];
@@ -236,10 +254,14 @@ pub fn draw(s: &Surface, i: &Ink, m: &Model, l: &Layout, form: Form, at: (f32, f
         match *h {
             Hit::Chevron => i.icon(if m.open { icons::CHEVRON_RIGHT } else { icons::CHEVRON_LEFT }, mid, 14.0, 1.7, c, 0.7 * a),
             Hit::Tray(n) => {
-                if let Some(t) = m.tray.get(n) {
+                let k = out.get(n).copied().unwrap_or(1.0);
+                // Gone before the glass touches it.
+                let k = ((k - 0.3) / 0.7).max(0.0);
+                if let Some(t) = m.tray.get(n).filter(|_| k > 0.0) {
                     let key = format!("{}:{}:{:x}", t.hwnd, t.uid, t.guid.unwrap_or(0));
                     if let Some(b) = t.px.as_ref().and_then(|p| s.bitmap(&key, t.rev, p)) {
-                        i.picture(&b, [mid.0 - 8.0, mid.1 - 8.0, 16.0, 16.0], a);
+                        let half = 8.0 * (0.45 + 0.55 * k);
+                        i.picture(&b, [mid.0 - half, mid.1 - half, half * 2.0, half * 2.0], k * a);
                     }
                 }
             }
@@ -300,6 +322,31 @@ mod tests {
         }
         let l = layout(&m, Form::Column(64.0), 400.0, measure);
         assert!(l.size.1 <= 400.0 && l.items.iter().all(|(_, r)| r[0] + r[2] <= 64.0 && r[1] + r[3] <= l.size.1));
+    }
+
+    #[test]
+    fn tray_icons_go_one_after_another() {
+        let measure = |s: &str, z: f32, _| s.chars().count() as f32 * z * 0.55;
+        for form in [Form::Line, Form::Row(60.0), Form::Column(64.0)] {
+            let column = form == Form::Column(64.0);
+            let (open, closed) = (layout(&model(4), form, 900.0, measure), layout(&Model { open: false, ..model(4) }, form, 900.0, measure));
+            let len = |l: &Layout| if column { l.size.1 } else { l.size.0 };
+            for right in [false, true] {
+                let at = |p: f32| folding(&closed, &open, p, len(&closed) + (len(&open) - len(&closed)) * p, right, column);
+                let same = |a: &Layout, b: &Layout| b.items.iter().all(|(h, r)| a.items.iter().any(|(g, q)| g == h && (0..4).all(|i| (q[i] - r[i]).abs() < 0.01)));
+                assert!(same(&at(1.0).0, &open) && at(1.0).1 == [1.0; 4]);
+                assert!(same(&at(0.0).0, &closed) && at(0.0).1 == [0.0; 4]);
+                let half = at(0.625).1;
+                assert_eq!(half, if right && !column { [0.0, 0.5, 1.0, 1.0] } else { [1.0, 1.0, 0.5, 0.0] });
+                if !column {
+                    // An icon that is still whole lies under nothing else.
+                    let l = at(0.5).0;
+                    let x = |h: Hit| l.items.iter().find(|i| i.0 == h).unwrap().1[0];
+                    let whole = if right { x(Hit::Tray(2)) - x(Hit::Chevron) - 20.0 } else { x(Hit::Lang) - x(Hit::Tray(1)) - 26.0 };
+                    assert!(whole.abs() < 0.01, "{whole}");
+                }
+            }
+        }
     }
 
     #[test]
