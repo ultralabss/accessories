@@ -1,5 +1,5 @@
 //! Turns switches on and off and remembers what was there before.
-use crate::tweaks::{Action, Root, Tweak, TWEAKS};
+use crate::tweaks::{Action, Data, Root, Tweak, TWEAKS};
 
 /// A registry value with its type number, or none.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -28,6 +28,23 @@ impl Val {
 }
 
 pub type Res<T> = Result<T, String>;
+
+/// A text as the registry keeps it.
+fn words(s: &str) -> Val {
+    Val::Raw(1, s.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect())
+}
+fn plain(v: &Val) -> Res<String> {
+    match v {
+        Val::Absent => Ok(String::new()),
+        Val::Raw(1, b) => Ok(String::from_utf16_lossy(&b.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect::<Vec<_>>()).trim_end_matches('\0').into()),
+        _ => Err("the value is not a text".into()),
+    }
+}
+/// `A=1;B=0;` in its order.
+fn items(v: &Val) -> Res<Vec<(String, String)>> {
+    let text = plain(v)?;
+    Ok(text.split(';').filter(|i| !i.trim().is_empty()).map(|i| i.split_once('=').unwrap_or((i, ""))).map(|(k, v)| (k.trim().into(), v.trim().into())).collect())
+}
 
 /// The parts of Windows that switches touch.
 pub trait System {
@@ -64,7 +81,7 @@ pub enum Part {
 impl Action {
     pub fn part(&self) -> Part {
         match self {
-            Action::Reg { root: Root::User, .. } => Part::User,
+            Action::Reg { root: Root::User, .. } | Action::Item { .. } => Part::User,
             _ => Part::Admin,
         }
     }
@@ -78,6 +95,7 @@ impl Action {
                 };
                 format!(r"{root}\{path}\{name}")
             }
+            Action::Item { path, name, item, .. } => format!(r"user\{path}\{name}\{item}"),
             Action::Service { name, .. } => format!("service:{name}"),
             Action::Task(path) => format!("task:{path}"),
             Action::Font => "font".into(),
@@ -89,6 +107,7 @@ impl Action {
         let num = |n: u32| Val::Raw(4, n.to_le_bytes().to_vec());
         match self {
             Action::Reg { on, default, .. } => (on.val(), default.val()),
+            Action::Item { on, .. } => (Data::Text(on).val(), Val::Absent),
             Action::Service { on, default, .. } => (num(*on), num(*default)),
             Action::Task(_) => (num(0), num(1)),
             Action::Font | Action::Scope => (num(1), num(0)),
@@ -99,6 +118,7 @@ impl Action {
         let num = |n: u32| Val::Raw(4, n.to_le_bytes().to_vec());
         match self {
             Action::Reg { root, path, name, .. } => s.get(*root, path, name).map(Some),
+            Action::Item { path, name, item, .. } => Ok(Some(items(&s.get(Root::User, path, name)?)?.into_iter().find(|i| i.0 == *item).map_or(Val::Absent, |i| words(&i.1)))),
             Action::Service { name, .. } => Ok(s.service(name)?.map(num)),
             Action::Task(path) => Ok(s.task(path)?.map(|on| num(on as u32))),
             Action::Font => s.font().map(|ours| Some(num(ours as u32))),
@@ -112,6 +132,18 @@ impl Action {
         };
         match self {
             Action::Reg { root, path, name, .. } => s.put(*root, path, name, v),
+            Action::Item { path, name, item, .. } => {
+                let mut all = items(&s.get(Root::User, path, name)?)?;
+                let new = if *v == Val::Absent { None } else { Some(plain(v)?) };
+                match (all.iter().position(|i| i.0 == *item), new) {
+                    (Some(i), Some(new)) => all[i].1 = new,
+                    (Some(i), None) => drop(all.remove(i)),
+                    (None, Some(new)) => all.push((item.to_string(), new)),
+                    (None, None) => {}
+                }
+                let text: String = all.iter().map(|(k, v)| if v.is_empty() { format!("{k};") } else { format!("{k}={v};") }).collect();
+                s.put(Root::User, path, name, &if text.is_empty() { Val::Absent } else { words(&text) })
+            }
             Action::Service { name, .. } => match num()? {
                 n @ 2..=4 => s.set_service(name, n),
                 _ => Err("damaged backup".into()),
@@ -299,7 +331,7 @@ pub mod memory {
 #[cfg(test)]
 mod tests {
     use super::{memory::Memory, *};
-    use crate::tweaks::{find, Data};
+    use crate::tweaks::find;
     use std::collections::BTreeSet;
 
     fn both(ids: &[&str], c: Change, m: &Memory) -> Vec<String> {
@@ -314,6 +346,7 @@ mod tests {
         for (i, a) in TWEAKS.iter().flat_map(|t| t.actions).enumerate() {
             match a {
                 Action::Service { name, default, .. } => drop(m.services.borrow_mut().insert(name.to_string(), *default)),
+                Action::Item { path, name, .. } => m.put(Root::User, path, name, &words("VRROptimizeEnable=1;")).unwrap(),
                 Action::Font | Action::Scope => {}
                 Action::Task(p) => drop(m.tasks.borrow_mut().insert(p.to_string(), i % 2 == 0)),
                 Action::Reg { root, path, name, on, default } => {
@@ -445,6 +478,34 @@ mod tests {
         assert_eq!(status(t, &m).unwrap(), Status::On);
         assert!(both(&["powertoys"], Change::Undo, &m).is_empty());
         assert!(m.tasks.borrow().values().all(|on| *on) && m.values.borrow().is_empty());
+    }
+
+    #[test]
+    fn one_item_of_a_shared_text() {
+        let t = find("windowedgames").unwrap();
+        let Action::Item { path, name, .. } = t.actions[0] else { panic!() };
+        let vrr = "VRROptimizeEnable=1;";
+        for (before, on) in [
+            ("", "SwapEffectUpgradeEnable=1;".to_string()),
+            (vrr, format!("{vrr}SwapEffectUpgradeEnable=1;")),
+            ("SwapEffectUpgradeEnable=0;VRROptimizeEnable=1;", format!("SwapEffectUpgradeEnable=1;{vrr}")),
+        ] {
+            let m = Memory::default();
+            let old = if before.is_empty() { Val::Absent } else { words(before) };
+            m.put(Root::User, path, name, &old).unwrap();
+            assert!(both(&["windowedgames"], Change::On, &m).is_empty());
+            assert_eq!((m.get(Root::User, path, name).unwrap(), status(t, &m).unwrap()), (words(&on), Status::On));
+            assert!(both(&["windowedgames"], Change::Undo, &m).is_empty());
+            assert_eq!(m.get(Root::User, path, name).unwrap(), old);
+            // What the user changes beside it in the meantime stays.
+            both(&["windowedgames"], Change::On, &m);
+            m.put(Root::User, path, name, &words("SwapEffectUpgradeEnable=1;AutoHDREnable=1;")).unwrap();
+            both(&["windowedgames"], Change::Off, &m);
+            assert!(plain(&m.get(Root::User, path, name).unwrap()).unwrap().ends_with("AutoHDREnable=1;"));
+        }
+        let m = Memory::default();
+        m.put(Root::User, path, name, &Val::Raw(4, vec![1, 0, 0, 0])).unwrap();
+        assert_eq!(both(&["windowedgames"], Change::On, &m), ["windowedgames: the value is not a text"]);
     }
 
     #[test]

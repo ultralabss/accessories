@@ -762,6 +762,7 @@ mod tests {
         let ids: Vec<&str> = TWEAKS.iter().map(|t| t.id).collect();
         let look = || TWEAKS.iter().flat_map(|t| t.actions).map(|a| match a {
             crate::tweaks::Action::Reg { root, path, name, .. } => format!("{:?}", user.get(*root, path, name)),
+            crate::tweaks::Action::Item { path, name, .. } => format!("{:?}", user.get(Root::User, path, name)),
             crate::tweaks::Action::Service { name, .. } => format!("{:?}", user.service(name)),
             crate::tweaks::Action::Task(p) => format!("{:?}", user.task(p)),
             crate::tweaks::Action::Scope => format!("{:?}", our_rules()),
