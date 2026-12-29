@@ -28,8 +28,10 @@ mod fullscreen;
 mod gfx;
 mod icons;
 mod edges;
+mod shade;
 mod snapbar;
 mod sound;
+mod keys;
 mod output;
 mod peek;
 mod pop;
@@ -47,6 +49,8 @@ mod traymenu;
 mod vpn;
 mod wants;
 mod watch;
+#[path = "../../ui/pointer.rs"]
+mod pointer;
 #[path = "../../ui/field.rs"]
 mod field;
 mod weather;
@@ -159,6 +163,7 @@ enum Event {
     Thumb(isize, u32, LPARAM),
     Window(u32, isize),
     Shot,
+    Escape,
 }
 thread_local! {
     static EVENTS: RefCell<VecDeque<Event>> = const { RefCell::new(VecDeque::new()) };
@@ -195,9 +200,12 @@ extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                 return LRESULT(0);
             }
             WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as _),
+            WM_SETCURSOR => return pointer::answer(),
             WM_INPUT => {
                 if snap::is_shot(l) {
                     push(Event::Shot);
+                } else if shade::is_escape(l) {
+                    push(Event::Escape);
                 }
             }
             WM_CLOSE => {
@@ -227,6 +235,9 @@ extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     }
     unsafe { DefWindowProcW(h, m, w, l) }
 }
+extern "system" fn plainproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe { DefWindowProcW(h, m, w, l) }
+}
 extern "system" fn thumbproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match m {
         WM_MOUSEMOVE | WM_MOUSELEAVE | WM_LBUTTONUP | WM_MBUTTONUP => {
@@ -234,6 +245,7 @@ extern "system" fn thumbproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             LRESULT(0)
         }
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as _),
+        WM_SETCURSOR => pointer::answer(),
         WM_CLOSE => LRESULT(0),
         _ => unsafe { DefWindowProcW(h, m, w, l) },
     }
@@ -350,6 +362,8 @@ enum Menu {
     App(String, Vec<isize>),
     /// The icon, and whether a left click brings its menu.
     Tray(tray::Icon, bool),
+    /// The keyboard layouts.
+    Keys(Vec<isize>),
     /// Stands in for a menu that cannot be read.
     Short(tray::Icon),
 }
@@ -420,6 +434,11 @@ struct App {
     sound_tx: Sender<sound::Cmd>,
     status_slot: status::Slot,
     status_tx: Sender<status::Cmd>,
+    /// Where the pointer has just moved.
+    moved: Option<Win>,
+    shade: shade::Shade,
+    /// A game that wants nothing over it, looked up once a second.
+    game: bool,
     /// Switches clicked and not yet carried out.
     wants: wants::Wants,
     /// Sound switched on or off by a click, and when.
@@ -488,7 +507,7 @@ struct App {
 }
 
 impl App {
-    fn new(w: [HWND; 15]) -> Result<App> {
+    fn new(w: [HWND; 15], shade: HWND) -> Result<App> {
         let [bar, bar_in, dock, dock_in, tip, tip_in, panel, panel_in, side, side_in, edges, desk, desk_in, desk_side, desk_side_in] = w;
         let cfg = Config::load();
         set_language(&cfg.lang);
@@ -542,6 +561,9 @@ impl App {
             icon_slot,
             asked: vec![],
             sound_tx: sound::start(bar_in, WM_VOLUME, WM_AUDIODEV),
+            moved: None,
+            shade: shade::Shade::new(shade),
+            game: false,
             wants: Default::default(),
             muted: None,
             status_tx: status::start(bar_in, WM_STATUS, status_slot.clone()),
@@ -1496,6 +1518,34 @@ impl App {
         self.slide[1].active() && !self.slide[1].here()
     }
 
+    /// A hand over everything that can be clicked.
+    fn point(&self, win: Win) {
+        let pop = |p: &Pop| match p.hot(&self.d) {
+            Some((Act::InVpn(vpn::Act::Focus(_)), _)) => IDC_IBEAM,
+            Some(_) => IDC_HAND,
+            None => IDC_ARROW,
+        };
+        pointer::shape(match win {
+            Win::Bar if self.bar_hit().is_some() => IDC_HAND,
+            Win::Dock => match (&self.hold, self.cell_at(&self.lens()).map(|i| &self.cells[i].kind)) {
+                (Hold::Divider { .. }, _) | (Hold::None, Some(Kind::Divider)) => if self.vertical() { IDC_SIZEWE } else { IDC_SIZENS },
+                (Hold::Cell { .. }, _) | (_, Some(_)) => IDC_HAND,
+                _ => IDC_ARROW,
+            },
+            // Something held may be pulled past its edge.
+            Win::Tip | Win::Panel | Win::Side if self.pop_of(win).holding() => IDC_HAND,
+            Win::Tip | Win::Panel | Win::Side => pop(self.pop_of(win)),
+            Win::Bar | Win::Row => IDC_ARROW,
+        });
+    }
+    fn pop_of(&self, win: Win) -> &Pop {
+        match win {
+            Win::Tip => &self.tip,
+            Win::Side => &self.side,
+            _ => &self.panel,
+        }
+    }
+
     fn hover_dock(&mut self) {
         if self.sliding() || self.tip.is_menu() {
             return;
@@ -1505,8 +1555,6 @@ impl App {
         let (p, _) = self.along();
         let last = self.over_index().filter(|i| (p - l.cells[*i].0).abs() < self.size * l.cells[*i].1 / 2.0 + 9.0);
         let at = self.cell_at(&l).or(last);
-        let shape = if at.is_some_and(|i| self.cells[i].kind == Kind::Divider) { if self.vertical() { IDC_SIZEWE } else { IDC_SIZENS } } else { IDC_ARROW };
-        unsafe { SetCursor(LoadCursorW(None, shape).ok()) };
         let key = at.filter(|i| self.cells[*i].kind != Kind::Divider).map(|i| self.cells[i].key.clone());
         if self.over.as_ref().map(|o| &o.0) != key.as_ref() {
             self.over = key.map(|k| (k, Instant::now()));
@@ -1744,7 +1792,9 @@ impl App {
             }
             a.open_panel(h, c);
         };
+        let keys = self.panel.is_menu() && matches!(&self.menu, Some(OpenMenu { menu: Menu::Keys(_), .. }));
         match h {
+            Hit::Vpn => toggle(self, Content::Vpn),
             Hit::Net if self.cfg.own_panel => toggle(self, Content::Control),
             Hit::Control | Hit::Battery => toggle(self, Content::Control),
             Hit::Volume => toggle(self, Content::Outputs),
@@ -1769,7 +1819,15 @@ impl App {
                     tray::click(&icon, false, false);
                 }
             }
-            Hit::Lang => tray::keys(&[VK_LWIN, VK_SPACE]),
+            Hit::Lang if !keys => {
+                let (list, now) = (keys::all(), keys::current());
+                let mut items: Vec<Item> = keys::names(&list).iter().enumerate().map(|(n, s)| Item::new(10 + n as u32, s, list[n] == now)).collect();
+                items.push(Item::new(0, "", false));
+                items.push(Item::new(1, if self.d.sk { "Nastavenia klávesnice…" } else { "Keyboard settings…" }, false));
+                let at = self.anchor(h);
+                self.panel_at = h;
+                self.popup(Win::Panel, at, items, Menu::Keys(list));
+            }
             Hit::Net if !self.cfg.own_panel => apps::open("ms-availablenetworks:"),
             Hit::Search => search_or(&[VK_LWIN, VK_S]),
             Hit::Clock => tray::keys(&[VK_LWIN, VK_N]),
@@ -1781,10 +1839,19 @@ impl App {
         let _ = self.sound_tx.send(sound::Cmd::Set(v.clamp(0.0, 1.0)));
     }
 
+    fn set_bright(&mut self, v: f32) {
+        let before = self.d.bright.replace(v).map(|v| shade::split(v).0);
+        let hard = shade::split(v).0;
+        if before != Some(hard) {
+            let _ = self.bright_tx.send(brightness::Cmd::Set(hard));
+        }
+        self.panel.surface.dirty = true;
+    }
+
     fn slide_to(&mut self, a: Act, v: f32) {
         if a == Act::Bright {
-            self.d.bright = Some(v);
-            let _ = self.bright_tx.send(brightness::Cmd::Set(v));
+            self.shade.stop();
+            self.set_bright(v);
         } else {
             self.set_volume(v);
         }
@@ -2115,6 +2182,13 @@ impl App {
             Menu::Short(icon) if id == 2 => tray::click(&icon, true, false),
             Menu::Short(icon) => tray::open(&icon),
             Menu::Ours => self.menu_choice(id),
+            Menu::Keys(_) if id == 1 => apps::open("ms-settings:regionlanguage"),
+            Menu::Keys(list) => {
+                if let Some(k) = (id as usize).checked_sub(10).and_then(|n| list.get(n)) {
+                    keys::choose(*k);
+                    self.set_lang(keys::short(*k));
+                }
+            }
             Menu::App(key, windows) => {
                 if let Some(n) = self.cells.iter().find(|c| c.key == key).and_then(|c| if let Kind::App(n) = c.kind { Some(n) } else { None }) {
                     self.app_choice(n, id, &windows);
@@ -2213,6 +2287,7 @@ impl App {
 
     fn input(&mut self, win: Win, m: u32, w: WPARAM, l: LPARAM) -> Result<()> {
         if matches!(m, WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP | WM_MOUSEWHEEL) {
+            self.moved = Some(win);
             // Input windows change their size all the time, so take the position on the screen.
             let mut p = POINT::default();
             let _ = unsafe { GetCursorPos(&mut p) };
@@ -2347,8 +2422,8 @@ impl App {
                 self.refit();
             }
             WM_BRIGHT => {
-                if self.panel.held != Some(Act::Bright) {
-                    self.d.bright = (w.0 != usize::MAX).then_some(w.0 as f32 / 1000.0);
+                if self.panel.held != Some(Act::Bright) && !self.shade.rising() {
+                    self.d.bright = (w.0 != usize::MAX).then_some(shade::join(w.0 as f32 / 1000.0, self.d.bright));
                     self.panel.surface.dirty = true;
                     self.refit();
                 }
@@ -2592,6 +2667,7 @@ impl App {
                 taskbar::keep_hidden();
             }
             self.check_fullscreen();
+            self.game = self.d.bright.is_some_and(|v| v < shade::LOW) && shade::game();
             self.keep_shown();
             if self.wide.0 != self.wide.1 && !(cfg!(feature = "shots") && std::env::var_os("ULTRA_WIDE").is_some()) {
                 self.arrange_all()?;
@@ -2747,6 +2823,15 @@ impl App {
         }
         if let Some(w) = self.desk.tick(now, &self.d) {
             wait = wait.min(w);
+        }
+        if let Some(v) = self.shade.climb(now) {
+            self.set_bright(v);
+        }
+        if let Some(w) = self.shade.step(self.d.bright, self.screen.m, self.game, self.reduced, dt, now) {
+            wait = wait.min(w);
+        }
+        if let Some(w) = self.moved.take() {
+            self.point(w);
         }
         if let Some(c) = self.wants.step(now) {
             let _ = self.status_tx.send(c);
@@ -3187,7 +3272,11 @@ fn run(prefix: &[&str]) -> Result<()> {
         }
         watch::start();
         watch::at("start", 0);
-        let mut app = App::new(wins)?;
+        let black = w!("UltraShade");
+        RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(plainproc), hInstance: inst.into(), lpszClassName: black, hbrBackground: HBRUSH(GetStockObject(BLACK_BRUSH).0), ..Default::default() });
+        let shade = CreateWindowExW(base | WS_EX_TRANSPARENT, black, w!("Ultra Shade"), WS_POPUP, 0, 0, 1, 1, None, None, Some(inst.into()), None)?;
+
+        let mut app = App::new(wins, shade)?;
         let bar_in = wins[1].0 as isize;
         ultra_vpn::client::start(move || {
             let _ = PostMessageW(Some(HWND(bar_in as _)), WM_VPN, WPARAM(0), LPARAM(0));
@@ -3222,6 +3311,7 @@ fn run(prefix: &[&str]) -> Result<()> {
                         Event::Input(win, m, w, l) => app.input(win, m, w, l)?,
                         Event::Window(e, h) => app.window_event(e, h),
                         Event::Shot => app.expose(),
+                        Event::Escape => app.shade.escape(app.d.bright, Instant::now()),
                         Event::Thumb(h, m, l) => {
                             if m == WM_MOUSEMOVE {
                                 app.track(HWND(h as _));

@@ -16,11 +16,10 @@ use windows::{
     Devices::{Bluetooth::*, Enumeration::*, Radios::*},
     Win32::{
         Foundation::*,
-        Globalization::*,
         Media::Audio::{Endpoints::*, *},
         NetworkManagement::{IpHelper::*, Ndis::IfOperStatusUp, Rras::*},
         System::{Com::*, Power::*, Registry::*},
-        UI::{Input::KeyboardAndMouse::GetKeyboardLayout, WindowsAndMessaging::*},
+        UI::WindowsAndMessaging::*,
     },
 };
 
@@ -276,20 +275,12 @@ pub fn start(owner: HWND, msg: u32, slot: Slot) -> Sender<Cmd> {
 
 /// Three letters of the keyboard layout in use, such as SLK. `None` when Windows does not say.
 pub fn language() -> Option<String> {
-    unsafe {
-        let tid = GetWindowThreadProcessId(GetForegroundWindow(), None);
-        let id = GetKeyboardLayout(tid).0 as usize as u32 & 0xffff;
-        if id == 0 {
-            return None;
-        }
-        let mut b = [0u16; 9];
-        let n = GetLocaleInfoW(id, LOCALE_SISO639LANGNAME2, Some(&mut b));
-        (n > 1).then(|| String::from_utf16_lossy(&b[..n as usize - 1]).to_uppercase())
-    }
+    let k = crate::keys::current();
+    (k & 0xffff != 0).then(|| crate::keys::short(k)).flatten()
 }
 /// Whether there is anything to switch between.
 pub fn layouts() -> usize {
-    unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetKeyboardLayoutList(None).max(0) as usize }
+    crate::keys::all().len()
 }
 
 /// Percent and charging, on computers with a battery.

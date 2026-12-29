@@ -14,6 +14,7 @@ pub enum Hit {
     Tray(usize),
     Lang,
     Net,
+    Vpn,
     Volume,
     Battery,
     Weather,
@@ -69,6 +70,10 @@ impl Model {
             Net::None => icons::UNPLUG,
         }
     }
+    /// Our own VPN or that of another program; what the network says is known without asking.
+    pub fn vpn_name(&self) -> Option<String> {
+        self.vpn.tile().or_else(|| self.status.vpn.clone())
+    }
     pub fn bluetooth_icon(&self) -> &'static str {
         match self.status.bluetooth {
             Some(true) if self.status.devices.iter().any(|d| d.1) => icons::BLUETOOTH_CONNECTED,
@@ -96,6 +101,7 @@ impl Model {
                 Net::Wifi => "Wi-Fi".into(),
                 Net::None => t("Bez pripojenia", "Not connected"),
             },
+            Hit::Vpn => format!("VPN: {}", self.vpn_name().unwrap_or_else(|| t("nepripojené", "not connected"))),
             Hit::Volume => match self.volume {
                 Some((v, false)) => format!("{} {} %", t("Hlasitosť", "Volume"), (v * 100.0).round()),
                 _ => t("Zvuk je vypnutý", "Muted"),
@@ -139,7 +145,7 @@ pub fn layout(m: &Model, form: Form, max: f32, text: impl Fn(&str, f32, i32) -> 
     if m.lang.is_some() {
         fixed.push((Hit::Lang, 34.0));
     }
-    fixed.extend([small(Hit::Net), small(Hit::Volume)]);
+    fixed.extend([small(Hit::Net), small(Hit::Vpn), small(Hit::Volume)]);
     fixed.extend(m.battery.map(|_| (Hit::Battery, 30.0)));
     fixed.extend(weather);
     fixed.extend(m.status.bluetooth.map(|_| small(Hit::Bluetooth)));
@@ -297,6 +303,8 @@ pub fn draw(s: &Surface, i: &Ink, m: &Model, l: &Layout, out: &[f32], form: Form
             }
             Hit::Lang => i.g.text(m.lang.as_deref().unwrap_or(""), r, 11.5, 600, 0, c, 0.95 * a),
             Hit::Net => icon(m.net_icon()),
+            Hit::Vpn if m.vpn_name().is_some() => icon(icons::SHIELD_CHECK),
+            Hit::Vpn => i.icon(icons::SHIELD, mid, 16.0, 1.5, c, 0.55 * a),
             Hit::Volume => icon(m.volume_icon()),
             Hit::Battery => {
                 let (p, charging) = m.battery.unwrap_or_default();
@@ -346,7 +354,7 @@ mod tests {
         let l = layout(&m, Form::Line, 520.0, measure);
         assert!(l.size.0 <= 520.0 && l.size.1 == LINE);
         let order: Vec<Hit> = l.items.iter().map(|i| i.0).filter(|h| !matches!(h, Hit::Tray(_))).collect();
-        assert_eq!(order, [Hit::Chevron, Hit::Lang, Hit::Net, Hit::Volume, Hit::Weather, Hit::Bluetooth, Hit::Search, Hit::Control, Hit::Clock]);
+        assert_eq!(order, [Hit::Chevron, Hit::Lang, Hit::Net, Hit::Vpn, Hit::Volume, Hit::Weather, Hit::Bluetooth, Hit::Search, Hit::Control, Hit::Clock]);
         for w in l.items.windows(2) {
             assert!((w[0].1[0] + w[0].1[2] - w[1].1[0]).abs() < 0.01);
         }
