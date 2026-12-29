@@ -18,13 +18,13 @@ pub fn ask_admin(_: Change, _: &[&str]) -> Res<Vec<String>> {
 pub fn elevated_rebuild() -> i32 {
     1
 }
-pub fn elevated_startup(_: bool, _: &str) -> i32 {
+pub fn elevated_startup(_: bool, _: &[&str]) -> i32 {
     1
 }
 pub fn startup() -> Res<crate::startup::Startup> {
     Err("only on Windows".into())
 }
-pub fn set_startup(_: &str, _: bool) -> Res<()> {
+pub fn set_startup(_: &[String], _: bool) -> Res<()> {
     Err("only on Windows".into())
 }
 pub fn run_admin(_: &str) -> Res<Vec<String>> {

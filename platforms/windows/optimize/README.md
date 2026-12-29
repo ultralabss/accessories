@@ -49,7 +49,7 @@ administrator process refuses them too. The load comes from one question about a
 
 The window has none. For changes that need them the crate starts the same program again as
 `--optimize on|off|undo <SID> <ids>` `--optimize rebuild-index` or
-`--optimize startup on|off <id>` and Windows asks the user. That process accepts only ids from the table and
+`--optimize startup on|off <ids>` and Windows asks the user. That process accepts only ids from the table and
 startup entries that exist.
 So `ultra_optimize::elevated()` must be the first call in `main`.
 

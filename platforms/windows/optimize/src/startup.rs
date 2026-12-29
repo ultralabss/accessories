@@ -71,16 +71,72 @@ pub fn protected(name: &str, exe: &str, windows: &str) -> bool {
         || ["securityhealth", "riot vanguard", r"\vgtray", "defender", "easyanticheat", "battleye", "faceit", "bitdefender", "eset", "kaspersky", "avast", "avg antivirus", "malwarebytes", "norton", "mcafee", "sophos"].iter().any(|b| name.contains(b) || exe.contains(b))
 }
 
+/// The maker by which entries are shown together, or `None` for makers whose programs have nothing in common.
+/// Squirrel installers call themselves GitHub whatever they install.
+pub fn maker(company: &str) -> Option<String> {
+    let word = company.split([' ', ',']).next().unwrap_or_default();
+    let word = if word.eq_ignore_ascii_case("asustek") { "ASUS" } else { word };
+    (!word.is_empty() && !["microsoft", "github", "overwolf", "google", "the"].contains(&word.to_lowercase().as_str())).then(|| word.into())
+}
+
+/// What a person can read: the program's own description, or the name of the entry when that says nothing.
+pub fn title(label: &str, description: Option<String>, exe: &str) -> String {
+    let file = exe.rsplit('\\').next().unwrap_or_default().to_lowercase();
+    match description {
+        Some(d) if !["update.exe", "updater.exe"].contains(&file.as_str()) && (d.contains(' ') || !d.contains('.')) => d,
+        _ => label.trim().into(),
+    }
+}
+
+/// A start-up task declared by a Store app.
+#[derive(Debug, PartialEq)]
+pub struct Declared {
+    pub task: String,
+    pub name: String,
+    pub exe: String,
+}
+/// Reads them from an AppxManifest.xml.
+pub fn declared(manifest: &str) -> Vec<Declared> {
+    let attr = |tag: &str, name: &str| {
+        let from = tag.find(&format!(" {name}=\""))? + name.len() + 3;
+        Some(tag[from..].split('"').next()?.replace("&amp;", "&"))
+    };
+    let (mut exe, mut out) = (String::new(), vec![]);
+    for tag in manifest.split('<').filter_map(|t| t.split('>').next()) {
+        // One space between attributes, whatever the file has.
+        let tag = tag.split_whitespace().collect::<Vec<_>>().join(" ");
+        let kind = tag.split(' ').next().unwrap_or_default().rsplit(':').next().unwrap_or_default().trim_end_matches('/').to_string();
+        match kind.as_str() {
+            "Extension" => exe = attr(&tag, "Executable").unwrap_or_default().replace('/', "\\"),
+            "StartupTask" => {
+                if let Some(task) = attr(&tag, "TaskId") {
+                    out.push(Declared { task, name: attr(&tag, "DisplayName").unwrap_or_default(), exe: exe.clone() });
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
 /// The folder whose programs belong to an entry, or `None` when only the program itself does.
 fn home(exe: &str) -> Option<String> {
     let dir = exe.rsplit_once('\\')?.0;
     let shared = [r"\program files", r"\program files (x86)", r"\programs", r"\local", r"\roaming", r"\downloads", r"\desktop", r"\system32", r"\windows"];
     (dir.len() > 3 && !shared.iter().any(|s| dir.ends_with(s))).then(|| format!("{dir}\\"))
 }
-/// Whether a running program is part of the entry. Games that Steam starts are not.
-pub fn belongs(process: &str, entry: &str) -> bool {
+/// How closely a running program fits an entry, 0 when it is no part of it. Games that Steam starts are not.
+pub fn fit(process: &str, entry: &str) -> usize {
     let (p, e) = (process.to_lowercase(), entry.to_lowercase());
-    p == e || home(&e).is_some_and(|h| p.strip_prefix(&h).is_some_and(|rest| !rest.starts_with("steamapps\\")))
+    if p == e && !p.is_empty() {
+        return usize::MAX;
+    }
+    home(&e).filter(|h| p.strip_prefix(h).is_some_and(|rest| !rest.starts_with("steamapps\\"))).map_or(0, |h| h.len())
+}
+/// The entry for each program: the closest one, so that nothing counts twice within a folder.
+pub fn owner(process: &str, entries: &[&str]) -> Option<usize> {
+    let best = entries.iter().map(|e| fit(process, e)).enumerate().rev().max_by_key(|x| x.1)?;
+    (best.1 > 0).then_some(best.0)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -140,6 +196,15 @@ pub fn loads(before: &[Process], after: Vec<Process>, span: u64) -> Vec<(Process
 pub struct Entry {
     pub id: String,
     pub name: String,
+    /// As Windows and the disk know it, so that the page can say more about programs it knows.
+    pub key: String,
+    pub file: String,
+    /// Entries of one maker or Store app.
+    pub group: Option<String>,
+    /// The program does not exist any more.
+    pub missing: bool,
+    /// A task that also runs at other times, usually for updates. Turning it off would stop those too.
+    pub also: bool,
     pub on: bool,
     /// Windows, drivers, security and anticheat: shown, but without a switch.
     pub locked: bool,
@@ -161,6 +226,8 @@ pub struct Startup {
     /// The programs that load the processor the most, processes of one name together.
     pub busy: Vec<Busy>,
     pub cpu: f32,
+    pub memory_mb: u32,
+    pub memory_free_mb: u32,
 }
 
 pub fn busiest(all: &[(Process, f32)]) -> Vec<Busy> {
@@ -171,21 +238,23 @@ pub fn busiest(all: &[(Process, f32)]) -> Vec<Busy> {
             None => sums.push((p.name.clone(), *cpu, p.memory)),
         }
     }
-    sums.retain(|s| s.1 >= 0.5 && !s.0.is_empty());
+    sums.retain(|s| s.1 >= 0.1 && !s.0.is_empty());
     sums.sort_by(|a, b| b.1.total_cmp(&a.1));
-    sums.truncate(6);
+    // More than the page shows, because it averages several answers.
+    sums.truncate(20);
     sums.into_iter().map(|(name, cpu, m)| Busy { name, cpu, memory_mb: (m >> 20) as u32 }).collect()
 }
 
-/// `on|off <id>` of the administrator process.
-pub fn parse(args: &[String]) -> Option<(bool, &str)> {
-    let [word, id] = args else { return None };
+/// `on|off <id>,<id>…` of the administrator process.
+pub fn parse(args: &[String]) -> Option<(bool, Vec<&str>)> {
+    let [word, ids] = args else { return None };
     let on = match word.as_str() {
         "on" => true,
         "off" => false,
         _ => return None,
     };
-    parse_id(id)?.0.admin().then_some((on, id))
+    let ids: Vec<&str> = ids.split(',').collect();
+    ids.iter().all(|i| parse_id(i).is_some_and(|p| p.0.admin())).then_some((on, ids))
 }
 
 
@@ -202,9 +271,9 @@ mod tests {
             assert_eq!(parse_id(bad), None, "{bad}");
         }
         let a = |s: &[&str]| s.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        assert!(parse(&a(&["off", "machine:41"])).is_some());
+        assert_eq!(parse(&a(&["off", "machine:41,task:42"])).unwrap().1.len(), 2);
         // The user's own entries never need the administrator process.
-        for bad in [&["off", "user:41"][..], &["run", "machine:41"], &["off"], &["off", "machine:41", "x"]] {
+        for bad in [&["off", "user:41"][..], &["run", "machine:41"], &["off"], &["off", "machine:41", "x"], &["off", "machine:41,user:41"], &["off", "machine:41,"]] {
             assert!(parse(&a(bad)).is_none());
         }
     }
@@ -223,20 +292,52 @@ mod tests {
     }
 
     #[test]
+    fn closest_owner() {
+        let e = [r"C:\P\Opera\opera.exe", r"C:\P\Opera\assistant\a.exe", r"C:\W\iCloud\Drive.exe", r"C:\W\iCloud\Photos.exe"];
+        let at = |p: &str| owner(p, &e);
+        assert_eq!((at(r"C:\P\Opera\1\opera.exe"), at(r"C:\P\Opera\assistant\b.exe"), at(r"C:\W\iCloud\photos.exe"), at(r"C:\X\x.exe"), at("")), (Some(0), Some(1), Some(3), None, None));
+    }
+
+    #[test]
     fn what_belongs_and_what_is_left_alone() {
         let d = r"C:\Users\Me\AppData\Local\Discord\Update.exe";
-        assert!(belongs(r"C:\Users\Me\AppData\Local\Discord\app-1.0\Discord.exe", d));
-        assert!(!belongs(r"C:\Users\Me\AppData\Local\DiscordPTB\Discord.exe", d));
+        assert!(0 < fit(r"C:\Users\Me\AppData\Local\Discord\app-1.0\Discord.exe", d));
+        assert!(fit(r"C:\Users\Me\AppData\Local\DiscordPTB\Discord.exe", d) == 0);
         let s = r"C:\Program Files (x86)\Steam\steam.exe";
-        assert!(belongs(r"C:\Program Files (x86)\Steam\bin\steamwebhelper.exe", s));
-        assert!(!belongs(r"C:\Program Files (x86)\Steam\steamapps\common\Game\g.exe", s));
-        assert!(!belongs(r"C:\Program Files\B\b.exe", r"C:\Program Files\a.exe"));
-        assert!(!belongs("", d));
+        assert!(0 < fit(r"C:\Program Files (x86)\Steam\bin\steamwebhelper.exe", s));
+        assert!(fit(r"C:\Program Files (x86)\Steam\steamapps\common\Game\g.exe", s) == 0);
+        assert!(fit(r"C:\Program Files\B\b.exe", r"C:\Program Files\a.exe") == 0);
+        assert!(fit("", d) == 0);
         let w = r"C:\Windows";
         assert!(protected("SecurityHealth", r"C:\Windows\system32\SecurityHealthSystray.exe", w));
         assert!(protected("Riot Vanguard", r"C:\Program Files\Riot Vanguard\vgtray.exe", w));
         assert!(protected("x", "rundll32", w) && protected("x", "", w));
         assert!(!protected("Discord", d, w) && !protected("Steam", s, w));
+    }
+
+    #[test]
+    fn names_and_makers() {
+        let d = |s: &str| Some(s.to_string());
+        assert_eq!(title("Discord", d("Update"), r"C:\a\Update.exe"), "Discord");
+        assert_eq!(title("PowerToys", d("PowerToys.Runner"), r"C:\a\PowerToys.exe"), "PowerToys");
+        assert_eq!(title("RiotClient", d("Riot Client"), r"C:\a\R.exe"), "Riot Client");
+        assert_eq!(title("NVIDIA Broadcast ", None, ""), "NVIDIA Broadcast");
+        assert_eq!(maker("ASUSTeK COMPUTER INC."), maker("ASUS"));
+        assert_eq!(maker("Razer, Inc."), d("Razer"));
+        assert!(maker("Microsoft Corporation").is_none() && maker("GitHub").is_none() && maker("").is_none());
+    }
+
+    #[test]
+    fn manifest_of_a_store_app() {
+        let m = r#"<Package><Applications><Application Id="A" Executable="main.exe"><Extensions>
+            <desktop:Extension Category="windows.startupTask"
+                Executable="iCloud/iCloudDrive.exe" EntryPoint="x"><desktop:StartupTask TaskId="Drive"
+                Enabled="false" DisplayName="ms-resource:Name" /></desktop:Extension>
+            <uap5:Extension Category="windows.startupTask"><uap5:StartupTask TaskId="B" DisplayName="Q &amp; A"/></uap5:Extension>
+            </Extensions></Application></Applications></Package>"#;
+        let t = |task: &str, name: &str, exe: &str| Declared { task: task.into(), name: name.into(), exe: exe.into() };
+        assert_eq!(declared(m), [t("Drive", "ms-resource:Name", r"iCloud\iCloudDrive.exe"), t("B", "Q & A", "")]);
+        assert!(declared("<Package").is_empty() && declared("").is_empty());
     }
 
     #[test]

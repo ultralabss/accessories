@@ -144,8 +144,8 @@ fn optimize_startup() -> Result<ultra_optimize::Startup, String> {
     ultra_optimize::startup()
 }
 #[tauri::command(async)]
-fn optimize_set_startup(id: String, on: bool) -> Result<(), String> {
-    ultra_optimize::set_startup(&id, on)
+fn optimize_set_startup(ids: Vec<String>, on: bool) -> Result<(), String> {
+    ultra_optimize::set_startup(&ids, on)
 }
 
 pub fn main() {

@@ -91,12 +91,24 @@
     optOf: ["z", "of"],
     optimize_startup: ["Spúšťanie a záťaž", "Startup and load"],
     optStartup: ["Spúšťa sa s Windowsom", "Starts with Windows"],
+    optStartOn: ["Spúšťa sa s Windowsom", "Starts with Windows"],
+    optStartOff: ["Nespúšťa sa", "Does not start"],
+    optSafe: ["Pokojne vypni", "Safe to turn off"],
+    optSafeNote: ["Windows ju nepotrebuje. Spustí sa, až keď ju otvoríš.", "Windows does not need it. It starts when you open it."],
+    optHeavy: ["Odporúčame vypnúť", "Better off"],
+    optHeavyNote: ["Windows ju nepotrebuje a teraz výrazne zaberá pamäť alebo procesor. Spustí sa, až keď ju otvoríš.", "Windows does not need it, and it takes a lot of memory or processor now. It starts when you open it."],
+    optMissing: ["Program už na disku nie je, takže sa nič nespúšťa.", "The program is no longer on the disk, so nothing starts."],
+    optAlso: ["Beží aj v iné dni, nielen pri štarte. Vypnutie by zastavilo aj aktualizácie.", "It also runs at other times, not only at the start. Turning it off would stop updates too."],
+    optTotal: ["Celý počítač", "Whole PC"],
+    optEasy: ["Procesor je v pohode.", "The processor has plenty of room."],
+    optSomeLoad: ["Procesor má čo robiť.", "The processor is busy."],
+    optFull: ["Procesor je na hrane.", "The processor is at its limit."],
+    optFree: ["Voľná pamäť:", "Free memory:"],
+    optTight: ["Dochádza pamäť, zavri niečo veľké. Voľné:", "Memory is running out, close something big. Free:"],
+    optCompressNote: ["Windows zmenšuje pamäť appiek, ktoré dlho nepoužívaš. Krátke skoky sú bežné. Ak je hore stále, počítaču chýba pamäť.", "Windows shrinks the memory of apps you have not used for a while. Short jumps are normal. If it stays high, the PC is short of memory."],
     optStartupNote: ["Vypnutá appka sa pri ďalšom štarte počítača sama nespustí, otvoriť ju môžeš kedykoľvek. Tú, čo beží teraz, to neukončí. Rovnaký stav ukazuje aj Správca úloh.", "An app that is off does not start by itself the next time the PC starts; you can still open it any time. It does not end the one running now. Task Manager shows the same state."],
     optLocked: ["Necháva sa zapnuté", "Kept on"],
-    optLockedNote: ["Patrí Windowsu, ovládačom, antivírusu alebo ochrane hier.", "Belongs to Windows, drivers, antivirus or the protection of games."],
-    optBusiest: ["Najviac zaťažuje procesor", "Loads the processor most"],
-    optCpu: ["Spolu", "Total"],
-    optCalm: ["Nič ho výrazne nezaťažuje", "Nothing loads it much"],
+    optLockedNote: ["Patrí Windowsu, ovládačom, antivírusu, ochrane hier alebo aktualizáciám.", "Belongs to Windows, drivers, antivirus, the protection of games or updates."],
     optNotRunning: ["nebeží", "not running"],
     optApps: ["Predinštalované appky", "Preinstalled apps"],
     optAppsNote: ["Odstráni appku aj s jej údajmi. Nainštalovať sa dá znova, údaje sa už nevrátia.", "Removes the app and its data. It can be installed again, but the data is gone."],
@@ -115,11 +127,20 @@
     const apps = ["Copilot", "Clipchamp", "Solitaire & Casual Games", "Teams"].map(name => ({ name, package: name, installed: true }));
     const index = { status: "working", items: 412380, waiting: 18250 };
     const s = { items, apps, changed: 0, restore_point: null, load: { processes: 212, memory_mb: 8120 }, load_before: null };
-    const entries = [["Discord", 2.5, 1075], ["Steam", 0.4, 310], ["Medal", 1.1, 807], ["Overwolf", 0, 0], ["ESET", 0.6, 240, true]].map(([name, cpu, memory_mb, locked]) => ({ id: "user:" + name, name, on: true, locked: !!locked, admin: false, running: memory_mb > 0, cpu, memory_mb }));
+    // As on a real PC: [place:key, name, file, on, percent, MB, group, more].
+    const entries = [
+      ["user:Discord", "Discord", "Update.exe", 1, .9, 604], ["user:Steam", "Steam", "steam.exe", 1, 0, 203], ["user:Medal", "Medal", "Medal.exe", 1, 0, 317], ["user:Overwolf", "Overwolf Launcher", "OverwolfLauncher.exe", 1, .3, 98],
+      ...[["Home", 1], ["Drive", 1], ["Photos", 0], ["PhotoStreams", 0], ["CKKS", 0]].map(([n, on]) => [`store:AppleInc.iCloud_nz\\iCloud${n}StartupTask`, "iCloud " + n, `iCloud${n}.exe`, on, 0, on ? 47 : 0, "iCloud"]),
+      ["user:Opera GX Stable", "Opera GX Internet Browser", "opera.exe", 1, 0, 610, "Opera"], ["user:Opera GX Browser Assistant", "Opera GX Browser Assistant", "browser_assistant.exe", 1, 0, 0, "Opera"],
+      ["task:\\Opera GX scheduled Autoupdate 1692119414", "Opera GX auto-updater", "opera_autoupdate.exe", 1, 0, 0, "Opera", { also: true, locked: true }],
+      ["task:\\ASUS\\P508PowerAgent_sdk", "P508PowerAgent_sdk", "P508PowerAgent.exe", 1, 0, 0, "ASUS", { missing: true }], ["task:\\ASUS\\Framework Service", "ASUS NodeJS Web Framework", "asus_framework.exe", 1, .1, 39, "ASUS"],
+      ["user:Something", "Unknown program", "unknown.exe", 1, .1, 20], ["store:SpotifyAB.SpotifyMusic_zp\\Spotify", "Spotify", "*", 1, .9, 453], ["user:Docker Desktop", "Docker Desktop Launcher", "Docker Desktop.exe", 0, 0, 0],
+      ["machine:egui", "ESET command line interface", "ecmds.exe", 1, 0, 0, null, { locked: true }],
+    ].map(([id, name, file, on, cpu, memory_mb, group = null, more]) => ({ id, key: id.slice(id.indexOf(":") + 1), name, file, group, on: !!on, locked: false, missing: false, also: false, admin: false, running: memory_mb > 0, cpu, memory_mb, ...more }));
     const put = (ids, on) => { for (const i of items) if (ids.includes(i.id)) i.on = on; s.changed = items.filter(i => i.on).length; };
     const sample = {
-      optimize_startup: () => structuredClone({ entries, cpu: 21.4, busy: [["audiodg.exe", 4.6, 45], ["Discord.exe", 2.5, 1075], ["UltraAccessories.exe", 1.9, 320], ["SearchIndexer.exe", 0.8, 60]].map(([name, cpu, memory_mb]) => ({ name, cpu, memory_mb })) }),
-      optimize_set_startup: a => { entries.find(e => e.id === a.id).on = a.on; },
+      optimize_startup: () => structuredClone({ entries, cpu: 22.8, memory_mb: 32681, memory_free_mb: 16835, busy: [["Memory Compression", 5.2, 760], ["audiodg.exe", 2.1, 65], ["Discord.exe", .9, 1075], ["UltraAccessories.exe", 1.9, 320], ["SearchIndexer.exe", 0.8, 60]].map(([name, cpu, memory_mb]) => ({ name, cpu, memory_mb })) }),
+      optimize_set_startup: a => { for (const e of entries) if (a.ids.includes(e.id)) e.on = a.on; },
       optimize_index: () => items.find(i => i.id === "indexing").on ? null : { ...index },
       optimize_rebuild_index: () => { index.items = 0; index.waiting = 96400; },
       optimize_state: () => structuredClone(s),
@@ -158,10 +179,14 @@
   }
   // What starts with Windows. Measured only while its page is open.
   let startup = null, startupError = "", startupAsked = 0;
+  // The last few answers, because one second alone jumps. Entries keep their section until the page is opened again.
+  let answers = [], placed = null;
+  const opened = new Set(), before = new Map();
   async function askStartup() {
     startupAsked = Infinity;
     try {
       startup = await call("optimize_startup");
+      answers = [...answers, startup].slice(-4);
       startupError = "";
     } catch (e) {
       startupError = String(e);
@@ -186,6 +211,7 @@
     system: ["Jadro Windowsu a ovládače", "Windows kernel and drivers"], audiodg: ["Zvuk Windowsu", "Windows audio"], dwm: ["Vykresľovanie okien", "Drawing of windows"], svchost: ["Služby Windowsu", "Windows services"], explorer: ["Prieskumník", "File Explorer"],
     searchindexer: ["Indexovanie súborov", "File indexing"], searchprotocolhost: ["Indexovanie súborov", "File indexing"], searchfilterhost: ["Indexovanie súborov", "File indexing"], msmpeng: ["Antivírus Defender", "Defender antivirus"], ekrn: ["Antivírus ESET", "ESET antivirus"],
     tiworker: ["Aktualizácie Windowsu", "Windows updates"], trustedinstaller: ["Aktualizácie Windowsu", "Windows updates"], wmiprvse: ["Správa Windowsu (WMI)", "Windows management (WMI)"], ultraaccessories: ["Ultra Accessories", "Ultra Accessories"],
+    taskmgr: ["Správca úloh", "Task Manager"], "memory compression": ["Zmenšovanie pamäte", "Memory compression"], vmmem: ["Virtuálny počítač", "Virtual machine"], lightingservice: ["Svetlá ASUS", "ASUS lights"], asus_framework: ["ASUS Armoury Crate", "ASUS Armoury Crate"], robloxplayerbeta: ["Roblox", "Roblox"], steamwebhelper: ["Steam", "Steam"],
   };
   const programName = file => { const n = file.replace(/\.exe$/i, ""), k = KNOWN[n.toLowerCase()]; return k ? k[sk() ? 0 : 1] : n; };
   const percent = n => n.toLocaleString(sk() ? "sk" : "en", { maximumFractionDigits: 1 }) + " %";
@@ -193,18 +219,145 @@
   function startupPage() {
     const wait = waiting();
     if (wait) return wait;
-    if (!busy && Date.now() - startupAsked > 4000) askStartup();
+    if (!busy && Date.now() - startupAsked > 4000) {
+      // Opened again after a while.
+      if (Date.now() - startupAsked > 15000) { answers = []; placed = null; }
+      askStartup();
+    }
     if (!startup) return [loading(page, startupError, () => { startupError = ""; startupAsked = 0; render(); })];
-    const load = e => el("span", { class: "v" }, e.running ? `${percent(e.cpu)} · ${size(e.memory_mb)}` : tr("optNotRunning"));
-    const list = startup.entries.filter(e => !e.locked), locked = startup.entries.filter(e => e.locked);
+    placed ??= new Map(startup.entries.map(e => [e.id, e.on]));
+    for (const e of startup.entries) if (!placed.has(e.id)) placed.set(e.id, e.on);
+    const free = startup.entries.filter(e => !e.locked), locked = startup.entries.filter(e => e.locked);
+    // Parts of one maker or app stand together, in the section of any part that is on.
+    const packs = new Map();
+    for (const e of free) {
+      const id = e.group ?? e.id;
+      packs.set(id, [...(packs.get(id) ?? []), e]);
+    }
+    const list = [...packs].map(([id, parts]) => ({ id, parts, name: parts.length > 1 ? (id === "Opera" ? "Opera GX" : id) : said(parts[0]).name, on: parts.some(e => placed.get(e.id)) }))
+      .sort((a, b) => a.name.localeCompare(b.name, sk() ? "sk" : "en"));
+    const section = (title, note, all) => all.length ? [head(title, note), card(...all.flatMap(pack))] : [];
     return [
-      head("optBusiest"),
-      card(row("optCpu", tr("optCpu"), null, el("span", { class: "v" }, percent(startup.cpu))),
-        ...(startup.busy.length ? startup.busy.map(b => row("busy_" + b.name, programName(b.name), null, el("span", { class: "v" }, `${percent(b.cpu)} · ${size(b.memory_mb)}`))) : [row("optCalm", tr("optCalm"))])),
-      ...(list.length ? [head("optStartup", "optStartupNote"), card(...list.map(e => row("start_" + e.id, e.name, null, load(e),
-        toggle(e.name, e.on, on => { e.on = on; act("optimize_set_startup", { id: e.id, on }, null, askStartup); }, busy))))] : []),
-      ...(locked.length ? [head("optLocked", "optLockedNote"), card(...locked.map(e => row("start_" + e.id, e.name, null, load(e))))] : []),
+      loadCard(),
+      ...section("optStartOn", "optStartupNote", list.filter(p => p.on)),
+      ...section("optStartOff", null, list.filter(p => !p.on)),
+      ...(locked.length ? [head("optLocked", "optLockedNote"), card(...locked.map(e => row("start_" + e.id, said(e).name, said(e).note, usage([e]))))] : []),
     ];
+  }
+
+  /** One app, or the parts of one under a row that opens. */
+  function pack({ id, parts, name }) {
+    if (parts.length === 1) return [entry(parts[0])];
+    const on = parts.filter(e => e.on).length, open = opened.has(id);
+    const rows = [row("pack_" + id, el("button", { class: "fold", "aria-expanded": String(open), onclick: () => { open ? opened.delete(id) : opened.add(id); render(); } },
+      el("span", {}, name), el("span", { class: "v" }, `${on} ${tr("optOf")} ${parts.length}`), svg(10, '<path d="m2 3.5 3 3 3-3"/>')), null, badge(...parts), usage(parts),
+      toggle(name, on > 0, to => flipStart(id, parts, to), busy))];
+    if (open) rows.push(...parts.map(e => { const r = entry(e); r.classList.add("part"); return r; }));
+    return rows;
+  }
+  function entry(e) {
+    const { name, note } = said(e);
+    return row("start_" + e.id, name, note, badge(e), usage([e]), toggle(name, e.on, to => flipStart(null, [e], to), busy));
+  }
+  /** Turning a whole app on again brings back only the parts that were on before. */
+  function flipStart(id, parts, on) {
+    let some = parts.filter(e => e.on !== on);
+    if (id && !on) before.set(id, some.map(e => e.id));
+    if (id && on) some = some.filter(e => !before.has(id) || before.get(id).includes(e.id));
+    for (const e of some) e.on = on;
+    act("optimize_set_startup", { ids: some.map(e => e.id), on }, null, askStartup);
+  }
+  const usage = parts => {
+    const run = parts.filter(e => e.running), sum = k => run.reduce((n, e) => n + e[k], 0);
+    return el("span", { class: "v use" }, run.length ? `${percent(sum("cpu"))} · ${size(sum("memory_mb"))}` : tr("optNotRunning"));
+  };
+  /** Only for programs we know. Heavy: over 300 MB of memory or 1 % of the whole processor now. */
+  function badge(...parts) {
+    const on = parts.filter(e => e.on);
+    if (!on.length || !on.every(e => e.missing || said(e).safe)) return null;
+    // The mean, so that the badge does not flicker.
+    const cpu = answers.reduce((n, a) => n + a.entries.reduce((m, e) => m + (on.some(o => o.id === e.id) ? e.cpu : 0), 0), 0) / answers.length;
+    const heavy = on.some(e => e.running) && (on.reduce((n, e) => n + e.memory_mb, 0) >= 300 || cpu >= 1);
+    const text = tr(heavy ? "optHeavy" : "optSafe"), tip = tr(on.every(e => e.missing) ? "optMissing" : heavy ? "optHeavyNote" : "optSafeNote");
+    return el("button", { class: "tag " + (heavy ? "heavy" : "safe"), "aria-label": `${text}. ${tip}`, "data-tip": tip,
+      onmouseenter: x => showTip(x.currentTarget), onmouseleave: hideTip, onfocus: x => showTip(x.currentTarget), onblur: hideTip, onclick: x => showTip(x.currentTarget) }, text);
+  }
+
+  /** The whole PC on top, apart from the programs that make it up. */
+  function loadCard() {
+    const mean = f => answers.reduce((n, a) => n + f(a), 0) / answers.length;
+    const cpu = mean(a => a.cpu), names = new Set(answers.flatMap(a => a.busy.map(b => b.name)));
+    const last = n => answers.findLast(a => a.busy.some(b => b.name === n)).busy.find(b => b.name === n);
+    const busiest = [...names].map(n => ({ name: n, cpu: mean(a => a.busy.find(b => b.name === n)?.cpu ?? 0), memory_mb: last(n).memory_mb })).filter(b => b.cpu >= .3).sort((a, b) => b.cpu - a.cpu).slice(0, 5);
+    const top = Math.max(1, ...busiest.map(b => b.cpu)), free = startup.memory_free_mb, all = startup.memory_mb, tight = free < all * .1;
+    const ring = svg(64, `<circle cx="32" cy="32" r="27"/><circle class="arc" cx="32" cy="32" r="27" pathLength="100" stroke-dasharray="${Math.max(.01, Math.min(100, cpu))} 100" transform="rotate(-90 32 32)"/>`);
+    return card(
+      el("div", { class: "row total", "data-id": "optTotal" },
+        el("div", { class: "ring", role: "img", "aria-label": `${tr("optTotal")} ${percent(cpu)}` }, ring, el("strong", {}, Math.round(cpu) + " %")),
+        el("div", { class: "l" }, el("strong", {}, tr("optTotal")), el("p", {}, tr(cpu < 40 ? "optEasy" : cpu < 80 ? "optSomeLoad" : "optFull")),
+          el("p", { class: tight ? "tight" : "" }, tr(tight ? "optTight" : "optFree") + " " + `${gb(free)} ${tr("optOf")} ${gb(all)}`))),
+      ...busiest.map(b => el("div", { class: "row busy", "data-id": "busy_" + b.name },
+        el("div", { class: "l" }, el("span", {}, programName(b.name)), /^memory compression$/i.test(b.name) ? info(programName(b.name), tr("optCompressNote")) : null, el("i", {}, el("b", { style: `width:${b.cpu / top * 100}%` }))),
+        el("span", { class: "v" }, b.memory_mb ? size(b.memory_mb) : ""), el("span", { class: "n" }, percent(b.cpu)))));
+  }
+
+  // What we know about programs: [part of the key or file, Slovak name, English name, Slovak note, English note, whether it can be off without trouble].
+  // `null` keeps the name that the program gives itself.
+  const ABOUT = [
+    [/iCloudHomeStartupTask/, "iCloud, hlavná appka", "iCloud, main app", "Prihlásenie a nastavenia iCloudu.", "Sign-in and settings of iCloud."],
+    [/iCloudDriveStartupTask/, "iCloud Drive", "iCloud Drive", "Synchronizuje súbory. Vypnutý sa nezosynchronizuje, kým iCloud neotvoríš.", "Syncs files. When off, nothing syncs until you open iCloud."],
+    [/iCloudPhotosStartupTask/, "iCloud Fotky", "iCloud Photos", "Sťahuje a nahráva tvoje fotky.", "Downloads and uploads your photos."],
+    [/iCloudPhotoStreamsStartupTask/, "iCloud Zdieľané albumy", "iCloud Shared Albums", "Fotky v albumoch, ktoré zdieľaš s inými.", "Photos in albums you share with others."],
+    [/iCloudCKKSStartupTask/, "iCloud Kľúčenka", "iCloud Keychain", "Heslá uložené v iCloude.", "Passwords kept in iCloud."],
+    [/Opera GX scheduled assistant/, "Opera GX: aktualizácie asistenta", "Opera GX: assistant updates"],
+    [/Opera GX scheduled Autoupdate/, "Opera GX: aktualizácie prehliadača", "Opera GX: browser updates"],
+    [/browser_assistant/, "Opera GX Browser Assistant", null, "Doplnok Opery, ktorý beží, aj keď je prehliadač zatvorený. Opera funguje aj bez neho.", "An add-on that runs even when the browser is closed. Opera works without it.", true],
+    [/opera\.exe/, "Opera GX", "Opera GX", "Prehliadač sa otvorí, až keď ho spustíš.", "The browser opens only when you start it.", true],
+    [/^RazerAppEngine$/, "Razer Synapse a Chroma", "Razer Synapse and Chroma", "Nastavenia a podsvietenie zariadení Razer.", "Settings and lighting of Razer devices."],
+    [/^RzAppEngine$/, "Razer 7.1 Surround Sound", "Razer 7.1 Surround Sound", "Priestorový zvuk slúchadiel.", "Surround sound of headsets."],
+    [/RZSurroundHelper/, "Razer Surround, pomocník", "Razer Surround helper"],
+    [/RazerCortex/, "Razer Cortex", "Razer Cortex", "Zrýchľovač hier. Hry idú aj bez neho.", "Game booster. Games run without it.", true],
+    [/^RazerAxon$/, "Razer Axon", "Razer Axon", "Živé tapety.", "Live wallpapers.", true],
+    [/P508PowerAgent/, "ASUS ROG Strix Carry (myš)", "ASUS ROG Strix Carry (mouse)", "Časť Armoury Crate pre túto myš.", "Part of Armoury Crate for this mouse."],
+    [/AcPowerNotification/, "ASUS AcPowerNotification", null, "Časť Armoury Crate.", "Part of Armoury Crate."],
+    [/ArmourySocketServer/, "ASUS ArmourySocketServer", null, "Časť Armoury Crate.", "Part of Armoury Crate."],
+    [/NoiseCancelingEngine/, "ASUS NoiseCancelingEngine", null, "Časť Armoury Crate.", "Part of Armoury Crate."],
+    [/asus_framework/, "ASUS Armoury Crate", "ASUS Armoury Crate", "Základ appky Armoury Crate, ktorá ovláda ventilátory a svetlá od ASUSu.", "The base of Armoury Crate, which controls fans and lights from ASUS."],
+    [/Wondershare|WSHelper/, "Wondershare Helper", "Wondershare Helper", "Pomocník programov Wondershare. Idú aj bez neho.", "Helper of Wondershare programs. They work without it.", true],
+    [/^Discord$/, "Discord", "Discord", "Kým ho neotvoríš, neprídu správy ani hovory.", "No messages or calls until you open it.", true],
+    [/steam\.exe/, "Steam", "Steam", "Hry spustíš ako doteraz, Steam sa otvorí s nimi.", "Games start as before; Steam opens with them.", true],
+    [/^RiotClient$/, "Riot Client", "Riot Client", "Otvorí sa sám, keď spustíš hru. Vanguard je zvlášť a ostáva zapnutý.", "Opens by itself when you start a game. Vanguard is separate and stays on.", true],
+    [/EpicGames/, "Epic Games", "Epic Games", null, null, true],
+    [/RobloxPlayer/, "Roblox", "Roblox", "Čaká na pozadí, aby sa hry otvorili rýchlejšie.", "Waits in the background so that games open faster.", true],
+    [/^Medal$/, "Medal", "Medal", "Kým ho neotvoríš, nenahráva klipy.", "Records no clips until you open it.", true],
+    [/^Overwolf$/, "Overwolf", "Overwolf", "Doplnky do hier potom nenabehnú samy.", "Game add-ons then do not start by themselves.", true],
+    [/blitz/i, "Blitz", "Blitz", "Štatistiky do hier, kým ho neotvoríš, sa neukážu.", "Game statistics do not show until you open it.", true],
+    [/CurseForge/, "CurseForge", "CurseForge", null, null, true],
+    [/Docker Desktop/, "Docker Desktop", "Docker Desktop", "Kontajnery nepôjdu, kým ho neotvoríš.", "Containers do not run until you open it.", true],
+    [/Figma Agent/, "Figma Agent", "Figma Agent", "Sprístupňuje Figme v prehliadači písma z počítača.", "Gives Figma in the browser the fonts of this PC.", true],
+    [/^SpotifyAB/, "Spotify", "Spotify", null, null, true],
+    [/WhatsApp/, "WhatsApp", "WhatsApp", "Kým ho neotvoríš, neprídu správy.", "No messages until you open it.", true],
+    [/^OpenAI\./, null, null, null, null, true],
+    [/^Claude_/, "Claude", "Claude", "Kým ho neotvoríš, Claude nevie pracovať na tomto počítači.", "Until you open it, Claude cannot work on this PC."],
+    [/NVIDIA Broadcast/, "NVIDIA Broadcast", "NVIDIA Broadcast", "Čistí zvuk mikrofónu. Kým ho neotvoríš, mikrofón cez Broadcast nepôjde.", "Cleans the sound of the microphone. Until you open it, the Broadcast microphone does not work."],
+    [/^Universal Control$/, "PreSonus Universal Control", "PreSonus Universal Control", "Ovláda zvukovú kartu PreSonus.", "Controls the PreSonus audio interface."],
+    [/PowerToys/, "PowerToys", "PowerToys", "Nástroje od Microsoftu, napríklad Command Palette. Skratky nepôjdu, kým ich neotvoríš.", "Tools by Microsoft, such as Command Palette. Their shortcuts do not work until you open them."],
+    [/CommandPalette/, "Command Palette", "Command Palette"],
+    [/^Microsoft\.Todos/, null, null, null, null, true],
+    [/^Microsoft\.GamingApp/, "Xbox", "Xbox", null, null, true],
+    [/^Microsoft\.WindowsTerminal/, null, null, null, null, true],
+    [/^Microsoft\.StartExperiencesApp/, "Widgety a správy", "Widgets and news", "Obsah panela s widgetmi.", "Content of the widgets panel.", true],
+    [/^Microsoft\.YourPhone/, "Prepojenie s telefónom", "Phone Link", "Kým ho neotvoríš, neprídu oznámenia z telefónu.", "No notifications from the phone until you open it.", true],
+    [/CrossDevice/, "Mobilné zariadenia", "Mobile devices", "Časť Windowsu, cez ktorú vidí telefón.", "The part of Windows that sees your phone."],
+    [/^SecurityHealth$/, "Zabezpečenie Windows", "Windows Security"],
+    [/^egui$/, "ESET", "ESET"],
+    [/^Riot Vanguard$/, "Riot Vanguard", "Riot Vanguard"],
+  ];
+  /** Name, note and whether it is safe to turn off. */
+  function said(e) {
+    const a = ABOUT.find(a => a[0].test(e.key.replace(/^\\.*\\/, "")) || a[0].test(e.file)), pick = i => a && (sk() ? a[i] : a[i + 1] ?? (i === 1 ? a[1] : null));
+    const note = [pick(3), e.missing ? tr("optMissing") : "", e.also ? tr("optAlso") : ""].filter(Boolean).join(" ");
+    return { name: pick(1) || e.name, note: note || null, safe: !!a?.[5] };
   }
   const count = n => n.toLocaleString(sk() ? "sk" : "en");
   function indexRow() {
@@ -343,7 +496,7 @@
   }
   PAGES.optimize_apps = { parent: "optimize", color: "#8e8e93", icon: '<path d="M8 2 13.2 4.8v6.4L8 14l-5.2-2.8V4.8zM2.8 4.8 8 7.6l5.2-2.8M8 7.6V14"/>', finds: [], body: apps };
 
-  PAGES.optimize_startup = { parent: "optimize", color: "#ff3b30", icon: '<path d="M8 2.4v5.4"/><path d="M11.4 4.6a5 5 0 1 1-6.8 0"/>', finds: ["optStartup", "optBusiest"], body: startupPage };
+  PAGES.optimize_startup = { parent: "optimize", color: "#ff3b30", icon: '<path d="M8 2.4v5.4"/><path d="M11.4 4.6a5 5 0 1 1-6.8 0"/>', finds: ["optStartup", "optTotal"], body: startupPage };
 
   // On sample data the first drawing comes before this file.
   if (state) render();
@@ -362,6 +515,35 @@
     .spin { flex: none; width: 14px; height: 14px; border-radius: 50%; border: 2px solid rgba(255,255,255,.25); border-top-color: #fff; animation: spin .8s linear infinite; }
     #isle.done .spin { width: 6px; height: 11px; margin: -4px 4px 0; border: solid #30d158; border-width: 0 2.2px 2.2px 0; border-radius: 1px; animation: none; rotate: 45deg; }
     @keyframes spin { to { rotate: 1turn; } }
+    .total { gap: 16px; padding-block: 14px; }
+    .ring { position: relative; flex: none; width: 64px; height: 64px; display: grid; place-items: center; }
+    .ring svg { position: absolute; inset: 0; fill: none; stroke: var(--line); stroke-width: 6; }
+    .ring .arc { stroke: var(--accent); stroke-linecap: round; transition: stroke-dasharray .5s; }
+    .ring strong { font-size: 15px; font-weight: 660; font-variant-numeric: tabular-nums; }
+    .total .l strong { font-size: 15px; font-weight: 620; }
+    .total p { margin: 2px 0 0; color: var(--dim); }
+    .total p.tight { color: var(--text); font-weight: 560; }
+    .total + .busy::before { left: 0; right: 0; }
+    .busy + .busy::before { display: none; }
+    .busy { min-height: 36px; padding-block: 5px; }
+    .total + .busy { padding-top: 12px; }
+    .busy:last-child { padding-bottom: 12px; }
+    .busy .l i { display: block; height: 4px; margin-top: 5px; border-radius: 2px; background: var(--line); }
+    .busy .l b { display: block; height: 100%; min-width: 4px; border-radius: 2px; background: var(--accent); transition: width .5s; }
+    .busy .v, .busy .n { font-variant-numeric: tabular-nums; text-align: right; }
+    .busy .v { min-width: 58px; font-size: 12px; }
+    .busy .n { min-width: 48px; font-weight: 560; }
+    .use { flex: none; font-variant-numeric: tabular-nums; }
+    .fold { display: flex; align-items: center; gap: 8px; max-width: 100%; }
+    .fold svg { width: 10px; height: 10px; fill: none; stroke: var(--dim); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; transition: transform .2s; }
+    .fold[aria-expanded=true] svg { transform: rotate(180deg); }
+    .row.part { padding-left: 28px; }
+    .row.part::before { left: 28px; }
+    .tag { flex: none; padding: 2px 8px; border-radius: 9px; font-size: 11.5px; font-weight: 560; color: var(--text); }
+    .tag::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 5px; border-radius: 3px; vertical-align: 1px; background: #30d158; }
+    .tag { background: color-mix(in srgb, #30d158 16%, transparent); }
+    .tag.heavy { background: color-mix(in srgb, #ff9f0a 20%, transparent); }
+    .tag.heavy::before { border-radius: 1px; rotate: 45deg; background: #ff9f0a; }
     .info.basic { color: var(--accent); opacity: 1; }
     .info.basic svg { width: 13px; height: 13px; fill: currentColor; stroke-linejoin: round; }`));
 }
