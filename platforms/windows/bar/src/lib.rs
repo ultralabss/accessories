@@ -1792,6 +1792,7 @@ impl App {
         let seen = open && matches!(self.panel.content, Content::Control | Content::Vpn);
         if seen != self.vpn_seen {
             self.vpn_seen = seen;
+            self.d.vpn.rest();
             ultra_vpn::client::watch(seen);
         }
         let typing = open && self.panel.content == Content::Vpn && self.d.vpn.typing();

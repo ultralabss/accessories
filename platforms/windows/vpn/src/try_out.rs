@@ -27,7 +27,7 @@ pub fn try_out() {
         }
         until("all removed", |v| !v.busy && v.profiles.is_empty());
         uninstall();
-        until("uninstalled", |v| !v.busy && v.known && v.trouble.is_none());
+        until("uninstalled", |v| !v.busy && v.known && !v.installed && v.trouble.is_none());
         return;
     }
     let v = until("known without service", |v| v.known && v.profiles.is_empty());
@@ -37,7 +37,7 @@ pub fn try_out() {
     save(Draft { address: "x".into(), ..d("Domov", "a.test") });
     until("wrong form", |v| !v.busy && v.trouble == Some(Trouble::Form(vec![Field::Address])));
     save(d("Domov", "a.test"));
-    let v = until("saved", |v| v.saved == 1 && v.profiles.len() == 1);
+    let v = until("saved", |v| v.saved == 1 && v.installed && v.profiles.len() == 1);
     assert!(toggle());
     until("connecting", |v| v.active.as_ref().is_some_and(|a| a.phase == Phase::Connecting));
     until("connected", |v| v.active.as_ref().is_some_and(|a| a.phase == Phase::Connected && a.received > 0));

@@ -25,6 +25,8 @@ pub struct View {
     pub last: String,
     pub active: Option<Active>,
     pub trouble: Option<Trouble>,
+    /// Our service is on this computer.
+    pub installed: bool,
     /// VPNs of other programs.
     pub others: Vec<Other>,
     /// A request is on its way.
@@ -247,7 +249,7 @@ impl Worker {
             self.ask(&Request::State, false);
         } else {
             self.set(|v| {
-                v.known = true;
+                (v.known, v.installed) = (true, false);
                 v.others.retain(|o| o.app != App::WireGuard);
                 v.others.splice(0..0, wireguard::locked());
             });
@@ -327,6 +329,7 @@ impl Worker {
                     let done = a.trouble.is_none();
                     self.set(|v| {
                         (v.known, v.profiles, v.last, v.active) = (true, a.state.profiles, a.state.last, a.state.active);
+                        v.installed = true;
                         v.others.retain(|o| o.app != App::WireGuard);
                         v.others.splice(0..0, a.state.others);
                         if let Some(t) = a.trouble.or(a.state.ended) { v.trouble = Some(t) }

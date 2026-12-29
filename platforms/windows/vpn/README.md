@@ -17,7 +17,7 @@ A WireGuard client inside Ultra Accessories. The menus are in the bar; this crat
 - While all of the internet goes through the tunnel, DNS around it is blocked if the VPN has its own DNS, and IPv6 outside the home network is blocked if the tunnel has none.
 - VPNs are stored encrypted (DPAPI of LocalSystem) in a folder that only Windows and administrators can read. The menus never get a stored private or preshared key back. Errors and `Debug` output do not contain keys; there is no log.
 - The pipe accepts only the accounts named at installation, and the client checks that the other end is the service. Any program of such an account can switch the VPN or add one, but not read keys.
-- `remove` deletes the service, files, registry keys, the entries of our adapters in the network list and the driver, unless WireGuard itself is installed.
+- "Remove service" in the menu, or `client::uninstall()`, asks for administrator rights and runs `remove`. It deletes the service, files, registry keys, the entries of our adapters in the network list and the driver, unless WireGuard itself is installed.
 
 ## Other programs
 
