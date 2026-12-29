@@ -50,6 +50,19 @@ impl Layer {
             }
         }
     }
+    pub fn alpha(&self) -> u8 {
+        self.alpha
+    }
+    /// Like `fade` for a large picture: on the way Windows only makes the one it has stronger.
+    pub fn dim(&mut self, alpha: u8) {
+        if alpha == 255 {
+            self.fade(alpha);
+        } else if alpha != self.alpha {
+            let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, SourceConstantAlpha: alpha, AlphaFormat: AC_SRC_ALPHA as u8, ..Default::default() };
+            let _ = unsafe { UpdateLayeredWindow(self.hwnd, None, None, None, None, None, COLORREF(0), Some(&blend), ULW_ALPHA) };
+            self.alpha = alpha;
+        }
+    }
     pub fn place(&mut self, x: i32, y: i32) {
         if (x, y) != (self.rect.left, self.rect.top) {
             let (w, h) = (self.rect.right - self.rect.left, self.rect.bottom - self.rect.top);
