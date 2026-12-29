@@ -17,6 +17,18 @@ pub fn owns(icon: &crate::tray::Icon) -> bool {
     ["steam.exe", "steamwebhelper.exe"].contains(&name.as_str())
 }
 
+fn folder() -> Option<PathBuf> {
+    text(HKEY_CURRENT_USER, r"Software\Valve\Steam", w!("SteamPath"), Default::default()).map(PathBuf::from).filter(|p| p.is_dir())
+}
+/// Whether we have a menu for this icon.
+pub fn ready(icon: &crate::tray::Icon) -> bool {
+    owns(icon) && folder().is_some()
+}
+/// What a double click does.
+pub fn window() {
+    apps::open("steam://open/main");
+}
+
 fn text(key: HKEY, sub: &str, name: PCWSTR, flags: REG_ROUTINE_FLAGS) -> Option<String> {
     let mut b = [0u16; 1024];
     let mut n = size_of_val(&b) as u32;
@@ -97,8 +109,7 @@ fn picture(steam: &Path, id: u32) -> Option<Pixels> {
 /// None without Steam's folder.
 pub fn menu() -> Option<Vec<Item>> {
     let sk = crate::slovak();
-    let steam = PathBuf::from(text(HKEY_CURRENT_USER, r"Software\Valve\Steam", w!("SteamPath"), Default::default())?);
-    steam.is_dir().then(|| list(&steam, sk))
+    folder().map(|steam| list(&steam, sk))
 }
 fn list(steam: &Path, sk: bool) -> Vec<Item> {
     let all = games(steam);
