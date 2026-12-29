@@ -75,6 +75,29 @@ pub struct Root {
     pub system: bool,
 }
 
+/// What a search is limited to.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Kind {
+    All,
+    Docs,
+    Folders,
+    Photos,
+}
+impl Kind {
+    pub fn fits(self, name: &str, dir: bool) -> bool {
+        match self {
+            Kind::All => true,
+            Kind::Folders => dir,
+            Kind::Docs => !dir && !photo(name),
+            Kind::Photos => !dir && photo(name),
+        }
+    }
+}
+/// By the ending of a name in lower case.
+pub fn photo(name: &str) -> bool {
+    name.rsplit_once('.').is_some_and(|(_, e)| ["jpg", "jpeg", "png", "gif", "bmp", "webp", "heic", "avif", "tif", "tiff", "svg", "psd", "raw", "dng", "cr2", "nef", "arw"].contains(&e))
+}
+
 impl Index {
     fn add(&mut self, parent: u32, name: &str, depth: u8, dir: bool, day: u16) -> Option<u32> {
         if self.list.len() >= MOST || name.len() > u16::MAX as usize {
@@ -159,11 +182,14 @@ impl Index {
     }
 
     /// The best `n` for a folded query, everywhere or only somewhere inside a folder.
-    pub fn search(&self, q: &str, under: Option<&Path>, n: usize, today: u16) -> Vec<Found> {
+    pub fn search(&self, q: &str, under: Option<&Path>, kind: Kind, n: usize, today: u16) -> Vec<Found> {
         let mut best: Vec<(i32, usize)> = vec![];
         let mut name = String::new();
         for (i, e) in self.list.iter().enumerate().filter(|e| e.1.parent != ROOT) {
             find::fold_into(self.name(e), &mut name);
+            if !kind.fits(&name, e.dir) {
+                continue;
+            }
             // With and without the ending.
             let bare = name.rfind('.').filter(|d| *d > 0 && !e.dir).map(|d| &name[..d]);
             let Some(s) = find::score(q, &name).max(bare.and_then(|b| find::score(q, b).map(|s| s - 5))) else { continue };
@@ -190,8 +216,8 @@ pub fn today() -> u16 {
 }
 
 /// Joins the answers of more indexes and leaves out what has been deleted meanwhile.
-pub fn search(all: &[std::sync::Arc<Index>], q: &str, under: Option<&Path>, n: usize) -> Vec<Found> {
-    let mut out: Vec<Found> = all.iter().flat_map(|x| x.search(q, under, n * 2, today())).collect();
+pub fn search(all: &[std::sync::Arc<Index>], q: &str, under: Option<&Path>, kind: Kind, n: usize) -> Vec<Found> {
+    let mut out: Vec<Found> = all.iter().flat_map(|x| x.search(q, under, kind, n * 2, today())).collect();
     out.sort_by_key(|f| -f.score);
     let mut seen = std::collections::HashSet::new();
     out.into_iter().filter(|f| seen.insert(f.path.clone()) && f.path.exists()).take(n).collect()
@@ -211,13 +237,20 @@ mod tests {
         }
         let roots = [Root { path: d.clone(), system: true }];
         let x = std::sync::Arc::new(Index::read(&roots, 20));
-        let names = |q: &str| search(&[x.clone(), x.clone()], q, None, 9).iter().map(|f| f.path.file_name().unwrap().to_string_lossy().to_string()).collect::<Vec<_>>();
+        let names = |q: &str| search(&[x.clone(), x.clone()], q, None, Kind::All, 9).iter().map(|f| f.path.file_name().unwrap().to_string_lossy().to_string()).collect::<Vec<_>>();
         assert_eq!(names("faktura"), ["faktura.txt", "Faktúra december.pdf"]);
         assert_eq!(names("faktury"), ["Faktúry"]);
         std::fs::remove_file(d.join("sub/other.txt")).unwrap();
         assert!(names("other").is_empty());
-        assert_eq!(Index::read(&roots, 1).search("faktura", None, 9, today()), []);
+        assert_eq!(Index::read(&roots, 1).search("faktura", None, Kind::All, 9, today()), []);
         std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn kinds_split_the_files() {
+        for (name, dir, k) in [("a.jpg", false, Kind::Photos), ("a.jpg", true, Kind::Folders), ("zmluva.pdf", false, Kind::Docs), ("makefile", false, Kind::Docs)] {
+            assert_eq!([Kind::Docs, Kind::Folders, Kind::Photos].into_iter().filter(|x| x.fits(name, dir)).collect::<Vec<_>>(), [k]);
+        }
     }
 
     #[test]
@@ -244,7 +277,7 @@ mod tests {
         // Changed: a, a/b/c, x, and the folder with a new name.
         let (now, n) = Index::update(&same, &roots, 20);
         assert_eq!((names(&now), n), (names(&Index::read(&roots, 20)), 4));
-        let inside = now.search("txt", Some(&d.join("x")), 9, 0);
+        let inside = now.search("txt", Some(&d.join("x")), Kind::All, 9, 0);
         assert_eq!(inside.iter().map(|f| f.path.clone()).collect::<Vec<_>>(), [d.join("x/z/three.txt")]);
         std::fs::remove_dir_all(d).unwrap();
     }

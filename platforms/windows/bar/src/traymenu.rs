@@ -44,7 +44,7 @@ pub type Slot = Arc<Mutex<Option<(tray::Icon, bool, Option<Vec<Item>>)>>>;
 pub struct Look(Vec<(isize, RECT)>);
 impl Look {
     fn at(pid: u32) -> Look {
-        Look(windows_of(pid).into_iter().map(|w| (w, place(w))).collect())
+        Look(windows_of(&family(pid)).into_iter().map(|w| (w, place(w))).collect())
     }
     /// Some keep their menu open beyond the edge of the screen and only bring it in.
     fn knows(&self, w: isize) -> bool {
@@ -66,6 +66,11 @@ fn owner(icon: &tray::Icon) -> u32 {
 }
 /// A left click. It is made at once, whatever else is being waited for.
 pub fn click(icon: tray::Icon, tx: &Sender<Cmd>) {
+    if crate::steam::ready(&icon) {
+        // Either button brings Steam's own menu, so it does not hear of the click at all.
+        let _ = tx.send(Cmd::Open(icon));
+        return;
+    }
     let look = Look::at(owner(&icon));
     tray::click(&icon, false, false);
     let _ = tx.send(Cmd::Clicked(icon, look));
@@ -139,7 +144,7 @@ impl Queue {
     fn sweep(&mut self) {
         let now = Instant::now();
         self.late.retain(|(pid, before, until)| {
-            let menu = windows_of(*pid).into_iter().filter(|w| !before.contains(w)).map(|w| HWND(w as _)).find(|h| native(*h));
+            let menu = windows_of(&[*pid]).into_iter().filter(|w| !before.contains(w)).map(|w| HWND(w as _)).find(|h| native(*h));
             if let Some(h) = menu {
                 dismiss(h);
             }
@@ -169,17 +174,47 @@ struct Open {
     kind: Kind,
 }
 
-pub(crate) fn windows_of(pid: u32) -> Vec<isize> {
+/// The program of an icon and those it has started from its own folder: some leave their menus to
+/// another process, such as a browser they carry with them. Games of a launcher are not among them.
+fn family(pid: u32) -> Vec<u32> {
+    let mut list = vec![pid];
+    let folder = |pid| file_of(pid).rsplit_once('\\').map(|f| f.0.to_string());
+    let Some(home) = folder(pid).filter(|f| !f.contains(r"\windows")) else { return list };
+    let mut all: Vec<(u32, u32)> = vec![];
+    unsafe {
+        let Ok(s) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return list };
+        let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut more = Process32FirstW(s, &mut e).is_ok();
+        while more {
+            all.push((e.th32ProcessID, e.th32ParentProcessID));
+            more = Process32NextW(s, &mut e).is_ok();
+        }
+        let _ = CloseHandle(s);
+    }
+    let mut n = 0;
+    while n < list.len() {
+        let parent = list[n];
+        for (p, _) in all.iter().filter(|a| a.1 == parent) {
+            if !list.contains(p) && folder(*p).is_some_and(|f| f.starts_with(&home) && !f.contains(r"\steamapps\common")) {
+                list.push(*p);
+            }
+        }
+        n += 1;
+    }
+    list
+}
+
+pub(crate) fn windows_of(pids: &[u32]) -> Vec<isize> {
     extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
-        let v = unsafe { &mut *(l.0 as *mut (u32, Vec<isize>)) };
+        let v = unsafe { &mut *(l.0 as *mut (&[u32], Vec<isize>)) };
         let mut p = 0;
         unsafe { GetWindowThreadProcessId(h, Some(&mut p)) };
-        if p == v.0 && unsafe { IsWindowVisible(h) }.as_bool() {
+        if v.0.contains(&p) && unsafe { IsWindowVisible(h) }.as_bool() {
             v.1.push(h.0 as isize);
         }
         true.into()
     }
-    let mut v = (pid, vec![]);
+    let mut v = (pids, vec![]);
     let _ = unsafe { EnumWindows(Some(each), LPARAM(&mut v as *mut _ as isize)) };
     v.1
 }
@@ -236,13 +271,21 @@ pub(crate) fn handle(h: HWND) -> Option<HMENU> {
     (r != 0).then_some(HMENU(r as _))
 }
 
+/// Menus open with a corner or an edge at the pointer, other windows seldom do.
+fn at_pointer(h: HWND) -> bool {
+    let (mut p, r) = (POINT::default(), place(h.0 as _));
+    let _ = unsafe { GetCursorPos(&mut p) };
+    let near = |a: i32, b: i32| (a - b).abs() <= 48;
+    let within = |a: i32, from: i32, to: i32| a >= from - 48 && a <= to + 48;
+    (near(p.y, r.top) || near(p.y, r.bottom)) && within(p.x, r.left, r.right) || (near(p.x, r.left) || near(p.x, r.right)) && within(p.y, r.top, r.bottom)
+}
 /// Rows below each other that fill the menu; loose buttons of a small window are something else.
 fn stacked(rows: &[RECT], menu: &RECT) -> bool {
     let wide = (menu.right - menu.left) / 2;
     rows.len() >= 2 && rows.iter().all(|r| r.right - r.left >= wide) && rows.windows(2).all(|w| w[1].top >= w[0].bottom - 2 && (w[1].left - w[0].left).abs() < 40)
 }
 
-/// Reads a home-made menu. Many are lists or buttons that only look like a menu; `strict` leaves those out.
+/// Reads a home-made menu. Many are lists or buttons that only look like a menu; `strict` takes those only at the pointer.
 fn automation(h: HWND, strict: bool) -> Option<(Vec<Item>, Vec<IUIAutomationElement>)> {
     // Wine has no accessibility interface to read.
     #[cfg(test)]
@@ -256,7 +299,7 @@ fn automation(h: HWND, strict: bool) -> Option<(Vec<Item>, Vec<IUIAutomationElem
         let all: Vec<IUIAutomationElement> = (0..all.Length().ok()?.min(160)).filter_map(|i| all.GetElement(i).ok()).collect();
         let kind = |e: &IUIAutomationElement| e.CurrentControlType().unwrap_or_default();
         let proper = all.iter().filter(|e| kind(e) == UIA_MenuItemControlTypeId).count() >= 2;
-        if strict && !proper {
+        if strict && !proper && (!at_pointer(h) || all.iter().any(|e| [UIA_SliderControlTypeId, UIA_EditControlTypeId, UIA_TabControlTypeId, UIA_ProgressBarControlTypeId].contains(&kind(e)))) {
             return None;
         }
         let (mut items, mut parts, mut places) = (vec![], vec![], vec![]);
@@ -401,6 +444,9 @@ fn sort(name: &str, path: &str, above: bool) -> Reach {
         Reach::Never
     } else if above {
         Reach::Above
+    } else if name.starts_with("wallpaper") {
+        // Lives among Steam's games without being one.
+        Reach::Free
     } else if name.starts_with("overwatch") || path.contains(r"\steamapps\common\") {
         Reach::Game
     } else {
@@ -434,6 +480,12 @@ enum Ask {
     Clicked(Look),
 }
 
+fn open_of(w: isize, at: RECT, kind: Kind) -> Open {
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(HWND(w as _), Some(&mut pid)) };
+    Open { h: HWND(w as _), pid, at, kind }
+}
+
 /// Clicks if need be and waits for the menu.
 fn open(icon: &tray::Icon, q: &mut Queue, ask: Ask) -> Answer {
     let pid = owner(icon);
@@ -441,6 +493,9 @@ fn open(icon: &tray::Icon, q: &mut Queue, ask: Ask) -> Answer {
         Ask::Click { left, dear } => (left, dear, false),
         Ask::Clicked(_) => (true, false, true),
     };
+    let name = name_of(pid);
+    let reach = reach(pid, &name);
+    let kin = if matches!(reach, Reach::Never | Reach::Above) { vec![pid] } else { family(pid) };
     if let Some((i, l, _, o)) = q.kept.take().filter(|k| unsafe { IsWindowVisible(k.3.h) }.as_bool()) {
         // Still there: nothing to click, only to look at again.
         if same(&i, icon) && l == left {
@@ -450,11 +505,9 @@ fn open(icon: &tray::Icon, q: &mut Queue, ask: Ask) -> Answer {
         }
         cancel(&o);
     }
-    if let Some(o) = q.left.take().filter(|o| !(guest && o.pid == pid) && unsafe { IsWindowVisible(o.h) }.as_bool()) {
+    if let Some(o) = q.left.take().filter(|o| !(guest && kin.contains(&o.pid)) && unsafe { IsWindowVisible(o.h) }.as_bool()) {
         cancel(&o);
     }
-    let name = name_of(pid);
-    let reach = reach(pid, &name);
     match reach {
         Reach::Never | Reach::Above if guest => return Answer::Nothing,
         Reach::Never => {
@@ -474,7 +527,7 @@ fn open(icon: &tray::Icon, q: &mut Queue, ask: Ask) -> Answer {
     let before = match ask {
         Ask::Clicked(look) => look,
         _ => {
-            for w in windows_of(pid) {
+            for w in windows_of(&kin) {
                 if native(HWND(w as _)) {
                     dismiss(HWND(w as _));
                 }
@@ -485,7 +538,7 @@ fn open(icon: &tray::Icon, q: &mut Queue, ask: Ask) -> Answer {
         }
     };
     // Some wait for a second click before they answer the first.
-    let patience = if guest { Duration::from_millis(1200) } else { PATIENCE };
+    let patience = if guest { Duration::from_millis(2000) } else { PATIENCE };
     // What a left click opens stays in sight until it has proved to be a menu.
     let out = |w: isize, q: &Queue| if guest && !q.lefts.contains(&name) { place(w) } else { hide(HWND(w as _)).unwrap_or_default() };
     let start = Instant::now();
@@ -495,11 +548,13 @@ fn open(icon: &tray::Icon, q: &mut Queue, ask: Ask) -> Answer {
     while start.elapsed() < patience && lost.is_none() {
         q.sweep();
         if q.overtaken(icon) && !dear {
-            tried.iter().filter(|t| !native(HWND(t.0 as _))).for_each(|t| show(&Open { h: HWND(t.0 as _), pid, at: t.2, kind: Kind::Native }));
+            // Another icon was clicked, so nobody wants these any more. What may still be a window
+            // of another kind was left in sight anyway.
+            tried.iter().filter(|t| !native(HWND(t.0 as _)) && place(t.0).left < -10000).for_each(|t| _ = cancel(&open_of(t.0, t.2, Kind::Automation(vec![]))));
             q.late.push((pid, before.had(), Instant::now() + PATIENCE));
             return Answer::Nothing;
         }
-        for w in windows_of(pid).into_iter().filter(|w| !before.knows(*w)) {
+        for w in windows_of(&kin).into_iter().filter(|w| !before.knows(*w)) {
             let h = HWND(w as _);
             let ours = native(h);
             let known = tried.iter().find(|t| t.0 == w).map(|t| (t.1, t.2));
@@ -518,32 +573,35 @@ fn open(icon: &tray::Icon, q: &mut Queue, ask: Ask) -> Answer {
             if ours {
                 if let Some(items) = handle(h).and_then(|m| read(m, 0)).filter(|i| i.len() <= MOST) {
                     let Some(at) = hide(h) else { return Answer::Nothing };
-                    return Answer::Menu(items, Open { h, pid, at, kind: Kind::Native });
+                    return Answer::Menu(items, open_of(w, at, Kind::Native));
                 }
                 if first.elapsed() > Duration::from_millis(120) {
                     // Painted by the program; its names may still be there for screen readers.
                     if let Some((items, parts)) = (reach == Reach::Free).then(|| automation(h, false)).flatten().filter(|a| a.0.len() <= MOST) {
                         let Some(at) = hide(h) else { return Answer::Nothing };
-                        return Answer::Menu(items, Open { h, pid, at, kind: Kind::Automation(parts) });
+                        return Answer::Menu(items, open_of(w, at, Kind::Automation(parts)));
                     }
-                    lost = Some(Open { h, pid, at, kind: Kind::Native });
+                    lost = Some(open_of(w, at, Kind::Native));
                 }
             } else {
                 if let Some((items, parts)) = automation(h, guest).filter(|a| a.0.len() <= MOST) {
                     if guest && q.lefts.insert(name.clone()) {
                         hide(h);
                     }
-                    return Answer::Menu(items, Open { h, pid, at, kind: Kind::Automation(parts) });
+                    return Answer::Menu(items, open_of(w, at, Kind::Automation(parts)));
                 }
                 // Browsers build their interface for screen readers only when somebody asks.
                 if first.elapsed() > Duration::from_millis(if guest { 500 } else { 1100 }) {
-                    lost = Some(Open { h, pid, at, kind: Kind::Automation(vec![]) });
+                    lost = Some(open_of(w, at, Kind::Automation(vec![])));
                 }
             }
         }
         std::thread::sleep(Duration::from_millis(4));
     }
     if guest {
+        if let Some(o) = &lost {
+            crate::log(&format!("tray click on {name}: a window of class {} stays as it is, {:?}", crate::class(o.h), o.at));
+        }
         // Not a menu we can show, so it stays what the program made of it.
         if let Some(o) = lost.filter(|o| place(o.h.0 as _).left < -10000) {
             show(&o);
@@ -552,7 +610,7 @@ fn open(icon: &tray::Icon, q: &mut Queue, ask: Ask) -> Answer {
         return Answer::Nothing;
     }
     let Some(o) = lost else {
-        crate::log(&format!("tray menu of {name}: none came, new windows: {}", windows_of(pid).iter().filter(|w| !before.had().contains(w)).map(|w| format!("{} {:?}", crate::class(HWND(*w as _)), place(*w))).collect::<Vec<_>>().join(", ")));
+        crate::log(&format!("tray menu of {name}: none came, new windows: {}", windows_of(&kin).iter().filter(|w| !before.had().contains(w)).map(|w| format!("{} {:?}", crate::class(HWND(*w as _)), place(*w))).collect::<Vec<_>>().join(", ")));
         // As the program made it, such as a small window of its own.
         return if q.failed.contains_key(&name) { Answer::Closed } else { Answer::Nothing };
     };
@@ -652,28 +710,53 @@ fn cancel(o: &Open) -> bool {
     true
 }
 
-fn choose_again(q: &mut Queue, icon: tray::Icon, left: bool, shown: Vec<Item>, path: Vec<usize>) {
-    if crate::steam::owns(&icon) {
-        return path.first().and_then(|i| shown.get(*i)).into_iter().for_each(|i| crate::steam::choose(i.id));
+/// The same choice in a menu that has changed since it was shown, such as by a clock or a count
+/// in one of its lines.
+fn find(items: &[Item], shown: &[Item], path: &[usize]) -> Option<Vec<usize>> {
+    let (n, rest) = path.split_first()?;
+    let want = shown.get(*n)?;
+    let plain = |s: &str| s.chars().filter(|c| !c.is_ascii_digit()).collect::<String>();
+    let alike = |i: &Item| i.text == want.text || plain(&i.text) == plain(&want.text) && plain(&i.text).trim().chars().count() > 2;
+    let exact = |i: &&usize| items[**i].text == want.text;
+    let fits: Vec<usize> = (0..items.len()).filter(|i| alike(&items[*i]) && !items[*i].off).collect();
+    let at = *fits.iter().find(exact).or(if fits.len() == 1 { fits.first() } else { None })?;
+    let mut out = vec![at];
+    if !rest.is_empty() {
+        out.extend(find(&items[at].sub, &want.sub, rest)?);
+    }
+    Some(out)
+}
+
+/// Returns the menu as it is now if what was chosen is no longer in it.
+fn choose_again(q: &mut Queue, icon: &tray::Icon, left: bool, shown: Vec<Item>, path: Vec<usize>) -> Option<Vec<Item>> {
+    if crate::steam::owns(icon) {
+        path.first().and_then(|i| shown.get(*i)).into_iter().for_each(|i| crate::steam::choose(i.id));
+        return None;
     }
     // The menu may still be waiting.
-    if let Some((_, _, items, o)) = q.kept.take_if(|k| same(&k.0, &icon) && k.1 == left && k.2 == shown && unsafe { IsWindowVisible(k.3.h) }.as_bool()) {
+    if let Some((_, _, items, o)) = q.kept.take_if(|k| same(&k.0, icon) && k.1 == left && k.2 == shown && unsafe { IsWindowVisible(k.3.h) }.as_bool()) {
         match choose(&o, &items, &path) {
-            Ok(()) => return,
+            Ok(()) => return None,
             Err(e) => {
                 crate::log(&format!("tray menu: {e}"));
                 cancel(&o);
             }
         }
     }
-    // One that has changed or cannot be read again stays open for the user.
-    let Answer::Menu(items, o) = open(&icon, q, Ask::Click { left, dear: true }) else { return };
-    let r = if items == shown { choose(&o, &items, &path) } else { Err(E_CHANGED_STATE.into()) };
-    if let Err(e) = r {
-        crate::log(&format!("tray menu: {e}"));
+    // One that cannot be read again stays open for the user.
+    let Answer::Menu(items, o) = open(icon, q, Ask::Click { left, dear: true }) else { return None };
+    let now = if items == shown { Some(path) } else { find(&items, &shown, &path) };
+    let Some(path) = now else {
+        crate::log(&format!("tray menu of {}: it has changed, shown again", name_of(o.pid)));
+        cancel(&o);
+        return Some(items);
+    };
+    if let Err(e) = choose(&o, &items, &path) {
+        crate::log(&format!("tray menu of {}: {e}", name_of(o.pid)));
         show(&o);
         q.left = Some(o);
     }
+    None
 }
 
 pub fn start(owner: HWND, msg: u32, slot: Slot) -> Sender<Cmd> {
@@ -682,21 +765,25 @@ pub fn start(owner: HWND, msg: u32, slot: Slot) -> Sender<Cmd> {
     std::thread::spawn(move || {
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
         let mut q = Queue { rx, list: Default::default(), late: vec![], left: None, kept: None, failed: Default::default(), lefts: Default::default() };
+        let tell = |icon, left, items| {
+            *slot.lock().unwrap() = Some((icon, left, items));
+            let _ = unsafe { PostMessageW(Some(HWND(owner as _)), msg, WPARAM(0), LPARAM(0)) };
+        };
         while let Some(c) = q.next() {
             let (icon, left, ask) = match c {
                 Cmd::Open(i) => (i, false, Ask::Click { left: false, dear: false }),
                 Cmd::Clicked(i, look) => (i, true, Ask::Clicked(look)),
                 Cmd::Choose(icon, left, shown, path) => {
-                    choose_again(&mut q, icon, left, shown, path);
+                    if let Some(items) = choose_again(&mut q, &icon, left, shown, path) {
+                        tell(icon, left, Some(items));
+                    }
                     continue;
                 }
             };
             let own = if crate::steam::owns(&icon) { crate::steam::menu() } else { None };
             if own.is_some() {
-                // Its left click opens a window of its own.
-                if !left && !q.overtaken(&icon) {
-                    *slot.lock().unwrap() = Some((icon, false, own));
-                    let _ = unsafe { PostMessageW(Some(HWND(owner as _)), msg, WPARAM(0), LPARAM(0)) };
+                if !q.overtaken(&icon) {
+                    tell(icon, left, own);
                 }
                 continue;
             }
@@ -721,8 +808,7 @@ pub fn start(owner: HWND, msg: u32, slot: Slot) -> Sender<Cmd> {
                 Answer::Closed => None,
                 Answer::Nothing => continue,
             };
-            *slot.lock().unwrap() = Some((icon, left, items));
-            let _ = unsafe { PostMessageW(Some(HWND(owner as _)), msg, WPARAM(0), LPARAM(0)) };
+            tell(icon, left, items);
         }
     });
     tx
@@ -795,6 +881,19 @@ mod tests {
             AppendMenuW(m, MF_OWNERDRAW, 3, None).unwrap();
             assert!(read(m, 0).is_none());
         }
+    }
+
+    #[test]
+    fn finds_the_choice_in_a_menu_that_has_changed() {
+        let of = |l: &[&str]| l.iter().enumerate().map(|(n, t)| Item::new(n as u32, t, false)).collect::<Vec<_>>();
+        let shown = of(&["Battery 80 %", "", "Mute", "Exit"]);
+        assert_eq!(find(&of(&["Update ready", "Battery 79 %", "", "Mute", "Exit"]), &shown, &[3]), Some(vec![4]));
+        assert_eq!(find(&of(&["Update ready", "Battery 79 %", "", "Mute", "Exit"]), &shown, &[0]), Some(vec![1]));
+        assert_eq!(find(&of(&["Battery 79 %", "Unmute", "Exit"]), &shown, &[2]), None);
+        let deep = |v| vec![Item { sub: of(v), ..Item::new(0, "Device", false) }];
+        assert_eq!(find(&deep(&["New", "Two"]), &deep(&["One", "Two"]), &[0, 1]), Some(vec![0, 1]));
+        // Two that differ only in a number could be mixed up.
+        assert_eq!(find(&of(&["Item 3", "Item 4"]), &of(&["Item 1"]), &[0]), None);
     }
 
     /// A program with an icon, here in our own process: Wine shares no menus between two.
@@ -893,7 +992,7 @@ mod tests {
             SetWindowLongPtrW(HWND(hwnd as _), GWLP_USERDATA, 0);
             std::thread::sleep(Duration::from_millis(700));
             assert_eq!(GetWindowLongPtrW(HWND(hwnd as _), GWLP_USERDATA), 0, "opened again later");
-            assert!(!windows_of(std::process::id()).into_iter().any(|h| native(HWND(h as _))));
+            assert!(!windows_of(&[std::process::id()]).into_iter().any(|h| native(HWND(h as _))));
             // A menu on a left click is ours too, and the choice is made with a left click.
             let left = tray::Icon { callback: WM_APP + 3, uid: 3, ..icon.clone() };
             click(left.clone(), &tx);
@@ -929,7 +1028,7 @@ mod tests {
                 tx.send(Cmd::Open(tray::Icon { callback: WM_APP + 1, ..icon.clone() })).unwrap();
                 std::thread::sleep(Duration::from_millis(900));
                 assert!(matches!(slot.lock().unwrap().take(), Some((_, _, None))));
-                assert!(!windows_of(std::process::id()).into_iter().any(|h| native(HWND(h as _))));
+                assert!(!windows_of(&[std::process::id()]).into_iter().any(|h| native(HWND(h as _))));
             }
         }
     }

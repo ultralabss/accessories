@@ -388,7 +388,7 @@ impl Session {
             self.key(VK_RIGHT)?;
             let start = Instant::now();
             let h = loop {
-                let new = windows_of(self.pid).into_iter().map(|w| HWND(w as _)).find(|h| native(*h) && !self.open.iter().any(|o| o.0 == *h) && handle(*h) == Some(m));
+                let new = windows_of(&[self.pid]).into_iter().map(|w| HWND(w as _)).find(|h| native(*h) && !self.open.iter().any(|o| o.0 == *h) && handle(*h) == Some(m));
                 if let Some(h) = new {
                     break h;
                 }
@@ -499,7 +499,7 @@ fn run(rx: Receiver<Ask>, say: impl Fn(Say)) {
             thread_local!(static SEEN: RefCell<Vec<isize>> = const { RefCell::new(vec![]) });
             let mut pid = 0;
             unsafe { GetWindowThreadProcessId(shell(), Some(&mut pid)) };
-            let open: Vec<isize> = windows_of(pid).into_iter().filter(|w| native(HWND(*w as _))).collect();
+            let open: Vec<isize> = windows_of(&[pid]).into_iter().filter(|w| native(HWND(*w as _))).collect();
             let old = SEEN.replace(open.clone());
             open.into_iter().filter(|h| !old.contains(h)).for_each(|h| EVENTS.with_borrow_mut(|v| v.push((EVENT_SYSTEM_MENUPOPUPSTART, h))));
         }
@@ -690,7 +690,7 @@ mod tests {
         let open = || {
             unsafe { PostMessageW(Some(h), WM_APP, WPARAM(0), LPARAM(0)) }.unwrap();
             for _ in 0..500 {
-                if let Some(w) = windows_of(std::process::id()).into_iter().map(|w| HWND(w as _)).find(|w| native(*w)) {
+                if let Some(w) = windows_of(&[std::process::id()]).into_iter().map(|w| HWND(w as _)).find(|w| native(*w)) {
                     return Session::begin(w).unwrap();
                 }
                 std::thread::sleep(Duration::from_millis(4));
