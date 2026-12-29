@@ -3523,10 +3523,11 @@ dependencies = [
 
 [[package]]
 name = "ultra-island"
-version = "0.8.0"
+version = "0.9.2"
 dependencies = [
  "windows",
  "windows-core",
+ "windows-future",
  "windows-numerics",
  "winresource",
 ]

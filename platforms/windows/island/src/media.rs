@@ -1,11 +1,12 @@
 //! Now playing, from the Windows media session (Spotify, browsers, players).
 use std::{
     sync::{
-        mpsc::{channel, Receiver, Sender},
+        mpsc::{channel, Receiver, RecvTimeoutError, Sender},
         Arc, Mutex,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
+use windows_future::{AsyncStatus, IAsyncOperation};
 use windows::{
     core::*,
     Foundation::TypedEventHandler,
@@ -63,15 +64,41 @@ pub fn start(hwnd: HWND, msg: u32, slot: Slot) -> Sender<Cmd> {
     let (tx, rx) = channel();
     let (tx2, hwnd) = (tx.clone(), hwnd.0 as isize);
     std::thread::spawn(move || {
-        if let Err(e) = run(hwnd, msg, slot, tx2, rx) {
-            crate::log(&format!("media: {e}"));
+        // Right after Windows starts, its media service may not be ready, and it can end later as well.
+        let mut told = None;
+        loop {
+            let Err(e) = run(hwnd, msg, &slot, &tx2, &rx) else { return };
+            if told != Some(e.code()) {
+                crate::log(&format!("media: {e}, trying again"));
+                told = Some(e.code());
+            }
+            if slot.lock().unwrap().take().is_some() {
+                post(hwnd, msg);
+            }
+            std::thread::sleep(Duration::from_secs(5));
         }
     });
     tx
 }
 
+/// Waits for an answer of the service, but not for ever.
+fn answer<T: RuntimeType + 'static>(op: IAsyncOperation<T>) -> Result<T> {
+    let end = Instant::now() + Duration::from_secs(8);
+    while op.Status()? == AsyncStatus::Started {
+        if Instant::now() > end {
+            let _ = op.Cancel();
+            return Err(Error::from(ERROR_TIMEOUT));
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    op.GetResults()
+}
+
+/// Programs do not always announce themselves, so it looks by itself this often.
+const LOOK: Duration = Duration::from_secs(5);
+
 fn art(p: &GlobalSystemMediaTransportControlsSessionMediaProperties) -> Result<Vec<u8>> {
-    let s = p.Thumbnail()?.OpenReadAsync()?.join()?;
+    let s = answer(p.Thumbnail()?.OpenReadAsync()?)?;
     let n = s.Size()? as u32;
     if n == 0 || n > 16 << 20 {
         return Err(E_FAIL.into());
@@ -83,9 +110,9 @@ fn art(p: &GlobalSystemMediaTransportControlsSessionMediaProperties) -> Result<V
     Ok(v)
 }
 
-fn run(hwnd: isize, msg: u32, slot: Slot, tx: Sender<Cmd>, rx: Receiver<Cmd>) -> Result<()> {
-    unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };
-    let mgr = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()?.join()?;
+fn run(hwnd: isize, msg: u32, slot: &Slot, tx: &Sender<Cmd>, rx: &Receiver<Cmd>) -> Result<()> {
+    let _ = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
+    let mgr = answer(GlobalSystemMediaTransportControlsSessionManager::RequestAsync()?)?;
     let t = tx.clone();
     mgr.CurrentSessionChanged(&TypedEventHandler::new(move |_, _| {
         let _ = t.send(Cmd::Session);
@@ -95,7 +122,28 @@ fn run(hwnd: isize, msg: u32, slot: Slot, tx: Sender<Cmd>, rx: Receiver<Cmd>) ->
     let mut tokens = (0i64, 0i64, 0i64);
     let mut m = Media::default();
     let _ = tx.send(Cmd::Session);
-    while let Ok(first) = rx.recv() {
+    let mut missing = false;
+    loop {
+        let first = match rx.recv_timeout(LOOK) {
+            Ok(c) => c,
+            Err(RecvTimeoutError::Disconnected) => return Ok(()),
+            Err(RecvTimeoutError::Timeout) => {
+                let app = |s: &GlobalSystemMediaTransportControlsSession| s.SourceAppUserModelId().ok();
+                let now = match mgr.GetCurrentSession() {
+                    Ok(s) => app(&s),
+                    // No error, just nothing that plays.
+                    Err(e) if e.code().is_ok() => None,
+                    Err(e) => return Err(e),
+                };
+                if now != ses.as_ref().and_then(app) {
+                    Cmd::Session
+                } else if missing {
+                    Cmd::Track
+                } else {
+                    continue;
+                }
+            }
+        };
         // Players fire several events per change, so read once per burst.
         if matches!(first, Cmd::Session | Cmd::Track | Cmd::State) {
             std::thread::sleep(Duration::from_millis(50));
@@ -139,12 +187,13 @@ fn run(hwnd: isize, msg: u32, slot: Slot, tx: Sender<Cmd>, rx: Receiver<Cmd>) ->
         }
         let Some(s) = &ses else {
             m = Media { art_id: m.art_id + 1, ..Default::default() };
+            missing = false;
             *slot.lock().unwrap() = None;
             post(hwnd, msg);
             continue;
         };
         if track {
-            if let Ok(p) = s.TryGetMediaPropertiesAsync().and_then(|o| o.join()) {
+            if let Ok(p) = s.TryGetMediaPropertiesAsync().and_then(answer) {
                 m.title = p.Title().map(|t| t.to_string()).unwrap_or_default();
                 m.artist = p.Artist().map(|t| t.to_string()).unwrap_or_default();
                 let a = art(&p).ok();
@@ -165,11 +214,11 @@ fn run(hwnd: isize, msg: u32, slot: Slot, tx: Sender<Cmd>, rx: Receiver<Cmd>) ->
                     m.stamp = unix_like_now();
                 }
             }
-            *slot.lock().unwrap() = (!m.title.is_empty()).then(|| m.clone());
+            missing = m.title.is_empty();
+            *slot.lock().unwrap() = (!missing).then(|| m.clone());
             post(hwnd, msg);
         }
     }
-    Ok(())
 }
 
 fn post(hwnd: isize, msg: u32) {
