@@ -38,6 +38,9 @@ mod surface;
 mod taskbar;
 mod tray;
 mod traymenu;
+mod vpn;
+#[path = "../../ui/field.rs"]
+mod field;
 mod weather;
 mod wlan;
 
@@ -83,7 +86,7 @@ const WM_ICON: u32 = WM_APP + 5;
 const WM_STATUS: u32 = WM_APP + 6;
 const WM_WEATHER: u32 = WM_APP + 7;
 const WM_TRAYMENU: u32 = WM_APP + 8;
-// WM_APP + 9 belongs to the VPN page.
+const WM_VPN: u32 = WM_APP + 9;
 const WM_BRIGHT: u32 = WM_APP + 10;
 const WM_PEEK: u32 = WM_APP + 11;
 const WM_APPBAR: u32 = WM_APP + 12;
@@ -162,7 +165,7 @@ fn push(e: Event) {
 extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     if let Some(win) = INPUTS.with_borrow(|i| i.iter().find(|i| i.0 == h.0 as isize).map(|i| i.1)) {
         match m {
-            WM_MOUSEMOVE | WM_MOUSELEAVE | WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP | WM_MOUSEWHEEL | WM_DISPLAYCHANGE | WM_DPICHANGED | WM_TIMECHANGE | WM_BACKGROUND..=WM_APPBAR => {
+            WM_CHAR | WM_KEYDOWN | WM_MOUSEMOVE | WM_MOUSELEAVE | WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP | WM_MOUSEWHEEL | WM_DISPLAYCHANGE | WM_DPICHANGED | WM_TIMECHANGE | WM_BACKGROUND..=WM_APPBAR => {
                 push(Event::Input(win, m, w, l));
                 return LRESULT(0);
             }
@@ -369,6 +372,12 @@ struct App {
     /// The display mode has changed; looked at once it has settled.
     screen_at: Option<Instant>,
     /// Item of the bar the panel belongs to.
+    /// The client was told that the VPN is in sight.
+    vpn_seen: bool,
+    /// The window in front before the form took the keyboard.
+    vpn_before: Option<HWND>,
+    /// First half of a character that takes two messages.
+    vpn_wide: Option<u16>,
     panel_at: Hit,
     menu: Option<OpenMenu>,
     /// Tray icon whose menu was asked for.
@@ -427,7 +436,7 @@ impl App {
             dock_in,
             tip: Pop::new(tip, tip_in),
             panel: Pop::new(panel, panel_in),
-            d: bar::Model { sk: slovak(), open: cfg.tray_open, battery: status::battery(), lang: status::language(), ..Default::default() },
+            d: bar::Model { sk: slovak(), vpn: vpn::Menu::new(slovak()), open: cfg.tray_open, battery: status::battery(), lang: status::language(), ..Default::default() },
             layout: Layout { size: (0.0, bar::LINE), items: vec![] },
             bar_x: Spring::at(0.0),
             bar_len: Spring::at(0.0),
@@ -468,6 +477,9 @@ impl App {
             push_at: None,
             screen_at: None,
             panel_at: Hit::Control,
+            vpn_seen: false,
+            vpn_before: None,
+            vpn_wide: None,
             menu: None,
             tray_icon: None,
             tray_tx: traymenu::start(bar_in, WM_TRAYMENU, tray_slot.clone()),
@@ -821,6 +833,7 @@ impl App {
         }
         set_language(&new.lang);
         self.d.sk = slovak();
+            self.d.vpn.sk = slovak();
         self.d.open = new.tray_open;
         self.size = new.size;
         if (new.weather, new.weather_place) != (old.weather, old.weather_place) {
@@ -1698,7 +1711,14 @@ impl App {
             Act::Devices => self.open_panel(self.panel_at, Content::Bluetooth),
             Act::Outputs => self.open_panel(self.panel_at, Content::Outputs),
             Act::Back => self.open_panel(Hit::Control, Content::Control),
-            Act::Vpn | Act::VpnMenu => apps::open("ms-settings:network-vpn"),
+            // Without a VPN of its own there is nothing to switch.
+            Act::Vpn if ultra_vpn::client::toggle() => {}
+            Act::Vpn | Act::VpnMenu => self.open_panel(self.panel_at, Content::Vpn),
+            Act::InVpn(a) => {
+                let (h, x) = (self.panel.input, self.panel.pointer.0);
+                let then = self.d.vpn.act(a, self.panel.surface.ink.as_ref(), h, x);
+                self.vpn_then(then);
+            }
             Act::Airplane => match st.airplane {
                 Some(off) => {
                     self.d.status.airplane = Some(!off);
@@ -1740,11 +1760,77 @@ impl App {
         if let Some(o) = order {
             let _ = self.status_tx.send(o);
         }
-        if matches!(a, Act::Settings | Act::NetSettings | Act::Vpn | Act::VpnMenu | Act::AirplaneSettings | Act::Night | Act::Access | Act::Share | Act::Shot | Act::SoundSettings | Act::Lock | Act::BluetoothSettings | Act::LocationSettings) || (a == Act::Wifi && st.wifi.is_none()) || (a == Act::Airplane && st.airplane.is_none()) {
+        if matches!(a, Act::Settings | Act::NetSettings | Act::AirplaneSettings | Act::Night | Act::Access | Act::Share | Act::Shot | Act::SoundSettings | Act::Lock | Act::BluetoothSettings | Act::LocationSettings) || (a == Act::Wifi && st.wifi.is_none()) || (a == Act::Airplane && st.airplane.is_none()) {
             self.panel.close();
         }
         self.panel.surface.dirty = true;
         self.bar.dirty = true;
+    }
+
+    // --- VPN
+
+    fn vpn_then(&mut self, then: vpn::Then) {
+        match then {
+            vpn::Then::Nothing => {}
+            vpn::Then::Reopen => {
+                if self.panel.content == Content::Vpn {
+                    self.refit();
+                }
+            }
+            vpn::Then::Control => self.open_panel(self.panel_at, Content::Control),
+            vpn::Then::Close => self.panel.close(),
+            vpn::Then::Windows => {
+                apps::open("ms-settings:network-vpn");
+                self.panel.close();
+            }
+        }
+        self.panel.surface.dirty = true;
+    }
+    /// Follows the VPN while it is in sight, and gives its form the keyboard, which our windows never take otherwise.
+    fn vpn_care(&mut self) -> Option<Duration> {
+        let open = self.panel.open();
+        let seen = open && matches!(self.panel.content, Content::Control | Content::Vpn);
+        if seen != self.vpn_seen {
+            self.vpn_seen = seen;
+            ultra_vpn::client::watch(seen);
+        }
+        let typing = open && self.panel.content == Content::Vpn && self.d.vpn.typing();
+        if typing != self.vpn_before.is_some() {
+            unsafe {
+                if typing {
+                    self.vpn_before = Some(GetForegroundWindow());
+                    let _ = SetForegroundWindow(self.panel.input);
+                    let _ = SetFocus(Some(self.panel.input));
+                } else if let Some(h) = self.vpn_before.take() {
+                    if GetForegroundWindow() == self.panel.input {
+                        let _ = SetForegroundWindow(h);
+                    }
+                }
+            }
+        }
+        if typing {
+            self.panel.surface.dirty = true;
+            return self.d.vpn.wait();
+        }
+        None
+    }
+    fn vpn_key(&mut self, m: u32, w: WPARAM) {
+        if m == WM_CHAR {
+            let u = w.0 as u16;
+            match (self.vpn_wide.take(), u) {
+                (_, 0xd800..=0xdbff) => self.vpn_wide = Some(u),
+                (Some(h), 0xdc00..=0xdfff) => self.d.vpn.character(&String::from_utf16_lossy(&[h, u])),
+                // Shortcuts arrive as control characters.
+                (_, 0..=0x1f | 0x7f) => {}
+                _ => self.d.vpn.character(&String::from_utf16_lossy(&[u])),
+            }
+        } else {
+            let down = |k: VIRTUAL_KEY| unsafe { GetKeyState(k.0 as i32) } < 0;
+            // The right Alt of our keyboards counts as Ctrl with Alt.
+            let then = self.d.vpn.key(self.panel.input, VIRTUAL_KEY(w.0 as u16), down(VK_CONTROL) && !down(VK_MENU), down(VK_SHIFT));
+            self.vpn_then(then);
+        }
+        self.panel.surface.dirty = true;
     }
 
     // --- menus
@@ -1961,6 +2047,21 @@ impl App {
             WM_ICON => {
                 self.icons.extend(self.icon_slot.lock().unwrap().drain(..));
                 self.dock.dirty = true;
+            }
+            WM_MOUSEWHEEL if win == Win::Panel && self.panel.content == Content::Vpn => {
+                self.d.vpn.wheel((w.0 >> 16) as i16 > 0);
+                self.panel.surface.dirty = true;
+            }
+            WM_CHAR | WM_KEYDOWN => {
+                if win == Win::Panel && self.vpn_before.is_some() {
+                    self.vpn_key(m, w);
+                }
+            }
+            WM_VPN => {
+                let then = self.d.vpn.update(ultra_vpn::client::view());
+                self.vpn_then(then);
+                self.panel.surface.dirty = true;
+                self.bar.dirty = true;
             }
             WM_STATUS => {
                 self.d.status = self.status_slot.lock().unwrap().clone();
@@ -2332,6 +2433,9 @@ impl App {
                 wait = wait.min(Duration::from_millis(30));
             }
         }
+        if let Some(d) = self.vpn_care() {
+            wait = wait.min(d);
+        }
         if self.tip.is_menu() || self.panel.open() && self.panel.content.is_panel() {
             // Our windows never get the focus, so a click elsewhere has to be looked for.
             let [left, right, escape] = pressed();
@@ -2674,6 +2778,10 @@ fn run(prefix: &[&str]) -> Result<()> {
         INPUTS.with_borrow_mut(|i| i.push((row.0 as isize, Win::Row)));
 
         let mut app = App::new(wins)?;
+        let bar_in = wins[1].0 as isize;
+        ultra_vpn::client::start(move || {
+            let _ = PostMessageW(Some(HWND(bar_in as _)), WM_VPN, WPARAM(0), LPARAM(0));
+        });
         app.row = row;
         app.place_row();
         // Only now, so that the taskbar and the strips were set up without a detour.
@@ -2689,6 +2797,7 @@ fn run(prefix: &[&str]) -> Result<()> {
                     if msg.message == WM_QUIT {
                         return Ok(());
                     }
+                    let _ = TranslateMessage(&msg);
                     DispatchMessageW(&msg);
                 }
                 while let Some(e) = EVENTS.with_borrow_mut(|e| e.pop_front()) {

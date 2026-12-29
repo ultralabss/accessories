@@ -49,6 +49,7 @@ pub struct Model {
     pub weather: Option<Weather>,
     pub date: String,
     pub time: String,
+    pub vpn: crate::vpn::Menu,
 }
 
 impl Model {

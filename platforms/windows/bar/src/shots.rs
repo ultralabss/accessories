@@ -76,6 +76,7 @@ pub fn run(dir: &str) -> Result<()> {
         weather: Some(Weather::Ready(vec![hour(0, -2.0, "partlycloudy_night"), hour(1, -2.4, "partlycloudy_night"), hour(2, -3.0, "clearsky_night"), hour(3, -3.0, "fog"), hour(4, -1.0, "cloudy"), hour(5, 0.4, "lightsnow"), hour(6, 1.0, "rain")])),
         date: "Ut 29 12".into(),
         time: "00:52".into(),
+        vpn: crate::vpn::Menu::new(true),
     };
     let icons: HashMap<String, _> = (0..9).map(|i| (i.to_string(), app_icon(i))).collect();
     let item = |t: &str, on, off, sub: bool| crate::pop::Item { id: 0, text: t.into(), on, off, sub: if sub { vec![Default::default()] } else { vec![] } };
@@ -102,6 +103,36 @@ pub fn run(dir: &str) -> Result<()> {
     let mut f = b"P6 960 400 255\n".to_vec();
     f.extend(sheet.g.read_back()?.chunks(4).flat_map(|p| [p[2], p[1], p[0]]));
     std::fs::write(format!("{dir}/out-icons.ppm"), f).unwrap();
+
+    for back in ["dark", "light"] {
+        let (w, h, px) = decode_pixels(&std::fs::read(format!("{dir}/{back}.png")).expect("background"), None)?;
+        let light = (back == "light") as u8 as f32;
+        let mut d = Desk { w, h, back: px.clone(), px };
+        let mut x = 30.0;
+        for (n, menu) in crate::vpn::Menu::samples().into_iter().enumerate() {
+            let m = bar::Model { sk: true, vpn: menu, ..Default::default() };
+            let (pw, ph, pr) = Content::Vpn.size(&m, |_, _, _| 0.0);
+            let s = d.surface([x - 24.0, 6.0, pw + 48.0, ph + 48.0], light)?;
+            let shape = Shape { rect: [24.0, 24.0, pw, ph], r: pr, attached: false, alpha: 1.0, tint: 1.0 };
+            let hot = [Some(crate::vpn::Act::Row(2)), None, Some(crate::vpn::Act::Copy), None][n].map(Act::InVpn);
+            let mut f = crate::controls::Feels::default();
+            f.step(0.0, true, Content::Vpn.buttons(&m).into_iter().map(|b| (b.0, crate::pop::lit(b.0, &m, true))), hot);
+            s.frame(shape, 1.0, true, |i, li| {
+                let v = View { k: 1.0, x: 24.0, y: 24.0 };
+                i.view(v);
+                crate::pop::draw(i, v, &Content::Vpn, &m, (pw, ph), &f, li, 1.0, &[])
+            })?;
+            d.put(&s)?;
+            x += pw + 14.0;
+        }
+        let mut f = format!("P6 {} {} 255\n", d.w, d.h).into_bytes();
+        f.extend(d.px.chunks(4).flat_map(|p| [p[2], p[1], p[0]]));
+        std::fs::write(format!("{dir}/out-vpn-{back}.ppm"), f).unwrap();
+        let _ = h;
+    }
+    if std::env::var_os("ULTRA_VPN_SHOTS").is_some() {
+        return Ok(());
+    }
 
     for back in ["dark", "light"] {
         let (w, h, px) = decode_pixels(&std::fs::read(format!("{dir}/{back}.png")).expect("background"), None)?;

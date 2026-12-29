@@ -69,3 +69,7 @@ In `%APPDATA%\Ultra Accessories\island.cfg`, shared with the island, default fir
 ## Not yet tried on real Windows
 
 Developed under Wine with an imitation taskbar. Glass, previews, reserved strips, blocked dragging, app and tray icon pictures from other programs, radios, brightness, Wi-Fi list, Windows' layouts staying away, location, the weather download, and screenshots need a real Windows 11. So do games with an anti-cheat.
+
+## VPN
+
+`src/vpn.rs` is the VPN page of the control center on top of `../vpn`; its text boxes are `../ui/field.rs`. The popover takes the keyboard only while the form is open. With the feature `fakevpn` the tunnel only pretends; `ULTRA_VPN_SHOTS=1` limits `--shots` to this page.
