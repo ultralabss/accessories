@@ -279,18 +279,27 @@ impl Look {
 struct Streams {
     /// Processes that have loaded it; it stays loaded until they end.
     able: Vec<u32>,
+    /// The others, the one that waits longest for its next check first.
+    rest: Vec<u32>,
     encoders: Option<Encoders>,
     /// Programs that share, and for how many looks nothing was encoded.
     on: Vec<(&'static str, u8)>,
 }
 /// A still picture needs no encoding for a while.
 const QUIET: u8 = 3;
+/// Processes that are checked in one look.
+const CHECKS: usize = 5;
 impl Streams {
     fn look(&mut self) {
         let all: Vec<(u32, &str)> = processes().iter().filter_map(|(p, f)| Some((*p, sharer(stem(f))?))).collect();
         self.able.retain(|p| all.iter().any(|a| a.0 == *p));
-        let new: Vec<u32> = all.iter().map(|a| a.0).filter(|p| !self.able.contains(p) && captures_screens(*p)).collect();
-        self.able.extend(new);
+        // A browser can have dozens of processes and listing what one has loaded is slow: a few at a time.
+        self.rest.retain(|p| all.iter().any(|a| a.0 == *p));
+        let new: Vec<u32> = all.iter().map(|a| a.0).filter(|p| !self.able.contains(p) && !self.rest.contains(p)).collect();
+        self.rest.splice(0..0, new);
+        for p in self.rest.drain(..self.rest.len().min(CHECKS)).collect::<Vec<_>>() {
+            if captures_screens(p) { self.able.push(p) } else { self.rest.push(p) }
+        }
         if self.able.is_empty() {
             (self.encoders, self.on) = (None, vec![]);
             return;

@@ -201,6 +201,8 @@ struct App {
     d: Model,
     audio: Option<audio::Audio>,
     audio_try: Instant,
+    peak_at: Instant,
+    peak: f32,
     cfg: Config,
     clipboard: Option<Instant>,
     /// Running since, and seconds collected before that.
@@ -342,6 +344,8 @@ impl App {
             },
             audio,
             audio_try: Instant::now() + Duration::from_secs(5),
+            peak_at: Instant::now(),
+            peak: 0.0,
             headset: None,
             media_tx: media::start(input, WM_MEDIA, media_slot.clone()),
             media_slot,
@@ -1520,7 +1524,12 @@ config::set("style", if glass { "glass" } else { "solid" });
         let playing = self.d.media.as_ref().is_some_and(|m| m.playing);
         let mut bars = false;
         if self.bars_visible() && !self.hidden() {
-            let peak = if playing { self.audio.as_ref().map_or(0.0, |a| a.peak()).powf(0.7) } else { 0.0 };
+            // Every reading asks the sound service of Windows, so not with every frame.
+            if playing && now >= self.peak_at {
+                self.peak_at = now + Duration::from_millis(40);
+                self.peak = self.audio.as_ref().map_or(0.0, |a| a.peak()).powf(0.7);
+            }
+            let peak = if playing { self.peak } else { 0.0 };
             self.phase += dt;
             for (i, b) in self.d.bars.iter_mut().enumerate() {
                 let q = i as f32;
