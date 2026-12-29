@@ -82,7 +82,7 @@ pub fn run(dir: &str) -> Result<()> {
         win_panel: win,
         player: win.then(|| bar::Player { app: "Spotify".into(), icon: Some(std::sync::Arc::new(app_icon(1))), art: Some(std::sync::Arc::new(app_icon(3))), title: "Threshold Glow".into(), artist: "Interwave".into(), playing: true, rev: 1 }),
         lang: Some("SLK".into()),
-        status: Status { net: Net::Cable, wifi: Some(true), accent: None, done: 0, hotspot: Some(false),
+        status: Status { net: Net::Cable, wifi: Some(true), accent: None, done: 0,
             networks: [("Doma 5G", 92, true, true), ("Praca", 60, true, false), ("Kaviareň Hosť", 48, false, false)].map(|(n, signal, known, on)| crate::wlan::Network { name: n.into(), signal, profile: known.then(|| n.into()), on }).into(),
              bluetooth: Some(true), devices: vec![("AirPods Pro".into(), true), ("MX Master 3S".into(), true), ("Xbox Wireless Controller".into(), false)], mic_muted: Some(false), dark: true, vpn: None, airplane: Some(false), outputs: ["Slúchadlá (Razer Barracuda X Chroma)", "LG ULTRAGEAR (NVIDIA High Definition Audio)", "Reproduktory (Realtek)"].iter().enumerate().map(|(i, n)| crate::output::Output { id: String::new(), name: n.to_string(), on: i == 0 }).collect() },
         volume: Some((0.62, false)),

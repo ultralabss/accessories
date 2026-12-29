@@ -121,9 +121,7 @@ pub enum Act {
     Window(usize),
     Close(usize),
     Tray(usize),
-    Hotspot,
     Saver,
-    Captions,
     Play,
     Prev,
     Next,
@@ -158,12 +156,12 @@ fn below(m: &Model) -> f32 {
 fn cell(m: &Model, n: usize) -> [f32; 4] {
     [22.0 + 104.0 * (n % 3) as f32, below(m) + 24.0 + 88.0 * (n / 3) as f32, 92.0, 46.0]
 }
-/// Its two dividing lines.
-fn cuts(m: &Model) -> (f32, f32) {
-    let y = below(m) + 290.0;
-    (y, y + 12.0 + THICK * if m.bright.is_some() { 2.0 } else { 1.0 })
+/// The line between its tiles and its sliders.
+fn cut(m: &Model) -> f32 {
+    below(m) + 20.0 + 88.0 * CELLS.len().div_ceil(3) as f32 + 6.0
 }
-const CELLS: [(Act, Act); 9] = [(Act::Wifi, Act::Network), (Act::Bluetooth, Act::Devices), (Act::Airplane, Act::Airplane), (Act::Night, Act::Night), (Act::Hotspot, Act::Hotspot), (Act::Access, Act::Access), (Act::Saver, Act::Saver), (Act::Captions, Act::Captions), (Act::Share, Act::Share)];
+/// The same as in the look of the Mac, and energy saver. Icon and body of each tile.
+const CELLS: [(Act, Act); 12] = [(Act::Wifi, Act::Network), (Act::Bluetooth, Act::Devices), (Act::Vpn, Act::VpnMenu), (Act::Airplane, Act::Airplane), (Act::Night, Act::Night), (Act::Dark, Act::Dark), (Act::Mic, Act::Mic), (Act::Access, Act::Access), (Act::Saver, Act::Saver), (Act::Shot, Act::Shot), (Act::Lock, Act::Lock), (Act::Settings, Act::Settings)];
 /// The menu behind the arrow: how many icons are in a row, and their size.
 fn across(m: &Model) -> usize {
     match m.tray.len() {
@@ -177,7 +175,7 @@ const PLACE: f32 = 42.0;
 /// Brightness only where it can be set.
 fn sliders(m: &Model) -> (Option<[f32; 4]>, [f32; 4]) {
     if m.win_panel {
-        let at = |n: f32| [12.0, cuts(m).0 + 6.0 + THICK * n, WIN - 24.0, THICK];
+        let at = |n: f32| [12.0, cut(m) + 6.0 + THICK * n, WIN - 24.0, THICK];
         return if m.bright.is_some() { (Some(at(0.0)), at(1.0)) } else { (None, at(0.0)) };
     }
     let at = |n: f32| [12.0, 132.0 + 2.0 * (SMALL + GAP) + n * (SLIDER + GAP), 296.0, SLIDER];
@@ -209,7 +207,7 @@ impl Content {
             Content::Vpn => m.vpn.size(),
             Content::Day | Content::Calendars => m.day.size(*self == Content::Calendars),
             Content::Tray => (PLACE * across(m) as f32 + 16.0, PLACE * m.tray.len().max(1).div_ceil(across(m)) as f32 + 34.0, 18.0),
-            Content::Control if m.win_panel => (WIN, cuts(m).1 + 48.0, 22.0),
+            Content::Control if m.win_panel => (WIN, sliders(m).1[1] + THICK + 8.0, 22.0),
             Content::Control => (320.0, sliders(m).1[1] + SLIDER + 12.0, 28.0),
             Content::Network => (264.0, 104.0 + 32.0 * lines(m).max(1) as f32, 24.0),
             Content::Outputs => (300.0, 144.0 + 36.0 * m.status.outputs.len().clamp(1, 6) as f32, 24.0),
@@ -254,7 +252,6 @@ impl Content {
                 let on = |r: [f32; 4]| [r[0] + 38.0, r[1] + 6.0, r[2] - 76.0, r[3] - 12.0];
                 v.extend(bright.map(|r| (Act::Bright, on(r))));
                 v.extend([(Act::Volume, on(s)), (Act::Mute, [s[0] - 2.0, s[1] + 8.0, 38.0, 36.0]), (Act::Outputs, [s[0] + s[2] - 38.0, s[1] + 8.0, 42.0, 36.0])]);
-                v.push((Act::Settings, [WIN - 52.0, cuts(m).1 + 6.0, 38.0, 36.0]));
                 v
             }
             Content::Control => {
@@ -313,7 +310,6 @@ pub fn lit(act: Act, m: &Model, dark: bool) -> bool {
         Act::Vpn => m.vpn.on() || st.vpn.is_some(),
         Act::InVpn(a) => m.vpn.lit(a),
         Act::Airplane => st.airplane == Some(true),
-        Act::Hotspot => st.hotspot == Some(true),
         Act::Dark => dark,
         Act::Mute => m.volume.is_some_and(|v| !v.1),
         Act::Mic => st.mic_muted == Some(false),
@@ -899,6 +895,8 @@ pub fn draw(i: &Ink, view: View, content: &Content, m: &Model, (w, h): (f32, f32
             }
             let cable = st.net == crate::status::Net::Cable;
             let wifi = st.networks.iter().find(|n| n.on).map_or("Wi-Fi", |n| n.name.as_str());
+            let vpn = m.vpn.tile();
+            let vpn = vpn.as_deref().or(st.vpn.as_deref()).filter(|_| lit(Act::Vpn, m, false)).unwrap_or("VPN");
             let blue = st.devices.first().filter(|d| d.1 && st.bluetooth == Some(true)).map_or("Bluetooth", |d| d.0.as_str());
             for (n, (icon, body)) in CELLS.into_iter().enumerate() {
                 let (picture, name) = match icon {
@@ -907,19 +905,19 @@ pub fn draw(i: &Ink, view: View, content: &Content, m: &Model, (w, h): (f32, f32
                     Act::Bluetooth => (icons::BLUETOOTH, blue),
                     Act::Airplane => (icons::PLANE, t("Režim lietadlo", "Flight mode")),
                     Act::Night => (icons::SUNSET, t("Nočné svetlo", "Night light")),
-                    Act::Hotspot => (icons::HOTSPOT, t("Mobilný hotspot", "Mobile hotspot")),
+                    Act::Vpn => (icons::SHIELD_CHECK, vpn),
+                    Act::Dark => (icons::MOON, t("Tmavý režim", "Dark mode")),
+                    Act::Mic => (if st.mic_muted == Some(false) { icons::MIC } else { icons::MIC_OFF }, t("Mikrofón", "Microphone")),
+                    Act::Shot => (icons::CAMERA, t("Snímka obrazovky", "Screenshot")),
+                    Act::Lock => (icons::LOCK, t("Zamknúť", "Lock")),
                     Act::Access => (icons::PERSON, t("Zjednodušenie ovládania", "Accessibility")),
                     Act::Saver => (icons::LEAF, t("Šetrič energie", "Energy saver")),
-                    Act::Captions => (icons::CAPTIONS, t("Živé titulky", "Live captions")),
-                    _ => (icons::SHARE, t("Zdieľanie v okolí", "Nearby sharing")),
+                    _ => (icons::SETTINGS, t("Nastavenia", "Settings")),
                 };
                 let more = f.get(body);
                 kit.cell(cell(m, n), picture, name, &f.get(icon), (icon != body).then_some(&more), icon == Act::Access);
             }
-            let (one, two) = cuts(m);
-            for y in [one, two] {
-                i.g.rrect([0.0, y, w, 1.0], 0.0, c, 0.13 * a);
-            }
+            i.g.rrect([0.0, cut(m), w, 1.0], 0.0, c, 0.13 * a);
             let (bright, s) = sliders(m);
             if let (Some(r), Some(v)) = (bright, m.bright) {
                 kit.thick(r, v, &f.get(Act::Bright));
@@ -932,7 +930,6 @@ pub fn draw(i: &Ink, view: View, content: &Content, m: &Model, (w, h): (f32, f32
             let y = r[1] + r[3] / 2.0;
             i.icon(icons::SPEAKER, (r[0] + 15.0, y), 18.0, 1.6, c, 0.94 * a);
             i.icon(icons::CHEVRON_RIGHT, (r[0] + 32.0 + 2.0 * o.hover.x, y), 14.0, 1.7, c, 0.85 * a);
-            kit.bare(at(Act::Settings), icons::SETTINGS, 19.0, 1.6, &f.get(Act::Settings));
         }
         Content::Control => {
             let st = &m.status;

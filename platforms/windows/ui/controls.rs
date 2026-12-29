@@ -244,16 +244,15 @@ impl Kit<'_> {
             i.g.text(l, [r[0] - 5.0, r[1] + r[3] + 6.0 + 14.0 * n as f32, r[2] + 10.0, 14.0], 11.0, 500, 0, self.c, 0.94 * a);
         }
     }
-    /// A thick track with a wide knob of glass, `v` 0..1.
+    /// A thick track, `v` 0..1. Its knob is plain white at rest and a wide bubble of glass while it is held.
     pub fn thick(&self, r: [f32; 4], v: f32, f: &Feel) {
         let (i, a, y) = (self.i, self.a, r[1] + r[3] / 2.0);
         let (x, len) = track(r);
         i.g.rrect([x, y - 6.0, len, 12.0], 4.0, self.c, 0.34 * a);
         i.g.rrect([x, y - 6.0, (len * v).max(8.0), 12.0], 4.0, active(), a);
-        let (w, h) = (34.0 + 10.0 * f.press.x + 2.0 * f.hover.x, 28.0 + 5.0 * f.press.x + 2.0 * f.hover.x);
-        let at = x + w / 2.0 - 6.0 + (len - w + 12.0) * v;
-        i.g.rrect([at - w / 2.0, y - h / 2.0, w, h], 9.0, WHITE, 0.10 * a);
-        i.g.bubble([at - w / 2.0, y - h / 2.0, w, h], 10.0, a);
+        let k = 20.0 + 2.0 * f.hover.x;
+        // A little past the ends, so that no track shows beside it.
+        self.knob((x + 8.0 + (len - 16.0) * v, y), (k + 10.0 * f.press.x.max(0.0), k + 2.0 * f.press.x.max(0.0)), f.press.x);
     }
     /// An icon alone, which lights up under the pointer.
     pub fn bare(&self, r: [f32; 4], picture: &'static str, size: f32, weight: f32, f: &Feel) {

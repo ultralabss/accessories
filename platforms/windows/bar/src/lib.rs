@@ -1122,7 +1122,6 @@ impl App {
             self.media_tx = Some(media::start(self.bar_in, WM_MEDIA, self.media_slot.clone()));
         }
         self.take_media();
-        let _ = self.status_tx.send(status::Cmd::Tether(self.cfg.win_panel));
     }
     fn take_media(&mut self) {
         let new = self.media_slot.lock().unwrap().clone().filter(|_| self.cfg.win_panel);
@@ -2324,15 +2323,7 @@ impl App {
                     apps::open("ms-settings:network-airplanemode");
                 }
             }
-            Act::Hotspot => {
-                if !self.wants.flip(What::Hotspot, &mut self.d.status, Instant::now()) {
-                    apps::open("ms-settings:network-mobilehotspot");
-                    self.panel.close();
-                }
-            }
             Act::Saver => apps::open("ms-settings:powersleep"),
-            // Windows has no other way in than its keys.
-            Act::Captions => tray::keys(&[VK_LWIN, VK_CONTROL, VK_L]),
             Act::Play | Act::Prev | Act::Next => {
                 if let Some(tx) = &self.media_tx {
                     let _ = tx.send(match a {
@@ -2384,7 +2375,7 @@ impl App {
         if let Some(o) = order {
             let _ = self.status_tx.send(o);
         }
-        if matches!(a, Act::Settings | Act::Saver | Act::Captions | Act::NetSettings | Act::Night | Act::Access | Act::Share | Act::Shot | Act::SoundSettings | Act::Lock | Act::BluetoothSettings | Act::LocationSettings) || (a == Act::Wifi && st.wifi.is_none()) || (a == Act::Airplane && st.airplane.is_none()) {
+        if matches!(a, Act::Settings | Act::Saver | Act::NetSettings | Act::Night | Act::Access | Act::Share | Act::Shot | Act::SoundSettings | Act::Lock | Act::BluetoothSettings | Act::LocationSettings) || (a == Act::Wifi && st.wifi.is_none()) || (a == Act::Airplane && st.airplane.is_none()) {
             self.panel.close();
         }
         self.panel.surface.dirty = true;

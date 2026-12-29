@@ -76,8 +76,7 @@ In `%APPDATA%\Ultra Accessories\island.cfg`, shared with the island, default fir
 - The downloads (`fan.rs`) have a window of their own, whose graphics are made when the pointer
   first comes near. Newest means last arrived (creation time); unfinished downloads are left out.
 - Icons of the bin come from the registry, where a user's own icons for it are noted.
-- What plays is asked for only with `control_look=windows` (`../island/src/media.rs`). The hotspot is
-  switched through Windows' tethering interface; where that fails, its settings page opens.
+- What plays is asked for only with `control_look=windows` (`../island/src/media.rs`).
 - The overflow icons left of the island stop at the property `UltraAccessories.AppMenu` of the
   window `UltraAppMenu` (right end in pixels).
 - The bin's own menu starts `--empty-bin` of the single exe (`../trash`), which asks before it deletes.

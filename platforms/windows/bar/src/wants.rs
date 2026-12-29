@@ -15,7 +15,6 @@ pub enum What {
     Mic,
     Dark,
     Airplane,
-    Hotspot,
 }
 use What::*;
 impl What {
@@ -26,7 +25,6 @@ impl What {
             Mic => s.mic_muted,
             Dark => Some(s.dark),
             Airplane => s.airplane,
-            Hotspot => s.hotspot,
         }
     }
     fn set(self, s: &mut Status, on: bool) {
@@ -36,7 +34,6 @@ impl What {
             Mic => s.mic_muted = Some(on),
             Dark => s.dark = on,
             Airplane => s.airplane = Some(on),
-            Hotspot => s.hotspot = Some(on),
         }
     }
     fn cmd(self, on: bool) -> Cmd {
@@ -46,7 +43,6 @@ impl What {
             Mic => Cmd::MicMute(on),
             Dark => Cmd::Dark(on),
             Airplane => Cmd::Airplane(on),
-            Hotspot => Cmd::Hotspot(on),
         }
     }
 }
