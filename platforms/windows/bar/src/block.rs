@@ -1,5 +1,6 @@
-//! Keeps windows out of the bar's strip while they are dragged. Under the dock they may go, but
-//! their title stays above it, or nobody could pull them out again.
+//! Keeps windows out of the bar's strip while they are dragged. Under the dock they may be pulled,
+//! but their title stays above it, or nobody could pull them out again. New and maximized ones end
+//! above the dock.
 //!
 //! Nothing is injected into other programs: while a window is being moved, the pointer itself
 //! is held where the window would touch the reserved strip.
@@ -253,6 +254,55 @@ pub fn make_room(h: HWND, strip: Option<RECT>, edge: Edge, free: RECT, screen: R
     }
 }
 
+/// Moves a new window off the dock; only what is larger than the free part gets smaller.
+fn into(w: RECT, room: RECT, sizable: bool) -> RECT {
+    let go = |a: i32, b: i32, (from, to): (i32, i32)| {
+        let len = if sizable { (b - a).min(to - from) } else { b - a };
+        let start = a.min(to - len).max(from);
+        (start, start + len)
+    };
+    let (x, y) = (go(w.left, w.right, (room.left, room.right)), go(w.top, w.bottom, (room.top, room.bottom)));
+    RECT { left: x.0, top: y.0, right: x.1, bottom: y.1 }
+}
+/// Where a maximized window belongs that covers a strip: its visible part, given `room`.
+fn shrunk(w: RECT, room: RECT) -> RECT {
+    RECT { left: w.left.max(room.left), top: w.top.max(room.top), right: w.right.min(room.right), bottom: w.bottom.min(room.bottom) }
+}
+/// Sees that a window ends beside the dock. Maximized ones do so by themselves as long as
+/// Windows knows our strips and the program asks for them; `new` ones are moved as well.
+/// True for one that covered the dock; it is moved only with `go`.
+pub fn keep_off(h: HWND, strip: RECT, edge: Edge, free: RECT, screen: RECT, new: bool, go: bool) -> bool {
+    unsafe {
+        let style = GetWindowLongW(h, GWL_STYLE) as u32;
+        let full = IsZoomed(h).as_bool();
+        // One without a title that fills the screen means to.
+        if !(full || new) || full && style & WS_CAPTION.0 != WS_CAPTION.0 || IsIconic(h).as_bool() || !crate::apps::is_app(h) || dragging() || MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) != MonitorFromRect(&screen, MONITOR_DEFAULTTOPRIMARY) {
+            return false;
+        }
+        let (win, mut r) = (frame(h), RECT::default());
+        if GetWindowRect(h, &mut r).is_err() || !IntersectRect(&mut RECT::default(), &win, &strip).as_bool() {
+            return false;
+        }
+        let mut room = RECT { bottom: screen.bottom, ..free };
+        match edge {
+            Edge::Bottom => room.bottom = strip.top,
+            Edge::Left => room.left = strip.right,
+            Edge::Right => room.right = strip.left,
+        }
+        let to = if full { shrunk(win, room) } else { into(win, room, style & WS_THICKFRAME.0 != 0) };
+        if near(to, win) || !go {
+            return !near(to, win);
+        }
+        let to = RECT { left: to.left + r.left - win.left, top: to.top + r.top - win.top, right: to.right + r.right - win.right, bottom: to.bottom + r.bottom - win.bottom };
+        if full {
+            let _ = SetWindowPos(h, None, to.left, to.top, to.right - to.left, to.bottom - to.top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+        } else {
+            place(h, r, to);
+        }
+        true
+    }
+}
+
 /// Moves a window that lies in a strip out of it.
 pub fn push_out(h: HWND, free: RECT, screen: RECT) {
     unsafe {
@@ -317,6 +367,16 @@ mod tests {
         assert_eq!(go(r(100, 900, 900, 1500), bottom, Edge::Bottom, true), r(100, 400, 900, 1000));
         assert_eq!(go(r(1700, 100, 2500, 700), right, Edge::Right, true), r(1040, 100, 1840, 700));
         assert_eq!(go(r(0, 100, 500, 400), left, Edge::Left, false), r(80, 100, 580, 400));
+    }
+
+    #[test]
+    fn new_windows_come_above_the_dock() {
+        let room = r(0, 44, 1920, 1000);
+        assert_eq!(into(r(100, 600, 900, 1070), room, true), r(100, 530, 900, 1000));
+        assert_eq!(into(r(100, 20, 900, 1070), room, true), r(100, 44, 900, 1000));
+        assert_eq!(into(r(100, 20, 900, 1070), room, false), r(100, 44, 900, 1094));
+        assert_eq!(into(r(100, 100, 900, 700), room, true), r(100, 100, 900, 700));
+        assert_eq!(shrunk(SCREEN, room), room);
     }
 
     #[test]

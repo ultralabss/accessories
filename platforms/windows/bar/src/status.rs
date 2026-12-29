@@ -13,11 +13,12 @@ use std::{
 };
 use windows::{
     core::*,
+    Networking::{Connectivity::NetworkInformation, NetworkOperators::*},
     Devices::{Bluetooth::*, Enumeration::*, Radios::*},
     Win32::{
         Foundation::*,
         Media::Audio::{Endpoints::*, *},
-        NetworkManagement::{IpHelper::*, Ndis::IfOperStatusUp, Rras::*},
+        NetworkManagement::{IpHelper::*, Ndis::IfOperStatusUp},
         System::{Com::*, Power::*, Registry::*},
         UI::WindowsAndMessaging::*,
     },
@@ -45,6 +46,8 @@ pub struct Status {
     pub vpn: Option<String>,
     /// Every radio is off; `None` without any radio.
     pub airplane: Option<bool>,
+    /// Shares its connection; `None` where that is not possible or nobody has asked.
+    pub hotspot: Option<bool>,
     pub outputs: Vec<Output>,
     /// Read only while somebody looks at the list.
     pub networks: Vec<Network>,
@@ -61,6 +64,9 @@ pub enum Cmd {
     Dark(bool),
     /// All radios off, or those back on that were.
     Airplane(bool),
+    Hotspot(bool),
+    /// Whether the panel with the hotspot is in use.
+    Tether(bool),
     /// Id of the device sound should go to.
     Output(String),
     /// The list of wireless networks was opened.
@@ -73,34 +79,27 @@ pub enum Cmd {
 
 pub type Slot = Arc<Mutex<Status>>;
 
-/// The way to the internet and, when that leads through a VPN, its name.
+/// The way to the internet, and the names of the connected VPNs. Those need not carry everything,
+/// so that way may well lead past them.
 fn net() -> (Net, Option<String>) {
+    let all: Vec<String> = crate::adapters::connected().into_iter().map(|v| v.0).collect();
+    let vpn = (!all.is_empty()).then(|| all.join(", "));
     // The interface a packet to the internet would take, so virtual adapters do not count.
     let mut best = 0;
     if unsafe { GetBestInterface(0x0808_0808, &mut best) } != 0 {
-        return (Net::None, None);
+        return (Net::None, vpn);
     }
     let mut row = MIB_IF_ROW2 { InterfaceIndex: best, ..Default::default() };
     if unsafe { GetIfEntry2(&mut row) }.is_err() || row.OperStatus != IfOperStatusUp {
-        return (Net::None, None);
+        return (Net::None, vpn);
     }
-    // Programs such as WireGuard bring their own kind of adapter.
-    let own = matches!(row.Type, IF_TYPE_PPP | IF_TYPE_PROP_VIRTUAL | IF_TYPE_TUNNEL).then(|| wide(&row.Alias));
-    (if row.Type == IF_TYPE_IEEE80211 { Net::Wifi } else { Net::Cable }, own.or_else(vpn))
+    // One of a kind not known by its name. Ours is up before its server has answered.
+    let own = matches!(row.Type, IF_TYPE_PPP | IF_TYPE_PROP_VIRTUAL | IF_TYPE_TUNNEL).then(|| wide(&row.Alias)).filter(|n| !n.starts_with("Ultra VPN"));
+    (if row.Type == IF_TYPE_IEEE80211 { Net::Wifi } else { Net::Cable }, vpn.or(own))
 }
 fn wide(s: &[u16]) -> String {
     String::from_utf16_lossy(&s[..s.iter().position(|c| *c == 0).unwrap_or(s.len())])
 }
-/// A connection set up in Windows itself, which need not carry everything.
-fn vpn() -> Option<String> {
-    let mut c = [RASCONNW { dwSize: size_of::<RASCONNW>() as u32, ..Default::default() }; 4];
-    let (mut size, mut n) = (size_of_val(&c) as u32, 0);
-    let r = unsafe { RasEnumConnectionsW(Some(c.as_mut_ptr()), &mut size, &mut n) };
-    // The structure is packed.
-    let name = c[0].szEntryName;
-    (r == 0 && n > 0).then(|| wide(&name))
-}
-
 fn radios() -> Result<Vec<Radio>> {
     Ok(Radio::GetRadiosAsync()?.join()?.into_iter().collect())
 }
@@ -131,6 +130,18 @@ fn airplane(off: bool, were: &mut Vec<RadioKind>) -> Result<()> {
         were.clear();
     }
     list.into_iter().try_for_each(|k| switch(k, !off))
+}
+fn tethering() -> Result<NetworkOperatorTetheringManager> {
+    NetworkOperatorTetheringManager::CreateFromConnectionProfile(&NetworkInformation::GetInternetConnectionProfile()?)
+}
+fn hotspot(on: bool) -> Result<()> {
+    let t = tethering()?;
+    let r = if on { t.StartTetheringAsync()? } else { t.StopTetheringAsync()? }.join()?.Status()?;
+    if r != TetheringOperationStatus::Success {
+        crate::log(&format!("hotspot: status {}", r.0));
+        crate::apps::open("ms-settings:network-mobilehotspot");
+    }
+    Ok(())
 }
 fn devices() -> Result<Vec<(String, bool)>> {
     let mut names: Vec<(String, bool)> = vec![];
@@ -205,7 +216,7 @@ pub fn start(owner: HWND, msg: u32, slot: Slot) -> Sender<Cmd> {
         let (mut s, mut round, mut were) = (Status::default(), 0u32, vec![]);
         let mut look: Option<Instant> = None;
         // Windows may report the old state right after a change, so it is read once more.
-        let mut again = false;
+        let (mut again, mut tether) = (false, false);
         loop {
             // The network often, the rest rarely; opening a panel asks for all of it.
             (s.net, s.vpn) = net();
@@ -216,6 +227,7 @@ pub fn start(owner: HWND, msg: u32, slot: Slot) -> Sender<Cmd> {
                 s.devices = if s.bluetooth == Some(true) { devices().unwrap_or_default() } else { vec![] };
                 s.mic_muted = mic().and_then(|m| unsafe { m.GetMute() }).ok().map(|m| m.as_bool());
                 s.dark = dark();
+                s.hotspot = tether.then(|| tethering().and_then(|t| t.TetheringOperationalState()).ok().map(|s| s == TetheringOperationalState::On || s == TetheringOperationalState::InTransition)).flatten();
                 s.airplane = (!list.is_empty()).then(|| list.iter().all(|r| r.State() != Ok(RadioState::On)));
                 s.outputs = output::list().unwrap_or_default();
             }
@@ -234,13 +246,14 @@ pub fn start(owner: HWND, msg: u32, slot: Slot) -> Sender<Cmd> {
                     continue;
                 }
                 Err(_) => return,
-                Ok(c) if matches!(c, Cmd::Wifi(_) | Cmd::Bluetooth(_) | Cmd::MicMute(_) | Cmd::Airplane(_) | Cmd::Dark(_)) => {
+                Ok(c) if matches!(c, Cmd::Wifi(_) | Cmd::Bluetooth(_) | Cmd::MicMute(_) | Cmd::Airplane(_) | Cmd::Hotspot(_) | Cmd::Dark(_)) => {
                     again = true;
                     s.done = s.done.wrapping_add(1);
                     match c {
                         Cmd::Wifi(on) => switch(RadioKind::WiFi, on),
                         Cmd::Bluetooth(on) => switch(RadioKind::Bluetooth, on),
                         Cmd::MicMute(on) => mic().and_then(|m| unsafe { m.SetMute(on, std::ptr::null()) }),
+                        Cmd::Hotspot(on) => hotspot(on),
                         Cmd::Airplane(off) => airplane(off, &mut were),
                         Cmd::Dark(on) => {
                             set_dark(on);
@@ -250,6 +263,10 @@ pub fn start(owner: HWND, msg: u32, slot: Slot) -> Sender<Cmd> {
                     }
                 }
                 Ok(Cmd::Look) => Ok(()),
+                Ok(Cmd::Tether(on)) => {
+                    tether = on;
+                    Ok(())
+                }
                 Ok(Cmd::Networks) => {
                     look = Some(Instant::now());
                     Ok(())
@@ -261,7 +278,7 @@ pub fn start(owner: HWND, msg: u32, slot: Slot) -> Sender<Cmd> {
                     }
                     Ok(())
                 }
-                Ok(Cmd::Output(id)) => output::choose(&id).inspect_err(|_| crate::apps::open("ms-settings:sound")),
+                Ok(Cmd::Output(id)) => output::choose(&id).inspect(|_| crate::log("sound output chosen in our panel")).inspect_err(|_| crate::apps::open("ms-settings:sound")),
                 Ok(_) => Ok(()),
             };
             if let Err(e) = r {

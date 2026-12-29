@@ -88,9 +88,6 @@ async function change(name, args) {
 }
 const set = (key, value) => change("set", { values: [[key, value]] });
 
-/** Settings whose part of the program is not in yet; their rows wait. */
-const SOON = new Set(["looks", "dock_look", "tray_icons", "control_look", "dock_bin", "dock_downloads"]);
-const ready = (key, make) => SOON.has(key) ? null : make();
 /** A style sets these all at once. Each stays a setting of its own. */
 const LOOKS = {
   mac: { search_look: "mac", dock_look: "floating", tray_icons: "row", control_look: "mac", dock_bin: "1", dock_downloads: "1", app_menu: "1", bar_place: "corner", dock_zoom: "1", win_mac: "1" },
@@ -375,7 +372,7 @@ const PAGES = {
     icon: '<circle cx="8" cy="8" r="5.6"/><path class="f" d="M8 2.4a5.6 5.6 0 0 1 0 11.2z"/>',
     finds: ["looks", "theme", "style", "accent"],
     body: () => [
-      ready("looks", () => card(pictures("looks", null, Object.keys(LOOKS).map(l => [l, el("span", { class: "pic whole " + l }, el("i"), el("b", {}, ...DOCK.map(c => el("u", { style: `background:${c}` })))), tr("look_" + l)]), look(), l => change("set", { values: Object.entries(LOOKS[l]) })))),
+      card(pictures("looks", null, Object.keys(LOOKS).map(l => [l, el("span", { class: "pic whole " + l }, el("i"), el("b", {}, ...DOCK.map(c => el("u", { style: `background:${c}` })))), tr("look_" + l)]), look(), l => change("set", { values: Object.entries(LOOKS[l]) }))),
       card(
         pictures("theme", "settings_theme", ["light", "dark", "auto"].map(t => [t, desktop(t), tr(t)])),
         pictures("style", "style", ["glass", "solid"].map(k => [k, el("span", { class: "pic" }, islandPicture(k)), tr(k)])),
@@ -425,11 +422,11 @@ const PAGES = {
     finds: ["dock", "dock_pos", "dock_size", "dock_zoom", "dock_preview", "dock_desktop", "dock_look", "dock_bin", "dock_downloads"],
     body: () => [
       card(screen(), flag("dock", "dock"), ...(val("dock") === "1" ? [
-        ready("dock_look", () => row("dock_look", tr("dock_look"), null, segments("dock_look", tr("dock_look"), [["floating", tr("floatingDock")], ["full", tr("fullDock")]]))),
+        row("dock_look", tr("dock_look"), null, segments("dock_look", tr("dock_look"), [["floating", tr("floatingDock")], ["full", tr("fullDock")]])),
         row("dock_pos", tr("dock_pos"), null, menu("dock_pos", tr("dock_pos"), [["bottom", tr("bottom")], ["left", tr("left")], ["right", tr("right")]])),
         row("dock_size", tr("dock_size"), null, slider("dock_size", tr("dock_size"), 28, 80)),
         flag("dock_zoom", "dock_zoom"), flag("dock_preview", "dock_preview", "dock_previewNote"), flag("dock_desktop", "dock_desktop", "dock_desktopNote"),
-        ready("dock_bin", () => flag("dock_bin", "dock_bin")), ready("dock_downloads", () => flag("dock_downloads", "dock_downloads", "dock_downloadsNote"))] : [])),
+        flag("dock_bin", "dock_bin"), flag("dock_downloads", "dock_downloads", "dock_downloadsNote")] : [])),
     ],
   },
   desk_bar: {
@@ -445,10 +442,10 @@ const PAGES = {
         row("bar_date", tr("bar_date"), null, menu("bar_date", tr("bar_date"), dates.map(f => [f, sampleDate(f)]))),
         flag("weather", "weather"),
         row("control_center", tr("control_center"), tr("control_centerNote"), toggle(tr("control_center"), val("control_center") === "own", on => set("control_center", on ? "own" : "windows"))),
-        val("control_center") === "own" ? ready("control_look", () => row("control_look", tr("control_look"), null, segments("control_look", tr("control_look"), MAC_WINDOWS))) : null,
-        ready("tray_icons", () => row("tray_icons", tr("tray_icons"), tr("tray_iconsNote"), segments("tray_icons", tr("tray_icons"), [["row", tr("inRow")], ["menu", tr("inMenu")]]))),
+        val("control_center") === "own" ? row("control_look", tr("control_look"), null, segments("control_look", tr("control_look"), MAC_WINDOWS)) : null,
+        row("tray_icons", tr("tray_icons"), tr("tray_iconsNote"), segments("tray_icons", tr("tray_icons"), [["row", tr("inRow")], ["menu", tr("inMenu")]])),
         flag("tray_menus", "tray_menus", "tray_menusNote"),
-        ready("app_menu", () => flag("app_menu", "app_menu", "app_menuNote"))] : []))];
+        flag("app_menu", "app_menu", "app_menuNote")] : []))];
     },
   },
   desk_icons: {
@@ -473,7 +470,7 @@ const PAGES = {
       card(flag("win_round", "win_round", "win_roundNote"))] : []),
       card(
         row("win_open", tr("win_open"), tr("win_openNote"), toggle(tr("win_open"), val("win_open") === "normal", on => set("win_open", on ? "normal" : "any"))),
-        flag("win_glass", "win_glass", "win_glassNote"), flag("tree_scroll", "tree_scroll")),
+        flag("win_glass", "win_glass", "win_glassNote"), flag("tree_scroll", "tree_scroll", "tree_scrollNote")),
     ],
   },
   find: {
@@ -483,7 +480,7 @@ const PAGES = {
     intro: true,
     body: () => [
       card(flag("search", "search_on")),
-      ...(val("search") === "1" ? [card(ready("search_look", () => row("search_look", tr("search_look"), null, segments("search_look", tr("search_look"), MAC_WINDOWS))), flag("search_key", "search_key", "search_keyNote"), flag("search_files", "search_files", "search_filesNote"), flag("search_clip", "search_clip", "search_clipNote"), flag("search_web", "search_web", "search_webNote"))] : []),
+      ...(val("search") === "1" ? [card(row("search_look", tr("search_look"), null, segments("search_look", tr("search_look"), MAC_WINDOWS)), flag("search_key", "search_key", "search_keyNote"), flag("search_files", "search_files", "search_filesNote"), flag("search_clip", "search_clip", "search_clipNote"), flag("search_web", "search_web", "search_webNote"))] : []),
     ],
   },
   alarms: {
@@ -557,7 +554,6 @@ function renderNav() {
     }
     if (fold(tr(p)).includes(q)) items.push(el("button", { onclick: () => go(p) }, icon(p), tr(p)));
     for (const f of PAGES[p].finds) {
-      if (SOON.has(f)) continue;
       if (fold(tr(f)).includes(q)) items.push(el("button", { onclick: () => go(p, f) }, icon(p), el("span", {}, tr(f), el("small", {}, tr(p)))));
     }
   }

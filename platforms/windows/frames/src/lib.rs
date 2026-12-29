@@ -32,7 +32,7 @@ use app::{command, data_dir, log, INPUT};
 mod app {
     use super::{
         config::{self, Buttons, Config},
-        glass::{self, Glass},
+        glass::{self, Glass, Shape},
         grow::{self, Grow},
         keep,
         layer::{self, Layer},
@@ -172,6 +172,8 @@ mod app {
         /// Keeps the old buttons from being clicked through the cover.
         guard: Option<Layer>,
         lights: Option<Layer>,
+        /// A place between our buttons on the screen, and the colour drawn there.
+        mark: Option<(i32, i32, Rgb)>,
         corners: Vec<Layer>,
         colour: Option<Rgb>,
         sample_at: Vec<Instant>,
@@ -265,11 +267,11 @@ mod app {
     impl Frame {
         fn new(h: HWND) -> Frame {
             let now = Instant::now();
-            Frame { h, rect: probe::frame(h), zoomed: false, square: false, s: probe::scale(h), look: None, tries: 0, ask_at: Some(now), glass: None, system: glass::wanted(h), refused: false, born: None, cover: None, guard: None, lights: None, corners: vec![], colour: None, sample_at: vec![], hover: None, inside: false, down: None, active: false, title: probe::title(h), show_at: Some(now + SETTLE), fade: None, dirty: true, desk_dirty: true }
+            Frame { h, rect: probe::frame(h), zoomed: false, square: false, s: probe::scale(h), look: None, tries: 0, ask_at: Some(now), glass: None, system: glass::wanted(h), refused: false, born: None, cover: None, guard: None, lights: None, mark: None, corners: vec![], colour: None, sample_at: vec![], hover: None, inside: false, down: None, active: false, title: probe::title(h), show_at: Some(now + SETTLE), fade: None, dirty: true, desk_dirty: true }
         }
         fn layers(&self) -> Vec<HWND> {
             // From the lowest up.
-            self.glass.iter().flat_map(|g| g.layers()).chain([&self.cover, &self.guard, &self.lights].into_iter().flatten()).chain(&self.corners).filter(|l| l.shown).map(|l| l.hwnd).collect()
+            [&self.cover, &self.guard, &self.lights].into_iter().flatten().chain(self.glass.iter().map(|g| g.layer())).chain(&self.corners).filter(|l| l.shown).map(|l| l.hwnd).collect()
         }
         fn each(&mut self, mut f: impl FnMut(&mut Layer)) {
             [&mut self.cover, &mut self.guard, &mut self.lights].into_iter().flatten().chain(&mut self.corners).for_each(&mut f);
@@ -314,6 +316,13 @@ mod app {
             cfg.buttons == Buttons::Left && self.look.is_some_and(|l| l.plain)
         }
 
+        /// Middles of our buttons in the window.
+        fn dots(&self, cfg: &Config) -> Vec<(f32, f32)> {
+            let Some(l) = self.look.filter(|_| self.lights.is_some()) else { return vec![] };
+            let r = row(self.rect, self.s, &l, self.left(cfg));
+            r.mids.iter().map(|m| (m.1 + (r.rect.left - self.rect.left) as f32, r.y)).collect()
+        }
+
         /// Reads the title bar's colour beside the old buttons, where nothing of ours lies.
         fn sample(&mut self) {
             let Some(l) = self.look else { return };
@@ -325,7 +334,18 @@ mod app {
                 at.push(self.rect.right - l.left + 2);
             }
             let Some(x) = at.into_iter().find(|x| n >= 3 && *x > self.rect.left && seen(*x, y) && seen(*x, y + n - 1)) else { return };
-            let c = paint::screen(x, y, 1, n).and_then(|v| paint::main_colour(&v));
+            let now = Instant::now();
+            if let Some(g) = self.glass.as_ref().filter(|g| g.steady_at > now) {
+                self.sample_at.push(g.steady_at);
+                return;
+            }
+            // Whether pictures of the screen show the glass; between our buttons it lies on a known colour.
+            let glass = self.glass.as_ref().filter(|g| self.mark.is_none_or(|(x, y, bg)| paint::screen(x, y, 1, 1).is_some_and(|v| g.lies_on(x, y, bg, v[0]))));
+            let c = paint::screen(x, y, 1, n).and_then(|mut v| {
+                // The glass lies over our title bar as well, so its own colour is needed.
+                glass.iter().for_each(|g| g.without(x, y, &mut v));
+                paint::main_colour(&v)
+            });
             if c.is_some() && c != self.colour {
                 self.colour = c;
                 self.dirty = true;
@@ -374,6 +394,7 @@ mod app {
                 }
             }
             draw_lights(&mut p, &r, s, self, bg);
+            self.mark = r.mids.first().map(|m| (r.rect.left + (m.1 + LIGHT.1 / 2.0 * s) as i32, r.rect.top + r.y as i32, bg));
             let g = match &mut self.lights {
                 Some(g) => g,
                 None => self.lights.insert(Layer::new(true)?),
@@ -426,6 +447,7 @@ mod app {
         /// A program fills the screen; nothing is asked or drawn until it is gone.
         rest: bool,
         grow: Option<Grow>,
+        wheel: Option<tree::Wheel>,
         tick: Instant,
     }
 
@@ -587,6 +609,9 @@ mod app {
             } else if same && !f.dirty && !square {
                 let (dx, dy) = (r.left - was.left, r.top - was.top);
                 f.each(|l| l.place(l.rect.left + dx, l.rect.top + dy));
+                if let Some(g) = &mut f.glass {
+                    g.shift(dx, dy);
+                }
             } else {
                 f.dirty = true;
                 f.desk_dirty = true;
@@ -606,12 +631,7 @@ mod app {
                     return;
                 }
                 EVENT_SYSTEM_FOREGROUND => self.front(),
-                EVENT_SYSTEM_MOVESIZESTART => {
-                    self.dragged = Some(id);
-                    if let Some(g) = self.frames.get_mut(&id).and_then(|f| f.glass.as_mut()) {
-                        g.turn(false);
-                    }
-                }
+                EVENT_SYSTEM_MOVESIZESTART => self.dragged = Some(id),
                 EVENT_SYSTEM_MOVESIZEEND => {
                     self.dragged = None;
                     self.follow(id);
@@ -748,6 +768,7 @@ mod app {
                 self.scan();
             }
             if self.rest {
+                self.wheel.iter_mut().for_each(|w| w.listen(false));
                 return;
             }
             self.grow_step(now);
@@ -782,6 +803,10 @@ mod app {
                         }
                     }
                 }
+                // The content of such a window joins its frame a moment after it has appeared.
+                if !f.system && (slow || f.dirty) && probe::class(f.h) == "ApplicationFrameWindow" {
+                    f.system = glass::wanted(f.h);
+                }
                 if !f.system {
                     continue;
                 }
@@ -792,21 +817,23 @@ mod app {
                         log(&format!("folder tree scrolls sideways: {}", tree::find(f.h).is_empty()));
                     }
                 }
-                let on = self.cfg.glass && f.show_at.is_none() && self.dragged != Some(f.h.0 as isize) && growing != Some(f.h);
+                let on = self.cfg.glass && f.show_at.is_none() && growing != Some(f.h);
                 if f.glass.is_none() && on && !f.refused {
-                    // Its colour tells which theme it uses. Whoever is transparent already has a reason.
-                    let dark = f.colour.is_none_or(|c| !paint::bright(c));
-                    let made = if glass::layered(f.h) || !self.kept.glass(f.h) { Err(E_ACCESSDENIED.into()) } else { Glass::new(f.h, dark) };
+                    let made = Glass::new();
                     f.refused = made.is_err();
-                    f.glass = made.map_err(|e| log(&format!("no glass for {}: {e}", probe::program(f.h)))).ok();
+                    log(&format!("glass for {} {}: {:?}", probe::class(f.h), probe::program(f.h), made.as_ref().err()));
+                    f.glass = made.ok();
                 }
                 if let Some(g) = &mut f.glass {
                     g.turn(on);
-                    if let Err(e) = g.follow(f.rect, f.s, f.square && self.cfg.round) {
-                        log(&format!("glass: {e}"));
-                        (f.glass, f.refused) = (None, true);
-                    }
                 }
+            }
+            let tree = self.cfg.tree && !self.rest && self.frames.get(&self.front).is_some_and(|f| f.system && probe::class(f.h) == "CabinetWClass");
+            if tree && self.wheel.is_none() {
+                self.wheel = tree::Wheel::new().map_err(|e| log(&format!("wheel: {e}"))).ok();
+            }
+            if let Some(w) = &mut self.wheel {
+                w.listen(tree);
             }
         }
 
@@ -851,6 +878,11 @@ mod app {
                     }
                     let guard = f.guard.as_ref().map(|g| g.hwnd);
                     f.each(|l| if Some(l.hwnd) != guard { l.fade(a) });
+                }
+                let to = Shape { rect: f.rect, s: f.s, radius: if !f.square { 8.0 } else if self.cfg.round { 12.0 } else { 0.0 } * f.s, dots: f.dots(&self.cfg) };
+                if let Some(g) = &mut f.glass {
+                    let (wall, h) = (&mut self.wall, f.h);
+                    g.follow(to, self.dragged == Some(h.0 as isize), || wall.tint(probe::monitor(h).rcMonitor));
                 }
                 f.each(|l| l.show(true));
                 layer::stack(f.h, &f.layers());
@@ -912,6 +944,9 @@ mod app {
             self.cfg = cfg;
             self.settling = true;
             self.known.clear();
+            if let Some(w) = &mut self.wheel {
+                w.listen(false);
+            }
             if cfg.off() {
                 self.unhook();
                 self.kept.undo();
@@ -933,7 +968,7 @@ mod app {
             }
             let i: HINSTANCE = GetModuleHandleW(None)?.into();
             let arrow = LoadCursorW(None, IDC_ARROW)?;
-            for (name, p) in [(INPUT, input_proc as extern "system" fn(_, _, _, _) -> _), (layer::CLASS, proc), (grow::CLASS, proc), (glass::CLASS, glass::proc)] {
+            for (name, p) in [(INPUT, input_proc as extern "system" fn(_, _, _, _) -> _), (layer::CLASS, proc), (grow::CLASS, proc)] {
                 RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(std::mem::transmute::<extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT, unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT>(p)), hInstance: i, hCursor: arrow, lpszClassName: name, ..Default::default() });
             }
             CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, INPUT, None, WS_POPUP, 0, 0, 0, 0, None, None, Some(i), None)
@@ -948,7 +983,7 @@ mod app {
             // Left behind by a crash that took the guard with it.
             keep::restore();
             keep::start_guard(prefix);
-            let mut a = App { cfg: Config::default(), frames: HashMap::new(), games: HashMap::new(), known: HashMap::new(), hooks: vec![], moves: HashMap::new(), wall: Wall::default(), kept: Default::default(), met: HashSet::new(), settling: true, later: vec![], scan_at: None, dragged: None, front: 0, rest: false, grow: None, tick: Instant::now() };
+            let mut a = App { cfg: Config::default(), frames: HashMap::new(), games: HashMap::new(), known: HashMap::new(), hooks: vec![], moves: HashMap::new(), wall: Wall::default(), kept: Default::default(), met: HashSet::new(), settling: true, later: vec![], scan_at: None, dragged: None, front: 0, rest: false, grow: None, wheel: None, tick: Instant::now() };
             a.apply(Config::load());
             'run: loop {
                 let ms = a.wait(Instant::now()).as_millis() as u32;
@@ -982,6 +1017,7 @@ mod app {
                             let t = Instant::now() + Duration::from_millis(900);
                             a.frames.values_mut().for_each(|f| {
                                 f.desk_dirty = true;
+                                f.glass.iter_mut().for_each(|g| g.forget());
                                 f.sample_at.push(t);
                             });
                         }

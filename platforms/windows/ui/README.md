@@ -31,6 +31,9 @@ mod controls;
 | `wide` | Icon in a disc that switches, the rest of the tile opens more; arrow on hover |
 | `plain` | Looks like `wide`, but all of it is one switch and there is no arrow; for what has no menu of its own |
 | `small` | Icon over a name, `SMALL` high, the whole tile takes the accent colour. The name wraps to two rows, the icon stays at the same height; a longer one ends in dots and shows in full under the pointer |
+| `cell` | A tile like in the control centre of Windows: icon, or icon and arrow as two buttons, name below; what is on is light with the icon in the accent colour |
+| `thick` | A slider with a thick track and a wide knob of glass; `slid` for the pointer |
+| `bare` | An icon alone that lights up under the pointer |
 | `slider` | Name and what is chosen in the first row, icon, track and icon in the second; `slides`, `slid`, `track` for the pointer |
 | `round` | Round icon button inside a box, also switched on or not usable yet |
 | `switch` | 44 x 26 |

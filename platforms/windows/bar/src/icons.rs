@@ -44,3 +44,12 @@ pub const PLUS: &str = "M5 12h14 M12 5v14";
 pub const X: &str = "M18 6 6 18 M6 6l12 12";
 pub const PENCIL: &str = "M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z M15 5l4 4";
 pub const COPY: &str = "M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2v-10a2 2 0 0 1 2 -2z M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2";
+pub const FORWARD: &str = "m15 17 5-5-5-5 M4 18v-2a4 4 0 0 1 4-4h12";
+pub const CHEVRON_UP: &str = "m18 15-6-6-6 6";
+pub const CHEVRON_DOWN: &str = "m6 9 6 6 6-6";
+pub const LEAF: &str = "M11 20a10 10 0 0 0 10-10 25.9 25.9 0 0 0-1.04-7.281 1 1 0 0 0-1.755-.325C15.833 5.5 13 5.5 9.8 6.1A7 7 0 0 0 11 20 M2 21a5 5 0 0 1 2.911-4.544C7.613 15.212 8.351 15.24 11 13";
+pub const CAPTIONS: &str = "M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-10a2 2 0 0 1 2 -2z M7 15h4 M15 15h2 M7 11h2 M13 11h4";
+pub const HOTSPOT: &str = "M4.9 16.1C1 12.2 1 5.8 4.9 1.9 M7.8 4.7a6.14 6.14 0 0 0-.8 7.5 M10 9a2 2 0 1 0 4 0a2 2 0 1 0 -4 0z M16.2 4.8c2 2 2.26 5.11.8 7.47 M19.1 1.9a9.96 9.96 0 0 1 0 14.1 M9.5 18h5 M8 22l4-11 4 11";
+/// Small ones for a thick line, which fills them.
+pub const PLAY: &str = "M9 8l7 4-7 4z";
+pub const PLAY_BACK: &str = "M16 8l-7 4 7 4z";

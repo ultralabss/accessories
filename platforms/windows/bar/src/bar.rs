@@ -8,6 +8,8 @@ use crate::{
     weather::{self, Weather},
 };
 
+use std::sync::Arc;
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Hit {
     Chevron,
@@ -51,6 +53,23 @@ pub struct Model {
     pub date: String,
     pub time: String,
     pub vpn: crate::vpn::Menu,
+    /// The tray icons are in a menu behind the arrow.
+    pub tray_menu: bool,
+    /// The control centre is laid out like the one of Windows.
+    pub win_panel: bool,
+    /// What plays, only for that one.
+    pub player: Option<Player>,
+}
+#[derive(Clone, Default)]
+pub struct Player {
+    pub app: String,
+    /// The program's icon and the cover.
+    pub icon: Option<Arc<crate::apps::Pixels>>,
+    pub art: Option<Arc<crate::apps::Pixels>>,
+    pub title: String,
+    pub artist: String,
+    pub playing: bool,
+    pub rev: u32,
 }
 
 impl Model {
@@ -272,6 +291,10 @@ pub fn folding(closed: &Layout, open: &Layout, p: f32, len: f32, right: bool, co
     (Layout { size: if column { (open.size.0, len) } else { (len, open.size.1) }, items: items.collect() }, out)
 }
 
+pub fn tray_picture(s: &Surface, t: &Icon) -> Option<windows::Win32::Graphics::Direct2D::ID2D1Bitmap1> {
+    let key = format!("{}:{}:{:x}", t.hwnd, t.uid, t.guid.unwrap_or(0));
+    t.px.as_ref().and_then(|p| s.bitmap(&key, t.rev, p))
+}
 pub fn fg(light: f32) -> [f32; 3] {
     let k = 1.0 - light * 0.92;
     [k, k, k + 0.01 * light]
@@ -288,14 +311,14 @@ pub fn draw(s: &Surface, i: &Ink, m: &Model, l: &Layout, out: &[f32], form: Form
         }
         let icon = |p| i.icon(p, mid, 16.0, 1.5, c, 0.95 * a);
         match *h {
+            Hit::Chevron if m.tray_menu => i.icon(if form == Form::Line { icons::CHEVRON_DOWN } else { icons::CHEVRON_UP }, mid, 15.0, 1.7, c, 0.85 * a),
             Hit::Chevron => i.icon(if m.open { icons::CHEVRON_RIGHT } else { icons::CHEVRON_LEFT }, mid, 14.0, 1.7, c, 0.7 * a),
             Hit::Tray(n) => {
                 let k = out.get(n).copied().unwrap_or(1.0);
                 // Gone before the glass touches it.
                 let k = ((k - 0.3) / 0.7).max(0.0);
                 if let Some(t) = m.tray.get(n).filter(|_| k > 0.0) {
-                    let key = format!("{}:{}:{:x}", t.hwnd, t.uid, t.guid.unwrap_or(0));
-                    if let Some(b) = t.px.as_ref().and_then(|p| s.bitmap(&key, t.rev, p)) {
+                    if let Some(b) = tray_picture(s, t) {
                         let half = 8.0 * (0.45 + 0.55 * k);
                         i.picture(&b, [mid.0 - half, mid.1 - half, half * 2.0, half * 2.0], k * a);
                     }

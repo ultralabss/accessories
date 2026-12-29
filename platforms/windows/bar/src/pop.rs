@@ -76,6 +76,8 @@ pub enum Content {
     Outputs,
     Weather,
     Vpn,
+    /// The icons behind the arrow of the bar.
+    Tray,
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Act {
@@ -113,6 +115,13 @@ pub enum Act {
     Item(usize),
     Window(usize),
     Close(usize),
+    Tray(usize),
+    Hotspot,
+    Saver,
+    Captions,
+    Play,
+    Prev,
+    Next,
 }
 /// Direction in which the bubble opens.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -132,8 +141,40 @@ fn wide(c: f32, r: f32) -> [f32; 4] {
 fn small(c: f32, r: f32) -> [f32; 4] {
     [12.0 + c * 76.0, 132.0 + r * (SMALL + GAP), 68.0, SMALL]
 }
+/// The control centre like that of Windows: width, height of the card of the player and of a row
+/// with a slider.
+const WIN: f32 = 344.0;
+const CARD: f32 = 160.0;
+const THICK: f32 = 52.0;
+/// Where the box below the card begins, and the place of a tile in it.
+fn below(m: &Model) -> f32 {
+    if m.player.is_some() { CARD + 10.0 } else { 0.0 }
+}
+fn cell(m: &Model, n: usize) -> [f32; 4] {
+    [22.0 + 104.0 * (n % 3) as f32, below(m) + 24.0 + 88.0 * (n / 3) as f32, 92.0, 46.0]
+}
+/// Its two dividing lines.
+fn cuts(m: &Model) -> (f32, f32) {
+    let y = below(m) + 290.0;
+    (y, y + 12.0 + THICK * if m.bright.is_some() { 2.0 } else { 1.0 })
+}
+const CELLS: [(Act, Act); 9] = [(Act::Wifi, Act::Network), (Act::Bluetooth, Act::Devices), (Act::Airplane, Act::Airplane), (Act::Night, Act::Night), (Act::Hotspot, Act::Hotspot), (Act::Access, Act::Access), (Act::Saver, Act::Saver), (Act::Captions, Act::Captions), (Act::Share, Act::Share)];
+/// The menu behind the arrow: how many icons are in a row, and their size.
+fn across(m: &Model) -> usize {
+    match m.tray.len() {
+        n @ 0..=4 => n.max(3),
+        5..=12 => 4,
+        n => (n as f32).sqrt().ceil().min(8.0) as usize,
+    }
+}
+const PLACE: f32 = 42.0;
+
 /// Brightness only where it can be set.
 fn sliders(m: &Model) -> (Option<[f32; 4]>, [f32; 4]) {
+    if m.win_panel {
+        let at = |n: f32| [12.0, cuts(m).0 + 6.0 + THICK * n, WIN - 24.0, THICK];
+        return if m.bright.is_some() { (Some(at(0.0)), at(1.0)) } else { (None, at(0.0)) };
+    }
     let at = |n: f32| [12.0, 132.0 + 2.0 * (SMALL + GAP) + n * (SLIDER + GAP), 296.0, SLIDER];
     if m.bright.is_some() { (Some(at(0.0)), at(1.0)) } else { (None, at(0.0)) }
 }
@@ -149,7 +190,7 @@ fn lines(m: &Model) -> usize {
 
 impl Content {
     pub fn is_panel(&self) -> bool {
-        matches!(self, Content::Control | Content::Bluetooth | Content::Network | Content::Outputs | Content::Weather | Content::Vpn | Content::Menu(_))
+        matches!(self, Content::Control | Content::Bluetooth | Content::Network | Content::Outputs | Content::Weather | Content::Vpn | Content::Tray | Content::Menu(_))
     }
     /// Width, height and corner radius.
     pub fn size(&self, m: &Model, text: impl Fn(&str, f32, i32) -> f32) -> (f32, f32, f32) {
@@ -161,6 +202,8 @@ impl Content {
             Content::Label(s) => (text(s, 12.5, 600).min(340.0) + 24.0, 28.0, 14.0),
             Content::Preview(w, _) => (w.iter().map(|w| thumb_width(w.2) + 10.0).sum::<f32>() + 10.0, THUMB + 42.0, 18.0),
             Content::Vpn => m.vpn.size(),
+            Content::Tray => (PLACE * across(m) as f32 + 16.0, PLACE * m.tray.len().max(1).div_ceil(across(m)) as f32 + 34.0, 18.0),
+            Content::Control if m.win_panel => (WIN, cuts(m).1 + 48.0, 22.0),
             Content::Control => (320.0, sliders(m).1[1] + SLIDER + 12.0, 28.0),
             Content::Network => (264.0, 104.0 + 32.0 * lines(m).max(1) as f32, 24.0),
             Content::Outputs => (300.0, 144.0 + 36.0 * m.status.outputs.len().clamp(1, 6) as f32, 24.0),
@@ -185,6 +228,26 @@ impl Content {
                     v.push((Act::Window(i), [x - 4.0, 4.0, tw + 8.0, THUMB + 34.0]));
                     x += tw + 10.0;
                 }
+                v
+            }
+            Content::Tray => (0..m.tray.len()).map(|n| (Act::Tray(n), [8.0 + PLACE * (n % across(m)) as f32, 8.0 + PLACE * (n / across(m)) as f32, PLACE, PLACE])).collect(),
+            Content::Control if m.win_panel => {
+                let mut v = vec![];
+                if m.player.is_some() {
+                    v.extend([Act::Prev, Act::Play, Act::Next].into_iter().enumerate().map(|(n, a)| (a, [102.0 + 58.0 * n as f32, CARD - 50.0, 44.0, 40.0])));
+                }
+                for (n, (icon, body)) in CELLS.into_iter().enumerate() {
+                    let r = cell(m, n);
+                    if icon != body {
+                        v.push((icon, [r[0], r[1], r[2] / 2.0, r[3]]));
+                    }
+                    v.push((body, r));
+                }
+                let (bright, s) = sliders(m);
+                let on = |r: [f32; 4]| [r[0] + 38.0, r[1] + 6.0, r[2] - 76.0, r[3] - 12.0];
+                v.extend(bright.map(|r| (Act::Bright, on(r))));
+                v.extend([(Act::Volume, on(s)), (Act::Mute, [s[0] - 2.0, s[1] + 8.0, 38.0, 36.0]), (Act::Outputs, [s[0] + s[2] - 38.0, s[1] + 8.0, 42.0, 36.0])]);
+                v.push((Act::Settings, [WIN - 52.0, cuts(m).1 + 6.0, 38.0, 36.0]));
                 v
             }
             Content::Control => {
@@ -243,6 +306,7 @@ pub fn lit(act: Act, m: &Model, dark: bool) -> bool {
         Act::Vpn => m.vpn.on() || st.vpn.is_some(),
         Act::InVpn(a) => m.vpn.lit(a),
         Act::Airplane => st.airplane == Some(true),
+        Act::Hotspot => st.hotspot == Some(true),
         Act::Dark => dark,
         Act::Mute => m.volume.is_some_and(|v| !v.1),
         Act::Mic => st.mic_muted == Some(false),
@@ -620,6 +684,11 @@ impl Pop {
             Content::Menu(l) if l.iter().any(|i| i.icon.is_some()) => l.iter().map(|i| {
                 (i.icon.as_ref().and_then(|p| self.surface.bitmap(&format!("row:{:p}", Arc::as_ptr(p)), 0, p)), None, 1.0)
             }).collect(),
+            Content::Tray => m.tray.iter().map(|t| (crate::bar::tray_picture(&self.surface, t), None, 1.0)).collect(),
+            Content::Control => m.player.iter().filter(|_| m.win_panel).map(|p| {
+                let pic = |k: &str, px: &Option<Arc<Pixels>>| px.as_ref().and_then(|x| self.surface.bitmap(k, p.rev, x));
+                (pic("player", &p.icon), pic("cover", &p.art), 1.0)
+            }).collect(),
             _ => vec![],
         };
         let paint = |i: &Ink, light: f32| {
@@ -670,6 +739,16 @@ pub fn tiles(m: &Model, f: Option<&Feels<Act>>, view: View, a: f32) -> Vec<Tile>
         }
     };
     let mut v = vec![];
+    if m.win_panel {
+        // The card and the box; what is in them is drawn on them.
+        let (w, h, r) = Content::Control.size(m, |_, _, _| 0.0);
+        let piece = |y: f32, h: f32| Tile { r: r * view.k, ..glass([0.0, y, w, h], &Feel { press: Spring::at(0.0), on: Spring::at(0.0), hover: Spring::at(0.0) }, 0.0, view, a) };
+        if m.player.is_some() {
+            v.push(piece(0.0, CARD));
+        }
+        v.push(piece(below(m), h - below(m)));
+        return v;
+    }
     for (n, act) in [Act::Network, Act::Devices, Act::VpnMenu, Act::Airplane].into_iter().enumerate() {
         v.push(glass(wide((n % 2) as f32, (n / 2) as f32), &f.get(act), 0.0, view, a));
     }
@@ -750,6 +829,98 @@ pub fn draw(i: &Ink, view: View, content: &Content, m: &Model, (w, h): (f32, f32
                     i.icon("M18 6L6 18M6 6l12 12", (cx, cy), 13.0, 1.5, c, 0.9 * a);
                 }
             }
+        }
+        Content::Tray => {
+            for (n, t) in m.tray.iter().enumerate() {
+                let (r, f) = (at(Act::Tray(n)), f.get(Act::Tray(n)));
+                let k = f.hover.x.clamp(0.0, 1.0);
+                i.g.rrect([r[0] + 2.0, r[1] + 2.0, r[2] - 4.0, r[3] - 4.0], 10.0, c, 0.13 * k * a);
+                if let Some((Some(b), ..)) = still.get(n) {
+                    let half = 9.0 + k - 1.5 * f.press.x;
+                    i.picture(b, [r[0] + r[2] / 2.0 - half, r[1] + r[3] / 2.0 - half, half * 2.0, half * 2.0], a);
+                }
+                i.g.text(t.tip.lines().next().unwrap_or(""), [10.0, h - 26.0, w - 20.0, 18.0], 11.0, 500, 0, c, 0.8 * k * a);
+            }
+            let rest = m.tray.iter().enumerate().map(|(n, _)| f.get(Act::Tray(n)).hover.x).fold(0.0, f32::max).clamp(0.0, 1.0);
+            i.g.text(t("Ikony aplikácií", "App icons"), [10.0, h - 26.0, w - 20.0, 18.0], 11.0, 500, 0, c, 0.5 * (1.0 - rest) * a);
+        }
+        Content::Control if m.win_panel => {
+            let st = &m.status;
+            if let Some(p) = &m.player {
+                let (icon, art) = still.first().map_or((None, None), |s| (s.0.as_ref(), s.1.as_ref()));
+                let left = if let Some(b) = icon {
+                    i.picture(b, [22.0, 15.0, 22.0, 22.0], a);
+                    52.0
+                } else {
+                    22.0
+                };
+                i.g.text(&p.app, [left, 14.0, w - left - 22.0, 24.0], 15.0, 500, -1, c, 0.96 * a);
+                let r = [22.0, 48.0, 66.0, 66.0];
+                match art {
+                    Some(b) => i.cover(b, r, 7.0, a),
+                    None => i.g.rrect(r, 7.0, c, 0.12 * a),
+                }
+                i.g.text(&p.title, [104.0, 52.0, w - 124.0, 26.0], 16.0, 500, -1, c, 0.98 * a);
+                i.g.text(&p.artist, [104.0, 78.0, w - 124.0, 22.0], 13.5, 500, -1, c, 0.8 * a);
+                for act in [Act::Prev, Act::Play, Act::Next] {
+                    let (r, f) = (at(act), f.get(act));
+                    let (x, y) = (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
+                    i.g.rrect(r, 10.0, c, 0.11 * f.hover.x * a);
+                    let k = 1.0 - 0.14 * f.press.x;
+                    let bar = |dx: f32, w: f32, h: f32| i.g.rrect([x + (dx - w / 2.0) * k, y - h / 2.0 * k, w * k, h * k], 1.6, c, 0.96 * a);
+                    match act {
+                        Act::Prev => {
+                            bar(-10.0, 3.0, 20.0);
+                            i.icon(icons::PLAY_BACK, (x + 1.5 * k, y), 30.0 * k, 5.5, c, 0.96 * a);
+                        }
+                        Act::Next => {
+                            bar(10.0, 3.0, 20.0);
+                            i.icon(icons::PLAY, (x - 1.5 * k, y), 30.0 * k, 5.5, c, 0.96 * a);
+                        }
+                        _ if p.playing => {
+                            bar(-5.5, 7.0, 22.0);
+                            bar(5.5, 7.0, 22.0);
+                        }
+                        _ => i.icon(icons::PLAY, (x + 1.0, y), 36.0 * k, 6.5, c, 0.96 * a),
+                    }
+                }
+            }
+            let cable = st.net == crate::status::Net::Cable;
+            let wifi = st.networks.iter().find(|n| n.on).map_or("Wi-Fi", |n| n.name.as_str());
+            let blue = st.devices.first().filter(|d| d.1 && st.bluetooth == Some(true)).map_or("Bluetooth", |d| d.0.as_str());
+            for (n, (icon, body)) in CELLS.into_iter().enumerate() {
+                let (picture, name) = match icon {
+                    Act::Wifi if st.wifi.is_none() || cable && st.wifi != Some(true) => (m.net_icon(), if cable { "Ethernet" } else { t("Sieť", "Network") }),
+                    Act::Wifi => (icons::WIFI, wifi),
+                    Act::Bluetooth => (icons::BLUETOOTH, blue),
+                    Act::Airplane => (icons::PLANE, t("Režim lietadlo", "Flight mode")),
+                    Act::Night => (icons::SUNSET, t("Nočné svetlo", "Night light")),
+                    Act::Hotspot => (icons::HOTSPOT, t("Mobilný hotspot", "Mobile hotspot")),
+                    Act::Access => (icons::PERSON, t("Zjednodušenie ovládania", "Accessibility")),
+                    Act::Saver => (icons::LEAF, t("Šetrič energie", "Energy saver")),
+                    Act::Captions => (icons::CAPTIONS, t("Živé titulky", "Live captions")),
+                    _ => (icons::SHARE, t("Zdieľanie v okolí", "Nearby sharing")),
+                };
+                let more = f.get(body);
+                kit.cell(cell(m, n), picture, name, &f.get(icon), (icon != body).then_some(&more), icon == Act::Access);
+            }
+            let (one, two) = cuts(m);
+            for y in [one, two] {
+                i.g.rrect([0.0, y, w, 1.0], 0.0, c, 0.13 * a);
+            }
+            let (bright, s) = sliders(m);
+            if let (Some(r), Some(v)) = (bright, m.bright) {
+                kit.thick(r, v, &f.get(Act::Bright));
+                i.icon(icons::SUN, (r[0] + 17.0, r[1] + r[3] / 2.0), 19.0, 1.6, c, 0.94 * a);
+            }
+            kit.thick(s, m.volume.map_or(0.0, |v| if v.1 { 0.0 } else { v.0 }), &f.get(Act::Volume));
+            kit.bare(at(Act::Mute), m.volume_icon(), 19.0, 1.6, &f.get(Act::Mute));
+            let (r, o) = (at(Act::Outputs), f.get(Act::Outputs));
+            kit.bare(r, "", 0.0, 1.0, &o);
+            let y = r[1] + r[3] / 2.0;
+            i.icon(icons::SPEAKER, (r[0] + 15.0, y), 18.0, 1.6, c, 0.94 * a);
+            i.icon(icons::CHEVRON_RIGHT, (r[0] + 32.0 + 2.0 * o.hover.x, y), 14.0, 1.7, c, 0.85 * a);
+            kit.bare(at(Act::Settings), icons::SETTINGS, 19.0, 1.6, &f.get(Act::Settings));
         }
         Content::Control => {
             let st = &m.status;
@@ -900,6 +1071,17 @@ mod tests {
         m.bright = Some(0.5);
         m.weather = Some(Weather::NoPlace);
         let wins = vec![(1, "a".into(), 1.7), (2, "b".into(), 0.4), (3, "c".into(), 9.0)];
+        m.tray = vec![Default::default(); 7];
+        let (w, h, _) = Content::Tray.size(&m, |_, _, _| 50.0);
+        assert!(Content::Tray.buttons(&m).iter().all(|(_, r)| r[0] + r[2] <= w && r[1] + r[3] <= h));
+        for player in [None, Some(Default::default())] {
+            let m = Model { win_panel: true, bright: Some(0.5), player, ..Default::default() };
+            let (w, h, _) = Content::Control.size(&m, |_, _, _| 50.0);
+            let b = Content::Control.buttons(&m);
+            assert!(b.iter().all(|(_, r)| r[0] >= 0.0 && r[1] >= 0.0 && r[0] + r[2] <= w && r[1] + r[3] <= h));
+            let at = |a: Act| b.iter().find(|b| b.0 == a).unwrap().1;
+            assert!(at(Act::Bright)[1] + at(Act::Bright)[3] <= at(Act::Volume)[1] && at(Act::Mute)[0] + 38.0 <= at(Act::Volume)[0] + 2.0);
+        }
         for c in [Content::Control, Content::Network, Content::Outputs, Content::Bluetooth, Content::Weather, Content::Preview(wins, "App".into())] {
             let (w, h, _) = c.size(&m, |_, _, _| 50.0);
             let b = c.buttons(&m);

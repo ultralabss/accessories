@@ -5,6 +5,10 @@ mod appmenu;
 mod apps;
 mod aside;
 mod away;
+/// Which VPNs are connected, as the island finds out.
+#[path = "../../island/src/vpn.rs"]
+#[allow(dead_code)]
+mod adapters;
 #[allow(dead_code)]
 #[path = "../../island/src/audio.rs"]
 mod audio;
@@ -28,7 +32,12 @@ mod fullscreen;
 #[path = "../../island/src/gfx.rs"]
 mod gfx;
 mod icons;
+#[allow(dead_code)]
+#[path = "../../island/src/media.rs"]
+mod media;
 mod edges;
+mod fan;
+mod stack;
 mod shade;
 mod snapbar;
 mod sound;
@@ -67,7 +76,7 @@ use fullscreen::State;
 use pop::{Act, Content, Dir, Item, Pop};
 use std::{
     cell::RefCell,
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     io::Write,
     path::PathBuf,
     sync::{
@@ -106,6 +115,8 @@ const WM_BRIGHT: u32 = WM_APP + 10;
 const WM_PEEK: u32 = WM_APP + 11;
 const WM_DESKMENU: u32 = WM_APP + 12;
 const WM_APPBAR: u32 = WM_APP + 13;
+const WM_STACK: u32 = WM_APP + 14;
+const WM_MEDIA: u32 = WM_APP + 15;
 
 pub fn data_dir() -> PathBuf {
     let d = PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("Ultra Accessories");
@@ -158,6 +169,8 @@ enum Win {
     Side,
     /// The strip on both sides of the dock.
     Row,
+    /// The downloads spread out.
+    Fan,
 }
 // Window procedures only queue; the main loop owns all state, so nested messages never re-enter it.
 enum Event {
@@ -197,7 +210,7 @@ fn push(e: Event) {
 extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     if let Some(win) = INPUTS.with_borrow(|i| i.iter().find(|i| i.0 == h.0 as isize).map(|i| i.1)) {
         match m {
-            WM_CHAR | WM_KEYDOWN | WM_MOUSEMOVE | WM_MOUSELEAVE | WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP | WM_MOUSEWHEEL | WM_DISPLAYCHANGE | WM_DPICHANGED | WM_TIMECHANGE | WM_BACKGROUND..=WM_APPBAR => {
+            WM_CHAR | WM_KEYDOWN | WM_MOUSEMOVE | WM_MOUSELEAVE | WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP | WM_MOUSEWHEEL | WM_DISPLAYCHANGE | WM_DPICHANGED | WM_TIMECHANGE | WM_BACKGROUND..=WM_MEDIA => {
                 push(Event::Input(win, m, w, l));
                 return LRESULT(0);
             }
@@ -218,7 +231,7 @@ extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                 // The process ends when this returns, so the taskbar has to be back by then.
                 if win == Win::Bar {
                     tray::stop();
-                    snapbar::restore();
+                    snapbar::restore(true);
                     taskbar::restore();
                 }
                 return LRESULT(0);
@@ -325,6 +338,8 @@ const TOP: f32 = 8.0;
 const HALF: f32 = 40.0;
 /// Between the bar and the island.
 const GAP: f32 = 8.0;
+/// From the bar to the corner of the screen in a dock as wide as the screen.
+const EDGE: f32 = 8.0;
 
 /// The piece of the bar on the other side of the island.
 struct Tail {
@@ -369,6 +384,7 @@ enum Menu {
     /// Stands in for a menu that cannot be read.
     Short(tray::Icon),
     Bin,
+    Downloads(Vec<PathBuf>),
 }
 struct OpenMenu {
     menu: Menu,
@@ -403,6 +419,8 @@ struct App {
     tail: Option<Tail>,
     /// Where the island was when the bar was laid out.
     beside: Option<(f32, f32)>,
+    /// The same of the menu on the left.
+    menu_end: f32,
     /// The bar's window reaches across the island, and whether it should.
     wide: (bool, bool),
     /// What `place_inputs` last cut the bar's input window to.
@@ -428,11 +446,22 @@ struct App {
     left_at: Option<Instant>,
     hold: Hold,
     started: HashMap<String, Instant>,
+    /// When Windows' bar of layouts gets its place back after a drag.
+    bar_back: Option<Instant>,
     recent: Vec<isize>,
     icons: HashMap<String, apps::Pixels>,
     icon_slot: apps::IconSlot,
     icon_tx: Sender<String>,
     asked: Vec<String>,
+    fan: fan::Fan,
+    media_slot: media::Slot,
+    /// Only once the control centre shows what plays.
+    media_tx: Option<Sender<media::Cmd>>,
+    /// Program and cover of what plays: icon in `icons`, number of the cover.
+    media_of: (String, u32),
+    /// The bin and the downloads.
+    stack: stack::Stack,
+    stack_slot: stack::Slot,
 
     sound_tx: Sender<sound::Cmd>,
     status_slot: status::Slot,
@@ -461,6 +490,12 @@ struct App {
     room_for: Option<(RECT, Instant, u8)>,
     /// Windows that were minimized then.
     room_later: (RECT, Vec<isize>),
+    /// Windows there have been, and when to look whether a new one lies on the dock.
+    seen: Option<HashSet<isize>>,
+    fresh: Vec<(Instant, isize)>,
+    /// How often in a row Windows did not know our strips, and the window moved last with how often.
+    forgot: u32,
+    kept: (isize, u32),
     /// The display mode has changed; looked at once it has settled.
     screen_at: Option<Instant>,
     /// Item of the bar the panel belongs to.
@@ -514,8 +549,8 @@ struct App {
 }
 
 impl App {
-    fn new(w: [HWND; 15], shade: HWND) -> Result<App> {
-        let [bar, bar_in, dock, dock_in, tip, tip_in, panel, panel_in, side, side_in, edges, desk, desk_in, desk_side, desk_side_in] = w;
+    fn new(w: [HWND; 17], shade: HWND) -> Result<App> {
+        let [bar, bar_in, dock, dock_in, tip, tip_in, panel, panel_in, side, side_in, edges, desk, desk_in, desk_side, desk_side_in, fan, fan_in] = w;
         let cfg = Config::load();
         set_language(&cfg.lang);
         let mut anim = BOOL(1);
@@ -525,6 +560,8 @@ impl App {
         let tray_slot = traymenu::Slot::default();
         let peek_slot = peek::Slot::default();
         let weather_slot = weather::Slot::default();
+        let stack_slot = stack::Slot::default();
+        stack::start(bar_in, WM_STACK, stack_slot.clone());
         let mut a = App {
             screen: Screen::read(),
             bar: Surface::new(bar),
@@ -537,10 +574,11 @@ impl App {
             side_of: None,
             side_next: None,
             desk: deskpop::DeskPop::new([desk, desk_in, desk_side, desk_side_in], bar_in, WM_DESKMENU, 5),
-            d: bar::Model { sk: slovak(), vpn: vpn::Menu::new(slovak()), open: cfg.tray_open, battery: status::battery(), lang: status::language(), ..Default::default() },
+            d: bar::Model { sk: slovak(), vpn: vpn::Menu::new(slovak()), open: cfg.tray_open && !cfg.tray_menu, tray_menu: cfg.tray_menu, win_panel: cfg.win_panel, battery: status::battery(), lang: status::language(), ..Default::default() },
             layout: Layout { size: (0.0, bar::LINE), items: vec![] },
             tail: None,
             beside: None,
+            menu_end: 0.0,
             wide: (false, false),
             cut: Default::default(),
             fold: None,
@@ -562,11 +600,18 @@ impl App {
             left_at: None,
             hold: Hold::None,
             started: Default::default(),
+            bar_back: None,
             recent: vec![],
             icons: Default::default(),
             icon_tx: apps::icon_loader(bar_in, WM_ICON, icon_slot.clone()),
             icon_slot,
             asked: vec![],
+            fan: fan::Fan::new(fan, fan_in),
+            media_slot: Default::default(),
+            media_tx: None,
+            media_of: Default::default(),
+            stack: Default::default(),
+            stack_slot,
             sound_tx: sound::start(bar_in, WM_VOLUME, WM_AUDIODEV),
             moved: None,
             shade: shade::Shade::new(shade),
@@ -588,6 +633,10 @@ impl App {
             push_at: None,
             room_for: None,
             room_later: (RECT::default(), vec![]),
+            seen: None,
+            fresh: vec![],
+            forgot: 0,
+            kept: (0, 0),
             screen_at: None,
             panel_at: Hit::Control,
             vpn_seen: false,
@@ -621,6 +670,7 @@ impl App {
             cfg,
         };
         a.order_weather();
+        a.follow_media();
         a.watch_windows();
         a.apps.refresh();
         a.sync_cells(true);
@@ -662,15 +712,28 @@ impl App {
     fn top(&self) -> f32 {
         if self.cfg.attached { 0.0 } else { TOP }
     }
+    /// Between the edge of the screen and the dock.
+    fn gap(&self) -> f32 {
+        if self.cfg.full { 0.0 } else { dock::GAP }
+    }
+    /// The bar lies in the glass of a dock as wide as the screen.
+    fn inside(&self) -> bool {
+        self.cfg.full && self.cfg.dock && self.cfg.place == Place::Dock
+    }
+    /// What other windows keep clear of.
+    fn dock_room(&self) -> f32 {
+        let bar = if let Form::Column(t) = self.form() { self.gap() + t } else { 0.0 };
+        self.dock_reach().max(bar) + if self.cfg.full { 0.0 } else { 4.0 }
+    }
     fn dock_reach(&self) -> f32 {
-        dock::GAP + self.size + dock::PAD * 2.0
+        self.gap() + self.size + dock::PAD * 2.0
     }
     fn dock_depth(&self) -> f32 {
         // Enough for the largest size, so dragging the divider needs no new window.
-        dock::GAP + dock::PAD * 2.0 + config::SIZES.1 * (1.0 + dock::GROW) + 24.0
+        self.gap() + dock::PAD * 2.0 + config::SIZES.1 * (1.0 + dock::GROW) + 24.0
     }
     fn stand(&self) -> Stand {
-        Stand { edge: self.cfg.edge, mid: self.dock_mid.x, depth: self.dock_depth(), size: self.size }
+        Stand { edge: self.cfg.edge, mid: self.dock_mid.x, depth: self.dock_depth(), size: self.size, gap: self.gap(), full: self.cfg.full.then(|| self.edge_len()) }
     }
 
     /// Windows, reserved strips and capture, after anything that changes where things are.
@@ -735,8 +798,7 @@ impl App {
     }
 
     fn dock_strip(&self) -> RECT {
-        let reach = self.dock_reach().max(if let Form::Column(t) = self.form() { dock::GAP + t } else { 0.0 }) + 4.0;
-        self.screen.along(self.cfg.edge, reach)
+        self.screen.along(self.cfg.edge, self.dock_room())
     }
     /// Makes room for a dock that has come to another edge, once Windows has moved the free part
     /// of the screen. Later, windows may go under it.
@@ -764,7 +826,7 @@ impl App {
         }
         // Beside a dock on the left or right only maximized windows keep their distance.
         if self.cfg.dock && self.cfg.edge == Edge::Bottom {
-            r.bottom -= px(self.dock_reach() + 4.0);
+            r.bottom -= px(self.dock_room());
         }
         r
     }
@@ -850,6 +912,10 @@ impl App {
                     [&mut self.bar, &mut self.dock][n].plain();
                     self.draw(n, false)?;
                     unsafe { SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW)? };
+                    if self.inside() && self.up[0] {
+                        // The bar lies on the glass of the dock.
+                        unsafe { SetWindowPos(self.bar.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)? };
+                    }
                 }
                 slide::Act::Hide => {
                     self.up[n] = false;
@@ -865,7 +931,7 @@ impl App {
 
     fn show_windows(&mut self) {
         let on = [self.bar_on(), self.dock_on()];
-        for (n, (h, input)) in [(self.bar.hwnd, self.bar_in), (self.dock.hwnd, self.dock_in)].into_iter().enumerate() {
+        for (n, (h, input)) in [(self.bar.hwnd, self.bar_in), (self.dock.hwnd, self.dock_in)].into_iter().enumerate().rev() {
             unsafe {
                 if on[n] && self.slides(n) {
                     // Takes the mouse only once it is seen, see `prove`.
@@ -891,6 +957,7 @@ impl App {
             self.panel.close();
         }
         if !on[1] {
+            self.fan.close();
             self.tip.close();
         }
         for (n, show) in [&mut self.bar_show, &mut self.dock_show].into_iter().enumerate() {
@@ -939,7 +1006,7 @@ impl App {
         }
     }
     fn affinity(&self, mode: WINDOW_DISPLAY_AFFINITY) -> bool {
-        [self.bar.hwnd, self.dock.hwnd, self.tip.surface.hwnd, self.panel.surface.hwnd, self.side.surface.hwnd, self.desk.menu.surface.hwnd, self.desk.side.surface.hwnd].into_iter().all(|h| unsafe { SetWindowDisplayAffinity(h, mode) }.is_ok())
+        [self.bar.hwnd, self.dock.hwnd, self.tip.surface.hwnd, self.panel.surface.hwnd, self.side.surface.hwnd, self.desk.menu.surface.hwnd, self.desk.side.surface.hwnd, self.fan.surface.hwnd].into_iter().all(|h| unsafe { SetWindowDisplayAffinity(h, mode) }.is_ok())
     }
     fn capture_mask(&self) {
         let on = [self.bar_on(), self.dock_on(), self.dock_on() && self.tip.visible(), self.bar_on() && self.panel.visible(), self.bar_on() && self.side.visible(), self.desk.looks()];
@@ -969,12 +1036,18 @@ impl App {
         set_language(&new.lang);
         self.d.sk = slovak();
         self.d.vpn.sk = slovak();
-        if self.d.open != new.tray_open && !self.d.tray.is_empty() {
+        let open = new.tray_open && !new.tray_menu;
+        if self.d.open != open && !self.d.tray.is_empty() {
             // Filled by the layout that follows.
             let none = || Layout { size: (0.0, 0.0), items: vec![] };
             self.fold = Some((none(), none()));
         }
-        self.d.open = new.tray_open;
+        self.d.open = open;
+        if (new.tray_menu, new.win_panel) != (old.tray_menu, old.win_panel) {
+            self.panel.close();
+        }
+        (self.d.tray_menu, self.d.win_panel) = (new.tray_menu, new.win_panel);
+        self.follow_media();
         self.size = new.size;
         if new.tray_glass != old.tray_glass {
             self.d.tray = tray::icons(new.tray_glass);
@@ -982,16 +1055,17 @@ impl App {
         if (new.weather, new.weather_place) != (old.weather, old.weather_place) {
             self.order_weather();
         }
-        let moved = (new.edge, new.place, new.dock, new.bar, new.attached) != (old.edge, old.place, old.dock, old.bar, old.attached);
+        let moved = (new.edge, new.place, new.dock, new.bar, new.attached, new.full) != (old.edge, old.place, old.dock, old.bar, old.attached, old.full);
         if moved {
+            self.fan.close();
             self.tip.close();
             self.panel.close();
             // What comes to another place grows again there, the other one stays as it is.
             let beside = (new.place == Place::Dock) != (old.place == Place::Dock);
-            if beside || new.edge != old.edge && new.place == Place::Dock {
+            if beside || (new.edge, new.full) != (old.edge, old.full) && new.place == Place::Dock {
                 self.bar_show = Spring::at(0.0);
             }
-            if beside || new.edge != old.edge {
+            if beside || (new.edge, new.full) != (old.edge, old.full) {
                 self.dock_show = Spring::at(0.0);
             }
         }
@@ -999,7 +1073,7 @@ impl App {
             self.taskbar_mode();
         }
         self.sync_cells(false);
-        if (new.edge, new.dock) != (old.edge, old.dock) {
+        if (new.edge, new.dock, new.full) != (old.edge, old.dock, old.full) {
             // From the first of several quick changes on.
             let was = self.room_for.map_or_else(|| block::work(self.screen.m), |r| r.0);
             self.room_for = Some((was, Instant::now() + Duration::from_millis(120), 8));
@@ -1012,6 +1086,39 @@ impl App {
         Ok(())
     }
 
+    /// Asks Windows what plays, for the control centre that shows it.
+    fn follow_media(&mut self) {
+        if self.cfg.win_panel && self.media_tx.is_none() {
+            self.media_tx = Some(media::start(self.bar_in, WM_MEDIA, self.media_slot.clone()));
+        }
+        self.take_media();
+        let _ = self.status_tx.send(status::Cmd::Tether(self.cfg.win_panel));
+    }
+    fn take_media(&mut self) {
+        let new = self.media_slot.lock().unwrap().clone().filter(|_| self.cfg.win_panel);
+        let was = self.d.player.is_some();
+        self.d.player = new.map(|m| {
+            let old = self.d.player.take().unwrap_or_default();
+            // The dock knows most of them by a proper name.
+            let exe = |p: &str| p.rsplit('\\').next().unwrap_or("").to_lowercase();
+            let known = self.apps.list.iter().find(|a| a.id.aumid.as_deref() == Some(&m.app) || exe(&a.id.exe) == m.app.to_lowercase() && !m.app.is_empty());
+            let (app, icon) = known.map_or_else(|| (player_name(&m.app), format!("shell:AppsFolder\\{}", m.app)), |a| (a.name.clone(), a.open.clone()));
+            if !m.app.is_empty() && !self.asked.contains(&icon) {
+                self.asked.push(icon.clone());
+                let _ = self.icon_tx.send(icon.clone());
+            }
+            let art = if self.media_of.1 == m.art_id && old.art.is_some() == m.art.is_some() { old.art } else { m.art.as_ref().and_then(|a| gfx::decode_pixels(a, Some(256)).ok()).map(std::sync::Arc::new) };
+            let same = self.media_of == (icon.clone(), m.art_id);
+            let picture = if same && old.icon.is_some() { old.icon } else { self.icons.get(&icon).cloned().map(std::sync::Arc::new) };
+            self.media_of = (icon, m.art_id);
+            bar::Player { app, icon: picture, art, title: m.title, artist: m.artist, playing: m.playing, rev: old.rev + 1 }
+        });
+        self.panel.surface.dirty = true;
+        if was != self.d.player.is_some() && self.panel.content == Content::Control {
+            self.refit();
+        }
+    }
+
     /// The Windows taskbar may go only while there is a dock to replace it.
     fn taskbar_mode(&mut self) {
         if self.cfg.dock && self.cfg.hide_taskbar {
@@ -1019,7 +1126,7 @@ impl App {
         } else {
             aside::run(taskbar::restore);
         }
-        if self.cfg.block { snapbar::hide() } else { snapbar::restore() }
+        if self.cfg.block { snapbar::hide() } else { snapbar::restore(false) }
         self.real_taskbar = taskbar::real().map_or(0, |h| h.0 as isize);
     }
 
@@ -1065,6 +1172,11 @@ impl App {
         let at = |x: i32| (x - self.screen.m.left) as f32 / self.screen.s;
         (r.right > r.left).then(|| (at(r.left), at(r.right)))
     }
+    /// Where the menu of the program in front ends, which begins in the upper left corner.
+    fn app_menu_end(&self) -> f32 {
+        let at = unsafe { FindWindowW(w!("UltraAppMenu"), None).map_or(0, |h| GetPropW(h, w!("UltraAccessories.AppMenu")).0 as isize) };
+        if at > 0 { (at as i32 - self.screen.m.left) as f32 / self.screen.s } else { 0.0 }
+    }
     /// Left edge of the bar's window at the top of the screen.
     fn bar_left(&self) -> f32 {
         if self.wide.0 { 0.0 } else { self.screen.w() / 2.0 + HALF }
@@ -1086,6 +1198,8 @@ impl App {
         // Without an island its usual place stays free.
         self.beside = self.island_ends();
         let island = self.beside.unwrap_or(if self.cfg.place == Place::Corner { (half - 142.0, half + 142.0) } else { (half - 46.0, half + 46.0) });
+        self.menu_end = self.app_menu_end();
+        let beyond = island.0 - GAP - if self.menu_end > 0.0 { self.menu_end + GAP } else { 8.0 };
         let from = self.bar_left();
         let max = match form {
             Form::Line => 2.0 * half - 8.0 - (island.1 + GAP).max(half + HALF),
@@ -1098,9 +1212,9 @@ impl App {
             if form == Form::Line {
                 // An open island with something beside it, and all icons out.
                 let was = std::mem::replace(&mut self.d.open, true);
-                self.wide.1 = !self.d.tray.is_empty() && bar::layout(&self.d, form, f32::MAX, measure).size.0 > half - 300.0;
+                self.wide.1 = !self.d.tray.is_empty() && !self.d.tray_menu && bar::layout(&self.d, form, f32::MAX, measure).size.0 > half - 300.0;
                 self.d.open = was;
-                (self.layout, over) = if self.wide.0 { bar::split(&self.d, max, island.0 - GAP - 8.0, measure) } else { (bar::layout(&self.d, form, max, measure), None) };
+                (self.layout, over) = if self.wide.0 { bar::split(&self.d, max, beyond, measure) } else { (bar::layout(&self.d, form, max, measure), None) };
             } else {
                 self.wide.1 = false;
                 self.layout = bar::layout(&self.d, form, max, measure);
@@ -1124,7 +1238,7 @@ impl App {
                 let was = std::mem::replace(&mut self.d.open, false);
                 let closed = bar::layout(&self.d, form, max, measure);
                 self.d.open = true;
-                let open = if self.wide.0 && form == Form::Line { bar::split(&self.d, max, island.0 - GAP - 8.0, measure).0 } else { bar::layout(&self.d, form, max, measure) };
+                let open = if self.wide.0 && form == Form::Line { bar::split(&self.d, max, beyond, measure).0 } else { bar::layout(&self.d, form, max, measure) };
                 self.fold = Some((closed, open));
                 self.d.open = was;
             }
@@ -1137,7 +1251,12 @@ impl App {
         let mid = self.edge_len() / 2.0;
         let beside = self.cfg.bar && self.cfg.place == Place::Dock;
         self.dock_len.to = len;
-        self.dock_mid.to = if beside { mid - (long + dock::GAP) / 2.0 } else { mid };
+        self.dock_mid.to = match (beside, self.cfg.full) {
+            // In the middle of the screen as long as the bar at the end leaves room for that.
+            (true, true) => mid.min(2.0 * mid - long - 2.0 * EDGE - len / 2.0),
+            (true, false) => mid - (long + dock::GAP) / 2.0,
+            _ => mid,
+        };
         let snap_dock = self.dock_show.x == 0.0;
         if snap_dock {
             self.dock_len = Spring::at(self.dock_len.to);
@@ -1145,6 +1264,7 @@ impl App {
         }
         // Along the edge at the dock, else from the left side of the bar's window.
         self.bar_x.to = match self.cfg.place {
+            Place::Dock if self.cfg.full => 2.0 * mid - long - EDGE,
             Place::Dock => self.dock_mid.to + len / 2.0 + dock::GAP,
             Place::Corner => 2.0 * half - from - 8.0 - long,
             Place::Island => {
@@ -1166,7 +1286,7 @@ impl App {
             _ => {
                 let st = self.stand();
                 let thick = if let Form::Column(t) = self.form() { t } else { st.thick() };
-                let r = st.rect(x, x + len, dock::GAP, dock::GAP + thick);
+                let r = st.rect(x, x + len, self.gap(), self.gap() + thick);
                 // `rect` counts from the middle of the dock, `x` from the start of the edge.
                 if self.vertical() { [r[0], r[1] - st.mid, r[2], r[3]] } else { [r[0] - st.mid, r[1], r[2], r[3]] }
             }
@@ -1187,8 +1307,16 @@ impl App {
         let mut old: Vec<Cell> = std::mem::take(&mut self.cells);
         let mut want = vec![(Kind::Start, "start".to_string(), String::new())];
         want.extend(self.apps.list.iter().enumerate().map(|(i, a)| (Kind::App(i), format!("{}|{}", a.id.aumid.as_deref().unwrap_or(""), a.id.exe).to_lowercase(), a.open.clone())));
-        want.push((Kind::Divider, "divider".into(), String::new()));
-        want.push((Kind::Bin, "bin".into(), "shell:RecycleBinFolder".into()));
+        if self.cfg.downloads || self.cfg.bin {
+            want.push((Kind::Divider, "divider".into(), String::new()));
+        }
+        if self.cfg.downloads {
+            let icon = self.stack.files.first().map_or("shell:Downloads".into(), |f| fan::key(&f.path));
+            want.push((Kind::Downloads, "downloads".into(), icon));
+        }
+        if self.cfg.bin {
+            want.push((Kind::Bin, "bin".into(), if self.stack.full { "bin:full" } else { "bin:empty" }.into()));
+        }
         let keys: Vec<String> = want.iter().map(|w| w.1.clone()).collect();
         let mut out: Vec<Cell> = vec![];
         for (kind, key, icon) in want {
@@ -1201,7 +1329,7 @@ impl App {
                 None => Cell::new(kind.clone(), key, icon.clone()),
             };
             c.kind = kind;
-            c.icon = icon;
+            c.show(icon);
             c.grow.to = 1.0;
             if first {
                 c.grow = Spring::at(1.0);
@@ -1217,6 +1345,11 @@ impl App {
             if !c.icon.is_empty() && !self.asked.contains(&c.icon) {
                 self.asked.push(c.icon.clone());
                 let _ = self.icon_tx.send(c.icon.clone());
+            }
+            if c.icon == "bin:empty" && !self.asked.iter().any(|a| a == "bin:full") {
+                // Ready for the moment something goes in.
+                self.asked.push("bin:full".into());
+                let _ = self.icon_tx.send("bin:full".into());
             }
             out.push(c);
         }
@@ -1264,12 +1397,77 @@ impl App {
         }
     }
 
+    /// The bin or the downloads have changed.
+    fn restack(&mut self) {
+        let new = self.stack_slot.lock().unwrap().clone();
+        let old = std::mem::replace(&mut self.stack, new);
+        let keys: Vec<String> = self.stack.files.iter().map(|f| fan::key(&f.path)).collect();
+        let first = old.folder.as_os_str().is_empty();
+        self.sync_cells(false);
+        if let (Some(c), false) = (self.cells.iter_mut().find(|c| c.kind == Kind::Downloads), first || self.reduced) {
+            // A file has arrived: it hops once.
+            if self.stack.files.first().is_some_and(|f| !old.files.contains(f)) {
+                c.hop.v = 13.0;
+            }
+        }
+        if self.cfg.downloads {
+            for k in &keys {
+                if !self.asked.contains(k) {
+                    self.asked.push(k.clone());
+                    let _ = self.icon_tx.send(k.clone());
+                }
+            }
+        }
+        let used = |k: &str| !k.starts_with("file:") || keys.iter().any(|x| x == k) || self.cells.iter().any(|c| c.was == k);
+        self.asked.retain(|k| used(k));
+        self.icons.retain(|k, _| used(k));
+        self.dock.keep(used);
+        self.relayout();
+    }
+    /// Middle of an enlarged icon on the screen, and from there to the edge of the dock.
+    fn fan_foot(&self, i: usize) -> ((i32, i32), f32) {
+        let k = if self.cfg.zoom { 1.0 + dock::GROW } else { 1.0 };
+        let mid = self.gap() + dock::PAD + self.size * k / 2.0;
+        let x = self.dock.area.left as f32 + (self.dock_mid.x + self.cells[i].at.to) * self.screen.s;
+        ((x.round() as i32, self.screen.m.bottom - (mid * self.screen.s).round() as i32), self.size * k / 2.0 + dock::PAD)
+    }
+    /// Spreads the downloads out, or puts them back.
+    fn spread(&mut self, i: usize) {
+        if self.fan.is_open() {
+            return self.fan.close();
+        }
+        if self.stack.files.is_empty() {
+            return apps::open(&self.stack.folder.to_string_lossy());
+        }
+        if self.vertical() {
+            // Beside the dock there is no room for a curve.
+            let all = &self.stack.files;
+            let sk = self.d.sk;
+            let mut items: Vec<Item> = all.iter().enumerate().map(|(n, f)| Item { icon: self.icons.get(&fan::key(&f.path)).map(|p| std::sync::Arc::new(p.clone())), ..Item::new(10 + n as u32, &f.name, false) }).collect();
+            items.push(Item::default());
+            items.push(Item::new(1, &fan::more(self.stack.count - all.len(), sk), false));
+            let paths = all.iter().map(|f| f.path.clone()).collect();
+            let at = self.tip_at(i);
+            self.tip_of = Some(self.cells[i].key.clone());
+            return self.popup(Win::Tip, at, items, Menu::Downloads(paths));
+        }
+        let (at, reach) = self.fan_foot(i);
+        pressed();
+        if let Err(e) = self.fan.open(&self.stack, at, reach, self.screen.m, self.screen.s, self.d.sk) {
+            log(&format!("downloads: {e}"));
+        }
+    }
+
     fn click(&mut self, i: usize) {
         self.tip.close();
         self.over = None;
+        if self.cells[i].kind != Kind::Downloads {
+            self.fan.close();
+        }
         match self.cells[i].kind {
             Kind::Start => search_or(&[VK_LWIN]),
             Kind::Bin => apps::open("shell:RecycleBinFolder"),
+            Kind::Downloads => self.spread(i),
             Kind::Divider => {}
             Kind::App(n) => {
                 let w = self.apps.list[n].windows.clone();
@@ -1311,7 +1509,7 @@ impl App {
         if self.cfg.dock && self.dock_on() {
             for (c, (at, k)) in self.cells.iter().zip(&l.cells) {
                 if let Kind::App(n) = c.kind {
-                    let r = st.rect(*at, *at, dock::GAP + dock::PAD, dock::GAP + dock::PAD + self.size * k);
+                    let r = st.rect(*at, *at, st.gap + dock::PAD, st.gap + dock::PAD + self.size * k);
                     let p = (a.left + ((r[0] + r[2] / 2.0) * self.screen.s) as i32, a.top + ((r[1] + r[3] / 2.0) * self.screen.s) as i32);
                     v.extend(self.apps.list.get(n).into_iter().flat_map(|p| &p.windows).map(|h| (*h, p.0, p.1)));
                 }
@@ -1370,14 +1568,14 @@ impl App {
         self.cells.iter().enumerate().position(|(i, c)| {
             let (at, k) = l.cells[i];
             let half = if c.kind == Kind::Divider { 7.0 } else { self.size * k / 2.0 + 4.0 };
-            c.grow.to > 0.0 && (p - at).abs() <= half && far <= dock::GAP + dock::PAD + self.size * k + 6.0
+            c.grow.to > 0.0 && (p - at).abs() <= half && far <= self.gap() + dock::PAD + self.size * k + 6.0
         })
     }
 
     /// The strip of the dock beside it, below all windows and just above the desktop.
     fn place_row(&self) {
         unsafe {
-            if self.cfg.dock && self.cfg.desktop && !self.full() {
+            if self.cfg.dock && self.cfg.desktop && !self.cfg.full && !self.full() {
                 let r = self.screen.along(self.cfg.edge, self.dock_reach());
                 let _ = SetWindowPos(self.row, Some(HWND_BOTTOM), r.left, r.top, width(r), height(r), SWP_NOACTIVATE | SWP_SHOWWINDOW);
             } else {
@@ -1397,6 +1595,12 @@ impl App {
         if let (Some(n), None) = (app, top) {
             self.launch(n);
         }
+    }
+    /// The last few pixels at the end of a dock as wide as the screen show the desktop, like those
+    /// of the taskbar.
+    fn corner(&self) -> bool {
+        let (x, y) = self.pointer;
+        self.cfg.full && self.cfg.dock && self.cfg.desktop && if self.vertical() { y } else { x } >= self.edge_len() - EDGE
     }
     fn row_event(&mut self, m: u32) {
         match m {
@@ -1460,6 +1664,10 @@ impl App {
                     self.dock.dirty = true;
                 }
             }
+            WM_LBUTTONUP if self.corner() && matches!(self.hold, Hold::None) => {
+                self.tip.close();
+                self.away.send(self.screen.m);
+            }
             WM_LBUTTONUP => {
                 let _ = unsafe { ReleaseCapture() };
                 for c in &mut self.cells {
@@ -1490,6 +1698,7 @@ impl App {
             }
             WM_RBUTTONUP => {
                 self.tip.close();
+                self.fan.close();
                 self.over = None;
                 match self.cell_at(&self.lens()) {
                     Some(i) if matches!(self.cells[i].kind, Kind::App(_)) => self.app_menu(i),
@@ -1500,12 +1709,32 @@ impl App {
                         self.tip_of = Some(self.cells[i].key.clone());
                         self.popup(Win::Tip, at, items, Menu::Bin);
                     }
+                    Some(i) if matches!(self.cells[i].kind, Kind::Downloads) => {
+                        let items = vec![Item::new(1, if self.d.sk { "Otvoriť Stiahnuté súbory" } else { "Open Downloads" }, false)];
+                        let at = self.tip_at(i);
+                        self.tip_of = Some(self.cells[i].key.clone());
+                        self.popup(Win::Tip, at, items, Menu::Downloads(vec![]));
+                    }
                     _ => self.menu(Win::Tip),
                 }
             }
             _ => {}
         }
         Ok(())
+    }
+
+    fn fan_event(&mut self, m: u32) {
+        match m {
+            WM_MOUSEMOVE => self.track(self.fan.input),
+            WM_MOUSELEAVE => self.fan.pointer = (-999.0, 0.0),
+            WM_LBUTTONUP => {
+                if let Some(p) = self.fan.choose() {
+                    apps::open(&p.to_string_lossy());
+                }
+            }
+            WM_RBUTTONUP => self.fan.close(),
+            _ => {}
+        }
     }
 
     fn drag_to(&mut self, i: usize, p: f32) {
@@ -1565,7 +1794,8 @@ impl App {
             // Something held may be pulled past its edge.
             Win::Tip | Win::Panel | Win::Side if self.pop_of(win).holding() => IDC_HAND,
             Win::Tip | Win::Panel | Win::Side => pop(self.pop_of(win)),
-            Win::Bar | Win::Row => IDC_ARROW,
+            Win::Fan if self.fan.hit().is_some() => IDC_HAND,
+            Win::Bar | Win::Row | Win::Fan => IDC_ARROW,
         });
     }
     fn pop_of(&self, win: Win) -> &Pop {
@@ -1577,7 +1807,7 @@ impl App {
     }
 
     fn hover_dock(&mut self) {
-        if self.sliding() || self.tip.is_menu() {
+        if self.sliding() || self.tip.is_menu() || self.fan.is_open() {
             return;
         }
         let l = self.lens();
@@ -1588,6 +1818,12 @@ impl App {
         let key = at.filter(|i| self.cells[*i].kind != Kind::Divider).map(|i| self.cells[i].key.clone());
         if self.over.as_ref().map(|o| &o.0) != key.as_ref() {
             self.over = key.map(|k| (k, Instant::now()));
+            if let Some(i) = at.filter(|i| self.cells[*i].kind == Kind::Downloads && !self.vertical() && !self.fan.visible() && !self.stack.files.is_empty()) {
+                let (at, reach) = self.fan_foot(i);
+                if let Err(e) = self.fan.prepare(&self.stack, at, reach, self.screen.m, self.screen.s) {
+                    log(&format!("downloads: {e}"));
+                }
+            }
             if self.over.is_none() {
                 self.tip.close();
             } else {
@@ -1611,7 +1847,7 @@ impl App {
     }
     /// The same for any place `p` along the dock, beside an icon of the given scale.
     fn beside_dock(&self, p: f32, k: f32) -> ((f32, f32), Dir) {
-        let far = dock::GAP + dock::PAD + self.size * k + 12.0;
+        let far = self.gap() + dock::PAD + self.size * k + 12.0;
         let depth = height(self.tip.surface.area) as f32 / self.screen.s;
         let wide = width(self.tip.surface.area) as f32 / self.screen.s;
         match self.cfg.edge {
@@ -1623,6 +1859,7 @@ impl App {
     fn name(&self, i: usize) -> String {
         match self.cells[i].kind {
             Kind::Start => "Štart".into(),
+            Kind::Downloads => if self.d.sk { "Stiahnuté súbory" } else { "Downloads" }.into(),
             Kind::Bin => if self.d.sk { "Kôš" } else { "Recycle Bin" }.into(),
             Kind::App(n) => self.apps.list[n].name.clone(),
             Kind::Divider => String::new(),
@@ -1686,7 +1923,7 @@ impl App {
     fn bar_hit(&self) -> Option<Hit> {
         let r = self.bar_rect(self.bar_x.x, self.bar_len.x);
         let (x, y) = (self.pointer.0 - r[0], self.pointer.1 - r[1]);
-        let line = self.form() == Form::Line;
+        let line = self.form() == Form::Line || self.inside() && !self.vertical();
         // The whole height of a line counts, up to the edge of the screen.
         let over = |l: &Layout, x: f32| l.items.iter().find(|(_, r)| x >= r[0] && x < r[0] + r[2] && (line || (y >= r[1] && y < r[1] + r[3]))).map(|i| i.0);
         over(&self.layout, x).or_else(|| {
@@ -1695,6 +1932,7 @@ impl App {
         })
     }
     fn anchor(&self, h: Hit) -> ((f32, f32), Dir) {
+        let h = if self.d.tray_menu && matches!(h, Hit::Tray(_)) { Hit::Chevron } else { h };
         let find = |l: &Layout| l.items.iter().find(|i| i.0 == h).map(|i| i.1);
         let tail = self.tail.as_ref().filter(|t| t.show.to > 0.0).and_then(|t| Some((find(&t.layout)?, [t.end.to - t.len.to, self.top(), t.len.to, bar::LINE])));
         let (i, r) = tail.unwrap_or_else(|| (find(&self.layout).unwrap_or_default(), self.bar_rect(self.bar_x.to, self.bar_len.to)));
@@ -1739,21 +1977,14 @@ impl App {
             WM_LBUTTONDOWN => self.pressed = self.bar_hit(),
             WM_LBUTTONDBLCLK => {
                 if let Some(Hit::Tray(i)) = self.bar_hit() {
-                    if let Some(i) = self.d.tray.get(i) {
-                        if self.cfg.tray_glass && steam::ready(i) {
-                            // The first click has brought our menu, or is about to.
-                            self.tray_icon = None;
-                            self.panel.close();
-                            steam::window();
-                        } else {
-                            tray::click(i, false, true);
-                        }
-                    }
+                    self.tray_double(i);
                 }
             }
             WM_LBUTTONUP => {
                 let h = self.bar_hit();
-                if h.is_some() && self.pressed.take() == h {
+                if h.is_none() && self.corner() {
+                    if self.away.active() { self.away.bring_back(None) } else { self.away.send(self.screen.m) }
+                } else if h.is_some() && self.pressed.take() == h {
                     self.bar_click(h.unwrap());
                 }
             }
@@ -1772,6 +2003,25 @@ impl App {
         }
     }
 
+    fn tray_click(&mut self, icon: tray::Icon) {
+        if self.cfg.tray_glass {
+            self.tray_icon = Some(icon.clone());
+            traymenu::click(icon, &self.tray_tx);
+        } else {
+            tray::click(&icon, false, false);
+        }
+    }
+    fn tray_double(&mut self, i: usize) {
+        let Some(i) = self.d.tray.get(i) else { return };
+        if self.cfg.tray_glass && steam::ready(i) {
+            // The first click has brought our menu, or is about to.
+            self.tray_icon = None;
+            self.panel.close();
+            steam::window();
+        } else {
+            tray::click(i, false, true);
+        }
+    }
     fn open_tray_menu(&mut self, icon: tray::Icon) {
         self.tray_icon = Some(icon.clone());
         if self.cfg.tray_glass { drop(self.tray_tx.send(traymenu::Cmd::Open(icon))) } else { tray::click(&icon, true, false) }
@@ -1837,23 +2087,19 @@ impl App {
             Hit::Volume => toggle(self, Content::Outputs),
             Hit::Bluetooth => toggle(self, Content::Bluetooth),
             Hit::Weather => toggle(self, Content::Weather),
+            Hit::Chevron if self.cfg.tray_menu => toggle(self, Content::Tray),
             _ => self.panel.close(),
         }
         match h {
+            Hit::Chevron if self.cfg.tray_menu => {}
             Hit::Chevron => config::set("bar_tray", if self.d.open { "closed" } else { "open" }),
             Hit::Tray(i) => {
                 let Some(icon) = self.d.tray.get(i).cloned() else { return };
                 let same = |t: &tray::Icon| (t.hwnd, t.uid) == (icon.hwnd, icon.uid);
                 let again = self.panel.is_menu() && self.menu.as_ref().is_some_and(|m| matches!(&m.menu, Menu::Tray(t, true) if same(t)));
                 self.panel.close();
-                if again {
-                    return;
-                }
-                if self.cfg.tray_glass {
-                    self.tray_icon = Some(icon.clone());
-                    traymenu::click(icon, &self.tray_tx);
-                } else {
-                    tray::click(&icon, false, false);
+                if !again {
+                    self.tray_click(icon);
                 }
             }
             Hit::Lang if !keys => {
@@ -1925,6 +2171,18 @@ impl App {
                 pop.surface.dirty = true;
                 if win == Win::Tip {
                     self.left_at = Some(Instant::now());
+                }
+            }
+            WM_RBUTTONUP => {
+                if let Some((Act::Tray(n), _)) = pop.hot(&self.d) {
+                    if let Some(i) = self.d.tray.get(n).cloned() {
+                        self.open_tray_menu(i);
+                    }
+                }
+            }
+            WM_LBUTTONDBLCLK if pop.content == Content::Tray => {
+                if let Some((Act::Tray(n), _)) = pop.hot(&self.d) {
+                    self.tray_double(n);
                 }
             }
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
@@ -2002,6 +2260,33 @@ impl App {
                     apps::open("ms-settings:network-airplanemode");
                 }
             }
+            Act::Hotspot => {
+                if !self.wants.flip(What::Hotspot, &mut self.d.status, Instant::now()) {
+                    apps::open("ms-settings:network-mobilehotspot");
+                    self.panel.close();
+                }
+            }
+            Act::Saver => apps::open("ms-settings:powersleep"),
+            // Windows has no other way in than its keys.
+            Act::Captions => tray::keys(&[VK_LWIN, VK_CONTROL, VK_L]),
+            Act::Play | Act::Prev | Act::Next => {
+                if let Some(tx) = &self.media_tx {
+                    let _ = tx.send(match a {
+                        Act::Prev => media::Cmd::Prev,
+                        Act::Next => media::Cmd::Next,
+                        _ => media::Cmd::Toggle,
+                    });
+                }
+                if let (Act::Play, Some(p)) = (a, &mut self.d.player) {
+                    p.playing = !p.playing;
+                }
+            }
+            // Its menu takes the place of the icons; a window that comes instead closes them.
+            Act::Tray(n) => {
+                if let Some(i) = self.d.tray.get(n).cloned() {
+                    self.tray_click(i);
+                }
+            }
             Act::Night => apps::open("ms-settings:nightlight"),
             Act::Access => apps::open("ms-settings:easeofaccess"),
             Act::Share => apps::open("ms-settings:crossdevice"),
@@ -2035,7 +2320,7 @@ impl App {
         if let Some(o) = order {
             let _ = self.status_tx.send(o);
         }
-        if matches!(a, Act::Settings | Act::NetSettings | Act::Night | Act::Access | Act::Share | Act::Shot | Act::SoundSettings | Act::Lock | Act::BluetoothSettings | Act::LocationSettings) || (a == Act::Wifi && st.wifi.is_none()) || (a == Act::Airplane && st.airplane.is_none()) {
+        if matches!(a, Act::Settings | Act::Saver | Act::Captions | Act::NetSettings | Act::Night | Act::Access | Act::Share | Act::Shot | Act::SoundSettings | Act::Lock | Act::BluetoothSettings | Act::LocationSettings) || (a == Act::Wifi && st.wifi.is_none()) || (a == Act::Airplane && st.airplane.is_none()) {
             self.panel.close();
         }
         self.panel.surface.dirty = true;
@@ -2067,7 +2352,7 @@ impl App {
         let seen = open && matches!(self.panel.content, Content::Control | Content::Vpn);
         if seen != self.vpn_seen {
             self.vpn_seen = seen;
-            self.d.vpn.rest();
+            self.d.vpn.rest(seen);
             ultra_vpn::client::watch(seen);
         }
         let typing = open && self.panel.content == Content::Vpn && self.d.vpn.typing();
@@ -2088,7 +2373,12 @@ impl App {
             self.panel.surface.dirty = true;
             return self.d.vpn.wait();
         }
-        None
+        let left = self.d.vpn.ages();
+        if left == Some(Duration::ZERO) {
+            self.d.vpn.age();
+            self.bar.dirty = true;
+        }
+        left
     }
     fn vpn_key(&mut self, m: u32, w: WPARAM) {
         if m == WM_CHAR {
@@ -2221,6 +2511,10 @@ impl App {
         }
         match m.menu {
             Menu::Bin if id == 1 => apps::open("shell:RecycleBinFolder"),
+            Menu::Downloads(files) => {
+                let to = (id as usize).checked_sub(10).and_then(|n| files.get(n)).unwrap_or(&self.stack.folder);
+                apps::open(&to.to_string_lossy());
+            }
             // It asks before anything is deleted.
             Menu::Bin => {
                 if let Err(e) = std::env::current_exe().and_then(|e| std::process::Command::new(e).arg("--empty-bin").spawn()) {
@@ -2352,6 +2646,7 @@ impl App {
                 Win::Panel => self.panel.surface.area,
                 Win::Side => self.side.surface.area,
                 Win::Row => RECT::default(),
+                Win::Fan => self.fan.surface.area,
             };
             let at = ((p.x - area.left) as f32 / self.screen.s, (p.y - area.top) as f32 / self.screen.s);
             match win {
@@ -2360,6 +2655,7 @@ impl App {
                     let r = pop.target();
                     pop.pointer = (at.0 - r[0], at.1 - r[1]);
                 }
+                Win::Fan => self.fan.pointer = at,
                 _ => self.pointer = at,
             }
         }
@@ -2415,6 +2711,9 @@ impl App {
             _ if m == WM_TRAYICONS || m == microphone_message() => {
                 self.d.tray = tray::icons(self.cfg.tray_glass);
                 self.relayout();
+                if self.panel.content == Content::Tray {
+                    self.refit();
+                }
             }
             WM_TRAYMENU => {
                 let read = self.tray_slot.lock().unwrap().take();
@@ -2458,6 +2757,9 @@ impl App {
             }
             WM_ICON => {
                 self.icons.extend(self.icon_slot.lock().unwrap().drain(..));
+                if self.d.player.as_ref().is_some_and(|p| p.icon.is_none()) {
+                    self.take_media();
+                }
                 self.dock.dirty = true;
             }
             WM_MOUSEWHEEL if win == Win::Panel && self.panel.content == Content::Vpn => {
@@ -2507,6 +2809,8 @@ impl App {
             }
             WM_APPBAR if w.0 as u32 == ABN_FULLSCREENAPP => self.check_fullscreen(),
             WM_APPBAR => {}
+            WM_STACK => self.restack(),
+            WM_MEDIA => self.take_media(),
             WM_DISPLAYCHANGE | WM_DPICHANGED if win == Win::Bar => {
                 self.screen_at = Some(Instant::now() + Duration::from_millis(400));
                 self.check_fullscreen();
@@ -2526,6 +2830,7 @@ impl App {
                 Win::Bar => self.bar_event(m, w),
                 Win::Dock => self.dock_event(m, w)?,
                 Win::Row => self.row_event(m),
+                Win::Fan => self.fan_event(m),
                 _ => self.pop_event(win, m),
             },
         }
@@ -2546,7 +2851,7 @@ impl App {
             zones = [both; 2];
         }
         let panel = self.panel.open() && self.panel.content.is_panel();
-        let tip = self.tip.open() || !matches!(self.hold, Hold::None);
+        let tip = self.tip.open() || self.fan.is_open() || !matches!(self.hold, Hold::None);
         let hold = if self.cfg.place == Place::Dock { [panel || tip; 2] } else { [panel, tip] };
         // The game's own mode, while it has one.
         let m = if self.screen_at.is_some() { Screen::read().m } else { self.screen.m };
@@ -2615,6 +2920,40 @@ impl App {
         }
         Ok(())
     }
+    /// New and maximized windows end above (beside) the dock.
+    fn keep_off(&mut self, h: isize, new: bool) {
+        if !(self.cfg.dock && self.cfg.block) || self.full() || block::animated() {
+            return;
+        }
+        // One that does not obey is not asked again and again.
+        let go = self.kept.0 != h || self.kept.1 < 3;
+        let covers = block::keep_off(HWND(h as _), self.dock_strip(), self.cfg.edge, self.free(), self.screen.m, new, go);
+        self.kept = if covers { (h, if self.kept.0 == h { self.kept.1 + 1 } else { 1 }) } else { (0, 0) };
+    }
+    fn look_at_new(&mut self, now: Instant) {
+        let all: HashSet<isize> = self.apps.list.iter().flat_map(|a| a.windows.iter().copied()).collect();
+        if let Some(seen) = &self.seen {
+            for h in all.difference(seen) {
+                // Some take their place only after a moment. The window look has the first word
+                // about those that open maximized.
+                self.fresh.extend([250, 1000].map(|ms| (now + Duration::from_millis(ms), *h)));
+            }
+        }
+        self.seen = Some(all);
+    }
+    /// Explorer sometimes gives the room of our strips back to the windows.
+    fn check_strips(&mut self) {
+        if self.full() || self.strips_hold() {
+            self.forgot = 0;
+            return;
+        }
+        self.forgot += 1;
+        if [2, 5, 20, 120].contains(&self.forgot) {
+            log(&format!("Windows does not keep our strips free, asked again: {:?}", block::work(self.screen.m)));
+            self.strips.iter_mut().for_each(|s| s.anew());
+        }
+    }
+
     /// Whether Windows still keeps other windows out of our strips.
     fn strips_hold(&self) -> bool {
         let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
@@ -2645,6 +2984,7 @@ impl App {
                 return;
             }
             EVENT_SYSTEM_MOVESIZEEND => {
+                self.bar_back = Some(now + Duration::from_millis(600));
                 if self.paused.take().is_some() {
                     snapbar::resume();
                 }
@@ -2669,6 +3009,9 @@ impl App {
             EVENT_OBJECT_SHOW | EVENT_OBJECT_UNCLOAKED if block::moving().is_some() => {
                 // Says how the layouts still get on the screen, should they.
                 let c = class(hwnd);
+                if self.cfg.block && snapbar::is_bar(&c) {
+                    snapbar::send_away(hwnd);
+                }
                 if !self.came.contains(&c) && self.came.len() < 20 && !c.starts_with("Ultra") {
                     log(&format!("came up during a drag: {c}"));
                     self.came.push(c);
@@ -2678,6 +3021,9 @@ impl App {
                 self.recent.retain(|r| *r != h);
                 self.recent.insert(0, h);
                 self.recent.truncate(64);
+                if self.panel.open() && self.panel.content == Content::Tray {
+                    self.panel.close();
+                }
                 self.check_fullscreen();
                 if let Some(l) = status::language() {
                     self.set_lang(Some(l));
@@ -2734,6 +3080,11 @@ impl App {
             self.check_fullscreen();
             self.game = self.d.bright.is_some_and(|v| v < shade::LOW) && shade::game();
             self.keep_shown();
+            self.check_strips();
+            let front = unsafe { GetForegroundWindow() }.0 as isize;
+            if !self.fresh.iter().any(|f| f.1 == front) {
+                self.keep_off(front, false);
+            }
             appmenu::keep(self.cfg.bar && self.cfg.app_menu);
             if self.wide.0 != self.wide.1 && !(cfg!(feature = "shots") && std::env::var_os("ULTRA_WIDE").is_some()) {
                 self.arrange_all()?;
@@ -2745,7 +3096,7 @@ impl App {
             }
             self.follow_island();
             // Should a movement have gone unnoticed.
-            if self.cfg.bar && self.cfg.place != Place::Dock && self.island_ends() != self.beside {
+            if self.cfg.bar && self.cfg.place != Place::Dock && (self.island_ends() != self.beside || self.d.open && self.app_menu_end() != self.menu_end) {
                 self.relayout();
             }
         }
@@ -2753,6 +3104,7 @@ impl App {
             self.refresh_at = None;
             watch::at("windows", 0);
             self.refresh_apps();
+            self.look_at_new(now);
             // Windows that were minimized when the dock moved, now that they are back.
             let (old, late) = std::mem::take(&mut self.room_later);
             self.room_later = (old, late.into_iter().filter(|h| !self.give_room(*h, old)).collect());
@@ -2794,6 +3146,17 @@ impl App {
             self.clear_dock(now);
             wait = wait.min(due(self.room_for.map_or(r.1, |r| r.1)));
         }
+        if self.fresh.iter().any(|f| f.0 <= now) {
+            let (due, later): (Vec<_>, Vec<_>) = std::mem::take(&mut self.fresh).into_iter().partition(|f| f.0 <= now);
+            // Only the second look is meant for maximized ones.
+            for (_, h) in due {
+                if later.iter().any(|l| l.1 == h) && unsafe { IsZoomed(HWND(h as _)) }.as_bool() {
+                    continue;
+                }
+                self.keep_off(h, true);
+            }
+            self.fresh = later;
+        }
         if let Some((_, h)) = self.push_at.filter(|p| p.0 <= now) {
             self.push_at = None;
             if block::animated() {
@@ -2812,9 +3175,18 @@ impl App {
             }
             wait = wait.min(Duration::from_millis(200));
         }
+        if let Some(t) = self.bar_back {
+            // Explorer has put it away by then.
+            if t <= now && block::moving().is_none() {
+                self.bar_back = None;
+                snapbar::come_back();
+            }
+            wait = wait.min(Duration::from_millis(100));
+        }
         if block::check() {
             wait = wait.min(Duration::from_millis(40));
             if self.edges.follow(now, self.screen.s)? {
+                snapbar::keep_away();
                 wait = wait.min(Duration::from_millis(12));
             }
         }
@@ -2873,7 +3245,7 @@ impl App {
         if let Some(d) = self.vpn_care() {
             wait = wait.min(d);
         }
-        if self.tip.is_menu() || self.panel.open() && self.panel.content.is_panel() {
+        if self.tip.is_menu() || self.fan.is_open() || self.panel.open() && self.panel.content.is_panel() {
             // Our windows never get the focus, so a click elsewhere has to be looked for.
             let [left, right, escape] = pressed();
             let mut p = POINT::default();
@@ -2881,6 +3253,9 @@ impl App {
             let at = unsafe { WindowFromPoint(p) };
             if escape || (left || right) && !self.panel.holding() && ( at != self.panel.input && at != self.side.input && at != self.tip.input && at != self.bar_in) {
                 self.panel.close();
+                if at != self.fan.input && at != self.dock_in || escape {
+                    self.fan.close();
+                }
                 if self.tip.is_menu() {
                     self.tip.close();
                 }
@@ -2969,10 +3344,15 @@ impl App {
             moving[1] |= go(&mut c.grow, 280.0, 24.0, 0.003);
             moving[1] |= go(&mut c.at, 330.0, 29.0, 0.05);
             moving[1] |= go(&mut c.press, 700.0, 26.0, 0.004);
+            if self.icons.contains_key(&c.icon) {
+                c.swap.to = 1.0;
+            }
+            moving[1] |= go(&mut c.swap, 190.0, 24.0, 0.004);
             // Lands with a trace of a swing, goes back without one.
             moving[1] |= if c.mag.to > 0.0 { go(&mut c.mag, 340.0, 27.0, 0.003) } else { go(&mut c.mag, 260.0, 31.0, 0.003) };
             if let Some(t) = self.started.get(&c.key).filter(|_| !r) {
-                c.hop = Spring::at(hop((now - *t).as_secs_f32()));
+                // On the way down to its place from wherever it is when the window comes.
+                c.hop = Spring { x: hop((now - *t).as_secs_f32()), v: 0.0, to: 0.0 };
                 moving[1] = true;
             } else {
                 moving[1] |= go(&mut c.hop, 500.0, 40.0, 0.004);
@@ -2991,6 +3371,14 @@ impl App {
         moving[4] = self.side.step(dt, r, self.cfg.glass, &self.d);
         moving[5] = self.desk.menu.step(dt, r, self.cfg.glass, &self.d);
         moving[6] = self.desk.side.step(dt, r, self.cfg.glass, &self.d);
+        let fan = self.fan.step(dt, r);
+        if self.fan.visible() || fan {
+            // The dock moves with it, so that one waits for the display.
+            if let Err(e) = self.fan.draw(&self.icons, self.cfg.glass as u8 as f32, true) {
+                log(&format!("downloads: {e}"));
+                self.fan.close();
+            }
+        }
         self.capture_mask();
         let mut out = [self.bar_on(), self.dock_on()];
         self.panel.show_window(out[0]);
@@ -3051,7 +3439,7 @@ impl App {
             self.counts = [&self.bar, &self.dock].iter().any(|s| s.ink.as_ref().and_then(|i| i.g.shown()).is_some_and(|c| c.0 > 0));
         }
         let mut busy = (0..7).any(|i| on[i] && moving[i]);
-        busy |= self.edges.step(dt, r);
+        busy |= self.edges.step(dt, r) || fan;
         if self.room.contains(&State::Called) {
             let shown = self.dock.ink.as_ref().and_then(|i| i.g.shown());
             self.pace.frame(moving[1], shown);
@@ -3059,7 +3447,7 @@ impl App {
         if busy {
             return Ok(Duration::from_millis(4).saturating_sub(now.elapsed()));
         }
-        for t in [self.refresh_at, self.screen_at, self.room_for.map(|r| r.1), self.quick.filter(|q| q.1).map(|q| q.0), self.push_at.map(|p| p.0)].into_iter().flatten() {
+        for t in [self.refresh_at, self.screen_at, self.room_for.map(|r| r.1), self.quick.filter(|q| q.1).map(|q| q.0), self.push_at.map(|p| p.0), self.fresh.iter().map(|f| f.0).min()].into_iter().flatten() {
             wait = wait.min(due(t) + Duration::from_millis(1));
         }
         Ok(wait)
@@ -3083,6 +3471,10 @@ impl App {
         };
         if self.cfg.bar {
             let mut r = self.bar_rect(self.bar_place(), self.bar_len.x);
+            if self.inside() && !self.vertical() {
+                // Into the corner of the screen.
+                r[2] += EDGE;
+            }
             if self.form() == Form::Line {
                 // Up to the edge of the screen, so the pointer need not be aimed.
                 r = [r[0], 0.0, r[2], r[1] + r[3]];
@@ -3113,17 +3505,32 @@ impl App {
         if self.cfg.dock {
             let l = self.lens();
             let st = self.stand();
-            let far = if self.over_dock && self.cfg.zoom { dock::GAP + dock::PAD + self.size * (1.0 + dock::GROW) + 4.0 } else { dock::GAP + st.thick() };
-            put(self.dock_in, self.dock.area, st.rect(l.from, l.to, 0.0, far));
+            let far = if self.over_dock && self.cfg.zoom && (!self.cfg.full || self.over.is_some()) { st.gap + dock::PAD + self.size * (1.0 + dock::GROW) + 4.0 } else { st.gap + st.thick() };
+            let (from, to) = match st.full {
+                // Up to the bar, which has a window of its own.
+                Some(all) => (-st.mid, if self.inside() && self.cfg.bar { self.bar_x.x } else { all } - st.mid),
+                None => (l.from, l.to),
+            };
+            put(self.dock_in, self.dock.area, st.rect(from, to, 0.0, far));
         }
     }
 
     /// Start of the bar, pushed along by a magnified dock.
     fn bar_place(&self) -> f32 {
-        if self.cfg.place == Place::Dock && self.cfg.dock {
+        if self.cfg.place == Place::Dock && self.cfg.dock && !self.cfg.full {
             self.bar_x.x + (self.lens().to - self.dock_len.x / 2.0)
         } else {
             self.bar_x.x
+        }
+    }
+
+    /// Pushed out over its edge of the screen, all the way at 0.
+    fn slid_in(&self, show: f32) -> draw::View {
+        let d = (1.0 - show) * (self.size + dock::PAD * 2.0 + 6.0);
+        match self.cfg.edge {
+            Edge::Bottom => draw::View { k: 1.0, x: 0.0, y: d },
+            Edge::Left => draw::View { k: 1.0, x: -d, y: 0.0 },
+            Edge::Right => draw::View { k: 1.0, x: d, y: 0.0 },
         }
     }
 
@@ -3141,10 +3548,11 @@ impl App {
                     (_, Edge::Left) => (0.0, r[1] + r[3] / 2.0),
                     _ => (r[0] + r[2] + 8.0, r[1] + r[3] / 2.0),
                 };
-                let v = draw::View::around(k, from);
+                let v = if self.inside() { self.slid_in(self.bar_show.x) } else { draw::View::around(k, from) };
+                let k = v.k;
                 let shape = Shape { rect: [v.x + r[0] * k, v.y + r[1] * k, r[2] * k, r[3] * k], r: if form == Form::Line { bar::LINE / 2.0 } else { 20.0 } * k, attached: self.cfg.attached && form == Form::Line, alpha: self.bar_show.x, tint: 0.35 };
                 // While the length changes, everything stays put at the end that does not move.
-                let right = self.cfg.place == Place::Corner;
+                let right = self.cfg.place == Place::Corner || self.inside() && !self.vertical();
                 let slip = if right { self.bar_len.x - self.bar_len.to } else { 0.0 };
                 let at = if self.vertical() && form != Form::Line { (r[0], r[1]) } else { (r[0] + slip, r[1]) };
                 let folding = match &self.fold {
@@ -3165,6 +3573,8 @@ impl App {
                     let (l, out) = &folding;
                     bar::draw(&self.bar, ink, &self.d, l.as_ref().unwrap_or(&self.layout), out, form, at, hot, light, 1.0);
                 };
+                // In a dock as wide as the screen it has no glass of its own.
+                let shape = if self.inside() { Shape { rect: [-900.0, -900.0, 2.0, 2.0], ..shape } } else { shape };
                 let Some(t) = &self.tail else { return self.bar.frame(shape, glass, sync, main) };
                 // Two pieces, with the island between them.
                 let show = t.show.x.max(0.0);
@@ -3191,8 +3601,11 @@ impl App {
                     Edge::Left => (0.0, r[1] + r[3] / 2.0),
                     Edge::Right => (stand.depth, r[1] + r[3] / 2.0),
                 };
-                let v = draw::View::around(k, from);
-                let shape = Shape { rect: [v.x + r[0] * k, v.y + r[1] * k, r[2] * k, r[3] * k], r: (self.size * 0.24 + dock::PAD).max(20.0) * k, attached: false, alpha: self.dock_show.x, tint: 0.0 };
+                // One as long as the edge slides in instead of growing.
+                let v = if self.cfg.full { self.slid_in(self.dock_show.x) } else { draw::View::around(k, from) };
+                let k = v.k;
+                let round = if self.cfg.full { 0.0 } else { 1.0 };
+                let shape = Shape { rect: [v.x + r[0] * k, v.y + r[1] * k, r[2] * k, r[3] * k], r: round * (self.size * 0.24 + dock::PAD).max(20.0) * k, attached: false, alpha: self.dock_show.x, tint: 0.0 };
                 let drag = match self.hold {
                     Hold::Cell { i, moved: true, .. } => Some((i, self.pointer)),
                     _ => None,
@@ -3260,6 +3673,14 @@ impl Pace {
     }
 }
 
+/// A name for a program the dock does not know, from what it calls itself towards Windows.
+fn player_name(app: &str) -> String {
+    let s = app.rsplit('!').next().unwrap_or(app);
+    let s = if s == "App" { app.split('_').next().unwrap_or(app) } else { s };
+    let s = s.strip_suffix(".exe").unwrap_or(s);
+    s.rsplit(['.', '\\']).next().unwrap_or(s).to_string()
+}
+
 /// Jumps of an icon whose program is starting: up quickly, down and again, lower with time.
 fn hop(t: f32) -> f32 {
     let (n, x) = ((t / 0.62).floor(), (t / 0.62).fract());
@@ -3307,7 +3728,7 @@ fn run(prefix: &[&str]) -> Result<()> {
                 style &= !WS_EX_LAYERED;
             }
         }
-        let mut wins = [HWND::default(); 15];
+        let mut wins = [HWND::default(); 17];
         // The input window of the bar comes first in the search for the class, see `CLASS`.
         for (n, (win, name)) in [(Win::Bar, w!("Ultra Bar")), (Win::Dock, w!("Ultra Dock")), (Win::Tip, w!("Ultra Preview")), (Win::Panel, w!("Ultra Panel")), (Win::Side, w!("Ultra Submenu"))].into_iter().enumerate() {
             // Drawing happens in a click-through window, an invisible one of the exact size takes the mouse.
@@ -3330,6 +3751,14 @@ fn run(prefix: &[&str]) -> Result<()> {
             // It only keeps clicks from what lies below; `deskpop.rs` looks for the mouse itself.
             QUIET.with_borrow_mut(|q| q.push(input.0 as isize));
             (wins[11 + n * 2], wins[12 + n * 2]) = (render, input);
+        }
+        for (n, (win, name)) in [(Win::Fan, w!("Ultra Downloads"))].into_iter().enumerate() {
+            let render = CreateWindowExW(style, class, name, WS_POPUP, 0, 0, 1, 1, None, None, Some(inst.into()), None)?;
+            let input = CreateWindowExW(base, class, name, WS_POPUP, 0, 0, 1, 1, None, None, Some(inst.into()), None)?;
+            let _ = SetLayeredWindowAttributes(render, COLORREF(0), 255, LWA_ALPHA);
+            SetLayeredWindowAttributes(input, COLORREF(0), 1, LWA_ALPHA)?;
+            INPUTS.with_borrow_mut(|i| i.push((input.0 as isize, win)));
+            (wins[15 + n * 2], wins[16 + n * 2]) = (render, input);
         }
         if let Err(e) = snap::listen(wins[1]) {
             log(&format!("screenshot keys: {e}"));
@@ -3406,7 +3835,7 @@ fn run(prefix: &[&str]) -> Result<()> {
         // before the taskbar comes, or it would lie beside them.
         block::end();
         tray::stop();
-        snapbar::restore();
+        snapbar::restore(false);
         app.strips.iter_mut().for_each(|s| s.set(None));
         aside::run(taskbar::restore);
         if !aside::finish(Duration::from_secs(8)) {
@@ -3429,7 +3858,7 @@ pub fn main(prefix: &[&str], args: &[String]) {
         ["--guard", pid] => return taskbar::guard(pid.parse().unwrap_or(0), prefix),
         ["--menu", pid] => return appmenu::main(pid.parse().unwrap_or(0)),
         ["--restore"] => {
-            snapbar::restore();
+            snapbar::restore(false);
             return taskbar::restore();
         }
         #[cfg(feature = "shots")]
@@ -3452,6 +3881,13 @@ pub fn main(prefix: &[&str], args: &[String]) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn players_have_a_name() {
+        for (id, name) in [("Spotify.exe", "Spotify"), ("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify", "Spotify"), ("Chrome", "Chrome"), ("Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic", "ZuneMusic"), ("Tidal.Music_x!App", "Music")] {
+            assert_eq!(super::player_name(id), name);
+        }
+    }
+
     #[test]
     fn hops_end_on_the_ground() {
         assert!(super::hop(0.35) > 0.35 && super::hop(0.04) < 0.0 && super::hop(3.0) == 0.0);
