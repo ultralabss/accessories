@@ -2,6 +2,7 @@
 //! Nothing is recorded: Windows itself says who has a recording open and how loud it is.
 use std::{
     collections::HashMap,
+    ops::Range,
     sync::{
         atomic::{AtomicBool, Ordering},
         Mutex,
@@ -273,54 +274,75 @@ impl Look {
 }
 
 /// Newer builds of Windows no longer keep those notes where a program can read them. There a
-/// sharing program is known by two things together: it has loaded the part of Windows that
-/// captures screens, and its video is being encoded by the graphics card.
+/// sharing program is known by its threads: one that runs the part of Windows that captures screens,
+/// or one that takes the sound of what is shared. Browsers also capture while a screen is being
+/// chosen, so with them the graphics card has to encode video at the same time.
 #[derive(Default)]
 struct Streams {
-    /// Processes that have loaded it; it stays loaded until they end.
-    able: Vec<u32>,
+    /// Processes that have loaded it, and where; it stays loaded until they end.
+    able: Vec<(u32, Range<usize>)>,
+    /// Programs with a capture that was seen only once so far: maybe just a preview.
+    maybe: Vec<&'static str>,
     /// The others, the one that waits longest for its next check first.
     rest: Vec<u32>,
     encoders: Option<Encoders>,
     /// Programs that share, and for how many looks nothing was encoded.
     on: Vec<(&'static str, u8)>,
 }
-/// A still picture needs no encoding for a while.
-const QUIET: u8 = 3;
+/// A still picture needs no encoding for a while, others only change the window.
+fn quiet(name: &str) -> u8 {
+    if chooses(name) { 3 } else { 2 }
+}
 /// Processes that are checked in one look.
 const CHECKS: usize = 5;
 impl Streams {
     fn look(&mut self) {
         let all: Vec<(u32, &str)> = processes().iter().filter_map(|(p, f)| Some((*p, sharer(stem(f))?))).collect();
-        self.able.retain(|p| all.iter().any(|a| a.0 == *p));
+        self.able.retain(|p| all.iter().any(|a| a.0 == p.0));
         // A browser can have dozens of processes and listing what one has loaded is slow: a few at a time.
         self.rest.retain(|p| all.iter().any(|a| a.0 == *p));
-        let new: Vec<u32> = all.iter().map(|a| a.0).filter(|p| !self.able.contains(p) && !self.rest.contains(p)).collect();
+        let new: Vec<u32> = all.iter().map(|a| a.0).filter(|p| !self.able.iter().any(|a| a.0 == *p) && !self.rest.contains(p)).collect();
         self.rest.splice(0..0, new);
         for p in self.rest.drain(..self.rest.len().min(CHECKS)).collect::<Vec<_>>() {
-            if captures_screens(p) { self.able.push(p) } else { self.rest.push(p) }
+            match capturer(p) {
+                Some(at) => self.able.push((p, at)),
+                None => self.rest.push(p),
+            }
         }
         if self.able.is_empty() {
-            (self.encoders, self.on) = (None, vec![]);
+            self.encoders = None;
+            self.update(vec![]);
             return;
         }
-        // The first look only starts the measurement.
-        let Some(e) = &self.encoders else {
-            self.encoders = Encoders::new();
-            return;
-        };
-        let busy = e.busy();
-        let name = |p: &u32| all.iter().find(|a| a.0 == *p).map(|a| a.1);
-        let able: Vec<&str> = self.able.iter().filter_map(name).collect();
+        let name = |p: u32| all.iter().find(|a| a.0 == p).map(|a| a.1);
+        let (mut sure, mut maybe) = (vec![], vec![]);
+        for (pid, sign) in signs(&self.able) {
+            let Some(n) = name(pid) else { continue };
+            if sign == Sign::Sound && !chooses(n) { sure.push(n) } else { maybe.push(n) }
+        }
         // Browsers capture in one process and encode in another.
-        self.update(busy.iter().filter_map(name).filter(|n| able.contains(n)).collect());
+        let browser = maybe.iter().any(|n| chooses(n));
+        let busy: Vec<&str> = match &self.encoders {
+            Some(e) if browser => e.busy().into_iter().filter_map(name).collect(),
+            // The first look only starts the measurement.
+            _ => {
+                self.encoders = browser.then(Encoders::new).flatten();
+                vec![]
+            }
+        };
+        self.update(self.judge(sure, &maybe, &busy));
+        self.maybe = maybe;
+    }
+    fn judge(&self, sure: Vec<&'static str>, maybe: &[&'static str], busy: &[&str]) -> Vec<&'static str> {
+        let known = |n: &&'static str| if chooses(n) { busy.contains(n) } else { self.maybe.contains(n) };
+        sure.into_iter().chain(maybe.iter().copied().filter(known)).collect()
     }
     fn update(&mut self, now: Vec<&'static str>) {
         for s in &mut self.on {
             s.1 = if now.contains(&s.0) { 0 } else { s.1 + 1 };
         }
         self.on.retain(|s| {
-            let stay = s.1 < QUIET;
+            let stay = s.1 < quiet(s.0);
             if !stay {
                 crate::log(&format!("screen: {} stopped", s.0));
             }
@@ -328,26 +350,66 @@ impl Streams {
         });
         for n in now {
             if !self.on.iter().any(|s| s.0 == n) {
-                crate::log(&format!("screen: {n} shares it, seen by its video"));
+                crate::log(&format!("screen: {n} shares it, seen by its threads"));
                 self.on.push((n, 0));
             }
         }
     }
 }
-fn captures_screens(pid: u32) -> bool {
+#[derive(PartialEq, Debug)]
+enum Sign {
+    Picture,
+    Sound,
+}
+#[link(name = "ntdll", kind = "raw-dylib")]
+unsafe extern "system" {
+    fn NtQueryInformationThread(thread: HANDLE, class: i32, into: *mut core::ffi::c_void, size: u32, used: *mut u32) -> i32;
+}
+const START_ADDRESS: i32 = 9;
+
+/// Threads of these processes that show a running capture. Only their names and where they began.
+fn signs(of: &[(u32, Range<usize>)]) -> Vec<(u32, Sign)> {
+    let mut v = vec![];
     unsafe {
-        let Ok(s) = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, pid).map(Closed) else { return false };
+        let Ok(s) = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0).map(Closed) else { return v };
+        let mut e = THREADENTRY32 { dwSize: size_of::<THREADENTRY32>() as u32, ..Default::default() };
+        let mut more = Thread32First(s.0, &mut e).is_ok();
+        while more {
+            if let Some((pid, at)) = of.iter().find(|p| p.0 == e.th32OwnerProcessID) {
+                if let Ok(t) = OpenThread(THREAD_QUERY_INFORMATION, false, e.th32ThreadID).map(Closed) {
+                    let mut start = 0usize;
+                    if NtQueryInformationThread(t.0, START_ADDRESS, &mut start as *mut _ as _, size_of::<usize>() as u32, std::ptr::null_mut()) >= 0 && at.contains(&start) {
+                        v.push((*pid, Sign::Picture));
+                    }
+                    if let Ok(n) = GetThreadDescription(t.0) {
+                        if String::from_utf16_lossy(n.as_wide()).starts_with("Soundshare") {
+                            v.push((*pid, Sign::Sound));
+                        }
+                        LocalFree(Some(HLOCAL(n.0 as _)));
+                    }
+                }
+            }
+            more = Thread32Next(s.0, &mut e).is_ok();
+        }
+    }
+    v
+}
+/// Where the process has the part of Windows that captures screens.
+fn capturer(pid: u32) -> Option<Range<usize>> {
+    unsafe {
+        let s = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, pid).map(Closed).ok()?;
         let mut e = MODULEENTRY32W { dwSize: size_of::<MODULEENTRY32W>() as u32, ..Default::default() };
         let mut more = Module32FirstW(s.0, &mut e).is_ok();
         while more {
             let n = e.szModule.iter().position(|c| *c == 0).unwrap_or(e.szModule.len());
             if String::from_utf16_lossy(&e.szModule[..n]).eq_ignore_ascii_case("GraphicsCapture.dll") {
-                return true;
+                let at = e.modBaseAddr as usize;
+                return Some(at..at + e.modBaseSize as usize);
             }
             more = Module32NextW(s.0, &mut e).is_ok();
         }
     }
-    false
+    None
 }
 
 #[derive(Default)]
@@ -486,14 +548,38 @@ mod tests {
     fn a_still_screen_is_still_shared() {
         let mut s = Streams::default();
         s.update(vec!["Discord"]);
-        for _ in 0..2 {
-            s.update(vec![]);
-            assert_eq!(s.on.len(), 1);
-        }
+        s.update(vec![]);
+        assert_eq!(s.on.len(), 1);
         s.update(vec!["Discord", "Discord"]);
         assert_eq!(s.on, [("Discord", 0)]);
-        (0..3).for_each(|_| s.update(vec![]));
+        (0..2).for_each(|_| s.update(vec![]));
         assert!(s.on.is_empty());
+    }
+
+    #[test]
+    fn a_capture_has_to_last() {
+        let mut s = Streams::default();
+        assert!(s.judge(vec![], &["Discord", "Chrome"], &[]).is_empty());
+        s.maybe = vec!["Discord", "Chrome"];
+        assert_eq!(s.judge(vec![], &["Discord", "Chrome"], &[]), ["Discord"]);
+        assert_eq!(s.judge(vec![], &["Chrome"], &["Chrome", "Edge"]), ["Chrome"]);
+        assert_eq!(Streams::default().judge(vec!["Discord"], &[], &[]), ["Discord"]);
+    }
+
+    #[test]
+    fn threads_are_found_by_name_and_start() {
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let t = std::thread::spawn(move || {
+            let _ = unsafe { SetThreadDescription(GetCurrentThread(), w!("Soundshare.Evnt")) };
+            let _ = wait.recv();
+        });
+        std::thread::sleep(Duration::from_millis(200));
+        let v = signs(&[(std::process::id(), 0..usize::MAX)]);
+        drop(go);
+        t.join().unwrap();
+        assert!(v.contains(&(std::process::id(), Sign::Picture)));
+        assert!(v.contains(&(std::process::id(), Sign::Sound)));
+        assert!(capturer(std::process::id()).is_none());
     }
 
     #[test]
