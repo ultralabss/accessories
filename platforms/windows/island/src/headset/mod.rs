@@ -13,7 +13,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
         Mutex,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 use windows::{
     core::*,
@@ -115,8 +115,8 @@ struct Reading {
     devices: Vec<Device>,
 }
 
-fn read(listener: &mut Option<airpods::Listener>) -> Reading {
-    let mut r = receiver();
+fn read(listener: &mut Option<airpods::Listener>, link: &mut Option<Link>) -> Reading {
+    let mut r = receiver(link);
     let mut devices = bluetooth(listener);
     // Headphones first; the order is stable otherwise.
     devices.sort_by_key(|d| (d.kind != Kind::Audio) as u8);
@@ -129,16 +129,40 @@ fn read(listener: &mut Option<airpods::Listener>) -> Reading {
     r
 }
 
+/// A receiver that knows by itself whether its headset is there: its path and the last answer.
+type Link = (String, bool);
+
+/// The time between two readings, cut short when the receiver loses or finds its headset.
+fn pause(link: &Option<Link>) {
+    // Often enough to notice the charging cable soon.
+    let until = Instant::now() + Duration::from_secs(10);
+    if let Some((path, on)) = link {
+        let watched = hid::caps(path).and_then(|c| hid::Hid::open(path, c)).and_then(|h| razer::Receiver::new(h, razer::Bridge::Chroma).watch(*on, until));
+        if watched.is_ok() {
+            return;
+        }
+        // Most likely unplugged; looks again soon.
+        return std::thread::sleep(Duration::from_secs(1));
+    }
+    std::thread::sleep(until.saturating_duration_since(Instant::now()));
+}
+
 /// Headphones with their own USB receiver.
-fn receiver() -> Reading {
+fn receiver(link: &mut Option<Link>) -> Reading {
+    *link = None;
     let all = hid::interfaces();
     let sound = sound_devices();
     let name = |id: hid::Id| sound.iter().find(|d| d.0 == id).map_or_else(|| format!("{:04X}:{:04X}", id.0, id.1), |d| d.1.clone());
     let mut found = Reading { state: "none", ..Default::default() };
     for (id, path) in &all {
         let Some((d, page)) = driver(*id) else { continue };
+        let watched = matches!(d, Driver::Razer(razer::Bridge::Chroma));
         let note = format!("receiver {:04X}:{:04X}", id.0, id.1);
-        match ask(path, d, page) {
+        let answer = ask(path, d, page);
+        if let (true, Ok(Some(level))) = (watched, &answer) {
+            *link = Some((path.clone(), level.is_some()));
+        }
+        match answer {
             Ok(None) => {}
             Ok(Some(Some(level))) => return Reading { level: Some(level), state: "ok", name: name(*id), note: note + " answers", ..Default::default() },
             Ok(Some(None)) => found = Reading { level: None, state: "off", name: name(*id), note: note + ": headset is off, out of range or silent", ..Default::default() },
@@ -188,9 +212,9 @@ pub fn start(hwnd: HWND, msg: u32) {
         // For the Bluetooth listener.
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
         let mut last = Reading::default();
-        let mut listener = None;
+        let (mut listener, mut link) = (None, None);
         loop {
-            let new = if ENABLED.load(Ordering::Relaxed) { read(&mut listener) } else { Reading { state: "disabled", note: "off".into(), ..Default::default() } };
+            let new = if ENABLED.load(Ordering::Relaxed) { read(&mut listener, &mut link) } else { Reading { state: "disabled", note: "off".into(), ..Default::default() } };
             if new.note != last.note {
                 crate::log(&format!("headset: {}", new.note));
             }
@@ -203,8 +227,7 @@ pub fn start(hwnd: HWND, msg: u32) {
                 publish(&new);
                 last = new;
             }
-            // Often enough to notice the charging cable soon.
-            std::thread::sleep(Duration::from_secs(10));
+            pause(&link.take());
         }
     });
 }
