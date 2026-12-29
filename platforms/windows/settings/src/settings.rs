@@ -41,11 +41,11 @@ fn state() -> Result<State, String> {
 }
 
 #[tauri::command]
-fn set(key: String, value: String) -> Result<(), String> {
-    if !config::valid(&key, &value) {
+fn set(values: Vec<(String, String)>) -> Result<(), String> {
+    if let Some((key, _)) = values.iter().find(|(k, v)| !config::valid(k, v)) {
         return Err(format!("invalid setting {key}"));
     }
-    config::set(&cfg(), &key, &value).map_err(|e| e.to_string())?;
+    config::set(&cfg(), &values).map_err(|e| e.to_string())?;
     os::broadcast();
     Ok(())
 }

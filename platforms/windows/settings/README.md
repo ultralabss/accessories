@@ -68,6 +68,15 @@ message `UltraAccessories.SettingsChanged`; the others then reread the file.
 | `win_buttons` | `left`, `right`, `off`: Mac-style buttons |
 | `win_grow` | `1`, `0`: own animation of the yellow and green buttons |
 | `search` | `1`, `0`: the search box |
+| `search_look` | `mac`, `windows` |
+| `dock_look` | `floating`, `full`: full width at the edge |
+| `dock_bin`, `dock_downloads` | `1`, `0`: the bin and the newest download in the dock |
+| `tray_icons` | `row`, `menu`: icons of other programs in the bar, or in a menu behind the up arrow |
+| `control_look` | `mac`, `windows`; for the own control center |
+| `app_menu` | `1`, `0`: Windows logo and the program's menu at the top left |
+| `win_glass` | `1`, `0`: glass for File Explorer, Settings and the like; works without `win_mac` |
+| `tree_scroll` | `1`, `0`: the folder tree scrolls sideways |
+| `win_open` | `normal`, `any`: programs do not open maximized |
 | `search_key` | `1`, `0`: the Windows key opens it instead of Start |
 | `search_files` | `1`, `0` |
 | `search_clip` | `1`, `0`: clipboard history in the search |

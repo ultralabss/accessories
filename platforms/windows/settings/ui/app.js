@@ -1,5 +1,5 @@
 "use strict";
-const DEFAULTS = { style: "glass", lang: "auto", settings_theme: "auto", accent: "windows", music: "1", volume: "1", power: "1", headset: "1", mic: "1", sharing: "1", vpn: "1", sounds: "glass", dock: "1", dock_pos: "bottom", dock_size: "48", dock_zoom: "1", dock_preview: "1", dock_desktop: "1", desktop_menu: "1", bar: "1", bar_place: "corner", bar_date: "ddd dd MM", weather: "1", taskbar: "hide", block: "1", control_center: "own", tray_menus: "1", win_mac: "1", win_round: "1", win_buttons: "left", win_grow: "1", desktop: "1", desktop_menu: "1", desktop_sort: "", search: "1", search_key: "1", search_files: "1", search_web: "1", search_clip: "1", hover: "1", fullscreen_hide: "1", placement: "floating", visibility: "always", shelf_hotkey: "Win+Shift+Z", alarms: "" };
+const DEFAULTS = { style: "glass", lang: "auto", settings_theme: "auto", accent: "windows", music: "1", volume: "1", power: "1", headset: "1", mic: "1", sharing: "1", vpn: "1", sounds: "glass", dock: "1", dock_pos: "bottom", dock_size: "48", dock_zoom: "1", dock_preview: "1", dock_desktop: "1", desktop_menu: "1", bar: "1", bar_place: "corner", bar_date: "ddd dd MM", weather: "1", taskbar: "hide", block: "1", control_center: "own", tray_menus: "1", win_mac: "1", win_round: "1", win_buttons: "left", win_grow: "1", win_glass: "1", tree_scroll: "1", win_open: "normal", search_look: "mac", dock_look: "floating", tray_icons: "row", control_look: "mac", dock_bin: "1", dock_downloads: "1", app_menu: "1", desktop: "1", desktop_menu: "1", desktop_sort: "", search: "1", search_key: "1", search_files: "1", search_web: "1", search_clip: "1", hover: "1", fullscreen_hide: "1", placement: "floating", visibility: "always", shelf_hotkey: "Win+Shift+Z", alarms: "" };
 const $ = id => document.getElementById(id);
 const systemDark = matchMedia("(prefers-color-scheme: dark)");
 let state, page = "general", recording = false;
@@ -86,7 +86,18 @@ async function change(name, args) {
   }
   await reload();
 }
-const set = (key, value) => change("set", { key, value });
+const set = (key, value) => change("set", { values: [[key, value]] });
+
+/** Settings whose part of the program is not in yet; their rows wait. */
+const SOON = new Set(["looks", "search_look", "dock_look", "tray_icons", "control_look", "dock_bin", "dock_downloads", "app_menu", "win_glass", "tree_scroll", "win_open"]);
+const ready = (key, make) => SOON.has(key) ? null : make();
+/** A style sets these all at once. Each stays a setting of its own. */
+const LOOKS = {
+  mac: { search_look: "mac", dock_look: "floating", tray_icons: "row", control_look: "mac", dock_bin: "1", dock_downloads: "1", app_menu: "1", bar_place: "corner", dock_zoom: "1", win_mac: "1" },
+  windows: { search_look: "windows", dock_look: "full", tray_icons: "menu", control_look: "windows", dock_bin: "0", dock_downloads: "0", app_menu: "0", bar_place: "dock", dock_pos: "bottom", dock_zoom: "0", win_mac: "0" },
+};
+/** The style whose looks are all in use, whatever else was changed since. */
+const look = () => Object.keys(LOOKS).find(l => ["search_look", "dock_look", "tray_icons", "control_look"].every(k => val(k) === LOOKS[l][k]));
 
 // Controls
 
@@ -119,9 +130,9 @@ addEventListener("click", e => { if (pull?.at != null) { e.stopPropagation(); e.
 const toggle = (label, on, f, disabled) => el("button", { class: "sw", role: "switch", "aria-label": label, "aria-checked": String(on), disabled, onclick: () => f(!on) });
 
 /** One choice of several; arrow keys move it, as in native controls. */
-function choice(cls, item, label, key, options) {
-  const at = options.findIndex(o => o[0] === val(key));
-  const buttons = options.map(([v, ...kids], i) => el("button", { class: item, role: "radio", "aria-checked": String(i === at), tabindex: i === at ? 0 : -1, "data-value": v, onclick: () => set(key, v) }, ...kids));
+function choice(cls, item, label, key, options, now = val(key), pick = v => set(key, v)) {
+  const at = options.findIndex(o => o[0] === now);
+  const buttons = options.map(([v, ...kids], i) => el("button", { class: item, role: "radio", "aria-checked": String(i === at), tabindex: i === Math.max(at, 0) ? 0 : -1, "data-value": v, onclick: () => pick(v) }, ...kids));
   return el("div", {
     class: cls, role: "radiogroup", "aria-label": label,
     onkeydown: e => {
@@ -245,6 +256,7 @@ function alarmRows() {
   ];
 }
 
+const MAC_WINDOWS = [["mac", "Mac"], ["windows", "Windows"]];
 /** A pop-up menu; the browser opens, places and closes it. */
 const menu = (key, label, options, now = val(key)) => el("select", { "aria-label": label, onchange: e => set(key, e.currentTarget.value) }, el("button", {}, document.createElement("selectedcontent")), ...options.map(([v, text]) => el("option", { value: v, selected: v === now }, text)));
 function slider(key, label, min, max) {
@@ -261,12 +273,13 @@ function sampleDate(f) {
 }
 /** Without a dock the icons have nothing to stand beside. */
 const place = () => val("bar_place") === "dock" && val("dock") !== "1" ? "corner" : val("bar_place");
+const DOCK = ["#3478f6", "#34c759", "#ff9500", "#af52de", "#ff3b30"];
 /** A small screen that shows where the island, the dock and the icons are. */
 function screen() {
   const dock = val("dock") === "1", bar = val("bar") === "1", pos = val("dock_pos");
-  return el("div", { class: `hero screen pos-${pos} tray-${place()}${dock ? "" : " nodock"}${bar ? "" : " nobar"}`, style: `--size:${val("dock_size") / 48}`, "aria-hidden": "true" },
+  return el("div", { class: `hero screen pos-${pos}${val("dock_look") === "full" ? " full" : ""} tray-${place()}${dock ? "" : " nodock"}${bar ? "" : " nobar"}`, style: `--size:${val("dock_size") / 48}`, "aria-hidden": "true" },
     el("span", { class: "strip" }), el("span", { class: "sisl" }),
-    el("span", { class: "sdock" }, ...["#3478f6", "#34c759", "#ff9500", "#af52de", "#ff3b30"].map(c => el("i", { style: `background:${c}` }))),
+    el("span", { class: "sdock" }, ...DOCK.map(c => el("i", { style: `background:${c}` }))),
     el("span", { class: "stray" }, el("i"), el("i"), el("i"), el("b")));
 }
 
@@ -328,7 +341,7 @@ const pageIcon = p => el("span", { class: "ico", style: `--c:${PAGES[p].color}` 
 /** A small desktop with a window, light, dark or half of each. */
 const desktop = t => el("span", { class: "pic mini" }, ...(t === "auto" ? ["light", "dark"] : [t]).map(c => el("span", { class: "desk " + c }, el("i"))));
 /** Label on the left, small pictures on the right. */
-const pictures = (id, key, options) => el("div", { class: "row top", "data-id": id }, el("div", { class: "l" }, el("span", {}, tr(id)), TEXT[id + "Note"] ? info(tr(id), tr(id + "Note")) : null), choice("tiles", "tile", tr(id), key, options));
+const pictures = (id, key, options, ...how) => el("div", { class: "row top", "data-id": id }, el("div", { class: "l" }, el("span", {}, tr(id)), TEXT[id + "Note"] ? info(tr(id), tr(id + "Note")) : null), choice("tiles", "tile", tr(id), key, options, ...how));
 
 /** Nobody can sign in yet. Later the program sends `account` with a name and a picture. */
 const avatar = () => state.account?.picture
@@ -360,8 +373,9 @@ const PAGES = {
   look: {
     color: "#48484a",
     icon: '<circle cx="8" cy="8" r="5.6"/><path class="f" d="M8 2.4a5.6 5.6 0 0 1 0 11.2z"/>',
-    finds: ["theme", "style", "accent"],
+    finds: ["looks", "theme", "style", "accent"],
     body: () => [
+      ready("looks", () => card(pictures("looks", null, Object.keys(LOOKS).map(l => [l, el("span", { class: "pic whole " + l }, el("i"), el("b", {}, ...DOCK.map(c => el("u", { style: `background:${c}` })))), tr("look_" + l)]), look(), l => change("set", { values: Object.entries(LOOKS[l]) })))),
       card(
         pictures("theme", "settings_theme", ["light", "dark", "auto"].map(t => [t, desktop(t), tr(t)])),
         pictures("style", "style", ["glass", "solid"].map(k => [k, el("span", { class: "pic" }, islandPicture(k)), tr(k)])),
@@ -408,19 +422,21 @@ const PAGES = {
     parent: "desk",
     color: "#34c759",
     icon: '<rect x="2" y="5.4" width="12" height="5.2" rx="2.4"/><path d="M5 8h.1M8 8h.1M11 8h.1"/>',
-    finds: ["dock", "dock_pos", "dock_size", "dock_zoom", "dock_preview", "dock_desktop"],
+    finds: ["dock", "dock_pos", "dock_size", "dock_zoom", "dock_preview", "dock_desktop", "dock_look", "dock_bin", "dock_downloads"],
     body: () => [
       card(screen(), flag("dock", "dock"), ...(val("dock") === "1" ? [
+        ready("dock_look", () => row("dock_look", tr("dock_look"), null, segments("dock_look", tr("dock_look"), [["floating", tr("floatingDock")], ["full", tr("fullDock")]]))),
         row("dock_pos", tr("dock_pos"), null, menu("dock_pos", tr("dock_pos"), [["bottom", tr("bottom")], ["left", tr("left")], ["right", tr("right")]])),
         row("dock_size", tr("dock_size"), null, slider("dock_size", tr("dock_size"), 28, 80)),
-        flag("dock_zoom", "dock_zoom"), flag("dock_preview", "dock_preview", "dock_previewNote"), flag("dock_desktop", "dock_desktop", "dock_desktopNote")] : [])),
+        flag("dock_zoom", "dock_zoom"), flag("dock_preview", "dock_preview", "dock_previewNote"), flag("dock_desktop", "dock_desktop", "dock_desktopNote"),
+        ready("dock_bin", () => flag("dock_bin", "dock_bin")), ready("dock_downloads", () => flag("dock_downloads", "dock_downloads", "dock_downloadsNote"))] : [])),
     ],
   },
   desk_bar: {
     parent: "desk",
     color: "#0a84ff",
     icon: '<rect x="2" y="2.8" width="12" height="10.4" rx="2.4"/><path d="M2 6.4h12M10.6 4.6h1.2"/>',
-    finds: ["bar", "bar_place", "bar_date", "weather", "control_center", "tray_menus"],
+    finds: ["bar", "bar_place", "bar_date", "weather", "control_center", "tray_menus", "tray_icons", "control_look", "app_menu"],
     body: () => {
       const dates = ["ddd dd MM", "ddd d MMM", "dddd d. MMMM", "d. M. yyyy"];
       if (!dates.includes(val("bar_date"))) dates.push(val("bar_date"));
@@ -429,7 +445,10 @@ const PAGES = {
         row("bar_date", tr("bar_date"), null, menu("bar_date", tr("bar_date"), dates.map(f => [f, sampleDate(f)]))),
         flag("weather", "weather"),
         row("control_center", tr("control_center"), tr("control_centerNote"), toggle(tr("control_center"), val("control_center") === "own", on => set("control_center", on ? "own" : "windows"))),
-        flag("tray_menus", "tray_menus", "tray_menusNote")] : []))];
+        val("control_center") === "own" ? ready("control_look", () => row("control_look", tr("control_look"), null, segments("control_look", tr("control_look"), MAC_WINDOWS))) : null,
+        ready("tray_icons", () => row("tray_icons", tr("tray_icons"), tr("tray_iconsNote"), segments("tray_icons", tr("tray_icons"), [["row", tr("inRow")], ["menu", tr("inMenu")]]))),
+        flag("tray_menus", "tray_menus", "tray_menusNote"),
+        ready("app_menu", () => flag("app_menu", "app_menu", "app_menuNote"))] : []))];
     },
   },
   desk_icons: {
@@ -445,23 +464,26 @@ const PAGES = {
   frames: {
     color: "#5e5ce6",
     icon: '<rect x="2" y="2.8" width="12" height="10.4" rx="2.4"/><path d="M2 6.2h12"/><circle class="f" cx="4.4" cy="4.6" r=".7"/><circle class="f" cx="6.6" cy="4.6" r=".7"/>',
-    finds: ["win_mac", "win_buttons", "win_grow", "win_round"],
+    finds: ["win_mac", "win_buttons", "win_grow", "win_round", "win_glass", "tree_scroll", "win_open"],
     intro: true,
     body: () => [
       card(flag("win_mac", "win_mac", "win_macNote")),
       ...(val("win_mac") === "1" ? [card(row("win_buttons", tr("win_buttons"), tr("win_buttonsNote"), segments("win_buttons", tr("win_buttons"), [["left", tr("left")], ["right", tr("right")], ["off", tr("soundOff")]])),
         val("win_buttons") === "off" ? null : flag("win_grow", "win_grow", "win_growNote")),
       card(flag("win_round", "win_round", "win_roundNote"))] : []),
+      SOON.has("win_glass") && SOON.has("tree_scroll") && SOON.has("win_open") ? null : card(
+        ready("win_open", () => row("win_open", tr("win_open"), tr("win_openNote"), toggle(tr("win_open"), val("win_open") === "normal", on => set("win_open", on ? "normal" : "any")))),
+        ready("win_glass", () => flag("win_glass", "win_glass", "win_glassNote")), ready("tree_scroll", () => flag("tree_scroll", "tree_scroll"))),
     ],
   },
   find: {
     color: "#ff375f",
     icon: '<circle cx="7.2" cy="7.2" r="4.4"/><path d="m10.6 10.6 3 3"/>',
-    finds: ["search_on", "search_key", "search_files", "search_clip", "search_web"],
+    finds: ["search_on", "search_key", "search_files", "search_clip", "search_web", "search_look"],
     intro: true,
     body: () => [
       card(flag("search", "search_on")),
-      ...(val("search") === "1" ? [card(flag("search_key", "search_key", "search_keyNote"), flag("search_files", "search_files", "search_filesNote"), flag("search_clip", "search_clip", "search_clipNote"), flag("search_web", "search_web", "search_webNote"))] : []),
+      ...(val("search") === "1" ? [card(ready("search_look", () => row("search_look", tr("search_look"), null, segments("search_look", tr("search_look"), MAC_WINDOWS))), flag("search_key", "search_key", "search_keyNote"), flag("search_files", "search_files", "search_filesNote"), flag("search_clip", "search_clip", "search_clipNote"), flag("search_web", "search_web", "search_webNote"))] : []),
     ],
   },
   alarms: {
@@ -535,6 +557,7 @@ function renderNav() {
     }
     if (fold(tr(p)).includes(q)) items.push(el("button", { onclick: () => go(p) }, icon(p), tr(p)));
     for (const f of PAGES[p].finds) {
+      if (SOON.has(f)) continue;
       if (fold(tr(f)).includes(q)) items.push(el("button", { onclick: () => go(p, f) }, icon(p), el("span", {}, tr(f), el("small", {}, tr(p)))));
     }
   }

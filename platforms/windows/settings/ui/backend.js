@@ -14,7 +14,7 @@ const backend = (() => {
   const s = { values: {}, version: "0.1.0", running: true, autostart: false, headset: { state: "unsupported", name: "Sample Wireless Headset", level: "", charging: "0" }, glass: false, windows_accent: "#0078d4" };
   const calls = {
     state: () => structuredClone(s),
-    set: a => { s.values[a.key] = a.value; },
+    set: a => { for (const [k, v] of a.values) s.values[k] = v; },
     set_running: a => { s.running = a.on; },
     set_autostart: a => { s.autostart = a.on; },
     hotkey_free: a => a.keys !== "Ctrl+Alt+T",
