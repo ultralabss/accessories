@@ -5,6 +5,10 @@ mod appmenu;
 mod apps;
 mod aside;
 mod away;
+/// Which VPNs are connected, as the island finds out.
+#[path = "../../island/src/vpn.rs"]
+#[allow(dead_code)]
+mod adapters;
 #[allow(dead_code)]
 #[path = "../../island/src/audio.rs"]
 mod audio;
@@ -2348,7 +2352,7 @@ impl App {
         let seen = open && matches!(self.panel.content, Content::Control | Content::Vpn);
         if seen != self.vpn_seen {
             self.vpn_seen = seen;
-            self.d.vpn.rest();
+            self.d.vpn.rest(seen);
             ultra_vpn::client::watch(seen);
         }
         let typing = open && self.panel.content == Content::Vpn && self.d.vpn.typing();
@@ -2369,7 +2373,12 @@ impl App {
             self.panel.surface.dirty = true;
             return self.d.vpn.wait();
         }
-        None
+        let left = self.d.vpn.ages();
+        if left == Some(Duration::ZERO) {
+            self.d.vpn.age();
+            self.bar.dirty = true;
+        }
+        left
     }
     fn vpn_key(&mut self, m: u32, w: WPARAM) {
         if m == WM_CHAR {

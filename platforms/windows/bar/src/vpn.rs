@@ -82,7 +82,12 @@ pub struct Menu {
     /// Asked once whether to remove everything.
     clean: bool,
     typed: Option<Instant>,
+    /// What is known of other programs' VPNs is from now, which it is only while a menu follows them.
+    fresh: bool,
+    left: Option<Instant>,
 }
+/// How long that still counts after the menu is gone; by then the network has been read again.
+const COUNTS: Duration = Duration::from_secs(6);
 
 #[derive(Clone, Copy, Debug)]
 struct Roll(Spring);
@@ -167,7 +172,7 @@ impl Menu {
         let other = |app, name: &str, reach, s: Option<u64>| Other { app, id: name.into(), name: name.into(), reach, phase: s.map(|_| Phase::Connected), seconds: s };
         let list = State { known: true, installed: true, profiles: vec![p("a", "Domov", "vpn.example.com:51820"), p("b", "Ultra Labs", "185.12.44.7:51820")], active: Some(Active { id: "a".into(), phase: Phase::Connected, seconds: 4000, received: 1_240_000_000, sent: 86_000_000 }), others: vec![other(App::WireGuard, "Praca", Reach::Full, Some(93_000)), other(App::WireGuard, "Berlin", Reach::Full, None), other(App::OpenVpn, "klient-ba", Reach::Full, None), other(App::Windows, "Kancelária", Reach::Full, None), other(App::OpenVpnConnect, "OpenVPN Connect", Reach::Open, None)], ..Default::default() };
         let locked = State { others: vec![other(App::WireGuard, "WireGuard", Reach::Ask, None)], ..Default::default() };
-        let menu = |state: State| Menu { sk: true, state, ..Default::default() };
+        let menu = |state: State| Menu { sk: true, fresh: true, state, ..Default::default() };
         let (mut new, mut edit) = (menu(State::default()), menu(list.clone()));
         new.act(Act::Add, None, HWND::default(), 0.0);
         new.character("Domov");
@@ -180,9 +185,21 @@ impl Menu {
         small.step(0.0, true);
         [menu(list), menu(locked), new, edit, small]
     }
-    /// The page went out of sight.
-    pub fn rest(&mut self) {
+    /// The page came into sight or went out of it.
+    pub fn rest(&mut self, seen: bool) {
         self.clean = false;
+        self.left = (!seen).then(Instant::now);
+    }
+    /// Until the others are out of date.
+    pub fn ages(&self) -> Option<Duration> {
+        self.left.filter(|_| self.fresh).map(|t| COUNTS.saturating_sub(t.elapsed()))
+    }
+    pub fn age(&mut self) {
+        self.fresh = false;
+    }
+    /// A VPN of another program that is on, as long as that is from now.
+    fn foreign(&self) -> Option<&Other> {
+        self.state.other().filter(|_| self.fresh)
     }
     pub fn typing(&self) -> bool {
         self.form.is_some()
@@ -254,7 +271,7 @@ impl Menu {
         (1.0 - over / (LINE * 0.6)).clamp(0.0, 1.0)
     }
     pub fn on(&self) -> bool {
-        self.state.on() || self.state.other().is_some()
+        self.state.on() || self.foreign().is_some()
     }
     pub fn lit(&self, a: Act) -> bool {
         match a {
@@ -268,7 +285,7 @@ impl Menu {
     }
     /// What the tile says while a VPN we can name is on.
     pub fn tile(&self) -> Option<String> {
-        let (name, phase, s) = match (&self.state.active, self.state.other()) {
+        let (name, phase, s) = match (&self.state.active, self.foreign()) {
             (Some(a), _) => (self.state.name().unwrap_or("VPN"), a.phase, a.seconds),
             (_, Some(o)) => (o.name.as_str(), o.phase?, 0),
             _ => return None,
@@ -345,6 +362,7 @@ impl Menu {
     pub fn update(&mut self, s: State) -> Then {
         let old = self.size();
         self.state = s;
+        self.fresh = self.left.is_none_or(|t| t.elapsed() < COUNTS);
         if let Some(f) = &mut self.form {
             if f.sent.is_some_and(|n| self.state.saved > n) {
                 self.form = None;
@@ -753,6 +771,15 @@ mod tests {
         (0..9).for_each(|_| m.wheel(true));
         m.step(0.0, true);
         assert!(y(&m, Act::Focus(0)).is_some() && y(&m, Act::Focus(9)).is_none());
+        // Once nobody follows them, only the network itself can say what is on.
+        let mut gone = m.clone();
+        gone.rest(false);
+        assert!(gone.on() && gone.ages().is_some_and(|d| !d.is_zero()));
+        gone.age();
+        assert!(!gone.on() && gone.tile().is_none() && gone.ages().is_none());
+        gone.rest(true);
+        gone.update(m.state.clone());
+        assert!(gone.on());
         (0..9).for_each(|_| m.wheel(false));
         m.step(0.0, true);
         let last = y(&m, Act::Focus(9)).unwrap();
@@ -769,7 +796,7 @@ mod tests {
     #[test]
     fn others_follow_ours() {
         let o = |n: u64| Other { app: App::WireGuard, id: n.to_string(), name: format!("vpn{n}"), reach: if n == 8 { Reach::Open } else { Reach::Full }, phase: (n == 2).then_some(Phase::Connected), seconds: None };
-        let mut m = Menu { state: State { profiles: vec![Default::default()], others: (0..9).map(o).collect(), ..Default::default() }, ..Default::default() };
+        let mut m = Menu { state: State { profiles: vec![Default::default()], others: (0..9).map(o).collect(), ..Default::default() }, fresh: true, ..Default::default() };
         assert!(m.other(0).is_none() && m.lit(Act::Row(3)) && !m.lit(Act::Row(0)) && m.on());
         assert_eq!((m.tile().as_deref(), m.rows()), (Some("vpn2"), 0..7));
         (0..9).for_each(|_| m.wheel(false));

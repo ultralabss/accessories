@@ -18,7 +18,7 @@ use windows::{
     Win32::{
         Foundation::*,
         Media::Audio::{Endpoints::*, *},
-        NetworkManagement::{IpHelper::*, Ndis::IfOperStatusUp, Rras::*},
+        NetworkManagement::{IpHelper::*, Ndis::IfOperStatusUp},
         System::{Com::*, Power::*, Registry::*},
         UI::WindowsAndMessaging::*,
     },
@@ -79,34 +79,27 @@ pub enum Cmd {
 
 pub type Slot = Arc<Mutex<Status>>;
 
-/// The way to the internet and, when that leads through a VPN, its name.
+/// The way to the internet, and the names of the connected VPNs. Those need not carry everything,
+/// so that way may well lead past them.
 fn net() -> (Net, Option<String>) {
+    let all: Vec<String> = crate::adapters::connected().into_iter().map(|v| v.0).collect();
+    let vpn = (!all.is_empty()).then(|| all.join(", "));
     // The interface a packet to the internet would take, so virtual adapters do not count.
     let mut best = 0;
     if unsafe { GetBestInterface(0x0808_0808, &mut best) } != 0 {
-        return (Net::None, None);
+        return (Net::None, vpn);
     }
     let mut row = MIB_IF_ROW2 { InterfaceIndex: best, ..Default::default() };
     if unsafe { GetIfEntry2(&mut row) }.is_err() || row.OperStatus != IfOperStatusUp {
-        return (Net::None, None);
+        return (Net::None, vpn);
     }
-    // Programs such as WireGuard bring their own kind of adapter.
-    let own = matches!(row.Type, IF_TYPE_PPP | IF_TYPE_PROP_VIRTUAL | IF_TYPE_TUNNEL).then(|| wide(&row.Alias));
-    (if row.Type == IF_TYPE_IEEE80211 { Net::Wifi } else { Net::Cable }, own.or_else(vpn))
+    // One of a kind not known by its name. Ours is up before its server has answered.
+    let own = matches!(row.Type, IF_TYPE_PPP | IF_TYPE_PROP_VIRTUAL | IF_TYPE_TUNNEL).then(|| wide(&row.Alias)).filter(|n| !n.starts_with("Ultra VPN"));
+    (if row.Type == IF_TYPE_IEEE80211 { Net::Wifi } else { Net::Cable }, vpn.or(own))
 }
 fn wide(s: &[u16]) -> String {
     String::from_utf16_lossy(&s[..s.iter().position(|c| *c == 0).unwrap_or(s.len())])
 }
-/// A connection set up in Windows itself, which need not carry everything.
-fn vpn() -> Option<String> {
-    let mut c = [RASCONNW { dwSize: size_of::<RASCONNW>() as u32, ..Default::default() }; 4];
-    let (mut size, mut n) = (size_of_val(&c) as u32, 0);
-    let r = unsafe { RasEnumConnectionsW(Some(c.as_mut_ptr()), &mut size, &mut n) };
-    // The structure is packed.
-    let name = c[0].szEntryName;
-    (r == 0 && n > 0).then(|| wide(&name))
-}
-
 fn radios() -> Result<Vec<Radio>> {
     Ok(Radio::GetRadiosAsync()?.join()?.into_iter().collect())
 }
