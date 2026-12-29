@@ -125,6 +125,20 @@ fn taskbar_created() -> u32 {
     *ID.get_or_init(|| unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) })
 }
 
+const MICROPHONE: PCWSTR = w!("UltraAccessories.Microphone");
+
+/// Sends a registered message to the top bar; false when there is none.
+fn tell_bar(name: PCWSTR, w: usize) -> bool {
+    unsafe {
+        let Ok(h) = FindWindowW(w!("UltraBarInput"), w!("Ultra Bar input")) else { return false };
+        let mut pid = 0;
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        // It may open a menu, which has to come to the front.
+        let _ = AllowSetForegroundWindow(pid);
+        PostMessageW(Some(h), RegisterWindowMessageW(name), WPARAM(w), LPARAM(0)).is_ok()
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct Spring {
     pub x: f32,
@@ -238,6 +252,9 @@ struct App {
     tip: Spring,
     /// How brightly the microphone is lit.
     voice: Spring,
+    /// Their processes, and what the top bar was told about them.
+    pids: Vec<u32>,
+    told: isize,
     /// 1 while the screen is shared
     pour: Spring,
     /// 0 one island .. 100 a part for every page
@@ -339,6 +356,8 @@ impl App {
             tip: Spring::at(0.0),
             voice: Spring::at(0.0),
             pour: Spring::at(0.0),
+            pids: vec![],
+            told: 0,
             spread: Spring::at(0.0),
             lit: [Spring::at(0.0); 3],
             expanded: None,
@@ -363,7 +382,6 @@ impl App {
         };
         app.apply_style();
         app.retarget();
-        app.tell();
         app.register_hotkey();
         app.tray(NIM_ADD);
         app.appbar(ABM_NEW);
@@ -444,7 +462,6 @@ config::set("style", if glass { "glass" } else { "solid" });
         self.d.headset = self.headset.filter(|_| new.headset);
         if (new.mic, new.sharing) != (old.mic, old.sharing) {
             self.take_privacy();
-            self.tell();
         }
         if new.sounds != old.sounds {
             self.play(Sound::Charge);
@@ -818,7 +835,7 @@ config::set("style", if glass { "glass" } else { "solid" });
         // While the island is away, only a thin strip of the edge listens for the pointer.
         let (s, cx) = (self.scale, (self.area.left + self.area.right) as f32 / 2.0);
         let hw = if self.cfg.edge && m == Mode::Compact { w.max(240.0) } else { w };
-        let deep = if side { h.max((h - view::SIDE_H).max(0.0) / 2.0 * (1.0 - self.attach.to) + side_h) } else { h };
+        let deep = if side { h.max(self.side_top() + side_h) } else { h };
         let hh = if self.shown() { ((self.top() + deep) * s) as i32 } else { (1.5 * s).ceil() as i32 };
         let right = if side { (w / 2.0 + side_gap(self.attach.to) + side_w).max(hw / 2.0) } else { hw / 2.0 };
         unsafe {
@@ -841,7 +858,7 @@ config::set("style", if glass { "glass" } else { "solid" });
         self.d.sharing = sharing;
         self.d.mic = if self.cfg.mic { new.mic } else { vec![] };
         self.d.tip_w = view::tip_width(&self.gfx, &self.d);
-        self.tell();
+        self.pids = new.pids;
         self.retarget();
         if started && self.cfg.edge {
             // One that waits behind the edge comes to say it.
@@ -849,11 +866,27 @@ config::set("style", if glass { "glass" } else { "solid" });
         }
     }
 
-    /// Lets the top bar know that the icons for the microphone are not needed there:
-    /// 1 the island watches it, 2 it is in use and the island shows it, nothing when turned off.
-    fn tell(&self) {
-        let v = if !self.cfg.mic { 0 } else if self.d.mic.is_empty() { 1 } else { 2 };
-        let _ = unsafe { SetPropW(self.input, w!("UltraAccessories.Mic"), Some(HANDLE(v as _))) };
+    /// Tells the top bar which of its icons the island shows instead: 1 the microphone of Windows,
+    /// 2 Discord.
+    fn tell(&mut self) {
+        let seen = !self.d.mic.is_empty() && !self.off && self.shown();
+        let v = if seen { 1 + 2 * self.d.mic.iter().any(|n| n.starts_with("Discord")) as isize } else { 0 };
+        if v != self.told {
+            self.told = v;
+            let _ = unsafe { SetPropW(self.input, MICROPHONE, Some(HANDLE(v as _))) };
+            tell_bar(MICROPHONE, 0);
+        }
+    }
+
+    /// Opens the menu that a program using the microphone has in the tray; the bar draws it.
+    fn mic_menu(&self) -> bool {
+        let row = view::tip_row(&self.d, self.pointer.1 - self.side_top()).or_else(|| self.d.mic.iter().position(|n| n.starts_with("Discord"))).unwrap_or(0);
+        self.pids.get(row).is_some_and(|p| tell_bar(w!("UltraAccessories.TrayMenu"), *p as usize))
+    }
+
+    /// Where the small island begins below the top of the main one.
+    fn side_top(&self) -> f32 {
+        (view::size(self.mode, &self.d).1 - view::SIDE_H).max(0.0) / 2.0 * (1.0 - self.attach.to)
     }
 
     /// Picks dark or light glass from the brightness of the desktop behind.
@@ -1147,6 +1180,7 @@ config::set("style", if glass { "glass" } else { "solid" });
                     self.act(Action::Page(view::PAGES[(i as i32 - step).clamp(0, view::PAGES.len() as i32 - 1) as usize]));
                 }
             }
+            WM_RBUTTONUP if self.on_side() && self.mic_menu() => {}
             WM_RBUTTONUP => self.menu(),
             WM_TRAY if matches!(l.0 as u32 & 0xffff, WM_RBUTTONUP | WM_LBUTTONUP) => self.menu(),
             WM_BACKGROUND => {
@@ -1465,6 +1499,7 @@ config::set("style", if glass { "glass" } else { "solid" });
             let _ = unsafe { ShowWindow(self.render, SW_HIDE) };
         }
         let hidden = self.off || away;
+        self.tell();
         privacy::watch(!hidden, self.screen != State::Hidden);
         // On its way it stays as it was drawn, so that nothing waits for a busy graphics card.
         let still = self.slide.active() && !self.slide.here();

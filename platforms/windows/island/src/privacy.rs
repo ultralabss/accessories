@@ -24,11 +24,13 @@ use windows::{
 pub struct Use {
     /// Names of programs that have the microphone open.
     pub mic: Vec<String>,
+    /// One process of each of them.
+    pub pids: Vec<u32>,
     /// Programs that share the screen.
     pub share: Vec<String>,
 }
 
-static NOW: Mutex<Use> = Mutex::new(Use { mic: vec![], share: vec![] });
+static NOW: Mutex<Use> = Mutex::new(Use { mic: vec![], pids: vec![], share: vec![] });
 static HEARD: AtomicBool = AtomicBool::new(true);
 static WATCHED: AtomicBool = AtomicBool::new(true);
 
@@ -69,15 +71,16 @@ pub fn start(hwnd: HWND, msg: u32) {
                     if !pids.is_empty() {
                         open.push(i);
                     }
-                    mic.extend(pids.into_iter().filter_map(|p| names.of(p)));
+                    mic.extend(pids.into_iter().filter_map(|p| Some((names.of(p)?, p))));
                 }
-                mic.sort_by_key(|n| n.to_lowercase());
-                mic.dedup();
+                mic.sort_by_key(|n| (n.0.to_lowercase(), n.1));
+                mic.dedup_by(|a, b| a.0 == b.0);
+                let (mic, pids) = mic.into_iter().unzip();
                 #[allow(unused_mut)]
-                let mut new = Use { mic, share: shares.look() };
+                let mut new = Use { mic, pids, share: shares.look() };
                 #[cfg(feature = "shots")]
                 if let Ok(t) = std::env::var("ULTRA_TEST_PRIVACY") {
-                    (new.mic, new.share) = (t.split(',').map(String::from).collect(), vec![t]);
+                    (new.mic, new.pids, new.share) = (t.split(',').map(String::from).collect(), vec![7; 9], vec![t]);
                 }
                 let mut old = NOW.lock().unwrap();
                 if *old != new {

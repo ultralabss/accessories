@@ -91,4 +91,4 @@ The island is visible to others in shared screens and recordings. Only where the
 
 Sharing is read from two places. Older builds of Windows note every capture in the ConsentStore part of the registry. Newer ones (seen on 26H2, build 26300) stopped, so a known sharing program also counts when it has loaded `GraphicsCapture.dll` and the graphics card encodes its video. Not seen there: video encoded by the processor, which browsers often do. A camera turned on after sharing can be mistaken for it. Recorders such as Medal or OBS never count; `island.log` names who was seen.
 
-For the top bar, the window of class `UltraIslandInput` has the property `UltraAccessories.Mic`: 1 the island watches the microphone, 2 it is in use and shown, 0 or missing when it does not.
+For the top bar, the window of class `UltraIslandInput` has the property `UltraAccessories.Microphone`: 1 the island shows the microphone, plus 2 when Discord is one of the programs; 0 or missing otherwise. A registered message of the same name follows every change. A right click on the microphone posts `UltraAccessories.TrayMenu` with a process ID, and the bar opens the tray menu of that program.

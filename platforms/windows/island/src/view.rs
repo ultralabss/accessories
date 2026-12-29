@@ -169,6 +169,12 @@ pub fn side_size(d: &Model) -> (f32, f32) {
 const ROW: f32 = 20.0;
 const ROWS: usize = 6;
 
+/// The program at a height of the open list.
+pub fn tip_row(d: &Model, y: f32) -> Option<usize> {
+    let i = ((y - SIDE_H + 3.0) / ROW).floor();
+    (d.tip && i >= 0.0 && (i as usize) < d.mic.len().min(ROWS)).then_some(i as usize)
+}
+
 fn tip_title(d: &Model) -> &str {
     d.t("Mikrofón používa", "Microphone used by")
 }
