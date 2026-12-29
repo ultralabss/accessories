@@ -1,15 +1,19 @@
 //! Network, keyboard layout, Bluetooth, microphone, dark mode and sound outputs, read on a
 //! background thread.
-use crate::output::{self, Output};
+use crate::{
+    output::{self, Output},
+    wlan::{self, Network},
+};
 use std::{
     sync::{
         mpsc::{channel, RecvTimeoutError, Sender},
         Arc, Mutex,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 use windows::{
     core::*,
+    UI::ViewManagement::{UIColorType, UISettings},
     Devices::{Bluetooth::*, Enumeration::*, Radios::*},
     Win32::{
         Foundation::*,
@@ -44,6 +48,10 @@ pub struct Status {
     /// Every radio is off; `None` without any radio.
     pub airplane: Option<bool>,
     pub outputs: Vec<Output>,
+    /// Read only while somebody looks at the list.
+    pub networks: Vec<Network>,
+    /// The accent colour of Windows.
+    pub accent: Option<[u8; 3]>,
 }
 
 pub enum Cmd {
@@ -55,6 +63,10 @@ pub enum Cmd {
     Airplane(bool),
     /// Id of the device sound should go to.
     Output(String),
+    /// The list of wireless networks was opened.
+    Networks,
+    /// Connect with a profile Windows knows.
+    Join(String),
     /// A panel opened: read everything now.
     Look,
 }
@@ -146,6 +158,15 @@ fn mic() -> Result<IAudioEndpointVolume> {
     }
 }
 
+/// Dark colours would be lost on dark glass, so those get the lighter shade Windows offers.
+fn accent() -> Result<[u8; 3]> {
+    let s = UISettings::new()?;
+    let get = |k| s.GetColorValue(k).map(|c| [c.R, c.G, c.B]);
+    let c = get(UIColorType::Accent)?;
+    let bright = 0.2126 * c[0] as f32 + 0.7152 * c[1] as f32 + 0.0722 * c[2] as f32;
+    if bright < 60.0 { get(UIColorType::AccentLight1) } else { Ok(c) }
+}
+
 const THEME: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
 fn dark() -> bool {
     let (mut v, mut n) = (1u32, 4u32);
@@ -169,6 +190,7 @@ pub fn start(owner: HWND, msg: u32, slot: Slot) -> Sender<Cmd> {
     std::thread::spawn(move || {
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
         let (mut s, mut round, mut were) = (Status::default(), 0u32, vec![]);
+        let mut look: Option<Instant> = None;
         loop {
             // The network often, the rest rarely; opening a panel asks for all of it.
             (s.net, s.vpn) = net();
@@ -181,6 +203,11 @@ pub fn start(owner: HWND, msg: u32, slot: Slot) -> Sender<Cmd> {
                 s.airplane = (!list.is_empty()).then(|| list.iter().all(|r| r.State() != Ok(RadioState::On)));
                 s.outputs = output::list().unwrap_or_default();
             }
+            s.accent = accent().ok();
+            // For half a minute, in which new ones may still turn up.
+            if look.is_some_and(|t| t.elapsed() < Duration::from_secs(30)) {
+                s.networks = if s.wifi == Some(true) { wlan::list() } else { vec![] };
+            }
             let changed = std::mem::replace(&mut *slot.lock().unwrap(), s.clone()) != s;
             if changed {
                 let _ = unsafe { PostMessageW(Some(HWND(owner as _)), msg, WPARAM(0), LPARAM(0)) };
@@ -192,6 +219,17 @@ pub fn start(owner: HWND, msg: u32, slot: Slot) -> Sender<Cmd> {
                 }
                 Err(_) => return,
                 Ok(Cmd::Look) => Ok(()),
+                Ok(Cmd::Networks) => {
+                    look = Some(Instant::now());
+                    Ok(())
+                }
+                Ok(Cmd::Join(p)) => {
+                    look = Some(Instant::now());
+                    if !wlan::join(&p) {
+                        crate::apps::open("ms-settings:network-wifi");
+                    }
+                    Ok(())
+                }
                 Ok(Cmd::Wifi(on)) => switch(RadioKind::WiFi, on),
                 Ok(Cmd::Bluetooth(on)) => switch(RadioKind::Bluetooth, on),
                 Ok(Cmd::MicMute(on)) => mic().and_then(|m| unsafe { m.SetMute(on, std::ptr::null()) }),

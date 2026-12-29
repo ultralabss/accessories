@@ -7,8 +7,9 @@
 //! read completely, such as menus with pictures only, stays exactly as it was.
 use crate::{pop::Item, tray};
 use std::{
+    collections::VecDeque,
     sync::{
-        mpsc::{channel, Sender},
+        mpsc::{channel, Receiver, Sender},
         Arc, Mutex,
     },
     time::{Duration, Instant},
@@ -29,7 +30,82 @@ pub enum Cmd {
     /// lies in, outermost first.
     Choose(tray::Icon, Vec<Item>, Vec<usize>),
 }
-pub type Slot = Arc<Mutex<Option<Vec<Item>>>>;
+/// The menu that was read and the icon it belongs to.
+pub type Slot = Arc<Mutex<Option<(tray::Icon, Vec<Item>)>>>;
+
+fn same(a: &tray::Icon, b: &tray::Icon) -> bool {
+    (a.hwnd, a.uid) == (b.hwnd, b.uid)
+}
+
+/// A program may take a second to answer, and nobody waits for the answer to a click before
+/// last. So only the latest click counts, and whatever an earlier one still brings up is closed.
+struct Queue {
+    rx: Receiver<Cmd>,
+    list: VecDeque<Cmd>,
+    /// Programs that were clicked and given up on: their windows at that time, and until when
+    /// a menu of theirs is unwanted.
+    late: Vec<(u32, Vec<isize>, Instant)>,
+    /// A menu that stayed as the program made it.
+    left: Option<Open>,
+}
+/// How long a program may take.
+const PATIENCE: Duration = Duration::from_millis(2500);
+
+impl Queue {
+    /// A click replaces one not yet looked at. A choice was made in a menu on screen and always counts.
+    fn add(list: &mut VecDeque<Cmd>, c: Cmd) {
+        if let Cmd::Choose(..) = c {
+            list.retain(|c| matches!(c, Cmd::Choose(..)));
+        } else if let Some(Cmd::Open(_)) = list.back() {
+            list.pop_back();
+        }
+        list.push_back(c);
+    }
+    fn fetch(&mut self) {
+        while let Ok(c) = self.rx.try_recv() {
+            Self::add(&mut self.list, c);
+        }
+    }
+    /// Whether another icon was clicked meanwhile. More clicks on the same one ask for the menu
+    /// that is on its way already.
+    fn overtaken(&mut self, icon: &tray::Icon) -> bool {
+        self.fetch();
+        if matches!(self.list.back(), Some(Cmd::Open(i)) if same(i, icon)) {
+            self.list.pop_back();
+        }
+        !self.list.is_empty()
+    }
+    fn next(&mut self) -> Option<Cmd> {
+        loop {
+            self.fetch();
+            if let Some(c) = self.list.pop_front() {
+                return Some(c);
+            }
+            if self.late.is_empty() {
+                let c = self.rx.recv().ok()?;
+                self.list.push_back(c);
+            } else {
+                self.sweep();
+                std::thread::sleep(Duration::from_millis(8));
+            }
+        }
+    }
+    /// Closes ordinary menus that came too late.
+    fn sweep(&mut self) {
+        let now = Instant::now();
+        self.late.retain(|(pid, before, until)| {
+            let menu = windows_of(*pid).into_iter().filter(|w| !before.contains(w)).map(|w| HWND(w as _)).find(|h| native(*h));
+            if let Some(h) = menu {
+                dismiss(h);
+            }
+            menu.is_none() && now < *until
+        });
+    }
+}
+/// Closes an ordinary menu without a trace.
+fn dismiss(h: HWND) -> bool {
+    hide(h).is_some_and(|at| cancel(&Open { h, pid: 0, at, kind: Kind::Native }))
+}
 
 /// Asks a menu window for its menu; stable since Windows 95 and used by screen readers.
 const MN_GETHMENU: u32 = 0x1E1;
@@ -172,28 +248,41 @@ fn untouchable(pid: u32) -> bool {
     }
 }
 
-/// Clicks and waits for the menu.
-fn open(icon: &tray::Icon) -> Option<(Vec<Item>, Open)> {
+/// Clicks and waits for the menu; `dear` ones are waited for whatever else is clicked.
+fn open(icon: &tray::Icon, q: &mut Queue, dear: bool) -> Option<(Vec<Item>, Open)> {
     let mut pid = 0;
     unsafe { GetWindowThreadProcessId(HWND(icon.hwnd as _), Some(&mut pid)) };
-    let before = windows_of(pid);
-    tray::click(icon, true, false);
+    if let Some(o) = q.left.take().filter(|o| unsafe { IsWindowVisible(o.h) }.as_bool()) {
+        cancel(&o);
+    }
     if untouchable(pid) {
+        tray::click(icon, true, false);
         return None;
     }
+    // Clicked again before its last menu came: that one would be taken for the new one.
+    q.late.retain(|l| l.0 != pid);
+    for w in windows_of(pid) {
+        if native(HWND(w as _)) {
+            dismiss(HWND(w as _));
+        }
+    }
+    let before = windows_of(pid);
+    tray::click(icon, true, false);
     let start = Instant::now();
     let mut tried: Vec<(isize, Instant)> = vec![];
-    while start.elapsed() < Duration::from_millis(1500) {
+    while start.elapsed() < PATIENCE {
+        q.sweep();
+        if q.overtaken(icon) && !dear {
+            q.late.push((pid, before, Instant::now() + PATIENCE));
+            return None;
+        }
         for w in windows_of(pid).into_iter().filter(|w| !before.contains(w)) {
             let h = HWND(w as _);
-            if native(h) {
-                let items = read(handle(h)?, 0).filter(|i| i.len() <= MOST)?;
-                return Some((items, Open { h, pid, at: hide(h)?, kind: Kind::Native }));
-            }
-            if !like_menu(h) {
+            let ours = native(h);
+            if !ours && !like_menu(h) {
                 continue;
             }
-            // A home-made one may need a moment until it is filled. A window that is no menu is not touched.
+            // Either kind may need a moment until it is filled. A window that is no menu is not touched.
             let first = match tried.iter().find(|t| t.0 == w) {
                 Some(t) => t.1,
                 None => {
@@ -201,7 +290,15 @@ fn open(icon: &tray::Icon) -> Option<(Vec<Item>, Open)> {
                     Instant::now()
                 }
             };
-            if first.elapsed() < Duration::from_millis(300) {
+            if ours {
+                if let Some(items) = handle(h).and_then(|m| read(m, 0)).filter(|i| i.len() <= MOST) {
+                    return Some((items, Open { h, pid, at: hide(h)?, kind: Kind::Native }));
+                }
+                if first.elapsed() > Duration::from_millis(120) {
+                    q.left = Some(Open { h, pid, at: RECT::default(), kind: Kind::Native });
+                    return None;
+                }
+            } else if first.elapsed() < Duration::from_millis(300) {
                 if let Some((items, parts)) = automation(h).filter(|a| a.0.len() <= MOST) {
                     return Some((items, Open { h, pid, at: hide(h)?, kind: Kind::Automation(parts) }));
                 }
@@ -289,25 +386,33 @@ pub fn start(owner: HWND, msg: u32, slot: Slot) -> Sender<Cmd> {
     let owner = owner.0 as isize;
     std::thread::spawn(move || {
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-        while let Ok(c) = rx.recv() {
+        let mut q = Queue { rx, list: Default::default(), late: vec![], left: None };
+        while let Some(c) = q.next() {
             match c {
                 Cmd::Open(icon) => {
-                    let Some((items, o)) = open(&icon) else { continue };
-                    if !cancel(&o) {
-                        show(&o);
+                    let Some((items, o)) = open(&icon, &mut q, false) else { continue };
+                    let closed = cancel(&o);
+                    if q.overtaken(&icon) {
                         continue;
                     }
-                    *slot.lock().unwrap() = Some(items);
+                    if !closed {
+                        show(&o);
+                        q.left = Some(o);
+                        continue;
+                    }
+                    *slot.lock().unwrap() = Some((icon, items));
                     let _ = unsafe { PostMessageW(Some(HWND(owner as _)), msg, WPARAM(0), LPARAM(0)) };
                 }
                 Cmd::Choose(icon, shown, path) => {
                     // One that has changed or cannot be read again stays open for the user.
-                    let Some((items, o)) = open(&icon) else { continue };
+                    let Some((items, o)) = open(&icon, &mut q, true) else { continue };
                     if items != shown {
                         show(&o);
+                        q.left = Some(o);
                     } else if let Err(e) = choose(&o, &items, &path) {
                         crate::log(&format!("tray menu: {e}"));
                         show(&o);
+                        q.left = Some(o);
                     }
                 }
             }
@@ -319,6 +424,27 @@ pub fn start(owner: HWND, msg: u32, slot: Slot) -> Sender<Cmd> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_latest_click_counts() {
+        let icon = |uid| tray::Icon { uid, ..Default::default() };
+        let mut l = VecDeque::new();
+        let ids = |l: &VecDeque<Cmd>| l.iter().map(|c| match c { Cmd::Open(i) => i.uid as i32, Cmd::Choose(i, ..) => -(i.uid as i32) }).collect::<Vec<_>>();
+        for n in 1..6 {
+            Queue::add(&mut l, Cmd::Open(icon(n)));
+        }
+        assert_eq!(ids(&l), [5]);
+        Queue::add(&mut l, Cmd::Choose(icon(7), vec![], vec![]));
+        Queue::add(&mut l, Cmd::Open(icon(8)));
+        Queue::add(&mut l, Cmd::Open(icon(9)));
+        assert_eq!(ids(&l), [-7, 9]);
+        let (tx, rx) = channel();
+        let mut q = Queue { rx, list: Default::default(), late: vec![], left: None };
+        tx.send(Cmd::Open(icon(1))).unwrap();
+        assert!(!q.overtaken(&icon(1)), "the same icon again");
+        tx.send(Cmd::Open(icon(2))).unwrap();
+        assert!(q.overtaken(&icon(1)));
+    }
 
     #[test]
     fn reads_an_ordinary_menu() {
@@ -390,11 +516,21 @@ mod tests {
                 tx.send(Cmd::Open(icon.clone())).unwrap();
                 assert_eq!(result(), 0, "closed without a choice");
                 std::thread::sleep(Duration::from_millis(50));
-                let items = slot.lock().unwrap().take().unwrap();
+                let (_, items) = slot.lock().unwrap().take().unwrap();
                 assert_eq!(items.len(), 5);
                 tx.send(Cmd::Choose(icon.clone(), items, path)).unwrap();
                 assert_eq!(result(), id);
             }
+            // Clicked like mad, the menu comes once and nothing is left to open afterwards.
+            for _ in 0..12 {
+                tx.send(Cmd::Open(icon.clone())).unwrap();
+            }
+            std::thread::sleep(Duration::from_millis(1500));
+            assert!(slot.lock().unwrap().take().is_some());
+            SetWindowLongPtrW(HWND(hwnd as _), GWLP_USERDATA, 0);
+            std::thread::sleep(Duration::from_millis(700));
+            assert_eq!(GetWindowLongPtrW(HWND(hwnd as _), GWLP_USERDATA), 0, "opened again later");
+            assert!(!windows_of(std::process::id()).into_iter().any(|h| native(HWND(h as _))));
         }
     }
 }
