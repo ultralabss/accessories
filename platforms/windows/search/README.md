@@ -9,7 +9,7 @@ On Windows: `cargo build --release`
 From Linux: install `gcc-mingw-w64-x86-64`, then
 `rustup target add x86_64-pc-windows-gnu && cargo build --release --target x86_64-pc-windows-gnu`
 
-The renderer, desktop capture, full screen rule and screenshot watcher are the island's files, the drawing helpers and the icon loader the bar's, all included with `#[path]`.
+The renderer, desktop capture, full screen rule and screenshot watcher are the island's files, the drawing helpers and the icon loader the bar's, the round buttons `../ui/controls.rs`, all included with `#[path]`.
 
 ## Program
 

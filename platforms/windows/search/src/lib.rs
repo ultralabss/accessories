@@ -37,6 +37,8 @@ mod apps;
 #[allow(dead_code)]
 #[path = "../../bar/src/draw.rs"]
 mod draw;
+#[path = "../../ui/controls.rs"]
+mod controls;
 #[allow(dead_code)]
 #[path = "../../bar/src/surface.rs"]
 mod surface;
@@ -340,8 +342,8 @@ struct App {
     morph: Morph,
     /// From which side the next content comes.
     dir: f32,
-    /// The disc behind the chosen button: which one, and how visible.
-    tool: [Spring; 2],
+    /// The buttons beside the field.
+    tools: controls::Feels<usize>,
     over: Option<usize>,
     field: Field,
     page: Page,
@@ -678,12 +680,6 @@ impl App {
             self.field.clear();
         }
         self.page = if page == Page::Home && !self.field.string().trim().is_empty() { Page::Results } else { page };
-        match self.page.tool() {
-            Some(n) if self.tool[1].to == 0.0 => self.tool = [Spring::at(n as f32), Spring { to: 1.0, ..self.tool[1] }],
-            Some(n) => self.tool[0].to = n as f32,
-            None => self.tool[1].to = 0.0,
-        }
-        self.over = None;
         self.inquire();
         match &self.page {
             Page::Files(Some(p)) if self.folder.0 != *p => {
@@ -774,7 +770,10 @@ impl App {
         self.field.clear();
         self.typed = Instant::now();
         self.windows = tools::windows();
-        self.tool = [Spring::at(0.0); 2];
+        if let Some(c) = accent_color() {
+            draw::set_accent(c);
+        }
+        self.tools = Default::default();
         self.over = None;
         // The pointer selects something only once it moves.
         self.pointer = None;
@@ -1152,7 +1151,11 @@ impl App {
                 let k = self.tall.x;
                 if p.0 < 0.0 || p.1 < 0.0 || p.0 > W || p.1 > k {
                     self.close(true);
-                } else if view::tool_at(p).is_some() {
+                } else if let Some(n) = view::tool_at(p) {
+                    if n != view::LATER {
+                        self.tools.down(n);
+                        self.surf.dirty = true;
+                    }
                 } else if p.1 < view::FIELD {
                     if e.m == WM_LBUTTONDBLCLK {
                         self.field.go(0, false);
@@ -1167,6 +1170,7 @@ impl App {
                 }
             }
             WM_LBUTTONUP | WM_RBUTTONUP => {
+                self.tools.up();
                 if std::mem::take(&mut self.selecting) {
                     let _ = unsafe { ReleaseCapture() };
                 } else if let Some(n) = view::tool_at(self.point(e.l)) {
@@ -1323,8 +1327,8 @@ impl App {
         busy |= self.marked.step(dt, 500.0, 45.0, 0.01);
         busy |= self.scroll.step(dt, 320.0, 36.0, 0.2);
         busy |= self.fresh.step(dt, 240.0, 31.0, 0.004);
-        busy |= self.tool[0].step(dt, 420.0, 33.0, 0.005);
-        busy |= self.tool[1].step(dt, 400.0, 40.0, 0.01);
+        let on = self.page.tool();
+        busy |= self.tools.step(dt, false, (0..view::TOOLS).map(|n| (n, on == Some(n))), self.over);
         if self.open && self.page == Page::Load && self.measured.elapsed() >= Duration::from_secs(1) {
             self.measure();
             self.fill(true);
@@ -1383,6 +1387,8 @@ impl App {
             self.want(&c.item.pic);
         }
         let hint = self.hint();
+        let (k, a) = pose(self.show.x, self.open);
+        let at = View { k, x: MARGIN + W / 2.0 * (1.0 - k), y: MARGIN + self.tall.x / 2.0 * (1.0 - k) };
         let look = Look {
             sk: slovak(),
             field: &self.field,
@@ -1398,18 +1404,29 @@ impl App {
             most: self.most(),
             morph: &self.morph,
             fresh: self.fresh.x.clamp(0.0, 1.0),
-            tool: (self.tool[0].x, self.tool[1].x.clamp(0.0, 1.0)),
+            tools: &self.tools,
             over: self.over,
+            view: at,
             empty: self.empty(),
         };
-        let (k, a) = pose(self.show.x, self.open);
         let s = &self.surf;
         let pic = |p: &str| self.pics.get(p).and_then(|px| s.bitmap(p, 0, px));
         s.frame(view::shape(k, self.tall.x, a), if self.cfg.glass { 1.0 } else { 0.0 }, sync, |i, light| {
-            i.view(View { k, x: MARGIN + W / 2.0 * (1.0 - k), y: MARGIN + self.tall.x / 2.0 * (1.0 - k) });
+            i.view(at);
             view::draw(i, &look, light, &pic);
         })
     }
+}
+
+/// The colour chosen in Windows, or its lighter shade when it would be lost on dark glass, as in
+/// the bar.
+fn accent_color() -> Option<[u8; 3]> {
+    use windows::UI::ViewManagement::{UIColorType, UISettings};
+    let s = UISettings::new().ok()?;
+    let get = |k| s.GetColorValue(k).ok().map(|c| [c.R, c.G, c.B]);
+    let c = get(UIColorType::Accent)?;
+    let bright = 0.2126 * c[0] as f32 + 0.7152 * c[1] as f32 + 0.0722 * c[2] as f32;
+    if bright < 60.0 { get(UIColorType::AccentLight1) } else { Some(c) }
 }
 
 /// Size and visibility of the box on its way in and out.
@@ -1510,7 +1527,7 @@ fn run() -> Result<()> {
             fresh: Spring::at(1.0),
             morph: Morph::default(),
             dir: 0.0,
-            tool: [zero; 2],
+            tools: Default::default(),
             over: None,
             field: Field::default(),
             page: Page::Home,

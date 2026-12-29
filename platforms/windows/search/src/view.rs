@@ -1,5 +1,5 @@
 //! What the box shows: where everything is and how it is drawn.
-use crate::{draw::*, field::Field, icons, lucide, surface::Shape};
+use crate::{controls::*, draw::*, field::Field, icons, lucide, surface::Shape};
 use std::path::PathBuf;
 use windows::Win32::Graphics::Direct2D::{Common::D2D_RECT_F, ID2D1Bitmap1, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE};
 
@@ -247,13 +247,13 @@ pub const TOOLS: usize = 4;
 /// Not made yet, only shown.
 pub const LATER: usize = 2;
 const TOOL: f32 = 34.0;
-fn tool(n: f32) -> [f32; 4] {
-    [W - 13.0 - TOOL - (TOOLS as f32 - 1.0 - n) * 41.0, (FIELD - TOOL) / 2.0, TOOL, TOOL]
+fn tool(n: usize) -> [f32; 4] {
+    [W - 13.0 - TOOL - (TOOLS - 1 - n) as f32 * 41.0, (FIELD - TOOL) / 2.0, TOOL, TOOL]
 }
 /// The button under a point of the box.
 pub fn tool_at(p: (f32, f32)) -> Option<usize> {
     (0..TOOLS).find(|n| {
-        let r = tool(*n as f32);
+        let r = tool(*n);
         p.0 >= r[0] - 3.0 && p.0 < r[0] + r[2] + 3.0 && p.1 >= 0.0 && p.1 < FIELD
     })
 }
@@ -284,7 +284,7 @@ pub struct Morph {
     foot: bool,
     dir: f32,
 }
-fn mix(a: f32, b: f32, m: f32) -> f32 {
+fn lerp(a: f32, b: f32, m: f32) -> f32 {
     a + (b - a) * m
 }
 /// What was not there waits until the old content is almost gone, so that they do not mix.
@@ -301,14 +301,14 @@ impl Morph {
             pic[1] -= scroll;
         }
         match self.from.get(n) {
-            Some(f) if m < 1.0 => Shown { pic: std::array::from_fn(|k| mix(f.pic[k], pic[k], m)), a: mix(f.a, 1.0, late(f.a, m)), text: mix(f.text, 1.0, late(f.text, m)), along: f.along },
+            Some(f) if m < 1.0 => Shown { pic: std::array::from_fn(|k| lerp(f.pic[k], pic[k], m)), a: lerp(f.a, 1.0, late(f.a, m)), text: lerp(f.text, 1.0, late(f.text, m)), along: f.along },
             _ => Shown { pic, a: 1.0, text: 1.0, along: true },
         }
     }
     fn head(&self, l: &Layout, n: usize, scroll: f32, m: f32) -> (f32, f32) {
         let y = l.heads[n].0 - scroll;
         match self.heads.get(n) {
-            Some(f) if m < 1.0 => (mix(f.0, y, m), mix(f.1, 1.0, late(f.1, m))),
+            Some(f) if m < 1.0 => (lerp(f.0, y, m), lerp(f.1, 1.0, late(f.1, m))),
             _ => (y, 1.0),
         }
     }
@@ -372,9 +372,10 @@ pub struct Look<'a> {
     pub morph: &'a Morph,
     pub fresh: f32,
     pub empty: Option<&'a str>,
-    /// Where the disc behind the chosen button is, and how visible; the button under the pointer.
-    pub tool: (f32, f32),
+    /// The buttons beside the field, the one under the pointer, and what the box is drawn with.
+    pub tools: &'a Feels<usize>,
     pub over: Option<usize>,
+    pub view: View,
 }
 
 fn ink_color(light: f32) -> [f32; 3] {
@@ -421,14 +422,17 @@ pub fn draw(i: &Ink, v: &Look, light: f32, pic: &dyn Fn(&str) -> Option<ID2D1Bit
     let upto = |n: usize| TEXT - off + g.text_width(&v.field.text[..n].iter().collect::<String>(), 20.0, 400);
     let (a, b) = v.field.range();
     if a != b {
-        g.rrect([upto(a), 17.0, upto(b) - upto(a), 27.0], 4.0, BLUE, 0.55);
+        g.rrect([upto(a), 17.0, upto(b) - upto(a), 27.0], 4.0, accent(), 0.55);
     }
     g.text(&s, [TEXT - off, 10.0, ROOM + off + 400.0, FIELD - 20.0], 20.0, 400, -1, c, 0.96);
     if v.caret {
-        g.rrect([upto(v.field.caret), 18.0, 2.0, 25.0], 1.0, BLUE, 1.0);
+        g.rrect([upto(v.field.caret), 18.0, 2.0, 25.0], 1.0, accent(), 1.0);
     }
     unclip();
-    tools(i, v, c, light);
+    let kit = Kit { i, view: v.view, c, a: 1.0 };
+    for (n, p) in [icons::STORE, icons::FILES, icons::ZAP, icons::CLIPBOARD].into_iter().enumerate() {
+        kit.round(tool(n), p, &v.tools.get(n), n == LATER);
+    }
 
     let seen = v.l.seen(v.most);
     if v.l.body > 9.0 || v.empty.is_some() {
@@ -437,7 +441,7 @@ pub fn draw(i: &Ink, v: &Look, light: f32, pic: &dyn Fn(&str) -> Option<ID2D1Bit
 
     // The body, cut where the glass ends while its height is still changing.
     let m = v.fresh;
-    let foot = FOOT * mix(v.morph.foot as u8 as f32, v.l.foot as u8 as f32, m);
+    let foot = FOOT * lerp(v.morph.foot as u8 as f32, v.l.foot as u8 as f32, m);
     clip([0.0, FIELD, W, (v.h - FIELD - foot).max(0.0)]);
     let selected = v.sel.and_then(|s| v.l.cells.get(s));
     if v.mark.1 > 0.0 && selected.is_some_and(|c| !c.fixed()) {
@@ -505,36 +509,12 @@ pub fn draw(i: &Ink, v: &Look, light: f32, pic: &dyn Fn(&str) -> Option<ID2D1Bit
     if let Some(n) = v.over {
         let names = if v.sk { ["Obchod", "Súbory", "Akcie · čoskoro", "História schránky"] } else { ["Store", "Files", "Actions · soon", "Clipboard history"] };
         let w = g.text_width(names[n], 12.5, 500) + 22.0;
-        let r = tool(n as f32);
+        let r = tool(n);
         let x = (r[0] + r[2] / 2.0 - w / 2.0).min(W - w - 8.0);
-        let back = mix(0.16, 0.98, light);
+        let back = lerp(0.16, 0.98, light);
         g.rrect([x, FIELD - 5.0, w, 26.0], 13.0, [back; 3], 0.96);
         g.rrect_line([x, FIELD - 5.0, w, 26.0], 13.0, 1.0, c, 0.12);
         g.text(names[n], [x, FIELD - 5.0, w, 26.0], 12.5, 500, 0, c, 0.92);
-    }
-}
-
-/// Round pieces of glass on the glass, with a disc that slides behind the chosen one.
-fn tools(i: &Ink, v: &Look, c: [f32; 3], light: f32) {
-    let g = &i.g;
-    for n in 0..TOOLS {
-        let r = tool(n as f32);
-        let over = v.over == Some(n) && n != LATER;
-        g.rrect(r, TOOL / 2.0, c, 0.09 - 0.03 * light + if over { 0.08 } else { 0.0 });
-        // Light falls on the edge from above.
-        g.rrect_line([r[0] + 0.5, r[1] + 0.5, r[2] - 1.0, r[3] - 1.0], TOOL / 2.0, 1.0, WHITE, 0.16 + 0.4 * light);
-    }
-    let (x, a) = v.tool;
-    if a > 0.0 {
-        g.rrect(tool(x), TOOL / 2.0, BLUE, 0.92 * a);
-        let r = tool(x);
-        g.rrect_line([r[0] + 0.5, r[1] + 0.5, r[2] - 1.0, r[3] - 1.0], TOOL / 2.0, 1.0, WHITE, 0.3 * a);
-    }
-    for (n, p) in [icons::STORE, icons::FILES, icons::ZAP, icons::CLIPBOARD].into_iter().enumerate() {
-        let r = tool(n as f32);
-        let on = a * (1.0 - (x - n as f32).abs()).max(0.0);
-        let rgb = c.map(|k| mix(k, 1.0, on));
-        i.icon(p, (r[0] + TOOL / 2.0, r[1] + TOOL / 2.0), 17.0, 1.8, rgb, if n == LATER { 0.28 } else { 0.85 });
     }
 }
 
@@ -552,7 +532,7 @@ fn body_cell(i: &Ink, v: &Look, c: [f32; 3], cell: &Cell, n: Option<usize>, at: 
             Pic::Ring(p, k) => {
                 let (m, r) = ((to[0] + to[2] / 2.0, to[1] + to[3] / 2.0), to[2] / 2.0 - 1.5);
                 g.arc(m, r, 0.0, 1.0, 3.0, c, 0.14 * a);
-                let hot = if *k >= 90 { [1.0, 0.4, 0.35] } else { BLUE };
+                let hot = if *k >= 90 { [1.0, 0.4, 0.35] } else { accent() };
                 g.arc(m, r, 0.0, *k as f32 / 100.0, 3.0, hot, a);
                 i.icon(p, m, to[2] * 0.42, 1.7, c, 0.9 * a);
             }

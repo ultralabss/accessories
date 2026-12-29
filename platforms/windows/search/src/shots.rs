@@ -98,14 +98,17 @@ pub fn run(dir: &str) -> Result<()> {
             let mut g = Gfx::new(Target::Offscreen, w, h)?;
             g.set_background(&px);
             let i = Ink::new(g, S);
+            let mut tools = crate::controls::Feels::default();
+            tools.step(0.0, false, (0..TOOLS).map(|n| (n, *tool == Some(n))), *over);
+            let view = View { k: 1.0, x: MARGIN, y: MARGIN };
             let hint = match tool { Some(3) => "Hľadať v schránke", Some(_) => "Hľadať súbory a priečinky", _ => "Hľadať aplikácie, súbory…" };
             let empty = l.cells.is_empty().then_some("Nič sa nenašlo");
             let to = l.height(999.0);
             let tall = if way.1 < 1.0 { home.height(999.0) + (to - home.height(999.0)) * way.1 } else { to };
-            let look = Look { sk: true, field, hint, caret: true, l, scroll: *scroll, sel: *sel, mark: (sel.map_or([0.0; 4], |s| l.cells[s].rect), sel.is_some() as u8 as f32), side: *side, armed: *armed, h: tall, most: 999.0, morph: way.0, fresh: way.1, empty, tool: (tool.unwrap_or(0) as f32, tool.is_some() as u8 as f32), over: *over };
+            let look = Look { sk: true, field, hint, caret: true, l, scroll: *scroll, sel: *sel, mark: (sel.map_or([0.0; 4], |s| l.cells[s].rect), sel.is_some() as u8 as f32), side: *side, armed: *armed, h: tall, most: 999.0, morph: way.0, fresh: way.1, empty, tools: &tools, over: *over, view };
             let li = if *glass { light } else { 0.0 };
             i.g.frame(consts(view::shape(1.0, tall, 1.0), S, *glass as u8 as f32, li), true, |_| {
-                i.view(View { k: 1.0, x: MARGIN, y: MARGIN });
+                i.view(view);
                 view::draw(&i, &look, li, &|p| {
                     let (w, h, px) = if p.starts_with("clip") { (160, 90, [180u8, 120, 60, 255].repeat(160 * 90)) } else { app_icon(p.parse().unwrap()) };
                     i.g.bitmap(w, h, &px).ok()
