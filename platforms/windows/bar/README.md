@@ -45,7 +45,7 @@ In `%APPDATA%\Ultra Accessories\island.cfg`, shared with the island, default fir
 | `weather` | `1`, `0` |
 | `weather_place` | empty for the location from Windows, or `lat,lon` |
 | `taskbar` | `hide`, `keep` |
-| `block` | `1`, `0` (windows cannot be dragged over the bar and the dock). A window dragged to the top gets our own choice of layouts below the strip, because Windows' own sits at the very edge of the screen and cannot be moved |
+| `block` | `1`, `0` (windows cannot be dragged over the bar; under the dock they can). Holding a dragged window at the top maximizes it, and the bar of layouts Windows shows there is switched off while we run (`snapbar.rs`). Left and right halves come from Windows, or from us if its snapping is off |
 
 `style`, `placement`, `lang` and `fullscreen_hide` are the island's.
 
@@ -53,7 +53,7 @@ In `%APPDATA%\Ultra Accessories\island.cfg`, shared with the island, default fir
 
 - `taskbar.rs` hides the taskbar and notes its original state in `taskbar.restore` first. Quitting, the guard or the next start restore it from there.
 - `tray.rs` puts a hidden window with the taskbar's class above the real one, reads the icons programs send, and passes every message on. Method from the MIT crate `systray-util`.
-- `block.rs` reserves the strips with `SHAppBarMessage` and limits the pointer while a window is dragged. Nothing is injected into other programs. Dragging to the top edge to maximize therefore does nothing while `block` is on. The top strip is 44 dips high floating and 36 attached, so that the bar is centred on the island.
+- `block.rs` reserves the strips with `SHAppBarMessage` and limits the pointer while a window is dragged. Nothing is injected into other programs. The pointer cannot reach the top edge then, so `edges.rs` does the maximizing. The top strip is 44 dips high floating and 36 attached, so that the bar is centred on the island.
 - `../island/src/fullscreen.rs` hides everything while a program fills the screen (`fullscreen_hide`). The Windows key minimizes that program; Alt and a free pointer at the place of the dock or the bar show it over the program until the pointer leaves. While a program is in full screen the desktop is not captured and the glass is plain, so nothing is read back from a busy graphics card; `bar.log` then notes the frame times. Alt is not seen while a program running as administrator is in front, and it does nothing in exclusive full screen, where no other window is visible: Windows says so, and the bar also checks that its picture reaches the screen before it takes the mouse.
 - `../island/src/slide.rs` moves the finished picture in and out over a full screen program with DirectComposition, so nothing is drawn meanwhile. The window comes out unseen as soon as Alt is held with a free pointer, because Windows needs a moment to compose a game with other windows. `bar.log` notes how evenly Windows composed the screen (`slide:`) and how many of our pictures reached it (`over full screen:`).
 - `traymenu.rs` stands in for the menus of tray icons: it reads the program's own menu from outside, closes it and shows ours; a choice opens the original once more, out of sight, and makes the same choice there. Menus that cannot be read completely stay as they are, and so do those of the Valorant anticheat.
