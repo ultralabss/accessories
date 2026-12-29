@@ -292,7 +292,7 @@ fn automation(h: HWND, strict: bool) -> Option<(Vec<Item>, Vec<IUIAutomationElem
         (places.len() >= 2 && (proper || stacked(&places, &at))).then_some((items, parts))
     }
 }
-fn expands(e: &IUIAutomationElement) -> Option<IUIAutomationExpandCollapsePattern> {
+pub(crate) fn expands(e: &IUIAutomationElement) -> Option<IUIAutomationExpandCollapsePattern> {
     unsafe {
         let p = e.GetCurrentPatternAs::<IUIAutomationExpandCollapsePattern>(UIA_ExpandCollapsePatternId).ok()?;
         (p.CurrentExpandCollapseState().ok()? != ExpandCollapseState_LeafNode).then_some(p)
@@ -307,7 +307,7 @@ fn acts(e: &IUIAutomationElement) -> bool {
             || e.GetCurrentPatternAs::<IUIAutomationLegacyIAccessiblePattern>(UIA_LegacyIAccessiblePatternId).and_then(|p| p.CurrentDefaultAction()).is_ok_and(|s| !s.is_empty())
     }
 }
-fn act(e: &IUIAutomationElement) -> Result<()> {
+pub(crate) fn act(e: &IUIAutomationElement) -> Result<()> {
     unsafe {
         if let Ok(p) = e.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId) {
             return p.Invoke();
@@ -336,7 +336,7 @@ fn show(o: &Open) {
     let _ = unsafe { SetWindowPos(o.h, None, o.at.left, o.at.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) };
 }
 /// Small and without a title bar, so not one of the program's real windows.
-fn like_menu(h: HWND) -> bool {
+pub(crate) fn like_menu(h: HWND) -> bool {
     let mut r = RECT::default();
     unsafe { GetWindowRect(h, &mut r).is_ok() && GetWindowLongW(h, GWL_STYLE) as u32 & WS_CAPTION.0 != WS_CAPTION.0 && (24..900).contains(&(r.right - r.left)) && (24..1300).contains(&(r.bottom - r.top)) }
 }
@@ -346,7 +346,7 @@ pub(crate) fn native(h: HWND) -> bool {
 
 /// How far we may go with a program.
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Reach {
+pub(crate) enum Reach {
     /// The anticheat's icon is left alone completely.
     Never,
     /// It has administrator rights and we have none, so Windows keeps us out.
@@ -407,7 +407,7 @@ fn sort(name: &str, path: &str, above: bool) -> Reach {
         Reach::Free
     }
 }
-fn reach(pid: u32, name: &str) -> Reach {
+pub(crate) fn reach(pid: u32, name: &str) -> Reach {
     unsafe {
         let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return sort(name, "", true) };
         let (path, level_) = (path_of(p), level(p));

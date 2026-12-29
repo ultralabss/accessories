@@ -50,6 +50,8 @@ pub struct Config {
     /// Our panel in place of the quick settings of Windows.
     pub own_panel: bool,
     pub block: bool,
+    /// The program in front and its menus at the top left.
+    pub app_menu: bool,
 }
 
 pub const SIZES: (f32, f32) = (28.0, 80.0);
@@ -103,6 +105,7 @@ impl Config {
             desk_glass: on("desktop_menu"),
             own_panel: get("control_center") != Some("windows"),
             block: on("block"),
+            app_menu: on("app_menu"),
         }
     }
 }

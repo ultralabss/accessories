@@ -19,6 +19,7 @@ The crate is a library: `ultra_bar::main(prefix, args)`. `prefix` holds the argu
 | --- | --- |
 | none | runs the dock and the bar; takes over from a running copy |
 | `--guard <pid>` | waits for that process, brings the taskbar back if it crashes or hangs, and starts it again, at most three times in ten minutes |
+| `--menu <pid>` | the app menu at the top left; the bar with that process ID starts it, and it ends with the bar |
 | `--restore` | brings the taskbar back by hand |
 | `--shots <folder>` | review pictures, only with the feature `shots`; needs `dark.png` and `light.png` |
 
@@ -39,6 +40,7 @@ In `%APPDATA%\Ultra Accessories\island.cfg`, shared with the island, default fir
 | `bar` | `1`, `0` |
 | `bar_place` | `corner`, `island` (bubble beside it), `dock` (directly beside the dock; needs the dock) |
 | `control_center` | `own`, `windows` (what opens in place of Windows' quick settings, also with Win+A) |
+| `app_menu` | `1`, `0` (the logo of Windows, the program in front and its menus at the top left; needs the bar) |
 | `bar_date` | `ddd dd MM` |
 | `bar_tray` | `open`, `closed` |
 | `tray_menus` | `1`, `0` (menus of tray icons in our look, where they can be read) |
@@ -80,6 +82,25 @@ In `%APPDATA%\Ultra Accessories\island.cfg`, shared with the island, default fir
 - `output.rs` lists the sound devices and switches between them with `IPolicyConfig`, which is not documented.
 - `weather.rs` asks MET Norway (CC BY 4.0, credited in the panel) with the position rounded to two decimals.
 - `icons.rs` are Lucide icons (ISC, `assets/LUCIDE.txt`).
+
+## App menu
+
+`src/appmenu/` is the menu at the top left. It is a process of its own (`--menu`), because reading other programs can take long or go wrong, and because a process can read the desktop behind its glass in one place only. The bar looks after it once a second and gives up after three crashes. Its input window has the class `UltraAppMenu`; the property `UltraAccessories.AppMenu` on it is the right end of the line in pixels of the screen, 0 while there is none.
+
+Which menus stand beside the name:
+
+| Program | Menus |
+| --- | --- |
+| has an ordinary Windows menu | its own, read from outside; a choice goes back as the program's own command |
+| draws a menu bar that screen readers can see | its own, through UI Automation (`read.rs`) |
+| Explorer, browsers, Visual Studio Code, terminals, programs made of web pages | ours, made of their known keyboard shortcuts and of what can be done with the window (`built.rs`) |
+| games, programs with administrator rights | only Window |
+
+Programs made of web pages, Riot games and programs with administrator rights are never asked through UI Automation. `bar.log` has a line `menu of <program>: ...` for each one read.
+
+Force Quit (`quit.rs`) lists the open apps or all processes, frozen ones and those with a lot of memory first. Processes Windows needs are not offered. Force Quit, Restart, Shut Down and Log out ask before they do it.
+
+Wine has no UI Automation and no menus across processes, so reading is tested only within one process there.
 
 ## Not yet tried on real Windows
 

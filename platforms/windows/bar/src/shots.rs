@@ -6,7 +6,7 @@ use windows::{core::Result, Win32::Foundation::*};
 const S: f32 = 1.5;
 
 /// A plain coloured app icon.
-fn app_icon(n: usize) -> (u32, u32, Vec<u8>) {
+pub fn app_icon(n: usize) -> (u32, u32, Vec<u8>) {
     let c = [[0x35, 0x9c, 0xff], [0x30, 0xc4, 0x6a], [0xff, 0x7a, 0x3c], [0xc0, 0x5c, 0xf0], [0xf2, 0x48, 0x5c], [0x28, 0xb8, 0xc8], [0xf5, 0xb8, 0x2e], [0x5a, 0x62, 0x70]][n % 8];
     let mut px = vec![0u8; 128 * 128 * 4];
     for y in 0..128 {
@@ -25,14 +25,14 @@ fn app_icon(n: usize) -> (u32, u32, Vec<u8>) {
     (128, 128, px)
 }
 
-struct Desk {
+pub struct Desk {
     w: u32,
     h: u32,
     back: Vec<u8>,
     px: Vec<u8>,
 }
 impl Desk {
-    fn surface(&self, a: [f32; 4], light: f32) -> Result<Surface> {
+    pub fn surface(&self, a: [f32; 4], light: f32) -> Result<Surface> {
         let area = RECT { left: (a[0] * S) as i32, top: (a[1] * S) as i32, right: ((a[0] + a[2]) * S) as i32, bottom: ((a[1] + a[3]) * S) as i32 };
         let mut s = Surface::new(HWND::default());
         let mut g = Gfx::new(Target::Offscreen, width(area) as u32, height(area) as u32)?;
@@ -45,7 +45,16 @@ impl Desk {
         (s.area, s.s, s.ink, s.light) = (area, S, Some(Ink::new(g, S)), Spring::at(light));
         Ok(s)
     }
-    fn put(&mut self, s: &Surface) -> Result<()> {
+    pub fn open(dir: &str, back: &str) -> Result<Desk> {
+        let (w, h, px) = decode_pixels(&std::fs::read(format!("{dir}/{back}.png")).expect("background"), None)?;
+        Ok(Desk { w, h, back: px.clone(), px })
+    }
+    pub fn save(&self, to: &str) {
+        let mut f = format!("P6 {} {} 255\n", self.w, self.h).into_bytes();
+        f.extend(self.px.chunks(4).flat_map(|p| [p[2], p[1], p[0]]));
+        std::fs::write(to, f).unwrap();
+    }
+    pub fn put(&mut self, s: &Surface) -> Result<()> {
         let o = s.ink.as_ref().unwrap().g.read_back()?;
         let w = width(s.area) as usize;
         for (n, p) in o.chunks(4).enumerate() {

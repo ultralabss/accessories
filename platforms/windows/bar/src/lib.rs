@@ -1,6 +1,7 @@
 //! Ultra Bar: a dock and a top bar for Windows 11 in the style of the Ultra Island.
 #![allow(clippy::too_many_arguments)]
 
+mod appmenu;
 mod apps;
 mod aside;
 mod away;
@@ -2725,6 +2726,7 @@ impl App {
             self.check_fullscreen();
             self.game = self.d.bright.is_some_and(|v| v < shade::LOW) && shade::game();
             self.keep_shown();
+            appmenu::keep(self.cfg.bar && self.cfg.app_menu);
             if self.wide.0 != self.wide.1 && !(cfg!(feature = "shots") && std::env::var_os("ULTRA_WIDE").is_some()) {
                 self.arrange_all()?;
                 self.apply_style();
@@ -3278,6 +3280,7 @@ fn run(prefix: &[&str]) -> Result<()> {
         let _ = std::fs::rename(data_dir().join("bar.log"), data_dir().join("bar.old.log"));
         log(concat!("Ultra Bar ", env!("CARGO_PKG_VERSION")));
         taskbar::start_guard(prefix);
+        appmenu::prepare(prefix);
         // Little work, but a game must not keep it waiting.
         let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
 
@@ -3416,10 +3419,13 @@ fn run(prefix: &[&str]) -> Result<()> {
 pub fn main(prefix: &[&str], args: &[String]) {
     match args.iter().map(|a| a.as_str()).collect::<Vec<_>>()[..] {
         ["--guard", pid] => return taskbar::guard(pid.parse().unwrap_or(0), prefix),
+        ["--menu", pid] => return appmenu::main(pid.parse().unwrap_or(0)),
         ["--restore"] => {
             snapbar::restore();
             return taskbar::restore();
         }
+        #[cfg(feature = "shots")]
+        ["--shots-menu", dir] => return appmenu::shots::run(dir).unwrap(),
         #[cfg(feature = "shots")]
         ["--shots", dir] => return shots::run(dir).unwrap(),
         _ => {}
