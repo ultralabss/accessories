@@ -46,10 +46,10 @@ pub fn run(dir: &str) -> Result<()> {
     let mut none = Layout::default();
     none.body = 74.0;
     let row = |i, s: &str, d: &str, act| Item { name: s.into(), detail: d.into(), pic: Pic::Line(i), act };
-    let clip = |n: u32, pic, s: &str, d: &str| Item { name: s.into(), detail: d.into(), pic, act: Do::Clip(n) };
+    let clip = |n: u64, pic, s: &str, d: &str| Item { name: s.into(), detail: d.into(), pic, act: Do::Clip(n) };
     let clear = || (row(icons::TRASH, "Vymazať všetko", "", Do::ClearClips), 150.0);
     let clips = Layout::list(vec![(
-        "História schránky",
+        "História schránky · 1284 · 320 MB",
         vec![
             clip(1, Pic::Line(icons::FILE), "Ahoj, posielam ti tie podklady k projektu", "Text · 132 znakov · pred chvíľou"),
             clip(2, Pic::Shell("clip:2".into()), "Obrázok", "1920 × 1080 · pred 4 min"),
@@ -129,6 +129,7 @@ pub fn run(dir: &str) -> Result<()> {
         ("results", &list, text("sp"), Some(0), false, false, true, 0.0, (&still, 1.0), None, None),
         ("scrolled", &list, text("sprava"), Some(5), true, false, false, 120.0, (&still, 1.0), None, None),
         ("nothing", &none, text("qwertz a ešte niečo veľmi dlhé, čo sa do poľa celkom určite nezmestí nijako"), None, false, false, true, 0.0, (&still, 1.0), None, None),
+        ("clear", &clips, text(""), Some(clips.cells.len() - 1), false, true, true, 0.0, (&still, 1.0), Some(3), None),
         ("clip", &clips, text(""), Some(1), false, false, true, 0.0, (&still, 1.0), Some(3), Some(3)),
         ("files", &files, text(""), Some(1), false, false, true, 0.0, (&still, 1.0), Some(1), None),
         ("load", &load, text(""), Some(0), false, false, true, 0.0, (&still, 1.0), None, None),

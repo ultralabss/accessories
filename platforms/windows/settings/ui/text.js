@@ -90,7 +90,7 @@ const TEXT = {
   search_files: ["Hľadať súbory", "Find files"],
   search_filesNote: ["Hľadá len podľa názvov a nič neodosiela.", "Looks at names only and sends nothing."],
   search_clip: ["História schránky", "Clipboard history"],
-  search_clipNote: ["Pamätá si skopírované veci, len v pamäti počítača. Heslá zo správcov hesiel vynecháva.", "Remembers what you copied, only in memory. Leaves out passwords from password managers."],
+  search_clipNote: ["Pamätá si všetko, čo skopírujete, aj po reštarte. Ukladá sa zašifrované len v tomto počítači a heslá zo správcov hesiel vynecháva. Vymazať sa dá v hľadaní.", "Remembers everything you copy, also after a restart. It is kept encrypted on this computer only and leaves out passwords from password managers. You can clear it in the search."],
   search_web: ["Ponúknuť hľadanie na webe", "Offer web search"],
   search_webNote: ["Posledný riadok otvorí hľadanie v prehliadači.", "The last row opens the search in your browser."],
   frames: ["Okná", "Windows"],
