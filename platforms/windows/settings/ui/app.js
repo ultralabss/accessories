@@ -473,6 +473,30 @@ function renderNav() {
     }
   }
   morph($("nav"), el("nav", { id: "nav" }, ...(items.length ? items : [el("p", {}, tr("nothing"))])));
+  placeMark();
+}
+
+/** Moves the highlight to the chosen page: gliding to another page, at once when only its place changed. */
+function placeMark() {
+  const m = $("mark");
+  const b = document.querySelector("#account[aria-current], #nav [aria-current]");
+  if (!b) {
+    m.className = "off";
+    placeMark.page = null;
+    return;
+  }
+  const r = b.getBoundingClientRect();
+  const s = $("side").getBoundingClientRect();
+  const n = $("nav").getBoundingClientRect();
+  // A row scrolled out of the list takes its highlight along.
+  const cut = b.id === "account" ? [0, 0] : [n.top - r.top, r.bottom - n.bottom].map(v => Math.min(r.height, Math.max(0, v)));
+  const next = { transform: `translate(${r.left - s.left}px, ${r.top - s.top}px)`, width: r.width + "px", height: r.height + "px", clipPath: `inset(${cut[0]}px 0px ${cut[1]}px)` };
+  const text = JSON.stringify(next);
+  if (text === placeMark.last && placeMark.page === page) return;
+  m.className = placeMark.page && placeMark.page !== page ? "" : "now";
+  placeMark.last = text;
+  placeMark.page = page;
+  Object.assign(m.style, next);
 }
 
 function render() {
@@ -578,7 +602,9 @@ for (const id of ["min", "yellowlight"]) $(id).addEventListener("click", () => b
 for (const id of ["close", "redlight"]) $(id).addEventListener("click", () => backend.close());
 $("account").addEventListener("click", () => go("account"));
 for (const e of ["focus", "blur"]) addEventListener(e, () => document.documentElement.toggleAttribute("data-back", !document.hasFocus()));
-document.fonts.ready.then(() => state && placeThumbs());
+document.fonts.ready.then(() => state && (placeThumbs(), placeMark()));
+$("nav").addEventListener("scroll", placeMark);
+new ResizeObserver(() => state && placeMark()).observe($("nav"));
 $("page").addEventListener("scroll", hideTip);
 systemDark.addEventListener("change", () => state && render());
 addEventListener("contextmenu", e => e.target.tagName !== "INPUT" && e.preventDefault());

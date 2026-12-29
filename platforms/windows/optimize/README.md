@@ -29,14 +29,23 @@ writes 32 files into the Fonts folder that call themselves Segoe UI and Segoe UI
 - When Windows cannot be used with it: safe mode, then `C:\Program Files\Ultra Accessories\original-font.reg`.
 - A feature update of Windows brings Segoe UI back; the switch then shows that.
 
+## Windows index
+
+`calmindex` lowers the priority of the three indexer programs (`PerfOptions`) and adds exclusion rules for developer
+folders through the indexer's own interface, `ISearchCrawlScopeManager` (`src/scope.rs`). Afterwards it asks the indexer
+whether the rules work and fails when they do not. The rules we added are listed in `IndexRules` in our HKLM key.
+`indexing` disables the service; then the rules can be neither read nor removed, so the page locks `calmindex`.
+`rebuild_index()` restarts the service and resets the catalog. It is not a switch and has no undo; Windows builds the index
+again by itself.
+
 ## Administrator rights
 
 The window has none. For changes that need them the crate starts the same program again as
-`--optimize on|off|undo <SID> <ids>` and Windows asks the user. That process accepts only ids from the table.
+`--optimize on|off|undo <SID> <ids>` or `--optimize rebuild-index` and Windows asks the user. That process accepts only ids from the table.
 So `ultra_optimize::elevated()` must be the first call in `main`.
 
 ## Tests
 
 `cargo test` runs the logic in memory. On a throwaway Windows or in Wine, `ULTRA_OPTIMIZE_REAL=1` also turns everything
-on and back in the real registry. Not testable in Wine: scheduled tasks, Store apps, restore points and whether Windows
+on and back in the real registry. Not testable in Wine: scheduled tasks, the Windows index, Store apps, restore points and whether Windows
 obeys each value.

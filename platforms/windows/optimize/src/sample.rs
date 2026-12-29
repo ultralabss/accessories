@@ -15,6 +15,15 @@ pub fn elevated(_: Change, _: &str, _: &[&str]) -> i32 {
 pub fn ask_admin(_: Change, _: &[&str]) -> Res<Vec<String>> {
     Err("only on Windows".into())
 }
+pub fn elevated_rebuild() -> i32 {
+    1
+}
+pub fn run_admin(_: &str) -> Res<Vec<String>> {
+    Err("only on Windows".into())
+}
+pub fn index() -> Option<crate::Index> {
+    None
+}
 pub fn tell_windows() {}
 pub fn installed() -> Vec<String> {
     vec![]

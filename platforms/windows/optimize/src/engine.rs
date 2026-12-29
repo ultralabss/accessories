@@ -45,6 +45,10 @@ pub trait System {
     fn font(&self) -> Res<bool>;
     /// Keeps its own list of what was there; `false` gives back every face that is still ours.
     fn set_font(&self, ours: bool) -> Res<()>;
+    /// Whether the Windows index leaves out our list of folders, or `None` when there is no index.
+    fn scope(&self) -> Res<Option<bool>>;
+    /// Keeps its own list of added rules; `false` removes only those.
+    fn set_scope(&self, ours: bool) -> Res<()>;
     /// What was there before the first change. The admin part lies where only administrators can write.
     fn saved(&self, part: Part, key: &str) -> Option<String>;
     fn save(&self, part: Part, key: &str, v: Option<&str>) -> Res<()>;
@@ -77,6 +81,7 @@ impl Action {
             Action::Service { name, .. } => format!("service:{name}"),
             Action::Task(path) => format!("task:{path}"),
             Action::Font => "font".into(),
+            Action::Scope => "scope".into(),
         }
     }
     /// The value with the switch on, and the one Windows ships with.
@@ -86,7 +91,7 @@ impl Action {
             Action::Reg { on, default, .. } => (on.val(), default.val()),
             Action::Service { on, default, .. } => (num(*on), num(*default)),
             Action::Task(_) => (num(0), num(1)),
-            Action::Font => (num(1), num(0)),
+            Action::Font | Action::Scope => (num(1), num(0)),
         }
     }
     /// `None` when this PC does not have the thing.
@@ -97,6 +102,7 @@ impl Action {
             Action::Service { name, .. } => Ok(s.service(name)?.map(num)),
             Action::Task(path) => Ok(s.task(path)?.map(|on| num(on as u32))),
             Action::Font => s.font().map(|ours| Some(num(ours as u32))),
+            Action::Scope => Ok(s.scope()?.map(|ours| num(ours as u32))),
         }
     }
     fn write(&self, s: &dyn System, v: &Val) -> Res<()> {
@@ -112,6 +118,7 @@ impl Action {
             },
             Action::Task(path) => s.set_task(path, num()? != 0),
             Action::Font => s.set_font(num()? != 0),
+            Action::Scope => s.set_scope(num()? != 0),
         }
     }
     fn on(&self, s: &dyn System) -> Res<()> {
@@ -132,6 +139,9 @@ impl Action {
         if matches!(self, Action::Font) {
             // After Windows took back some faces, the others still have to go.
             s.set_font(false)?;
+        } else if matches!(self, Action::Scope) {
+            // Fails while the index is off, and then the backup stays for the next try.
+            s.set_scope(false)?;
         } else if self.now(s)?.as_ref() == Some(&goal) {
             let mut back = saved.as_deref().and_then(Val::read).unwrap_or(default.clone());
             // It was on before us: turning the switch off then means the Windows default, undoing means leaving it.
@@ -218,6 +228,7 @@ pub mod memory {
         pub services: RefCell<BTreeMap<String, u32>>,
         pub tasks: RefCell<BTreeMap<String, bool>>,
         pub font: std::cell::Cell<bool>,
+        pub scope: std::cell::Cell<bool>,
         pub backup: RefCell<BTreeMap<String, String>>,
         /// Writing this key fails.
         pub locked: RefCell<Option<String>>,
@@ -258,6 +269,16 @@ pub mod memory {
             self.font.set(ours);
             Ok(())
         }
+        fn scope(&self) -> Res<Option<bool>> {
+            Ok(self.services.borrow().get("WSearch").filter(|s| **s != 4).map(|_| self.scope.get()))
+        }
+        fn set_scope(&self, ours: bool) -> Res<()> {
+            if self.scope.get() != ours && self.services.borrow().get("WSearch") == Some(&4) {
+                return Err("the index is off".into());
+            }
+            self.scope.set(ours);
+            Ok(())
+        }
         fn saved(&self, part: Part, key: &str) -> Option<String> {
             self.backup.borrow().get(&format!("{part:?}{key}")).cloned()
         }
@@ -290,7 +311,7 @@ mod tests {
         for (i, a) in TWEAKS.iter().flat_map(|t| t.actions).enumerate() {
             match a {
                 Action::Service { name, default, .. } => drop(m.services.borrow_mut().insert(name.to_string(), *default)),
-                Action::Font => {}
+                Action::Font | Action::Scope => {}
                 Action::Task(p) => drop(m.tasks.borrow_mut().insert(p.to_string(), i % 2 == 0)),
                 Action::Reg { root, path, name, on, default } => {
                     let v = [on.val(), default.val(), Val::Absent, Val::Raw(3, vec![1, 2, 255]), Val::Raw(4, vec![7, 0, 0, 0])][i % 5].clone();
@@ -343,7 +364,20 @@ mod tests {
         assert_eq!(changed(&m).len(), TWEAKS.len());
         assert!(both(&all(), Change::Undo, &m).is_empty());
         assert_eq!(before, (m.values.borrow().clone(), m.services.borrow().clone(), m.tasks.borrow().clone()));
-        assert!(m.backup.borrow().is_empty() && changed(&m).is_empty() && !m.font.get());
+        assert!(m.backup.borrow().is_empty() && changed(&m).is_empty() && !m.font.get() && !m.scope.get());
+    }
+
+    #[test]
+    fn calm_index_before_it_is_turned_off() {
+        let m = pc();
+        assert!(both(&["calmindex"], Change::On, &m).is_empty() && m.scope.get());
+        assert!(both(&["indexing"], Change::On, &m).is_empty());
+        assert_eq!(status(find("calmindex").unwrap(), &m).unwrap(), Status::On);
+        // Its rules cannot be removed now, but they are not forgotten.
+        assert_eq!(both(&["calmindex"], Change::Off, &m), ["calmindex: the index is off"]);
+        assert_eq!(changed(&m).len(), 2);
+        assert!(both(&all(), Change::Undo, &m).is_empty());
+        assert!(!m.scope.get() && m.backup.borrow().is_empty());
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! Windows itself: registry, services, scheduled tasks, apps, restore point and the administrator process.
 use crate::{
-    font,
+    font, scope,
     engine::{run, Change, Part, Res, System},
     tweaks::Root,
     Load, Val,
@@ -13,7 +13,7 @@ use windows::{
         Foundation::*,
         Security::{Authorization::*, *},
         Storage::FileSystem::{MoveFileExW, MOVEFILE_DELAY_UNTIL_REBOOT},
-        System::{Com::*, LibraryLoader::*, ProcessStatus::*, Registry::*, Restore::*, Services::*, SystemInformation::GetSystemWindowsDirectoryW, TaskScheduler::*, Threading::*, Variant::VARIANT},
+        System::{Com::*, LibraryLoader::*, ProcessStatus::*, Registry::*, Restore::*, Search::*, Services::*, SystemInformation::GetSystemWindowsDirectoryW, TaskScheduler::*, Threading::*, Variant::VARIANT},
         UI::{Input::KeyboardAndMouse::{SendInput, INPUT, INPUT_MOUSE}, Shell::*, WindowsAndMessaging::*},
     },
 };
@@ -174,6 +174,19 @@ impl System for Windows {
     fn set_font(&self, ours: bool) -> Res<()> {
         if ours { font_on() } else { font_off() }
     }
+    fn scope(&self) -> Res<Option<bool>> {
+        if matches!(self.service(INDEXER)?, None | Some(4)) {
+            return Ok(None);
+        }
+        // An index that does not answer has not lost the rules.
+        Ok(Some(our_rules().is_some() && within(3, || Catalog::open()?.excluded()).unwrap_or(true)))
+    }
+    fn set_scope(&self, ours: bool) -> Res<()> {
+        if !ours && our_rules().is_none() {
+            return Ok(());
+        }
+        within(60, move || if ours { rules_on() } else { rules_off() })
+    }
     fn saved(&self, part: Part, key: &str) -> Option<String> {
         let (root, path) = self.store(part, key);
         root.open(path).and_then(|k| k.get_string(key)).ok()
@@ -219,13 +232,16 @@ fn to_front(w: HWND) {
 
 /// Runs this program again with administrator rights and waits for it.
 pub fn ask_admin(change: Change, ids: &[&str]) -> Res<Vec<String>> {
-    let exe = HSTRING::from(std::env::current_exe().map_err(|e| e.to_string())?.as_path());
     let verb = match change {
         Change::On => "on",
         Change::Off => "off",
         Change::Undo => "undo",
     };
-    let args = HSTRING::from(format!("--optimize {verb} {} {}", sid().map_err(text)?, ids.join(",")));
+    run_admin(&format!("{verb} {} {}", sid().map_err(text)?, ids.join(",")))
+}
+pub fn run_admin(args: &str) -> Res<Vec<String>> {
+    let exe = HSTRING::from(std::env::current_exe().map_err(|e| e.to_string())?.as_path());
+    let args = HSTRING::from(format!("--optimize {args}"));
     let window = own_window();
     let code = unsafe {
         let mut i = SHELLEXECUTEINFOW {
@@ -275,7 +291,9 @@ pub fn elevated(change: Change, sid: &str, ids: &[&str]) -> i32 {
         let _ = store.set_u32("RestorePoint", create_restore_point().is_some() as u32);
     }
     let s = Windows { sid: sid.into(), elevated: true, tasks: OnceCell::new() };
-    let errors = run(ids, change, Part::Admin, &s);
+    report(&store, run(ids, change, Part::Admin, &s))
+}
+fn report(store: &Key, errors: Vec<String>) -> i32 {
     if errors.is_empty() {
         let _ = store.remove_value("Errors");
         return 0;
@@ -340,6 +358,154 @@ pub fn tell_windows() {
             SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, WPARAM(0), LPARAM(what.as_ptr() as isize), SMTO_ABORTIFHUNG, 100, None);
         }
         SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None);
+    }
+}
+
+// The Windows index
+
+const INDEXER: &str = "WSearch";
+const RULES: &str = "IndexRules";
+
+/// An indexer that hangs must not hang the settings too.
+fn within<T: Send + 'static>(seconds: u64, f: impl FnOnce() -> Res<T> + Send + 'static) -> Res<T> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        let _ = tx.send(f());
+    });
+    rx.recv_timeout(std::time::Duration::from_secs(seconds)).unwrap_or_else(|_| Err("the Windows index does not answer".into()))
+}
+
+struct Catalog(ISearchCatalogManager, ISearchCrawlScopeManager);
+impl Catalog {
+    fn open() -> Res<Self> {
+        unsafe {
+            let m: ISearchManager = CoCreateInstance(&CSearchManager, None, CLSCTX_LOCAL_SERVER).map_err(text)?;
+            let c = m.GetCatalog(w!("SystemIndex")).map_err(text)?;
+            let s = c.GetCrawlScopeManager().map_err(text)?;
+            Ok(Catalog(c, s))
+        }
+    }
+    /// The service needs a while after its start.
+    fn wait() -> Res<Self> {
+        for _ in 0..20 {
+            if let Ok(c) = Self::open() {
+                return Ok(c);
+            }
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+        Self::open()
+    }
+    fn bases(&self) -> Res<Vec<String>> {
+        let mut all = vec![];
+        unsafe {
+            let rules = self.1.EnumerateScopeRules().map_err(text)?;
+            loop {
+                let (mut one, mut n) = ([None], 0);
+                rules.Next(&mut one, &mut n).map_err(text)?;
+                let Some(r) = one[0].take().filter(|_| n == 1) else { break };
+                if r.IsIncluded().map_err(text)?.as_bool() {
+                    let p = r.PatternOrURL().map_err(text)?;
+                    all.extend(p.to_string().ok());
+                    CoTaskMemFree(Some(p.0.cast()));
+                }
+            }
+        }
+        Ok(scope::bases(all))
+    }
+    fn excluded(&self) -> Res<bool> {
+        scope::excluded(self, &self.bases()?)
+    }
+}
+impl scope::Rules for Catalog {
+    fn covers(&self, url: &str) -> Res<bool> {
+        unsafe { self.1.IncludedInCrawlScope(&HSTRING::from(url)) }.map(|b| b.as_bool()).map_err(text)
+    }
+    fn add(&self, url: &str) -> Res<()> {
+        unsafe { self.1.AddUserScopeRule(&HSTRING::from(url), false, false, 0) }.map_err(text)
+    }
+}
+
+/// The rules we added; `None` when the switch is off.
+fn our_rules() -> Option<Vec<String>> {
+    LOCAL_MACHINE.open(STORE).and_then(|k| k.get_multi_string(RULES)).ok()
+}
+fn rules_on() -> Res<()> {
+    let store = LOCAL_MACHINE.create(STORE).map_err(text)?;
+    let c = Catalog::wait()?;
+    let bases = c.bases()?;
+    let mut all = our_rules().unwrap_or_default();
+    // Nothing is kept by the indexer before SaveAll, so a failure here leaves it as it was.
+    scope::exclude(&c, &bases, &mut all)?;
+    all.sort_unstable();
+    all.dedup();
+    store.set_multi_string(RULES, &all.iter().map(String::as_str).collect::<Vec<_>>()).map_err(text)?;
+    unsafe { c.1.SaveAll() }.map_err(text)
+}
+fn rules_off() -> Res<()> {
+    let c = Catalog::wait()?;
+    for r in our_rules().unwrap_or_default() {
+        // The user may have removed it already.
+        let _ = unsafe { c.1.RemoveScopeRule(&HSTRING::from(r)) };
+    }
+    unsafe { c.1.SaveAll() }.map_err(text)?;
+    LOCAL_MACHINE.options().write().open(STORE).and_then(|k| k.remove_value(RULES)).map_err(text)
+}
+
+pub fn index() -> Option<crate::Index> {
+    let start = LOCAL_MACHINE.open(format!(r"SYSTEM\CurrentControlSet\Services\{INDEXER}")).and_then(|k| k.get_u32("Start"));
+    if !matches!(start, Ok(2 | 3)) {
+        return None;
+    }
+    let look = || unsafe {
+        let c = Catalog::open()?.0;
+        let (mut status, mut why) = Default::default();
+        c.GetCatalogStatus(&mut status, &mut why).map_err(text)?;
+        let (mut a, mut b, mut urgent) = (0, 0, 0);
+        c.NumberOfItemsToIndex(&mut a, &mut b, &mut urgent).map_err(text)?;
+        Ok(crate::Index {
+            status: match status {
+                CATALOG_STATUS_IDLE => "idle",
+                CATALOG_STATUS_PAUSED => "paused",
+                _ => "working",
+            },
+            items: c.NumberOfItems().map_err(text)?.max(0) as u32,
+            waiting: [a, b, urgent].iter().map(|n| (*n).max(0) as u32).sum(),
+        })
+    };
+    Some(within(3, look).unwrap_or(crate::Index { status: "silent", items: 0, waiting: 0 }))
+}
+
+/// The same exit codes as `elevated`.
+pub fn elevated_rebuild() -> i32 {
+    if !unsafe { IsUserAnAdmin() }.as_bool() {
+        return 5;
+    }
+    let Ok(store) = LOCAL_MACHINE.create(STORE) else { return 7 };
+    let done = restart_indexer().and_then(|_| within(60, || unsafe { Catalog::wait()?.0.Reset() }.map_err(text)));
+    report(&store, done.err().into_iter().collect())
+}
+/// Also frees one that hangs.
+fn restart_indexer() -> Res<()> {
+    unsafe {
+        let scm = OpenSCManagerW(None, None, SC_MANAGER_CONNECT).map_err(text)?;
+        let r = (|| {
+            let s = OpenServiceW(scm, &HSTRING::from(INDEXER), SERVICE_START | SERVICE_STOP | SERVICE_QUERY_STATUS)?;
+            let mut now = SERVICE_STATUS::default();
+            let _ = ControlService(s, SERVICE_CONTROL_STOP, &mut now);
+            for _ in 0..60 {
+                if QueryServiceStatus(s, &mut now).is_err() || now.dwCurrentState == SERVICE_STOPPED {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(500));
+            }
+            let r = StartServiceW(s, None);
+            let _ = CloseServiceHandle(s);
+            // One that did not stop can still take the order to rebuild.
+            r.or_else(|e| if e.code() == ERROR_SERVICE_ALREADY_RUNNING.to_hresult() { Ok(()) } else { Err(e) })
+        })();
+        let _ = CloseServiceHandle(scm);
+        r.map_err(text)
     }
 }
 
@@ -545,6 +711,7 @@ mod tests {
             crate::tweaks::Action::Reg { root, path, name, .. } => format!("{:?}", user.get(*root, path, name)),
             crate::tweaks::Action::Service { name, .. } => format!("{:?}", user.service(name)),
             crate::tweaks::Action::Task(p) => format!("{:?}", user.task(p)),
+            crate::tweaks::Action::Scope => format!("{:?}", our_rules()),
             crate::tweaks::Action::Font => format!("{:?}", LOCAL_MACHINE.open(FONTS).unwrap().values().unwrap().filter(|v| v.0.contains("Segoe UI")).collect::<Vec<_>>()),
         }).collect::<Vec<_>>();
         // As on real Windows; Wine has no Segoe UI.
