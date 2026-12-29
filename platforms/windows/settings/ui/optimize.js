@@ -50,6 +50,10 @@
   };
   const GROUPS = { ai: ["Umelá inteligencia", "Artificial intelligence"], privacy: ["Súkromie", "Privacy"], ads: ["Reklamy a odporúčania", "Ads and suggestions"], background: ["Na pozadí", "In the background"], comfort: ["Vzhľad a ovládanie", "Look and control"] };
   const key = id => "opt_" + id;
+  // The first switch of each group; the list above is in the order of the groups.
+  const FIRST = { copilot: "ai", telemetry: "privacy", startads: "ads", widgets: "background", font: "comfort" };
+  let g;
+  const GROUP = Object.fromEntries(Object.keys(ITEMS).map(id => [id, g = FIRST[id] ?? g]));
 
   Object.assign(TEXT, {
     optimize: ["Optimalizácia", "Optimization"],
@@ -83,6 +87,8 @@
     optIndexBig: ["Položiek je veľa. Nad 400-tisíc býva index pomalý, pomôže vynechať priečinky.", "That is a lot of items. Above 400 thousand the index tends to be slow; leaving out folders helps."],
     optBroken: ["Windows to vrátil späť", "Windows changed it back"],
     optTag: ["Súčasť základnej optimalizácie", "Part of the basic optimization"],
+    optimize_apps: ["Predinštalované appky", "Preinstalled apps"],
+    optOf: ["z", "of"],
     optApps: ["Predinštalované appky", "Preinstalled apps"],
     optAppsNote: ["Odstráni appku aj s jej údajmi. Nainštalovať sa dá znova, údaje sa už nevrátia.", "Removes the app and its data. It can be installed again, but the data is gone."],
     optRemove: ["Odstrániť", "Remove"],
@@ -90,15 +96,13 @@
     optStore: ["Dokonči inštaláciu v Microsoft Store.", "Finish the installation in Microsoft Store."],
     ...Object.fromEntries(Object.entries(ITEMS).map(([id, t]) => [key(id), t.slice(0, 2)])),
     ...Object.fromEntries(Object.entries(ITEMS).filter(([, t]) => t[2]).map(([id, t]) => [key(id) + "Note", t.slice(2)])),
-    ...Object.fromEntries(Object.entries(GROUPS).map(([g, t]) => ["optGroup_" + g, t])),
+    ...Object.fromEntries(Object.entries(GROUPS).map(([g, t]) => ["optimize_" + g, t])),
   });
 
   // In a plain browser the page works on sample data, as in backend.js.
   const call = window.__TAURI__ ? backend.call : (() => {
-    const group = { copilot: "ai", telemetry: "privacy", startads: "ads", widgets: "background", font: "comfort" };
     const extra = ["appai", "browserai", "speech", "errors", "location", "edgeads", "storeapps", "gamedvr", "calmindex", "indexing", "vendorapps", "sleepnetwork"];
-    let g;
-    const items = Object.keys(ITEMS).map(id => ({ id, group: g = group[id] ?? g, on: id === "extensions", broken: false, basic: g !== "comfort" && !extra.includes(id), admin: true, restart: true }));
+    const items = Object.keys(ITEMS).map(id => ({ id, group: GROUP[id], on: id === "extensions", broken: false, basic: GROUP[id] !== "comfort" && !extra.includes(id), admin: true, restart: true }));
     const apps = ["Copilot", "Clipchamp", "Solitaire & Casual Games", "Teams"].map(name => ({ name, package: name, installed: true }));
     const index = { status: "working", items: 412380, waiting: 18250 };
     const s = { items, apps, changed: 0, restore_point: null, load: { processes: 212, memory_mb: 8120 }, load_before: null };
@@ -221,7 +225,8 @@
   const gb = mb => (mb / 1024).toLocaleString(sk() ? "sk" : "en", { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + " GB";
   const stat = (name, now, before) => el("div", { class: "stat" }, el("strong", {}, now), el("span", {}, tr(name)), before ? el("small", {}, `${tr("optBefore")} ${before}`) : null);
 
-  function body() {
+  /** What a page shows until the state is known. */
+  function waiting() {
     if (!data) {
       if (!error) load();
       return [card(row("optLoading", error ? tr("failed") + error : "…", null, error ? el("button", { class: "btn", onclick: () => { error = ""; render(); } }, "↻") : null))];
@@ -229,6 +234,11 @@
     // The switches can change outside this window, so look again when the page is opened later.
     if (!busy && Date.now() - loaded > 30000) load();
     if (!busy && Date.now() - asked > 30000) askIndex();
+    return null;
+  }
+  function body() {
+    const wait = waiting();
+    if (wait) return wait;
     const left = data.items.filter(i => i.basic && !i.on).length;
     const b = data.load_before;
     return [
@@ -240,22 +250,34 @@
         busy ? row("optState", el("span", { class: "v", role: "status" }, tr("optWait"))) : restart ? row("optState", el("span", { class: "v", role: "status" }, tr("optRestart"))) : null,
         data.restore_point === false && data.changed ? row("optNoPoint", el("span", { class: "v" }, tr("optNoPoint"))) : null,
       ),
-      ...Object.keys(GROUPS).flatMap(g => {
+      card(...Object.keys(GROUPS).map(g => {
         const list = data.items.filter(i => i.group === g);
-        return list.length ? [head("optGroup_" + g), card(...list.map(item), g === "background" ? indexRow() : null)] : [];
-      }),
-      ...(data.apps.length ? [head("optApps", "optAppsNote"), card(...data.apps.map(a => row("app_" + a.package, a.name, null, a.installed
-        ? twice(a.package, "optRemove", () => act("optimize_remove_app", { package: a.package }))
-        : el("button", { class: "btn", disabled: busy, onclick: () => act("optimize_restore_app", { package: a.package }, store => store && toast(tr("optStore"))) }, tr("optInstall")))))] : []),
+        return list.length ? link("optimize_" + g, `${list.filter(i => i.on).length} ${tr("optOf")} ${list.length}`) : null;
+      }), data.apps.length ? link("optimize_apps") : null),
     ];
   }
+  const group = g => waiting() ?? [card(...data.items.filter(i => i.group === g).map(item), g === "background" ? indexRow() : null)];
+  const apps = () => waiting() ?? [head("optApps", "optAppsNote"), card(...data.apps.map(a => row("app_" + a.package, a.name, null, a.installed
+    ? twice(a.package, "optRemove", () => act("optimize_remove_app", { package: a.package }))
+    : el("button", { class: "btn", disabled: busy, onclick: () => act("optimize_restore_app", { package: a.package }, store => store && toast(tr("optStore"))) }, tr("optInstall")))))];
 
   PAGES.optimize = {
     color: "#34c759",
     icon: '<path d="M3 11.6a5.6 5.6 0 1 1 10 0"/><path d="m8 9.2 2.6-3"/><circle class="f" cx="8" cy="9.4" r="1.1"/>',
-    finds: ["optBasic", ...Object.keys(ITEMS).map(key), "optIndex", "optApps"],
+    finds: ["optBasic"],
     body,
   };
+  const LOOK = {
+    ai: ["#af52de", '<path d="M7 2.6 8.3 6 11.8 7.3 8.3 8.6 7 12 5.7 8.6 2.2 7.3 5.7 6zM12.2 10.4v3M10.7 11.9h3"/>'],
+    privacy: ["#0a84ff", '<path d="M8 2.2 13 4v3.8c0 3-2.1 5-5 6-2.9-1-5-3-5-6V4z"/>'],
+    ads: ["#ff375f", '<path d="M3 6.6v2.8h2l5.4 2.8V3.8L5 6.6zM12.6 6.6a2 2 0 0 1 0 2.8"/>'],
+    background: ["#ff9500", '<path d="m8 2.4 6 3-6 3-6-3zM2.4 8.4 8 11.2l5.6-2.8M2.4 11 8 13.8l5.6-2.8"/>'],
+    comfort: ["#5e5ce6", '<path d="M2.4 5h5.2M11 5h2.6M2.4 11H5M8.4 11h5.2"/><circle cx="9.3" cy="5" r="1.7"/><circle cx="6.7" cy="11" r="1.7"/>'],
+  };
+  for (const [g, [color, icon]] of Object.entries(LOOK)) {
+    PAGES["optimize_" + g] = { parent: "optimize", color, icon, finds: [...Object.keys(ITEMS).filter(id => GROUP[id] === g).map(key), ...(g === "background" ? ["optIndex"] : [])], body: () => group(g) };
+  }
+  PAGES.optimize_apps = { parent: "optimize", color: "#8e8e93", icon: '<path d="M8 2 13.2 4.8v6.4L8 14l-5.2-2.8V4.8zM2.8 4.8 8 7.6l5.2-2.8M8 7.6V14"/>', finds: [], body: apps };
 
   // On sample data the first drawing comes before this file.
   if (state) render();
@@ -266,7 +288,6 @@
     .stat strong { display: block; font-size: 25px; font-weight: 660; letter-spacing: -.025em; line-height: 1.2; font-variant-numeric: tabular-nums; }
     .stat span { color: var(--dim); font-size: 12px; }
     .stat small { display: block; color: var(--dim); font-size: 11.5px; }
-    main { position: relative; }
     #isle { position: absolute; z-index: 5; top: 10px; left: 50%; width: 32px; height: 32px; display: flex; align-items: center; gap: 9px; padding: 0 9px; overflow: hidden; white-space: nowrap; border-radius: 16px; color: #fff; font-weight: 560;
       background: linear-gradient(rgba(52,52,56,.72), rgba(22,22,25,.8)); backdrop-filter: blur(18px) saturate(1.6); box-shadow: inset 0 0 0 .5px rgba(255,255,255,.2), inset 0 1px 0 rgba(255,255,255,.18), 0 6px 20px rgba(0,0,0,.28);
       opacity: 0; visibility: hidden; transform: translate(-50%, -48px) scale(.7); transition: transform .45s cubic-bezier(.3,1.3,.45,1), width .45s cubic-bezier(.3,1.2,.45,1), opacity .2s, visibility 0s .45s; }
