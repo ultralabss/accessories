@@ -15,6 +15,7 @@ ultra-optimize = { path = "../optimize" }
 
 [target.'cfg(windows)'.dependencies]
 ultra-bar = { path = "../bar", default-features = false }
+ultra-desktop = { path = "../desktop", default-features = false }
 ultra-frames = { path = "../frames", default-features = false }
 ultra-island = { path = "../island", default-features = false }
 ultra-search = { path = "../search", default-features = false }
@@ -26,6 +27,9 @@ windows-version = "0.1"
 tauri-build = { version = "2", default-features = false }
 
 [profile.release.package.ultra-bar]
+opt-level = 3
+
+[profile.release.package.ultra-desktop]
 opt-level = 3
 
 [profile.release.package.ultra-frames]

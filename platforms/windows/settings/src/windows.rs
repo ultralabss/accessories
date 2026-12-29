@@ -93,9 +93,9 @@ unsafe extern "system" fn close_if_settings(h: HWND, _: LPARAM) -> BOOL {
 pub fn close_settings() {
     let _ = unsafe { EnumWindows(Some(close_if_settings), LPARAM(0)) };
 }
-/// The bar and the frames put back what they changed before they end.
+/// The bar, the desktop and the frames put back what they changed before they end.
 pub fn close_parts() {
-    for class in [w!("UltraBarInput"), w!("UltraFrameInput"), w!("UltraSearch")] {
+    for class in [w!("UltraBarInput"), w!("UltraDesktopInput"), w!("UltraFrameInput"), w!("UltraSearch")] {
         if let Ok(h) = unsafe { FindWindowW(class, None) } {
             let _ = unsafe { PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)) };
         }

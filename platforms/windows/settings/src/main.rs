@@ -5,6 +5,7 @@
 //! - `--island`: Dynamic Island alone
 //! - `--bar`: dock and top bar
 //! - `--frames`: corners and buttons of other programs' windows
+//! - `--desktop`: positions and order of the icons on the desktop
 //! - `--search`: search box for the Windows key
 //! - `--settings`: settings window
 #![windows_subsystem = "windows"]
@@ -37,6 +38,8 @@ fn main() {
         #[cfg(windows)]
         Some("--frames") => ultra_frames::main(&["--frames"], &std::env::args().skip(2).collect::<Vec<_>>()),
         #[cfg(windows)]
+        Some("--desktop") => ultra_desktop::main(&["--desktop"], &std::env::args().skip(2).collect::<Vec<_>>()),
+        #[cfg(windows)]
         Some("--search") => ultra_search::main(&std::env::args().skip(2).collect::<Vec<_>>()),
         #[cfg(windows)]
         Some("--island") => island(),
@@ -45,6 +48,9 @@ fn main() {
             // A settings window left open by an older version would come up instead of the new one.
             os::close_settings();
             os::refresh_autostart();
+            // Before the bar takes its strip and Windows moves icons out of it.
+            ultra_desktop::remember();
+            let _ = start("--desktop");
             let _ = start("--bar");
             let _ = start("--frames");
             let _ = start("--search");
