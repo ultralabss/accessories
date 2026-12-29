@@ -17,6 +17,7 @@ cbuffer C : register(b0) {
   float mirror;   // 1 when the second shape is also on the other side of the first
   float over;     // 1 lets the content reach outside the glass
   float fade;     // 0 visible .. 1 gone
+  float4 pour;    // a colour poured into the first shape, and how much of it
 };
 Texture2D bg : register(t0);
 Texture2D blurred : register(t1);
@@ -179,7 +180,9 @@ float4 window(V i, bool more) {
     : float2(sd(q + e.xy) - sd(q - e.xy), sd(q + e.yx) - sd(q - e.yx));
   n /= max(length(n), 1e-3);
 
-  float4 body = matter(i.p.xy, p.y / h.y, d, n, h.y, tint, 0.75, 0);
+  float4 fill = pour;
+  if (h2.x >= 0.5 && mirror < 0.5) fill.a *= smoothstep(-6 * s, 6 * s, box(q - c2, h2, r2) - box(p, h, r));
+  float4 body = matter(i.p.xy, p.y / h.y, d, n, h.y, tint, 0.75, fill);
   if (more) body = under(i.p.xy, body);
 
   float4 ct = content.Load(int3(i.p.xy, 0));

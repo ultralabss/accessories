@@ -42,6 +42,8 @@ pub struct Consts {
     pub over: f32,
     /// 0 visible .. 1 gone
     pub fade: f32,
+    /// A colour poured into the first shape, and how much of it.
+    pub pour: [f32; 4],
 }
 
 /// Controls of glass, noted by `Gfx::piece` while the contents are drawn; the third buffer.

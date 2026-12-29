@@ -27,6 +27,9 @@ pub struct Config {
     pub power: bool,
     /// Battery of wireless headphones.
     pub headset: bool,
+    /// Who uses the microphone, and whether the screen is shared.
+    pub mic: bool,
+    pub sharing: bool,
     /// Opens on hover; otherwise only on click.
     pub hover: bool,
     pub fullscreen_hide: bool,
@@ -73,6 +76,8 @@ impl Config {
             volume: on("volume"),
             power: on("power"),
             headset: on("headset"),
+            mic: on("mic"),
+            sharing: on("sharing"),
             hover: on("hover"),
             fullscreen_hide: on("fullscreen_hide"),
             attached: get("placement") == Some("attached"),
