@@ -3390,7 +3390,7 @@ dependencies = [
 
 [[package]]
 name = "ultra-accessories"
-version = "3.0.0"
+version = "4.0.0"
 dependencies = [
  "serde",
  "tauri",
@@ -3417,7 +3417,7 @@ dependencies = [
 
 [[package]]
 name = "ultra-island"
-version = "0.7.2"
+version = "0.7.3"
 dependencies = [
  "windows",
  "windows-core",
