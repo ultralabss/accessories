@@ -4,6 +4,7 @@ use std::{
     path::PathBuf,
     sync::{
         mpsc::{channel, Sender},
+        atomic::{AtomicBool, Ordering},
         Arc, Mutex,
     },
 };
@@ -20,6 +21,48 @@ use windows::{
 
 const PKEY_AUMID: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0x9f4c2855_9f79_4b39_a8d0_e1d42de1d5f3), pid: 5 };
 const PKEY_DESCRIPTION: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0x0cef7d53_fa64_11d1_a203_0000f81fedee), pid: 3 };
+
+/// Our own file manager opens in place of the Explorer. Set with the settings.
+pub static OWN_FILES: AtomicBool = AtomicBool::new(false);
+/// Whether this exe has the file manager inside, which the bar alone has not.
+pub fn has_files() -> bool {
+    std::env::current_exe().is_ok_and(|e| !e.file_stem().is_some_and(|s| s.eq_ignore_ascii_case("UltraBar")))
+}
+const EXPLORER: &str = "Microsoft.Windows.Explorer";
+fn explorer() -> String {
+    format!("{}\\explorer.exe", std::env::var("WINDIR").unwrap_or(r"C:\Windows".into()))
+}
+fn is_explorer(what: &str) -> bool {
+    what.rsplit('\\').next().is_some_and(|f| f.eq_ignore_ascii_case("explorer.exe"))
+}
+/// The part of our program a process runs, such as `--files`. `None` for other programs.
+fn part(exe: &str, p: HANDLE) -> Option<String> {
+    let me = std::env::current_exe().ok()?;
+    if !me.to_string_lossy().trim_start_matches(r"\\?\").eq_ignore_ascii_case(exe) {
+        return None;
+    }
+    #[link(name = "ntdll")]
+    extern "system" {
+        fn NtQueryInformationProcess(p: HANDLE, what: u32, to: *mut core::ffi::c_void, size: u32, got: *mut u32) -> i32;
+    }
+    // The command line: its length and address, then the text itself.
+    let (mut b, mut n) = (vec![0u64; 512], 0);
+    if unsafe { NtQueryInformationProcess(p, 60, b.as_mut_ptr() as _, 4096, &mut n) } < 0 {
+        return None;
+    }
+    let len = (b[0] as u16 / 2) as usize;
+    let text: Vec<u16> = b[2..].iter().flat_map(|v| (0..4).map(move |i| (v >> (16 * i)) as u16)).take(len).collect();
+    second(&String::from_utf16_lossy(&text))
+}
+/// The first argument after the program, which may be in quotes.
+fn second(line: &str) -> Option<String> {
+    let line = line.trim_start();
+    let rest = match line.strip_prefix('"') {
+        Some(l) => l.split_once('"')?.1,
+        None => line.split_once(' ')?.1,
+    };
+    rest.split_whitespace().next().map(|a| a.trim_matches('"').to_string())
+}
 
 /// What a program is recognised by.
 #[derive(Clone, Default, Debug, PartialEq)]
@@ -71,6 +114,9 @@ pub struct App {
 }
 
 impl App {
+    pub fn is_explorer(&self) -> bool {
+        self.id.aumid.as_deref() == Some(EXPLORER) || is_explorer(&self.id.exe)
+    }
     /// A pinned launcher whose program runs from a folder below its own under the same name.
     fn starts(&self, o: &Ident) -> bool {
         let (run, start) = (o.exe.to_lowercase(), self.id.exe.to_lowercase());
@@ -122,7 +168,7 @@ fn windows_pins() -> Vec<App> {
             Ok(App { id: Ident { aumid, exe, ..Default::default() }, open: p.to_string_lossy().into(), name: p.file_stem().unwrap_or_default().to_string_lossy().into(), pinned: true, windows: vec![] })
         }
     };
-    let mut list = vec![App { id: Ident { aumid: Some("Microsoft.Windows.Explorer".into()), exe: format!("{}\\explorer.exe", std::env::var("WINDIR").unwrap_or(r"C:\Windows".into())), ..Default::default() }, ..Default::default() }];
+    let mut list = vec![App { id: Ident { aumid: Some(EXPLORER.into()), exe: explorer(), ..Default::default() }, ..Default::default() }];
     list[0].open = list[0].id.exe.clone();
     list[0].name = if crate::slovak() { "Prieskumník" } else { "File Explorer" }.into();
     list[0].pinned = true;
@@ -184,6 +230,11 @@ fn identify(h: HWND) -> Ident {
             let (mut b, mut n) = ([0u16; 1024], 1024);
             if QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(b.as_mut_ptr()), &mut n).is_ok() {
                 id.exe = String::from_utf16_lossy(&b[..n as usize]);
+            }
+            if part(&id.exe, p).as_deref() == Some("--files") {
+                // Our file manager stands at the icon of the Explorer.
+                let _ = CloseHandle(p);
+                return Ident { aumid: Some(EXPLORER.into()), exe: explorer(), ..Default::default() };
             }
             let mut n = 512;
             // Wine, where the test build runs, does not have this function.
@@ -295,6 +346,23 @@ fn merge(list: &mut Vec<App>, found: Vec<(isize, Ident)>) {
 }
 
 pub fn open(what: &str) {
+    if is_explorer(what) && OWN_FILES.load(Ordering::Relaxed) {
+        return files("home");
+    }
+    run(what);
+}
+/// A folder, in our file manager or the Explorer.
+pub fn folder(path: &std::path::Path) {
+    if OWN_FILES.load(Ordering::Relaxed) { files(&path.to_string_lossy()) } else { run(&path.to_string_lossy()) }
+}
+fn files(at: &str) {
+    if let Err(e) = std::env::current_exe().and_then(|e| std::process::Command::new(e).args(["--files", at]).spawn()) {
+        crate::log(&format!("files: {e}"));
+        run(if at == "home" { "explorer.exe" } else { at });
+    }
+}
+/// As it is, so the Explorer is the Explorer.
+pub fn run(what: &str) {
     let what = HSTRING::from(what);
     // A program may take long to start, and the dock is not to wait for it.
     std::thread::spawn(move || unsafe {
@@ -534,6 +602,18 @@ mod tests {
     use super::*;
     fn id(aumid: &str, exe: &str) -> Ident {
         Ident { aumid: Some(aumid.to_string()).filter(|a| !a.is_empty()), exe: exe.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn knows_the_parts_of_our_program() {
+        assert_eq!(second(r#""C:\a b\Ultra.exe" --files "C:\x y""#).as_deref(), Some("--files"));
+        assert_eq!(second(r"C:\a\Ultra.exe --settings").as_deref(), Some("--settings"));
+        assert!(second(r#""C:\a b\Ultra.exe""#).is_none() && second("Ultra.exe").is_none());
+        assert!(is_explorer("explorer.exe") && is_explorer(r"C:\Windows\Explorer.EXE") && !is_explorer(r"C:\x\myexplorer.exe"));
+        // This very process, started as the tests are.
+        let me = std::env::current_exe().unwrap().to_string_lossy().trim_start_matches(r"\\?\").to_string();
+        assert_eq!(part(&me, unsafe { GetCurrentProcess() }), std::env::args().nth(1).map(|a| a.trim_matches('"').to_string()));
+        assert!(part(r"C:\Windows\notepad.exe", unsafe { GetCurrentProcess() }).is_none());
     }
 
     #[test]

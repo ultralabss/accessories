@@ -21,6 +21,7 @@ const backend = (() => {
     headset_report: () => "Ultra Island 0.5.0\nstate: unsupported (no reader for 1234:5678)\n\nSample Wireless Headset  1234:5678\n  page 000C usage 0001 in 2 out 0\n  page FF00 usage 0001 in 64 out 64\n",
     licenses: () => "# Third-party notices\n\nMIT License\n",
     open_data() {},
+    open_files() {},
     look() {},
   };
   return { sample: s, call: async (n, a) => calls[n](a), onChange() {}, show() {}, minimize() {}, close() {} };

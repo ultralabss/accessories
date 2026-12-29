@@ -231,7 +231,7 @@ fn kill(p: &Proc) {
         // Windows brings it back by itself, but not always.
         std::thread::sleep(Duration::from_millis(2500));
         if !processes().iter().any(|p| p.1 == file) {
-            apps::open("explorer.exe");
+            apps::run("explorer.exe");
         }
     }
 }
