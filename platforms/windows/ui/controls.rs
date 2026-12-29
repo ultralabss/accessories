@@ -150,14 +150,14 @@ impl Kit<'_> {
         self.bounce(d, &both, || {
             let (x, y) = (d[0] + 17.0, d[1] + 17.0);
             self.piece(d, icon, icon.on.x);
-            i.icon(picture, (x, y), 16.0, 1.7, mix(c, on_accent(), icon.on.x), a);
+            i.icon(picture, (x, y), 16.0, 1.7, mix(c, on_active(), icon.on.x), a);
         });
     }
     /// Round glass with the accent colour poured in by `on`, which may swing a little past 1.
     fn piece(&self, r: [f32; 4], f: &Feel, on: f32) {
         let k = 1.0 + 0.6 * (on - on.clamp(0.0, 1.0));
         let (w, h) = (r[2] * k, r[3] * k);
-        self.i.g.piece([r[0] + (r[2] - w) / 2.0, r[1] + (r[3] - h) / 2.0, w, h], h / 2.0, accent(), on * POUR, f.hover.x, self.a);
+        self.i.g.piece([r[0] + (r[2] - w) / 2.0, r[1] + (r[3] - h) / 2.0, w, h], h / 2.0, active(), on * POUR, f.hover.x, self.a);
     }
     /// White, and a larger bubble of glass while it is held (`press`).
     fn knob(&self, (x, y): (f32, f32), (w, h): (f32, f32), press: f32) {
@@ -175,7 +175,7 @@ impl Kit<'_> {
     /// and makes room for all of it. The glass takes the accent colour (`fill` = `f.on.x`).
     pub fn small(&self, r: [f32; 4], picture: &'static str, name: &str, f: &Feel) {
         let (g, a) = (&self.i.g, self.a);
-        let c = mix(self.c, on_accent(), f.on.x);
+        let c = mix(self.c, on_active(), f.on.x);
         let room = r[2] - 10.0;
         let measure = |s: &str| g.text_width(s, NAME, 600);
         let short = lines(name, room, 2, measure);
@@ -214,7 +214,7 @@ impl Kit<'_> {
         i.icon(full, (r[0] + r[2] - 23.0, y), 16.0, 1.6, c, 0.85 * a);
         let (x, len) = track(r);
         i.g.rrect([x, y - 3.5, len, 7.0], 3.5, c, 0.18 * a);
-        i.g.rrect([x, y - 3.5, (len * v).max(7.0), 7.0], 3.5, accent(), a);
+        i.g.rrect([x, y - 3.5, (len * v).max(7.0), 7.0], 3.5, active(), a);
         let k = 16.0 + 2.0 * f.hover.x;
         self.knob((x + (len - 8.0) * v + 4.0, y), (k + 4.0 * f.press.x.max(0.0), k), f.press.x);
     }
@@ -222,7 +222,7 @@ impl Kit<'_> {
     pub fn switch(&self, r: [f32; 4], f: &Feel) {
         let on = f.on.x.clamp(0.0, 1.0);
         self.i.g.rrect(r, 13.0, self.c, 0.22 * (1.0 - on) * self.a);
-        self.i.g.rrect(r, 13.0, accent(), on * self.a);
+        self.i.g.rrect(r, 13.0, active(), on * self.a);
         // Longer on its way, as if it were pulled.
         let w = 22.0 + 5.0 * (1.0 - (2.0 * on - 1.0).abs());
         let x = r[0] + 2.0 + w / 2.0 + (r[2] - 4.0 - w) * f.on.x.clamp(-0.05, 1.05);
@@ -239,7 +239,7 @@ impl Kit<'_> {
     pub fn main_button(&self, r: [f32; 4], name: &str, f: &Feel) {
         self.bounce(r, f, || {
             self.piece(r, f, 1.0);
-            self.i.g.text(name, [r[0] + 6.0, r[1], r[2] - 12.0, r[3]], 12.0, 600, 0, on_accent(), self.a);
+            self.i.g.text(name, [r[0] + 6.0, r[1], r[2] - 12.0, r[3]], 12.0, 600, 0, on_active(), self.a);
         });
     }
     /// A round icon button inside a box of glass, such as in a text field. `f.on` pours the
@@ -250,7 +250,7 @@ impl Kit<'_> {
         let feel = if off { Feel { hover: Spring::at(0.0), ..*f } } else { *f };
         self.bounce(r, f, || {
             self.piece(r, &feel, f.on.x);
-            i.icon(picture, (r[0] + r[2] / 2.0, r[1] + rad), r[3] * 0.5, 1.7, mix(self.c, on_accent(), f.on.x), 0.95 * a);
+            i.icon(picture, (r[0] + r[2] / 2.0, r[1] + rad), r[3] * 0.5, 1.7, mix(self.c, on_active(), f.on.x), 0.95 * a);
         });
     }
     /// The round arrow back, 28 x 28.
@@ -266,11 +266,11 @@ impl Kit<'_> {
         self.bounce(r, f, || {
             i.g.rrect(r, 11.0, c, 0.09 * f.hover.x * a);
             let y = r[1] + r[3] / 2.0;
-            i.icon(picture, (r[0] + 18.0, y), 15.0, 1.6, if on { accent() } else { c }, if on { 1.0 } else { 0.6 } * a);
+            i.icon(picture, (r[0] + 18.0, y), 15.0, 1.6, if on { active() } else { c }, if on { 1.0 } else { 0.6 } * a);
             let side = if note.is_empty() { 0.0 } else if note == TICK { 20.0 } else { 74.0 };
             i.g.text(name, [r[0] + 36.0, r[1], r[2] - 46.0 - side, r[3]], 12.5, if on { 600 } else { 500 }, -1, c, if on { 0.96 } else { 0.72 } * a);
             if note == TICK {
-                i.icon(icons::CHECK, (r[0] + r[2] - 18.0, y), 15.0, 2.0, accent(), a);
+                i.icon(icons::CHECK, (r[0] + r[2] - 18.0, y), 15.0, 2.0, active(), a);
             } else if side > 0.0 {
                 i.g.text(note, [r[0] + r[2] - 10.0 - side, r[1], side, r[3]], 11.5, 500, 1, c, 0.62 * a);
             }
