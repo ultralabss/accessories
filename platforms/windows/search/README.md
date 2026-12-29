@@ -30,6 +30,7 @@ In `island.cfg`, shared with the other parts, default first. After a change, bro
 | `search_files` | `1`, `0` (keeps the names of the user's files in memory) |
 | `search_web` | `1`, `0` (a last row that opens the web search in the browser) |
 | `search_clip` | `1`, `0` (remembers what was copied, on the disk) |
+| `files` | `1`, `0` (folders open in our own file manager, `--files <folder>`; showing a file in its folder stays with Explorer). Only in the common program |
 | `search_look` | `mac`, `windows` (see below) |
 
 `style` and `lang` are the island's.
