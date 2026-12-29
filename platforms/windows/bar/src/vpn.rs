@@ -75,9 +75,26 @@ pub struct Menu {
     form: Option<Form>,
     /// First line in sight.
     from: usize,
+    /// Height the page may take; 0 while it is not known.
+    pub room: f32,
+    /// How far the form is rolled up, for when it is higher than that.
+    roll: Roll,
     /// Asked once whether to remove everything.
     clean: bool,
     typed: Option<Instant>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Roll(Spring);
+impl Default for Roll {
+    fn default() -> Self {
+        Roll(Spring::at(0.0))
+    }
+}
+impl PartialEq for Roll {
+    fn eq(&self, o: &Roll) -> bool {
+        self.0.to == o.0.to
+    }
 }
 
 /// The lines of the form from top to bottom.
@@ -144,11 +161,11 @@ impl Menu {
     }
     /// Pages for the review pictures.
     #[cfg(feature = "shots")]
-    pub fn samples() -> [Menu; 4] {
+    pub fn samples() -> [Menu; 5] {
         use ultra_vpn::model::{Active, App, Summary};
         let p = |id: &str, name: &str, end: &str| Summary { id: id.into(), name: name.into(), endpoint: end.into(), public_key: "loVSWh+3DIMR6Le2LYzsBTXuiv7/lp2q7VKm1nvmXQY=".into(), server_key: "bAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=".into(), address: "10.8.0.3/32".into(), dns: "10.8.0.1".into(), allowed: "10.8.0.0/24, 192.168.1.0/24".into(), keepalive: 25, ..Default::default() };
         let other = |app, name: &str, reach, s: Option<u64>| Other { app, id: name.into(), name: name.into(), reach, phase: s.map(|_| Phase::Connected), seconds: s };
-        let list = State { known: true, installed: true, profiles: vec![p("a", "Domov", "vpn.example.com:51820"), p("b", "Ultra Labs", "185.12.44.7:51820")], active: Some(Active { id: "a".into(), phase: Phase::Connected, seconds: 4000, received: 1_240_000_000, sent: 86_000_000 }), others: vec![other(App::WireGuard, "Praca", Reach::Full, Some(93_000)), other(App::WireGuard, "Berlin", Reach::Full, None), other(App::OpenVpn, "klient-ba", Reach::Full, None), other(App::OpenVpnConnect, "OpenVPN Connect", Reach::Open, None)], ..Default::default() };
+        let list = State { known: true, installed: true, profiles: vec![p("a", "Domov", "vpn.example.com:51820"), p("b", "Ultra Labs", "185.12.44.7:51820")], active: Some(Active { id: "a".into(), phase: Phase::Connected, seconds: 4000, received: 1_240_000_000, sent: 86_000_000 }), others: vec![other(App::WireGuard, "Praca", Reach::Full, Some(93_000)), other(App::WireGuard, "Berlin", Reach::Full, None), other(App::OpenVpn, "klient-ba", Reach::Full, None), other(App::Windows, "Kancelária", Reach::Full, None), other(App::OpenVpnConnect, "OpenVPN Connect", Reach::Open, None)], ..Default::default() };
         let locked = State { others: vec![other(App::WireGuard, "WireGuard", Reach::Ask, None)], ..Default::default() };
         let menu = |state: State| Menu { sk: true, state, ..Default::default() };
         let (mut new, mut edit) = (menu(State::default()), menu(list.clone()));
@@ -158,7 +175,10 @@ impl Menu {
         edit.state.trouble = Some(Trouble::Silent);
         edit.act(Act::Edit(0), None, HWND::default(), 0.0);
         edit.act(Act::More, None, HWND::default(), 0.0);
-        [menu(list), menu(locked), new, edit]
+        let mut small = Menu { room: 420.0, ..edit.clone() };
+        small.reveal();
+        small.step(0.0, true);
+        [menu(list), menu(locked), new, edit, small]
     }
     /// The page went out of sight.
     pub fn rest(&mut self) {
@@ -175,7 +195,8 @@ impl Menu {
         self.state.profiles.len() + self.state.others.len()
     }
     fn count(&self) -> usize {
-        self.all().min(MOST)
+        let most = if self.room > 0.0 { ((self.room - self.top() - FOOT) / ROW).max(1.0) as usize } else { MOST };
+        self.all().min(MOST).min(most)
     }
     /// The lines in sight.
     fn rows(&self) -> std::ops::Range<usize> {
@@ -188,8 +209,49 @@ impl Menu {
     }
     /// Up is positive, as Windows counts.
     pub fn wheel(&mut self, up: bool) {
+        if self.form.is_some() {
+            return self.roll_to(self.roll.0.to + if up { -1.5 * LINE } else { 1.5 * LINE });
+        }
         let r = self.rows();
         self.from = if up { r.start.saturating_sub(1) } else { (r.start + 1).min(self.all() - r.len()) };
+    }
+    fn top(&self) -> f32 {
+        HEAD + if self.note().is_some() { 44.0 } else { 0.0 }
+    }
+    /// Height of all lines of the form, and of those in sight.
+    fn long(&self) -> (f32, f32) {
+        let all = self.form.as_ref().map_or(0.0, |f| LINE * f.lines().len() as f32);
+        let room = if self.room > 0.0 { self.room - self.top() - FOOT } else { all };
+        (all, all.min(room.max(2.0 * LINE)))
+    }
+    fn roll_to(&mut self, y: f32) {
+        let (all, seen) = self.long();
+        self.roll.0.to = y.clamp(0.0, all - seen);
+    }
+    /// Rolls the line with the caret into sight.
+    fn reveal(&mut self) {
+        let Some(f) = &self.form else { return };
+        let y = f.lines().iter().position(|l| *l == Line::Text(f.focus)).unwrap_or(0) as f32 * LINE;
+        let (_, seen) = self.long();
+        // With a bit of the next line, so that one sees there is more.
+        self.roll_to(self.roll.0.to.min(y - LINE * 0.6).max(y + 1.6 * LINE - seen));
+    }
+    /// Advances the rolling; true while it moves.
+    pub fn step(&mut self, dt: f32, reduced: bool) -> bool {
+        let (all, seen) = self.long();
+        let s = &mut self.roll.0;
+        s.to = s.to.clamp(0.0, all - seen);
+        if reduced {
+            let moved = s.x != s.to;
+            *s = Spring::at(s.to);
+            return moved;
+        }
+        s.step(dt, 320.0, 34.0, 0.2)
+    }
+    /// How much of a line `y` from the top of the form is in sight; it fades at the edges.
+    fn seen(&self, y: f32) -> f32 {
+        let over = (-y).max(y + LINE - self.long().1);
+        (1.0 - over / (LINE * 0.6)).clamp(0.0, 1.0)
     }
     pub fn on(&self) -> bool {
         self.state.on() || self.state.other().is_some()
@@ -219,16 +281,24 @@ impl Menu {
     pub fn size(&self) -> (f32, f32, f32) {
         let note = if self.note().is_some() { 44.0 } else { 0.0 };
         let h = match &self.form {
-            Some(f) => HEAD + note + LINE * f.lines().len() as f32 + FOOT,
+            Some(_) => HEAD + note + self.long().1 + FOOT,
             None if self.count() == 0 => HEAD + note + 96.0 + FOOT,
             None => HEAD + note + ROW * self.count() as f32 + FOOT,
         };
         (W, h, 24.0)
     }
-    /// What lies on top of another button comes before it.
+    /// What lies on top of another button comes before it. Only what is in sight.
     pub fn buttons(&self) -> Vec<(Act, [f32; 4])> {
+        let mut v = self.places();
+        if self.form.is_some() {
+            let (a, b) = (self.top(), self.top() + self.long().1);
+            v.retain(|(act, r)| matches!(act, Act::Back | Act::Save | Act::Remove) || (a..=b).contains(&(r[1] + r[3] / 2.0)));
+        }
+        v
+    }
+    fn places(&self) -> Vec<(Act, [f32; 4])> {
         let h = self.size().1;
-        let top = HEAD + if self.note().is_some() { 44.0 } else { 0.0 };
+        let top = self.top();
         let mut v = vec![(Act::Back, [8.0, 11.0, 28.0, 28.0])];
         let half = (W - 32.0) / 2.0;
         match &self.form {
@@ -252,7 +322,7 @@ impl Menu {
             }
             Some(f) => {
                 for (n, l) in f.lines().into_iter().enumerate() {
-                    let y = top + LINE * n as f32;
+                    let y = top + LINE * n as f32 - self.roll.0.x;
                     match l {
                         Line::Text(4) => v.extend([(Act::Own, [W - 40.0, y + 4.0, 28.0, 30.0]), (Act::Focus(4), [BOX, y + 4.0, W - BOX - 46.0, 30.0])]),
                         Line::Text(n) => v.push((Act::Focus(n), [BOX, y + 4.0, W - BOX - 14.0, 30.0])),
@@ -285,6 +355,7 @@ impl Menu {
             }
             if let Some(Trouble::Form(w)) = &self.state.trouble {
                 f.point(w.clone());
+                self.reveal();
             }
         }
         if old == self.size() { Then::Nothing } else { Then::Reopen }
@@ -323,11 +394,13 @@ impl Menu {
             (Act::Add, _) => {
                 let d = Draft::fresh();
                 self.form = Some(Form::new(&d, d.public_key().unwrap_or_default()));
+                self.roll = Roll::default();
             }
             (Act::Edit(n), _) => {
                 let Some(p) = known(n) else { return Then::Nothing };
                 let shared = p.has_preshared;
                 self.form = Some(Form { shared, ..Form::new(&Draft::edit(p), p.public_key.clone()) });
+                self.roll = Roll::default();
             }
             (Act::Row(n), _) => {
                 let Some(p) = known(n) else { return Then::Nothing };
@@ -397,6 +470,9 @@ impl Menu {
                 self.form = None;
             }
         }
+        if matches!(a, Act::Own | Act::All | Act::More | Act::Save) {
+            self.reveal();
+        }
         Then::Reopen
     }
     pub fn character(&mut self, s: &str) {
@@ -406,6 +482,7 @@ impl Menu {
             f.wrong.retain(|w| *w != FIELDS[f.focus]);
             f.sure = false;
         }
+        self.reveal();
     }
     pub fn key(&mut self, h: HWND, k: VIRTUAL_KEY, ctrl: bool, shift: bool) -> Then {
         self.typed = Some(Instant::now());
@@ -419,6 +496,7 @@ impl Menu {
                 }
             }
         }
+        self.reveal();
         Then::Nothing
     }
 }
@@ -433,7 +511,8 @@ fn trouble(t: &Trouble, sk: bool) -> Option<String> {
         Trouble::Silent => s("Server neodpovedá, internet ide zas bez VPN. Skontroluj adresu, port a kľúče.", "No answer, so you are back online without the VPN. Check address, port and keys."),
         Trouble::Tunnel(e) => s(&format!("Windows tunel nevytvoril. {e}"), &format!("Windows could not create the tunnel. {e}")),
         Trouble::Storage(e) => s(&format!("VPN sa nepodarilo uložiť. {e}"), &format!("The VPN could not be saved. {e}")),
-        Trouble::Other(n) => s(&format!("VPN {n} sa nezapla. Dôvod nájdeš v jej aplikácii."), &format!("The VPN {n} did not start. Its app says why.")),
+        Trouble::Other(n) => s(&format!("VPN {n} sa nezapla. Pomôcť môže reštart počítača."), &format!("The VPN {n} did not start. Restarting the computer may help.")),
+        Trouble::Dial(e) => s(&format!("Windows VPN nepripojil. {e}"), &format!("Windows could not connect. {e}")),
         Trouble::Missing => s("Táto VPN už neexistuje.", "This VPN no longer exists."),
     }
 }
@@ -464,7 +543,7 @@ pub fn status(phase: Phase, seconds: Option<u64>, sk: bool) -> String {
 pub fn draw(k: &Kit, m: &Menu, feel: impl Fn(Act) -> Feel) {
     let t = |s: &'static str, e: &'static str| if m.sk { s } else { e };
     let (i, c, a, tint) = (k.i, k.c, k.a, accent());
-    let (g, all) = (&i.g, m.buttons());
+    let (g, all) = (&i.g, m.places());
     let at = |act: Act| all.iter().find(|b| b.0 == act).map_or([0.0; 4], |b| b.1);
     let round = |act: Act, icon: &'static str| k.round(at(act), icon, &feel(act), false);
     let button = |act: Act, s: &str| k.button(at(act), s, &feel(act));
@@ -552,9 +631,22 @@ pub fn draw(k: &Kit, m: &Menu, feel: impl Fn(Act) -> Feel) {
     };
 
     let blink = m.typed.is_none_or(|t| t.elapsed().as_millis() / 500 % 2 == 0);
-    let label = |s: &str, y: f32| g.text(s, [18.0, y, BOX - 22.0, LINE], 12.5, 500, -1, c, 0.8 * a);
+    let (long, seen) = m.long();
+    if long > seen + 0.5 {
+        // Where we are in the form.
+        let (h, way) = (seen * seen / long, m.roll.0.x / (long - seen));
+        g.rrect([W - 7.0, top + (seen - h) * way.clamp(0.0, 1.0), 3.0, h], 1.5, c, 0.28 * a);
+    }
     for (n, l) in f.lines().into_iter().enumerate() {
-        let y = top + LINE * n as f32;
+        let y = LINE * n as f32 - m.roll.0.x;
+        let a = a * m.seen(y);
+        if a <= 0.0 {
+            continue;
+        }
+        let y = top + y;
+        let k = &Kit { i, view: k.view, c, a };
+        let round = |act: Act, icon: &'static str| k.round(at(act), icon, &feel(act), false);
+        let label = |s: &str, y: f32| g.text(s, [18.0, y, BOX - 22.0, LINE], 12.5, 500, -1, c, 0.8 * a);
         match l {
             Line::Text(n) => {
                 let (name, hint) = match FIELDS[n] {
@@ -646,6 +738,28 @@ mod tests {
         assert_eq!(m.form.as_ref().unwrap().sent, Some(0));
         assert_eq!(m.update(State { saved: 1, known: true, ..Default::default() }), Then::Reopen);
         assert!(!m.typing());
+    }
+    #[test]
+    fn rolls_when_there_is_little_room() {
+        let h = HWND::default();
+        let mut m = Menu { room: 400.0, ..Default::default() };
+        m.act(Act::Add, None, h, 0.0);
+        m.act(Act::More, None, h, 0.0);
+        m.step(0.0, true);
+        let y = |m: &Menu, a| m.buttons().iter().find(|b| b.0 == a).map(|b| b.1[1]);
+        // The button to save stays in sight, and so does the field one is in.
+        assert!(m.size().1 <= 400.0 && y(&m, Act::Save).unwrap() + 34.0 < 400.0);
+        assert!(y(&m, Act::Focus(7)).is_some() && y(&m, Act::Focus(0)).is_none());
+        (0..9).for_each(|_| m.wheel(true));
+        m.step(0.0, true);
+        assert!(y(&m, Act::Focus(0)).is_some() && y(&m, Act::Focus(9)).is_none());
+        (0..9).for_each(|_| m.wheel(false));
+        m.step(0.0, true);
+        let last = y(&m, Act::Focus(9)).unwrap();
+        assert!(last + 30.0 <= y(&m, Act::Save).unwrap());
+        m.room = 900.0;
+        m.step(0.0, true);
+        assert!(y(&m, Act::Focus(0)).is_some() && y(&m, Act::Focus(9)).is_some());
     }
     #[test]
     fn numbers() {
