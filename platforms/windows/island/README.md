@@ -1,6 +1,6 @@
 # Ultra Island
 
-Dynamic Island for Windows 11: now playing, volume, battery, clock, timer, stopwatch, alarms, system load and a side drawer for files, in a Liquid Glass or a Solid style.
+Dynamic Island for Windows 11: now playing, volume, battery, clock, timer, stopwatch, alarms, system load and temperatures, batteries of connected devices and a place for files, in a Liquid Glass or a Solid style.
 
 ## Build
 
@@ -11,14 +11,15 @@ From Linux: install `gcc-mingw-w64-x86-64`, then
 
 ## Source
 
-- `main.rs` windows, input, states and animation
+- `lib.rs` windows, input, states and animation
 - `view.rs` layout and drawing of every state
 - `gfx.rs`, `glass.hlsl` Direct3D/Direct2D renderer and the glass shader
 - `capture.rs` desktop behind the glass (Desktop Duplication)
 - `media.rs`, `audio.rs` media session, volume and output level
-- `shelf.rs`, `files.rs` side drawer, drag and drop, Explorer selection, clipboard
-- `headset/` battery of wireless headphones: `models.rs` table of receivers and Logitech, `razer.rs` Barracuda family, `hid.rs` device access, `mod.rs` Bluetooth and status files
-- `system.rs` processor, memory and network load
+- `shelf.rs`, `files.rs` files kept in the island, drag and drop, Explorer selection, clipboard
+- `headset/` battery of wireless headphones: `models.rs` table of receivers and Logitech, `razer.rs` Barracuda family, `hid.rs` device access, `airpods.rs` broadcasts of AirPods and Beats, `mod.rs` Bluetooth and status files
+- `system.rs` load of processor, graphics, memory, disk and network, temperatures
+- `snap.rs` notices a coming screenshot, so that the glass island is in it; stands alone and can be included elsewhere
 - `config.rs` settings shared with the settings window
 - `shots.rs` renders all states to files: `cargo run --features shots -- <folder>` (needs `dark.png`, `light.png`, `photo.png`)
 
@@ -39,10 +40,21 @@ After a change, broadcast the registered window message `UltraAccessories.Settin
 | `fullscreen_hide` | `1`, `0` |
 | `shelf_hotkey` | `Win+Shift+Z`; empty turns it off |
 | `sounds` | `glass`, `soft`, `off`; alarms and timers ring even when `off` |
-| `shelf_side` | `right`, `left` |
 | `alarms` | up to 4 times such as `07:00,08:30`; each rings once |
 
 The input window has the class `UltraIslandInput`; `WM_CLOSE` on it quits the program.
+
+The crate is a library (`ultra_island::main()` returns true when the user quit in the menu) with a thin program around it. The feature `standalone` (default) embeds the icon and manifest.
+
+## Pages
+
+1. Music, or the time when nothing plays, beside batteries of connected devices. The clock button opens timer, stopwatch and alarms.
+2. Load and temperatures.
+3. Files. It opens by itself when files are dragged to the middle of the top edge.
+
+The graphics card reports its temperature the way Task Manager shows it. Windows has no sensor for the processor: the island uses the thermal zones of the board, and only those whose value moves, so on many desktops it shows none. A real reading needs a kernel driver.
+
+AirPods and Beats: the level comes from their Bluetooth broadcast while the same model is connected to the computer. Not tested on real ones yet.
 
 ## Headphones
 

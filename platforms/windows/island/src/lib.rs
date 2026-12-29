@@ -1,0 +1,1425 @@
+//! Ultra Island: a Dynamic Island for Windows 11 
+mod audio;
+mod capture;
+mod config;
+mod files;
+mod gfx;
+mod headset;
+mod media;
+#[cfg(feature = "shots")]
+mod shots;
+mod shelf;
+mod snap;
+mod sound;
+mod system;
+mod view;
+
+use gfx::{Consts, Gfx, Target};
+use config::Config;
+use media::Cmd;
+use shelf::Shelf;
+use sound::Sound;
+use std::{
+    cell::RefCell,
+    collections::VecDeque,
+    io::Write,
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, AtomicIsize, Ordering},
+        mpsc::Sender,
+    },
+    time::{Duration, Instant},
+};
+use view::{Action, Mode, Model, Pen, CANVAS, TOP};
+use windows::{
+    core::*,
+    Win32::{
+        Foundation::*,
+        Globalization::*,
+        Graphics::{Dwm::DwmFlush, Gdi::*},
+        System::{DataExchange::AddClipboardFormatListener, LibraryLoader::GetModuleHandleW, Ole::OleInitialize, Power::*, SystemInformation::GetLocalTime, Threading::{CreateMutexW, WaitForSingleObject}},
+        UI::{Accessibility::{SetWinEventHook, HWINEVENTHOOK}, Controls::WM_MOUSELEAVE, HiDpi::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
+    },
+};
+
+const WM_BACKGROUND: u32 = WM_APP + 1;
+const WM_MEDIA: u32 = WM_APP + 2;
+const WM_VOLUME: u32 = WM_APP + 3;
+const WM_AUDIODEV: u32 = WM_APP + 4;
+const WM_TRAY: u32 = WM_APP + 5;
+const WM_APPBAR: u32 = WM_APP + 6;
+const WM_THUMB: u32 = WM_APP + 7;
+const WM_HEADSET: u32 = WM_APP + 8;
+const WM_LOAD: u32 = WM_APP + 9;
+
+pub fn data_dir() -> PathBuf {
+    let d = PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("Ultra Accessories");
+    let _ = std::fs::create_dir_all(&d);
+    d
+}
+pub fn log(s: &str) {
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(data_dir().join("island.log")) {
+        let _ = writeln!(f, "{s}");
+    }
+}
+
+// The window procedure only queues; the main loop owns all state, so nested
+// messages (menus, SetWindowPos) can never re-enter it.
+enum Event {
+    Island(u32, WPARAM, LPARAM),
+    Shot,
+    Drop(files::Drop),
+}
+thread_local!(static EVENTS: RefCell<VecDeque<Event>> = const { RefCell::new(VecDeque::new()) });
+static INPUT: AtomicIsize = AtomicIsize::new(0);
+/// Something took the mouse, which is how every drag begins.
+static CAPTURED: AtomicBool = AtomicBool::new(false);
+/// Ended by the user in the menu, not by a newer copy or by Windows.
+static QUIT: AtomicBool = AtomicBool::new(false);
+
+fn push(e: Event) {
+    EVENTS.with_borrow_mut(|q| q.push_back(e));
+}
+
+extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if h.0 as isize == INPUT.load(Ordering::Relaxed) {
+        match m {
+            WM_MOUSEMOVE | WM_MOUSELEAVE | WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_RBUTTONUP | WM_MOUSEWHEEL | WM_DISPLAYCHANGE | WM_DPICHANGED | WM_POWERBROADCAST | WM_TIMECHANGE | WM_HOTKEY | WM_CLIPBOARDUPDATE | WM_BACKGROUND..=WM_LOAD => {
+                push(Event::Island(m, w, l));
+                return LRESULT((m == WM_POWERBROADCAST) as _);
+            }
+            WM_INPUT => {
+                if snap::is_shot(l) {
+                    push(Event::Shot);
+                }
+            }
+            WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as _),
+            WM_CLOSE | WM_ENDSESSION => {
+                unsafe { PostQuitMessage(0) };
+                return LRESULT(0);
+            }
+            _ if m == taskbar_created() || m == config::changed_message() => push(Event::Island(m, w, l)),
+            _ => {}
+        }
+    }
+    unsafe { DefWindowProcW(h, m, w, l) }
+}
+extern "system" fn on_capture(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
+    CAPTURED.store(true, Ordering::Relaxed);
+}
+/// The picture Windows hangs on the pointer while files are dragged.
+fn drag_image() -> bool {
+    unsafe { FindWindowW(w!("SysDragImage"), None).is_ok_and(|h| IsWindowVisible(h).as_bool()) }
+}
+fn button_down() -> bool {
+    unsafe { [VK_LBUTTON, VK_RBUTTON].into_iter().any(|k| GetAsyncKeyState(k.0 as i32) < 0) }
+}
+fn taskbar_created() -> u32 {
+    static ID: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *ID.get_or_init(|| unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) })
+}
+
+#[derive(Clone, Copy)]
+pub struct Spring {
+    pub x: f32,
+    v: f32,
+    pub to: f32,
+}
+impl Spring {
+    pub fn at(x: f32) -> Self {
+        Spring { x, v: 0.0, to: x }
+    }
+    pub fn step(&mut self, dt: f32, k: f32, damp: f32) -> bool {
+        let n = (dt / 0.004).ceil().max(1.0);
+        for _ in 0..n as u32 {
+            self.v += ((self.to - self.x) * k - self.v * damp) * dt / n;
+            self.x += self.v * dt / n;
+        }
+        if (self.to - self.x).abs() < 0.02 && self.v.abs() < 0.5 {
+            (self.x, self.v) = (self.to, 0.0);
+            return false;
+        }
+        true
+    }
+}
+
+fn local_time() -> (String, String) {
+    let mut b = [0u16; 96];
+    unsafe {
+        let n = GetTimeFormatEx(PCWSTR::null(), TIME_NOSECONDS, None, None, Some(&mut b));
+        let t = String::from_utf16_lossy(&b[..(n - 1).max(0) as usize]);
+        let locale = if slovak() { w!("sk-SK") } else { w!("en-GB") };
+        let n = GetDateFormatEx(locale, ENUM_DATE_FORMATS_FLAGS(0), None, if slovak() { w!("dddd, d. MMMM") } else { w!("dddd, d MMMM") }, Some(&mut b), PCWSTR::null());
+        (t, String::from_utf16_lossy(&b[..(n - 1).max(0) as usize]))
+    }
+}
+fn battery() -> Option<(u8, bool)> {
+    let mut s = SYSTEM_POWER_STATUS::default();
+    unsafe { GetSystemPowerStatus(&mut s).ok()? };
+    (s.BatteryFlag & 128 == 0 && s.BatteryLifePercent <= 100).then_some((s.BatteryLifePercent, s.ACLineStatus == 1))
+}
+static SLOVAK: AtomicBool = AtomicBool::new(false);
+pub fn slovak() -> bool {
+    SLOVAK.load(Ordering::Relaxed)
+}
+fn set_language(lang: &str) {
+    let mut b = [0u16; 85];
+    unsafe { GetUserDefaultLocaleName(&mut b) };
+    let sk = match lang {
+        "sk" => true,
+        "en" => false,
+        _ => b[0] == b's' as u16 && b[1] == b'k' as u16,
+    };
+    SLOVAK.store(sk, Ordering::Relaxed);
+}
+
+struct App {
+    render: HWND,
+    input: HWND,
+    gfx: Gfx,
+    d: Model,
+    audio: Option<audio::Audio>,
+    cfg: Config,
+    clipboard: Option<Instant>,
+    /// Running since, and seconds collected before that.
+    stopwatch: Option<(Option<Instant>, f32)>,
+    ringing: bool,
+    /// The low level was announced: headphones, this computer.
+    low: (bool, bool),
+    headset_seen: Instant,
+    /// Stays open until then without the pointer, for example while files are dragged.
+    hold: Option<Instant>,
+    /// Watches where a drag goes; false once it turned out to carry no files.
+    drag: Option<bool>,
+    /// Pressed on a file: where, and what to drag out.
+    grip: Option<((f32, f32), Action)>,
+    /// Seen by screen capture until then.
+    exposed: Option<Instant>,
+    minute: (u8, u8),
+    /// Last reading, also while it is turned off in the settings.
+    headset: Option<(u8, bool)>,
+    media_tx: Sender<Cmd>,
+    media_slot: media::Slot,
+    bg_slot: capture::Slot,
+    bg: Vec<u8>,
+    /// Window rectangle in screen pixels and pixels per dip.
+    area: RECT,
+    scale: f32,
+
+    mode: Mode,
+    prev: Mode,
+    /// 0..1 progress of the change from `prev` to `mode`.
+    fade: f32,
+    size: [Spring; 3],
+    art: [Spring; 4],
+    glass: Spring,
+    light: Spring,
+    tint: Spring,
+    /// 0 floating .. 1 joined to the screen edge
+    attach: Spring,
+    /// 0 on screen .. 1 above it
+    away: Spring,
+    /// 1 while the mouse button holds the island down
+    press: Spring,
+    /// 0 the small island is inside the main one .. 100 beside it
+    split: Spring,
+
+    expanded: Option<Mode>,
+    transient: Option<(Mode, Instant)>,
+    hover: bool,
+    /// When the pointer entered or left; acted upon after a short delay.
+    hover_since: Option<Instant>,
+    pointer: (f32, f32),
+    /// How far the hit area extends past the left side of the island, dips.
+    hit_x: f32,
+    timer: Option<(Instant, f32)>,
+    art_id: u32,
+    fullscreen: bool,
+    reduced: bool,
+    dirty: bool,
+    phase: f32,
+    last: Instant,
+}
+
+impl App {
+    fn new(render: HWND, input: HWND) -> Result<App> {
+        let (area, scale) = place();
+        unsafe {
+            SetWindowPos(render, Some(HWND_TOPMOST), area.left, area.top, area.right - area.left, area.bottom - area.top, SWP_NOACTIVATE)?;
+        }
+        let gfx = Gfx::new(Target::Window(render), (area.right - area.left) as u32, (area.bottom - area.top) as u32)?;
+        let media_slot = media::Slot::default();
+        let audio = audio::Audio::new(input, WM_VOLUME, WM_AUDIODEV).map_err(|e| log(&format!("audio: {e}"))).ok();
+        let (volume, muted) = audio.as_ref().and_then(|a| a.volume()).unwrap_or((0.5, false));
+        let cfg = Config::load();
+        set_language(&cfg.lang);
+        let (time, date) = local_time();
+        let (glass, cfg_attached, cfg_edge) = (cfg.glass, cfg.attached as u8 as f32, cfg.edge as u8 as f32);
+        headset::ENABLED.store(cfg.headset, std::sync::atomic::Ordering::Relaxed);
+        headset::start(input, WM_HEADSET);
+        system::start(input, WM_LOAD);
+        let shelf = Shelf::new(input, WM_THUMB, cfg.hotkey.clone());
+        let mut anim = BOOL(1);
+        let _ = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut anim as *mut _ as _), Default::default()) };
+        let mut app = App {
+            render,
+            input,
+            gfx,
+            d: Model { sk: slovak(), time, date, battery: battery(), headset: None, devices: vec![], shelf, volume, muted, media: None, art: None, bars: [0.0; 5], timer: None, glass, stopwatch: None, load: Default::default(), alarms: cfg.alarms.clone(), setting: (7, 0), ring: String::new() },
+            cfg,
+            clipboard: None,
+            stopwatch: None,
+            ringing: false,
+            low: (false, false),
+            headset_seen: Instant::now(),
+            hold: None,
+            drag: None,
+            grip: None,
+            exposed: None,
+            minute: {
+                let t = unsafe { GetLocalTime() };
+                (t.wHour as u8, t.wMinute as u8)
+            },
+            audio,
+            headset: None,
+            media_tx: media::start(input, WM_MEDIA, media_slot.clone()),
+            media_slot,
+            bg_slot: Default::default(),
+            bg: vec![],
+            area,
+            scale,
+            mode: Mode::Compact,
+            prev: Mode::Compact,
+            fade: 0.0,
+            size: [Spring::at(20.0), Spring::at(20.0), Spring::at(10.0)],
+            art: [Spring::at(-68.0), Spring::at(6.0), Spring::at(20.0), Spring::at(6.0)],
+            glass: Spring::at(glass as u8 as f32),
+            light: Spring::at(0.0),
+            tint: Spring::at(0.0),
+            attach: Spring::at(cfg_attached),
+            away: Spring::at(cfg_edge),
+            press: Spring::at(0.0),
+            split: Spring::at(0.0),
+            expanded: None,
+            transient: None,
+            hover: false,
+            hover_since: None,
+            pointer: (-1.0, -1.0),
+            hit_x: 0.0,
+            timer: None,
+            art_id: 0,
+            fullscreen: false,
+            reduced: !anim.as_bool(),
+            dirty: true,
+            phase: 0.0,
+            last: Instant::now(),
+        };
+        app.apply_style();
+        app.retarget();
+        app.register_hotkey();
+        app.tray(NIM_ADD);
+        app.appbar(ABM_NEW);
+        unsafe {
+            let _ = ShowWindow(render, SW_SHOWNOACTIVATE);
+            let _ = ShowWindow(input, SW_SHOWNOACTIVATE);
+        }
+        Ok(app)
+    }
+
+    fn apply_style(&mut self) {
+        self.glass.to = self.d.glass as u8 as f32;
+        self.exposed = None;
+        capture::stop();
+        // Glass reads the desktop, so its own windows must be left out of the picture.
+        let affinity = if self.d.glass { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE };
+        let ok = unsafe {
+            // The input window is practically invisible, so only the drawn one matters.
+            let _ = SetWindowDisplayAffinity(self.input, affinity);
+            SetWindowDisplayAffinity(self.render, affinity).is_ok()
+        };
+        if ok && self.d.glass {
+            // The next pictures of the desktop are already without the island.
+            for _ in 0..2 {
+                let _ = unsafe { DwmFlush() };
+            }
+        }
+        if !ok {
+            log("window cannot be excluded from capture, glass runs without refraction");
+        }
+        if self.d.glass && ok && !self.hidden() {
+            capture::start(self.input, WM_BACKGROUND, vec![(self.area, self.bg_slot.clone())]);
+        }
+        if !self.d.glass {
+            self.light.to = 0.0;
+        }
+        self.dirty = true;
+    }
+
+    fn set_style(&mut self, glass: bool) {
+        if self.d.glass != glass {
+            self.d.glass = glass;
+config::set("style", if glass { "glass" } else { "solid" });
+            self.cfg.glass = glass;
+            self.apply_style();
+        }
+    }
+
+    /// Applies what the settings window (or this program) has written.
+    fn reload(&mut self) -> Result<()> {
+        let new = Config::load();
+        let old = std::mem::replace(&mut self.cfg, new.clone());
+        if new == old {
+            return Ok(());
+        }
+        set_language(&new.lang);
+        self.d.sk = slovak();
+        (self.d.time, self.d.date) = local_time();
+        self.d.alarms = new.alarms;
+        if new.glass != old.glass {
+            self.d.glass = new.glass;
+            self.apply_style();
+        }
+        if new.hotkey != old.hotkey {
+            self.d.shelf.hotkey = new.hotkey;
+            self.register_hotkey();
+        }
+        if new.music != old.music {
+            self.take_media();
+        }
+        // The reader notices within a minute, the island at once.
+        headset::ENABLED.store(new.headset, Ordering::Relaxed);
+        self.d.headset = self.headset.filter(|_| new.headset);
+        if new.sounds != old.sounds {
+            self.play(Sound::Charge);
+        }
+        if new.fullscreen_hide != old.fullscreen_hide {
+            self.show_windows();
+        }
+        self.retarget();
+        Ok(())
+    }
+
+    fn register_hotkey(&mut self) {
+        unsafe {
+            let _ = UnregisterHotKey(Some(self.input), 1);
+            if let Some((mods, key)) = config::parse_hotkey(&self.cfg.hotkey) {
+                if let Err(e) = RegisterHotKey(Some(self.input), 1, mods, key) {
+                    log(&format!("hotkey {}: {e}", self.cfg.hotkey));
+                }
+            }
+        }
+    }
+
+    fn hidden(&self) -> bool {
+        self.fullscreen && self.cfg.fullscreen_hide
+    }
+
+    fn show_windows(&mut self) {
+        unsafe {
+            for h in [self.render, self.input] {
+                let _ = ShowWindow(h, if self.hidden() { SW_HIDE } else { SW_SHOWNOACTIVATE });
+            }
+        }
+        self.apply_style();
+        self.retarget();
+    }
+
+    /// The shortcut: keeps what is selected in Explorer or was just copied, else opens or closes the files.
+    fn stash(&mut self) {
+        if self.hidden() {
+            return;
+        }
+        let mut f = files::explorer_selection();
+        if f.is_empty() && self.clipboard.is_some_and(|t| t.elapsed().as_secs() < 90) {
+            f = files::from_clipboard(self.input, &Shelf::clip_dir());
+        }
+        // The same copied thing is taken only once.
+        self.clipboard = None;
+        if !f.is_empty() {
+            self.stash_files(f);
+        } else if self.expanded == Some(Mode::Files) {
+            self.expanded = None;
+            self.hold = None;
+            self.retarget();
+        } else {
+            self.open_files(6.0);
+        }
+    }
+
+    /// Shows the files and stays open for a while even without the pointer.
+    fn open_files(&mut self, secs: f32) {
+        if self.ringing {
+            return;
+        }
+        self.hold = Some(Instant::now() + Duration::from_secs_f32(secs));
+        if self.expanded != Some(Mode::Files) {
+            self.d.shelf.refresh();
+            self.expanded = Some(Mode::Files);
+            self.transient = None;
+            self.retarget();
+        }
+        self.dirty = true;
+    }
+
+    fn drop(&mut self, d: files::Drop) {
+        use files::Drop::*;
+        match d {
+            Over => {
+                self.d.shelf.over = true;
+                self.open_files(1.0);
+            }
+            Refused => {
+                self.drag = Some(false);
+                self.hold = Some(Instant::now());
+                self.d.shelf.over = false;
+            }
+            Leave => {
+                self.hold = Some(Instant::now() + Duration::from_millis(500));
+                self.d.shelf.over = false;
+                self.dirty = true;
+            }
+            Files(f) => {
+                self.d.shelf.over = false;
+                self.stash_files(f);
+            }
+        }
+    }
+
+    /// Opens the files as soon as something is dragged to the middle of the top edge.
+    fn follow_drag(&mut self) {
+        if CAPTURED.swap(false, Ordering::Relaxed) && self.drag.is_none() {
+            self.drag = Some(true);
+        }
+        if self.drag.is_none() {
+            return;
+        }
+        if !button_down() {
+            self.drag = None;
+            return;
+        }
+        let mut p = POINT::default();
+        let _ = unsafe { GetCursorPos(&mut p) };
+        let a = self.area;
+        let near = p.x >= a.left && p.x < a.right && p.y >= a.top && p.y < a.top + (44.0 * self.scale) as i32;
+        if near && self.drag == Some(true) && self.expanded != Some(Mode::Files) && !self.hidden() && drag_image() {
+            self.open_files(1.0);
+        }
+    }
+
+    /// Lets a screenshot see the island. The glass keeps its last picture of the desktop meanwhile.
+    fn expose(&mut self) {
+        if self.d.glass && !self.hidden() {
+            capture::stop();
+            unsafe {
+                let _ = SetWindowDisplayAffinity(self.render, WDA_NONE);
+                let _ = SetWindowDisplayAffinity(self.input, WDA_NONE);
+            }
+            self.exposed = Some(Instant::now() + Duration::from_secs_f32(snap::SECONDS));
+        }
+    }
+
+    fn save_alarms(&mut self) {
+        self.d.alarms.sort();
+        self.d.alarms.dedup();
+        self.cfg.alarms = self.d.alarms.clone();
+        config::set("alarms", &config::alarm_list(&self.d.alarms));
+        self.retarget();
+    }
+
+    fn ring(&mut self, text: String) {
+        self.d.ring = text;
+        self.expanded = None;
+        self.hover_since = None;
+        self.flash(Mode::Ring, 60.0);
+        // A game in front hides the island, so do not loop a sound that has no visible off switch.
+        self.ringing = true;
+        sound::play(self.cfg.sounds.unwrap_or(sound::Kit::Glass), Sound::Timer, !self.hidden());
+    }
+
+    fn play(&self, s: Sound) {
+        // Never over an alarm, nor into a game that hides the island.
+        if let Some(kit) = self.cfg.sounds.filter(|_| !self.ringing && !self.hidden()) {
+            sound::play(kit, s, false);
+        }
+    }
+
+    fn stash_files(&mut self, f: Vec<std::path::PathBuf>) {
+        let new = self.d.shelf.add(f);
+        self.open_files(2.6);
+        if new {
+            self.play(Sound::Drop);
+        }
+    }
+
+    fn silence(&mut self) {
+        if std::mem::take(&mut self.ringing) {
+            sound::stop();
+        }
+    }
+
+    fn sync_stopwatch(&mut self) {
+        let was = self.d.stopwatch.is_some();
+        self.d.stopwatch = self.stopwatch.map(|(since, acc)| (acc + since.map_or(0.0, |t| t.elapsed().as_secs_f32()), since.is_some()));
+        if was != self.d.stopwatch.is_some() {
+            self.retarget();
+        }
+        self.dirty = true;
+    }
+
+    fn relocate(&mut self) -> Result<()> {
+        let (area, scale) = place();
+        (self.area, self.scale) = (area, scale);
+        unsafe { SetWindowPos(self.render, Some(HWND_TOPMOST), area.left, area.top, area.right - area.left, area.bottom - area.top, SWP_NOACTIVATE)? };
+        self.rebuild()?;
+        self.apply_style();
+        self.retarget();
+        Ok(())
+    }
+
+    fn rebuild(&mut self) -> Result<()> {
+        // A window can hold only one composition target, so release the old one first.
+        // Direct2D bitmaps belong to the old device as well.
+        self.d.art = None;
+        self.d.shelf.forget_bitmaps();
+        self.gfx.release();
+        self.gfx = Gfx::new(Target::Window(self.render), (self.area.right - self.area.left) as u32, (self.area.bottom - self.area.top) as u32)?;
+        self.load_art();
+        self.dirty = true;
+        Ok(())
+    }
+
+    fn load_art(&mut self) {
+        self.d.art = self.d.media.as_ref().and_then(|m| m.art.as_ref()).and_then(|a| self.gfx.decode(a, 192).ok());
+    }
+
+    /// Distance of the content from the top of the screen.
+    fn top(&self) -> f32 {
+        if self.cfg.attached { 0.0 } else { TOP }
+    }
+
+    /// Whether the island is on screen; always, unless it waits behind the screen edge.
+    fn shown(&self) -> bool {
+        !self.cfg.edge || self.expanded.is_some() || self.transient.is_some() || self.hover || self.hover_since.is_some()
+    }
+
+    fn wanted(&self) -> Mode {
+        match (self.expanded, self.transient) {
+            // Something that rings wins over everything else.
+            (_, Some((Mode::Ring, _))) => Mode::Ring,
+            (Some(m), _) => m,
+            (_, Some((m, _))) => m,
+            _ => Mode::Compact,
+        }
+    }
+
+    /// Aims all springs and the invisible input window at the current state.
+    fn retarget(&mut self) {
+        let m = self.wanted();
+        if m != self.mode {
+            system::watch(m == Mode::System);
+            self.prev = self.mode;
+            self.mode = m;
+            self.fade = 0.0;
+        }
+        let (w, h, r) = view::size(m, &self.d);
+        for (s, to) in self.size.iter_mut().zip([w, h, r]) {
+            s.to = to;
+        }
+        if let Some(a) = view::art_rect(m, &self.d) {
+            let to = [a[0] - w / 2.0, a[1], a[2], a[3]];
+            let snap = view::art_rect(self.prev, &self.d).is_none();
+            for (s, to) in self.art.iter_mut().zip(to) {
+                if snap { *s = Spring::at(to) } else { s.to = to }
+            }
+        }
+        let side = view::side(m, &self.d);
+        self.split.to = if side { 100.0 } else { 0.0 };
+        self.tint.to = view::expanded(m) as u8 as f32;
+        self.attach.to = self.cfg.attached as u8 as f32;
+        self.away.to = !self.shown() as u8 as f32;
+        capture::set_active((self.shown() || self.away.x < 1.0) as u32);
+        // The hit area reaches the top screen edge, so a fast flick upwards also lands on it.
+        // While the island is away, only a thin strip of the edge listens for the pointer.
+        let (s, cx) = (self.scale, (self.area.left + self.area.right) as f32 / 2.0);
+        let hw = if self.cfg.edge && m == Mode::Compact { w.max(240.0) } else { w };
+        let hh = if self.shown() { ((self.top() + h) * s) as i32 } else { (1.5 * s).ceil() as i32 };
+        let right = if side { (w / 2.0 + side_gap(self.attach.to) + view::side_width(&self.d)).max(hw / 2.0) } else { hw / 2.0 };
+        unsafe {
+            let _ = SetWindowPos(self.input, Some(HWND_TOPMOST), (cx - hw / 2.0 * s) as i32, self.area.top, ((hw / 2.0 + right) * s) as i32, hh, SWP_NOACTIVATE);
+        }
+        self.hit_x = (hw - w) / 2.0;
+        self.measure_light();
+        self.dirty = true;
+    }
+
+    /// Picks dark or light glass from the brightness of the desktop behind.
+    fn measure_light(&mut self) {
+        if !self.d.glass {
+            return;
+        }
+        let s = self.scale;
+        if let Some(l) = brightness(&self.bg, (self.gfx.w, self.gfx.h), (self.size[0].to * s, self.size[1].to * s), Some(self.top() * s)) {
+            self.light.to = l.unwrap_or(self.light.to);
+        }
+    }
+
+    fn flash(&mut self, m: Mode, secs: f32) {
+        if self.expanded.is_none() && (m == Mode::Ring || !self.transient.is_some_and(|t| t.0 == Mode::Ring)) {
+            self.transient = Some((m, Instant::now() + Duration::from_secs_f32(secs)));
+            self.retarget();
+        }
+    }
+
+    fn hot(&self) -> Option<Action> {
+        if !self.hover {
+            return None;
+        }
+        view::buttons(self.mode, &self.d).into_iter().find(|(_, r)| self.pointer.0 >= r[0] && self.pointer.0 < r[0] + r[2] && self.pointer.1 >= r[1] && self.pointer.1 < r[1] + r[3]).map(|b| b.0)
+    }
+
+    fn expand(&mut self) {
+        self.transient = None;
+        self.hover_since = None;
+        self.expanded = Some(Mode::Main);
+        self.retarget();
+    }
+
+    /// Hands files over to another program; returns when the user lets go.
+    fn drag_out(&mut self, list: &[PathBuf]) {
+        self.press = Spring::at(0.0);
+        if let Err(e) = files::drag_out(self.input, list) {
+            log(&format!("drag: {e}"));
+        }
+        self.hover = false;
+        self.open_files(1.5);
+    }
+
+    fn act(&mut self, a: Action) {
+        let cmd = match a {
+            Action::Prev => Cmd::Prev,
+            Action::Next => Cmd::Next,
+            Action::Toggle => Cmd::Toggle,
+            Action::Seek => {
+                let Some(m) = &mut self.d.media else { return };
+                m.position = ((self.pointer.0 - 66.0) / 248.0).clamp(0.0, 1.0) as f64 * m.duration;
+                m.stamp = media::unix_like_now();
+                self.dirty = true;
+                Cmd::Seek(m.position)
+            }
+            Action::Timer(min) => {
+                let s = min as f32 * 60.0;
+                self.timer = Some((Instant::now() + Duration::from_secs_f32(s), s));
+                return self.sync_timer();
+            }
+            Action::AddMinute => {
+                if let Some((end, total)) = &mut self.timer {
+                    *end += Duration::from_secs(60);
+                    *total += 60.0;
+                }
+                return self.sync_timer();
+            }
+            Action::CancelTimer => {
+                self.timer = None;
+                return self.sync_timer();
+            }
+            Action::File(_) | Action::AllFiles => return,
+            Action::RemoveFile(i) => {
+                self.d.shelf.remove(i);
+                self.dirty = true;
+                return;
+            }
+            Action::ClearFiles => {
+                self.d.shelf.clear();
+                self.dirty = true;
+                return;
+            }
+            Action::StopwatchToggle => {
+                self.stopwatch = Some(match self.stopwatch {
+                    None => (Some(Instant::now()), 0.0),
+                    Some((None, acc)) => (Some(Instant::now()), acc),
+                    Some((Some(t), acc)) => (None, acc + t.elapsed().as_secs_f32()),
+                });
+                return self.sync_stopwatch();
+            }
+            Action::StopwatchReset => {
+                self.stopwatch = None;
+                return self.sync_stopwatch();
+            }
+            Action::Shift(h, m) => {
+                self.d.setting = ((self.d.setting.0 as i32 + h).rem_euclid(24) as u8, (self.d.setting.1 as i32 + m).rem_euclid(60) as u8);
+                self.dirty = true;
+                return;
+            }
+            Action::AddAlarm => {
+                self.d.alarms.push(self.d.setting);
+                return self.save_alarms();
+            }
+            Action::RemoveAlarm(i) => {
+                self.d.alarms.remove(i);
+                return self.save_alarms();
+            }
+            Action::Page(p) => {
+                if p == Mode::Files {
+                    self.d.shelf.refresh();
+                }
+                self.expanded = Some(p);
+                return self.retarget();
+            }
+        };
+        let _ = self.media_tx.send(cmd);
+    }
+
+    fn sync_timer(&mut self) {
+        let was = self.d.timer.is_some();
+        let now = Instant::now();
+        if self.timer.is_some_and(|(end, _)| end <= now) {
+            self.timer = None;
+            self.d.timer = None;
+            self.ring(if self.d.sk { "Čas vypršal" } else { "Time's up" }.into());
+        }
+        self.d.timer = self.timer.map(|(end, total)| ((end - now).as_secs_f32(), total));
+        if was != self.d.timer.is_some() {
+            self.retarget();
+        }
+        self.dirty = true;
+    }
+
+    fn event(&mut self, m: u32, w: WPARAM, l: LPARAM) -> Result<()> {
+        match m {
+            WM_MOUSEMOVE => {
+                let (x, y) = ((l.0 & 0xffff) as i16 as f32, ((l.0 >> 16) & 0xffff) as i16 as f32);
+                let before = self.hot();
+                self.pointer = (x / self.scale - self.hit_x, y / self.scale - self.top());
+                if !self.hover {
+                    self.hover = true;
+                    self.hover_since = Some(Instant::now());
+                    let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: self.input, dwHoverTime: 0 };
+                    unsafe { TrackMouseEvent(&mut t)? };
+                    if self.cfg.edge {
+                        self.retarget();
+                    }
+                }
+                self.dirty |= before != self.hot();
+                if w.0 & 1 == 0 {
+                    self.grip = None;
+                }
+                if let Some((_, a)) = self.grip.filter(|g| (g.0 .0 - self.pointer.0).hypot(g.0 .1 - self.pointer.1) > 5.0) {
+                    self.grip = None;
+                    let all = &self.d.shelf.items;
+                    let list: Vec<PathBuf> = match a {
+                        Action::File(i) => all.get(i).map(|i| i.path.clone()).into_iter().collect(),
+                        _ => all.iter().map(|i| i.path.clone()).collect(),
+                    };
+                    self.drag_out(&list);
+                }
+            }
+            WM_MOUSELEAVE => {
+                self.hover = false;
+                self.press.to = 0.0;
+                self.hover_since = Some(Instant::now());
+                self.dirty = true;
+            }
+            // The second press of a quick pair arrives as a double click.
+            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+                self.press.to = 1.0;
+                self.dirty = true;
+                self.grip = self.hot().filter(|a| matches!(a, Action::File(_) | Action::AllFiles)).map(|a| (self.pointer, a));
+                if let (WM_LBUTTONDBLCLK, Some(Action::File(i))) = (m, self.hot()) {
+                    if let Some(i) = self.d.shelf.items.get(i) {
+                        files::open(&i.path);
+                    }
+                }
+            }
+            WM_LBUTTONUP => {
+                self.press.to = 0.0;
+                self.grip = None;
+                if self.expanded.is_none() {
+                    if self.mode == Mode::Ring {
+                        self.silence();
+                        self.transient = None;
+                        self.retarget();
+                    } else {
+                        self.expand();
+                    }
+                } else if let Some(a) = self.hot() {
+                    self.act(a);
+                }
+            }
+            WM_MOUSEWHEEL => {
+                let up = ((w.0 >> 16) as i16) > 0;
+                let step = if up { 1 } else { -1 };
+                if self.mode == Mode::Clock && (107.0..143.0).contains(&self.pointer.1) && self.pointer.0 < 182.0 {
+                    // Over the alarm being set: one hour or one minute at a time.
+                    self.act(if self.pointer.0 < 100.0 { Action::Shift(step, 0) } else { Action::Shift(0, step) });
+                } else if self.mode == Mode::Files && self.d.shelf.items.len() > shelf::SHOWN && self.pointer.1 > 40.0 {
+                    self.d.shelf.scroll(-step);
+                    self.dirty = true;
+                } else if let Some(i) = view::PAGES.iter().position(|p| *p == self.mode) {
+                    self.act(Action::Page(view::PAGES[(i as i32 - step).clamp(0, view::PAGES.len() as i32 - 1) as usize]));
+                }
+            }
+            WM_RBUTTONUP => self.menu(),
+            WM_TRAY if matches!(l.0 as u32 & 0xffff, WM_RBUTTONUP | WM_LBUTTONUP) => self.menu(),
+            WM_BACKGROUND => {
+                let px = self.bg_slot.lock().unwrap().take();
+                if let Some(px) = px.filter(|_| self.d.glass && self.exposed.is_none()) {
+                    self.gfx.set_background(&px);
+                    self.bg = px;
+                    self.measure_light();
+                    self.dirty = true;
+                }
+            }
+            WM_MEDIA => self.take_media(),
+            WM_LOAD => {
+                self.d.load = system::latest();
+                self.dirty = true;
+            }
+            WM_THUMB => {
+                self.d.shelf.take_thumbs();
+                self.dirty = true;
+            }
+            WM_HEADSET => {
+                self.headset = headset::unpack(w);
+                self.d.devices = headset::DEVICES.lock().unwrap().clone();
+                let was = self.d.headset;
+                self.d.headset = self.headset.filter(|_| self.cfg.headset);
+                self.retarget();
+                let now = Instant::now();
+                let mut s = sound::battery(was, self.d.headset, &mut self.low.0);
+                if matches!(s, Some(Sound::Charge | Sound::Low)) {
+                    self.flash(Mode::Headset, 2.8);
+                }
+                if self.d.headset.is_some() {
+                    // A short radio dropout is not a new connection.
+                    if was.is_none() && now - self.headset_seen > Duration::from_secs(30) {
+                        s = Some(Sound::Connect);
+                    }
+                    self.headset_seen = now;
+                }
+                if let Some(s) = s {
+                    self.play(s);
+                }
+                self.dirty = true;
+            }
+            WM_HOTKEY => self.stash(),
+            WM_CLIPBOARDUPDATE => self.clipboard = Some(Instant::now()),
+            WM_VOLUME => {
+                let (v, mute) = (w.0 as f32 / 1000.0, l.0 != 0);
+                if (v - self.d.volume).abs() > 0.0015 || mute != self.d.muted {
+                    (self.d.volume, self.d.muted) = (v, mute);
+                    self.dirty = true;
+                    if self.cfg.volume {
+                        self.flash(Mode::Volume, 1.6);
+                    }
+                }
+            }
+            WM_AUDIODEV => {
+                if let Some(a) = &mut self.audio {
+                    a.reconnect();
+                    if let Some((v, m)) = a.volume() {
+                        (self.d.volume, self.d.muted) = (v, m);
+                    }
+                }
+            }
+            WM_POWERBROADCAST if w.0 as u32 == PBT_APMPOWERSTATUSCHANGE => {
+                let old = self.d.battery;
+                self.d.battery = battery();
+                let s = sound::battery(old, self.d.battery, &mut self.low.1);
+                if let (Some((_, a)), Some((_, b)), true) = (old, self.d.battery, self.cfg.power) {
+                    if a != b || s == Some(Sound::Low) {
+                        self.flash(Mode::Power, 2.8);
+                    }
+                    if let Some(s) = s {
+                        self.play(s);
+                    }
+                }
+                self.dirty = true;
+            }
+            WM_DISPLAYCHANGE | WM_DPICHANGED => self.relocate()?,
+            WM_APPBAR if w.0 as u32 == ABN_FULLSCREENAPP => {
+                self.fullscreen = l.0 != 0;
+                self.show_windows();
+            }
+            _ if m == config::changed_message() => self.reload()?,
+            _ if m == taskbar_created() => {
+                self.tray(NIM_ADD);
+                self.appbar(ABM_NEW);
+            }
+            _ => self.dirty = true,
+        }
+        Ok(())
+    }
+
+    fn take_media(&mut self) {
+        let new = self.media_slot.lock().unwrap().clone().filter(|_| self.cfg.music);
+        let title = |m: &Option<media::Media>| m.as_ref().map(|m| (m.title.clone(), m.artist.clone()));
+        let changed = title(&new) != title(&self.d.media);
+        let first = self.d.media.is_none();
+        let playing = new.as_ref().is_some_and(|m| m.playing);
+        let id = new.as_ref().map_or(0, |m| m.art_id);
+        self.d.media = new;
+        if id != self.art_id || (self.d.art.is_none() && self.d.media.is_some()) {
+            self.art_id = id;
+            self.load_art();
+        }
+        self.retarget();
+        if changed && playing && !first {
+            self.flash(Mode::Track, 2.6);
+        }
+    }
+
+    fn menu(&mut self) {
+        unsafe {
+            let Ok(menu) = CreatePopupMenu() else { return };
+            let check = |on: bool| if on { MF_CHECKED } else { MF_UNCHECKED };
+            let _ = AppendMenuW(menu, MF_STRING | check(self.d.glass), 1, w!("Liquid Glass"));
+            let _ = AppendMenuW(menu, MF_STRING | check(!self.d.glass), 2, w!("Solid"));
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+            let kit = self.cfg.sounds;
+            let _ = AppendMenuW(menu, MF_STRING | check(kit == Some(sound::Kit::Glass)), 6, if self.d.sk { w!("Zvuky: sklo") } else { w!("Sounds: glass") });
+            let _ = AppendMenuW(menu, MF_STRING | check(kit == Some(sound::Kit::Soft)), 7, if self.d.sk { w!("Zvuky: jemné") } else { w!("Sounds: soft") });
+            let _ = AppendMenuW(menu, MF_STRING | check(kit.is_none()), 8, if self.d.sk { w!("Bez zvukov") } else { w!("No sounds") });
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+            // The combined program carries the settings window inside.
+            let exe = std::env::current_exe().unwrap_or_default();
+            let whole = exe.file_name().is_some_and(|n| n.eq_ignore_ascii_case("UltraAccessories.exe"));
+            let settings = Some(exe.with_file_name("UltraSettings.exe")).filter(|p| whole || p.exists());
+            let _ = AppendMenuW(menu, MF_STRING, 4, if self.d.sk { w!("Otvoriť súbory") } else { w!("Open files") });
+            if settings.is_some() {
+                let _ = AppendMenuW(menu, MF_STRING, 5, if self.d.sk { w!("Nastavenia…") } else { w!("Settings…") });
+            }
+            let _ = AppendMenuW(menu, MF_STRING, 3, if self.d.sk { w!("Ukončiť Ultra Island") } else { w!("Quit Ultra Island") });
+            let mut p = POINT::default();
+            let _ = GetCursorPos(&mut p);
+            let _ = SetForegroundWindow(self.input);
+            let id = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, p.x, p.y, None, self.input, None);
+            let _ = DestroyMenu(menu);
+            match id.0 {
+                1 => self.set_style(true),
+                2 => self.set_style(false),
+                3 => {
+                    QUIT.store(true, Ordering::Relaxed);
+                    PostQuitMessage(0);
+                }
+                4 => self.open_files(6.0),
+                // The program hears of its own change and plays a sample.
+                6 => config::set("sounds", sound::Kit::name(Some(sound::Kit::Glass))),
+                7 => config::set("sounds", sound::Kit::name(Some(sound::Kit::Soft))),
+                8 => config::set("sounds", sound::Kit::name(None)),
+                5 if whole => {
+                    if let Err(e) = std::process::Command::new(&exe).arg("--settings").spawn() {
+                        log(&format!("settings window: {e}"));
+                    }
+                }
+                5 => settings.iter().for_each(|p| files::open(p)),
+                _ => {}
+            }
+        }
+    }
+
+    fn tray(&self, op: NOTIFY_ICON_MESSAGE) {
+        unsafe {
+            let inst = GetModuleHandleW(None).unwrap_or_default();
+            let icon = LoadImageW(Some(inst.into()), PCWSTR(1 as _), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED).map(|h| HICON(h.0)).unwrap_or_default();
+            let mut n = NOTIFYICONDATAW { cbSize: size_of::<NOTIFYICONDATAW>() as u32, hWnd: self.input, uID: 1, uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP, uCallbackMessage: WM_TRAY, hIcon: icon, ..Default::default() };
+            for (d, s) in n.szTip.iter_mut().zip("Ultra Island".encode_utf16()) {
+                *d = s;
+            }
+            let _ = Shell_NotifyIconW(op, &n);
+        }
+    }
+
+    /// Registered only to be told when an app goes full screen; reserves no space.
+    fn appbar(&self, op: u32) {
+        let mut a = APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: self.input, uCallbackMessage: WM_APPBAR, ..Default::default() };
+        unsafe { SHAppBarMessage(op, &mut a) };
+    }
+
+    fn bars_visible(&self) -> bool {
+        self.d.media.is_some() && matches!(self.mode, Mode::Compact | Mode::Track | Mode::Main) && !(self.mode == Mode::Compact && (self.d.timer.is_some() || self.d.stopwatch.is_some()))
+    }
+
+    /// Advances everything and draws if needed. Returns how long the loop may sleep.
+    fn tick(&mut self) -> Result<Duration> {
+        let now = Instant::now();
+        let dt = (now - self.last).as_secs_f32().min(0.05);
+
+        let (time, date) = local_time();
+        if time != self.d.time || date != self.d.date {
+            (self.d.time, self.d.date) = (time, date);
+            self.dirty = true;
+        }
+        let t = unsafe { GetLocalTime() };
+        let minute = (t.wHour as u8, t.wMinute as u8);
+        if minute != self.minute {
+            self.minute = minute;
+            if let Some(i) = self.d.alarms.iter().position(|a| *a == minute) {
+                self.d.alarms.remove(i);
+                self.save_alarms();
+                self.ring(format!("{} {:02}:{:02}", if self.d.sk { "Budík" } else { "Alarm" }, minute.0, minute.1));
+            }
+        }
+        if self.stopwatch.is_some_and(|s| s.0.is_some()) {
+            self.sync_stopwatch();
+        }
+        if self.timer.is_some() {
+            let before = self.d.timer.map(|t| t.0.ceil() as i32);
+            let after = self.timer.map(|(e, _)| (e.saturating_duration_since(now)).as_secs_f32().ceil() as i32);
+            if before != after || after == Some(0) {
+                self.sync_timer();
+            }
+        }
+        self.follow_drag();
+        if let Some(until) = self.exposed {
+            if snap::tool_in_front() {
+                self.exposed = Some(now + Duration::from_millis(1500));
+            } else if now >= until {
+                self.apply_style();
+            }
+        }
+        if self.hold.is_some_and(|t| now >= t) {
+            self.hold = None;
+            self.d.shelf.over = false;
+            if !self.hover && self.expanded.is_some() {
+                self.expanded = None;
+                self.retarget();
+            }
+        }
+        if let Some(since) = self.hover_since {
+            let wait = if self.hover { 0.16 } else { 0.35 };
+            if (now - since).as_secs_f32() >= wait {
+                self.hover_since = None;
+                if self.hover && self.expanded.is_none() && self.mode != Mode::Ring && self.cfg.hover && !self.cfg.edge {
+                    // An island that waits behind the edge only shows itself; a click opens it.
+                    self.expand();
+                } else if !self.hover && self.hold.is_none() {
+                    self.expanded = None;
+                    self.retarget();
+                }
+            }
+        }
+        if self.transient.is_some_and(|(_, until)| now >= until) {
+            self.transient = None;
+            self.silence();
+            self.retarget();
+        }
+
+        let mut moving = false;
+        if self.reduced {
+            for s in self.size.iter_mut().chain(&mut self.art).chain([&mut self.glass, &mut self.light, &mut self.tint, &mut self.attach, &mut self.away, &mut self.press, &mut self.split]) {
+                self.dirty |= s.x != s.to;
+                *s = Spring::at(s.to);
+            }
+        } else {
+            for s in &mut self.size {
+                moving |= s.step(dt, 330.0, 27.0);
+            }
+            // Loose enough to swing past its rest once or twice.
+            moving |= self.press.step(dt, 620.0, 17.0);
+            moving |= self.split.step(dt, 190.0, 19.0);
+            for s in &mut self.art {
+                moving |= s.step(dt, 330.0, 30.0);
+            }
+            for s in [&mut self.glass, &mut self.light, &mut self.tint, &mut self.attach, &mut self.away] {
+                // Unit range, so settle on a finer threshold than sizes do.
+                let d = (s.to - s.x) * (1.0 - (-dt * 11.0).exp());
+                s.x += d;
+                if (s.to - s.x).abs() < 0.004 { s.x = s.to } else { moving = true }
+            }
+        }
+        if self.fade < 1.0 {
+            self.fade = if self.reduced { 1.0 } else { (self.fade + dt / 0.30).min(1.0) };
+            moving = true;
+        }
+
+        let playing = self.d.media.as_ref().is_some_and(|m| m.playing);
+        let mut bars = false;
+        if self.bars_visible() && !self.hidden() {
+            let peak = if playing { self.audio.as_ref().map_or(0.0, |a| a.peak()).powf(0.7) } else { 0.0 };
+            self.phase += dt;
+            for (i, b) in self.d.bars.iter_mut().enumerate() {
+                let q = i as f32;
+                let wave = 0.55 + 0.45 * (self.phase * (7.0 + 1.7 * q) + q * 1.9).sin() * (self.phase * 2.3 + q).cos();
+                let to = if self.reduced { 0.45 * playing as u8 as f32 } else { (peak * wave).clamp(0.0, 1.0) };
+                let k = if to > *b { 24.0 } else { 9.0 };
+                let step = (to - *b) * (1.0 - (-dt * k).exp());
+                *b += step;
+                bars |= step.abs() > 0.0015;
+            }
+        }
+
+        self.last = now;
+        let away = self.away.x >= 1.0 && self.away.to >= 1.0;
+        capture::set_active(!away as u32);
+        let hidden = self.hidden() || away;
+        let draw = !hidden && (moving || bars || self.dirty);
+        if draw {
+            self.dirty = false;
+        }
+        if self.mode == Mode::Files {
+            for i in &mut self.d.shelf.items {
+                if let (None, Some((w, h, px))) = (&i.bmp, &i.px) {
+                    i.bmp = self.gfx.bitmap(*w, *h, px).ok();
+                }
+            }
+        }
+        if let Err(e) = if draw { self.draw() } else { Ok(()) } {
+            log(&format!("render: {e}, restarting graphics"));
+            std::thread::sleep(Duration::from_millis(300));
+            self.rebuild()?;
+            self.apply_style();
+        }
+
+        if moving && !hidden {
+            // Present waits for the display; this is only a floor for when it does not.
+            return Ok(Duration::from_millis(4).saturating_sub(now.elapsed()));
+        }
+        // Sleep until the next thing that has to change on screen.
+        let mut wait = Duration::from_secs(1).max(Duration::from_millis(60_050 - (media::unix_like_now() * 1000.0) as u64 % 60_000));
+        if playing && self.bars_visible() && !hidden {
+            wait = Duration::from_millis(if self.reduced { 500 } else { 33 });
+        }
+        if self.mode == Mode::Main && playing && !hidden {
+            wait = wait.min(Duration::from_millis(500));
+            self.dirty = true;
+        }
+        if let Some((end, _)) = self.timer {
+            let left = end.saturating_duration_since(now);
+            wait = wait.min(Duration::from_millis(left.subsec_millis() as u64 + 5));
+        }
+        if self.drag.is_some() {
+            wait = wait.min(Duration::from_millis(30));
+        }
+        if self.exposed.is_some() {
+            wait = wait.min(Duration::from_millis(300));
+        }
+        if let Some(t) = self.hold {
+            wait = wait.min(t.saturating_duration_since(now));
+        }
+        if let Some((secs, true)) = self.d.stopwatch.filter(|_| !hidden) {
+            wait = wait.min(Duration::from_millis(if self.mode == Mode::Clock { 100 } else { ((1.0 - secs.fract()) * 1000.0) as u64 + 5 }));
+        }
+        if let Some((_, until)) = self.transient {
+            wait = wait.min(until.saturating_duration_since(now));
+        }
+        if self.hover_since.is_some() {
+            wait = wait.min(Duration::from_millis(16));
+        }
+        Ok(wait)
+    }
+
+    fn draw(&self) -> Result<()> {
+        let hot = self.hot();
+        let [w, h, r] = self.size.map(|s| s.x);
+        draw_island(
+            &self.gfx,
+            &self.d,
+            Look { scale: self.scale, w, h, r, glass: self.glass.x, light: self.light.x * self.glass.x, tint: self.tint.x, attach: self.attach.x, away: self.away.x, press: self.press.x, split: self.split.x, art: self.art.map(|s| s.x), mode: self.mode, prev: self.prev, fade: self.fade, hot },
+            true,
+        )
+    }
+}
+
+pub struct Look {
+    scale: f32,
+    split: f32,
+    attach: f32,
+    away: f32,
+    press: f32,
+    w: f32,
+    h: f32,
+    r: f32,
+    glass: f32,
+    light: f32,
+    tint: f32,
+    art: [f32; 4],
+    mode: Mode,
+    prev: Mode,
+    fade: f32,
+    hot: Option<Action>,
+}
+
+/// Space between the two islands; attached ones also need room for their curved corners.
+fn side_gap(attach: f32) -> f32 {
+    8.0 + 14.0 * attach
+}
+
+pub fn draw_island(gfx: &Gfx, d: &Model, k: Look, sync: bool) -> Result<()> {
+    let (s, cx) = (k.scale, CANVAS.0 / 2.0);
+    let y = TOP * (1.0 - k.attach) - k.away * (k.h + TOP + 26.0);
+    // An attached island continues above the screen, which leaves its upper corners out of sight.
+    let up = k.attach * 40.0;
+    // Pressed, it shrinks by about the same distance whatever its size: towards its
+    // middle, or towards the screen edge when attached.
+    let zoom = 1.0 - k.press * (9.0 / k.w).min(0.06);
+    let pivot = (y + k.h / 2.0) * (1.0 - k.attach);
+    // The small island grows out of the right end of the main one.
+    let (split, side_w) = (k.split / 100.0, view::side_width(d));
+    let side_x = cx + k.w / 2.0 - side_w + (side_w + side_gap(k.attach)) * split;
+    let side_y = y + (k.h - view::SIDE_H).max(0.0) / 2.0 * (1.0 - k.attach);
+    let grown = if split > 0.01 { 0.7 + 0.3 * split.min(1.0) } else { 0.0 };
+    let c = Consts {
+        c2: [(cx + (side_x + side_w / 2.0 - cx) * zoom) * s, (pivot + (side_y + (view::SIDE_H - up) / 2.0 - pivot) * zoom) * s],
+        h2: [side_w / 2.0 * s * zoom * grown, (view::SIDE_H + up) / 2.0 * s * zoom * grown],
+        r2: view::SIDE_H / 2.0 * s * zoom * grown,
+        blend: (6.0 + 12.0 * (1.0 - split).clamp(0.0, 1.0)) * (split * 4.0).clamp(0.0, 1.0) * s,
+        c: [cx * s, (pivot + (y + (k.h - up) / 2.0 - pivot) * zoom) * s],
+        h: [k.w / 2.0 * s * zoom, (k.h + up) / 2.0 * s * zoom],
+        fillet: k.attach * (1.0 - k.away) * 9.0 * s,
+        r: k.r.min(k.h / 2.0).min(k.w / 2.0) * s * zoom,
+        s,
+        glass: k.glass,
+        light: k.light,
+        tint: k.tint,
+        ..Default::default()
+    };
+    gfx.frame(c, sync, |g| {
+        g.zoom(s, zoom, (cx, pivot));
+        // The old content leaves quickly, the new one follows; the artwork glides between them.
+        let (out, inn) = ((1.0 - k.fade * 3.0).max(0.0), ((k.fade - 0.25) / 0.75).max(0.0));
+        let pen = |m: Mode, a: f32| Pen { g, x: cx - view::size(m, d).0 / 2.0, y, a, light: k.light };
+        if k.prev != k.mode {
+            pen(k.prev, out).draw(k.prev, d, None);
+        }
+        pen(k.mode, inn).draw(k.mode, d, k.hot);
+        let (from, to) = (view::art_rect(k.prev, d).is_some(), view::art_rect(k.mode, d).is_some());
+        let a = match (from, to) {
+            (true, true) => 1.0,
+            (_, true) => inn,
+            (true, _) => out,
+            _ => 0.0,
+        };
+        if a > 0.0 {
+            Pen { g, x: cx, y, a, light: k.light }.art(k.art, d);
+        }
+        let a = ((split - 0.55) / 0.4).clamp(0.0, 1.0);
+        if a > 0.0 {
+            Pen { g, x: side_x, y: side_y, a, light: k.light }.headset(side_w - 12.0, view::SIDE_H / 2.0, 12.0, d);
+        }
+    })
+}
+
+/// 1 for a bright desktop, 0 for a dark one, `None` inside when it is in between and
+/// should stay as it is. The area is centred, vertically too unless `top` is given.
+fn brightness(bg: &[u8], (w, h): (u32, u32), (iw, ih): (f32, f32), top: Option<f32>) -> Option<Option<f32>> {
+    let (w, h, iw, ih) = (w as usize, h as usize, iw as usize, ih as usize);
+    if bg.len() != w * h * 4 {
+        return None;
+    }
+    let (x0, y0) = ((w - iw.min(w)) / 2, top.map_or((h - ih.min(h)) / 2, |t| t as usize));
+    let (mut sum, mut n) = (0.0f32, 0.0f32);
+    for y in (y0..(y0 + ih).min(h)).step_by(6) {
+        for x in (x0..(x0 + iw).min(w)).step_by(6) {
+            let p = &bg[(y * w + x) * 4..];
+            sum += 0.0722 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.2126 * p[2] as f32;
+            n += 255.0;
+        }
+    }
+    let l = sum / n.max(1.0);
+    Some(if l > 0.62 { Some(1.0) } else if l < 0.52 { Some(0.0) } else { None })
+}
+
+/// Top centre of the primary monitor.
+fn place() -> (RECT, f32) {
+    unsafe {
+        let mon = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
+        let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let _ = GetMonitorInfoW(mon, &mut mi);
+        let (mut dx, mut dy) = (96, 96);
+        let _ = GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
+        let s = dx as f32 / 96.0;
+        let (w, h) = ((CANVAS.0 * s) as i32, (CANVAS.1 * s) as i32);
+        let m = mi.rcMonitor;
+        let x = m.left + (m.right - m.left - w) / 2;
+        (RECT { left: x, top: m.top, right: x + w, bottom: m.top + h }, s)
+    }
+}
+
+fn run() -> Result<()> {
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        OleInitialize(None)?;
+        #[cfg(feature = "shots")]
+        if let Some(dir) = std::env::args().nth(1) {
+            return shots::run(&dir);
+        }
+        // A newly started copy takes over from the running one, so an update needs no manual quit.
+        let running = CreateMutexW(None, false, w!("UltraAccessories.Island"))?;
+        if WaitForSingleObject(running, 0) == WAIT_TIMEOUT {
+            if let Ok(old) = FindWindowW(None, w!("Ultra Island input")) {
+                let _ = PostMessageW(Some(old), WM_CLOSE, WPARAM(0), LPARAM(0));
+            }
+            if WaitForSingleObject(running, 4000) == WAIT_TIMEOUT {
+                return Ok(());
+            }
+        }
+        let _ = std::fs::remove_file(data_dir().join("island.log"));
+        log(concat!("Ultra Island ", env!("CARGO_PKG_VERSION")));
+
+        let inst = GetModuleHandleW(None)?;
+        let class = w!("UltraIsland");
+        for name in [class, w!("UltraIslandInput")] {
+            RegisterClassW(&WNDCLASSW { style: CS_DBLCLKS, lpfnWndProc: Some(wndproc), hInstance: inst.into(), lpszClassName: name, hCursor: LoadCursorW(None, IDC_ARROW)?, ..Default::default() });
+        }
+        let base = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED;
+        // Drawing happens in a click-through window; a second, invisible one of the
+        // island's exact size takes the mouse, so nothing around it is ever blocked.
+        let mut style = base | WS_EX_TRANSPARENT | WS_EX_NOREDIRECTIONBITMAP;
+        if cfg!(feature = "shots") {
+            // Wine shows neither layered nor composed Direct3D windows.
+            style &= !(WS_EX_LAYERED | WS_EX_NOREDIRECTIONBITMAP);
+        }
+        let render = CreateWindowExW(style, class, w!("Ultra Island"), WS_POPUP, 0, 0, 1, 1, None, None, Some(inst.into()), None)?;
+        let input = CreateWindowExW(base, w!("UltraIslandInput"), w!("Ultra Island input"), WS_POPUP, 0, 0, 1, 1, None, None, Some(inst.into()), None)?;
+        let _ = SetLayeredWindowAttributes(render, COLORREF(0), 255, LWA_ALPHA);
+        SetLayeredWindowAttributes(input, COLORREF(0), 1, LWA_ALPHA)?;
+        INPUT.store(input.0 as isize, Ordering::Relaxed);
+
+        if let Err(e) = files::accept_drops(input, |d| push(Event::Drop(d))) {
+            log(&format!("drag and drop: {e}"));
+        }
+        if let Err(e) = snap::listen(input) {
+            log(&format!("screenshot keys: {e}"));
+        }
+        SetWinEventHook(EVENT_SYSTEM_CAPTURESTART, EVENT_SYSTEM_CAPTURESTART, None, Some(on_capture), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+        let _ = AddClipboardFormatListener(input);
+
+        let mut app = App::new(render, input)?;
+        'main: loop {
+            let mut msg = MSG::default();
+            while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                if msg.message == WM_QUIT {
+                    break 'main;
+                }
+                DispatchMessageW(&msg);
+            }
+            while let Some(e) = EVENTS.with_borrow_mut(|e| e.pop_front()) {
+                match e {
+                    Event::Island(m, w, l) => app.event(m, w, l)?,
+                    Event::Shot => app.expose(),
+                    Event::Drop(d) => app.drop(d),
+                }
+            }
+            let wait = app.tick()?;
+            if !wait.is_zero() {
+                MsgWaitForMultipleObjectsEx(None, wait.as_millis() as u32, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            }
+        }
+        capture::stop();
+        app.silence();
+        app.tray(NIM_DELETE);
+        app.appbar(ABM_REMOVE);
+        Ok(())
+    }
+}
+
+/// Runs until the end; true when the user chose to quit in the menu.
+pub fn main() -> bool {
+    std::panic::set_hook(Box::new(|p| log(&format!("crash: {p}"))));
+    if let Err(e) = run() {
+        log(&format!("stopped: {e}"));
+        let m = HSTRING::from(format!("Ultra Island: {e}"));
+        unsafe { MessageBoxW(None, &m, w!("Ultra Island"), MB_ICONERROR) };
+    }
+    QUIT.load(Ordering::Relaxed)
+}

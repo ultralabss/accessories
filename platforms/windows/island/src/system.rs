@@ -1,26 +1,183 @@
-//! Processor, memory and network load, sampled only while they are on screen.
-use std::time::Instant;
-use windows::Win32::{
-    Foundation::FILETIME,
-    NetworkManagement::{IpHelper::*, Ndis::IfOperStatusUp},
-    System::{SystemInformation::*, Threading::GetSystemTimes},
+//! Load and temperatures, sampled by a background thread only while they are on screen.
+use std::{
+    collections::HashMap,
+    sync::{Condvar, Mutex},
+    time::{Duration, Instant},
+};
+use windows::{
+    core::*,
+    Wdk::Graphics::Direct3D::*,
+    Win32::{
+        Foundation::*,
+        Graphics::Dxgi::*,
+        NetworkManagement::{IpHelper::*, Ndis::IfOperStatusUp},
+        Storage::FileSystem::GetDiskFreeSpaceExW,
+        System::{Performance::*, SystemInformation::*, Threading::GetSystemTimes},
+        UI::WindowsAndMessaging::PostMessageW,
+    },
 };
 
 #[derive(Clone, Copy, Default)]
 pub struct Load {
     pub cpu: f32,
+    pub gpu: Option<f32>,
+    /// Degrees Celsius; missing where Windows does not know them.
+    pub cpu_temp: Option<f32>,
+    pub gpu_temp: Option<f32>,
     pub ram: f32,
     pub ram_used: u64,
+    /// Used part of the system drive and free bytes.
+    pub disk: f32,
+    pub disk_free: u64,
     /// Bytes per second.
     pub down: f64,
     pub up: f64,
 }
 
-pub struct Sampler {
+static LAST: Mutex<Option<Load>> = Mutex::new(None);
+static WANTED: Mutex<bool> = Mutex::new(false);
+static WAKE: Condvar = Condvar::new();
+
+/// The newest sample.
+pub fn latest() -> Load {
+    LAST.lock().unwrap().unwrap_or_default()
+}
+
+pub fn watch(on: bool) {
+    let mut w = WANTED.lock().unwrap();
+    if *w != on {
+        *w = on;
+        WAKE.notify_one();
+    }
+}
+
+/// Posts `msg` after every sample.
+pub fn start(hwnd: HWND, msg: u32) {
+    let hwnd = hwnd.0 as isize;
+    std::thread::spawn(move || {
+        let mut zones = Zones::default();
+        loop {
+            drop(WAKE.wait_while(WANTED.lock().unwrap(), |on| !*on).unwrap());
+            // Opened anew each time, so that nothing runs or stays open in the meantime.
+            let mut s = Sampler::new();
+            let mut pause = Duration::from_millis(250);
+            loop {
+                let (on, _) = WAKE.wait_timeout_while(WANTED.lock().unwrap(), pause, |on| *on).unwrap();
+                if !*on {
+                    break;
+                }
+                drop(on);
+                *LAST.lock().unwrap() = Some(s.sample(&mut zones));
+                let _ = unsafe { PostMessageW(Some(HWND(hwnd as _)), msg, WPARAM(0), LPARAM(0)) };
+                pause = Duration::from_secs(1);
+            }
+        }
+    });
+}
+
+/// Windows has no real sensor for the processor, only the zones the board reports.
+/// Many boards report a number that never moves, so a zone counts after it has changed.
+#[derive(Default)]
+struct Zones {
+    first: HashMap<String, f64>,
+    alive: Vec<String>,
+}
+impl Zones {
+    fn update(&mut self, now: &[(String, f64)]) -> Option<f32> {
+        for (name, v) in now {
+            let first = *self.first.entry(name.clone()).or_insert(*v);
+            if (first - v).abs() > 0.05 && !self.alive.contains(name) {
+                self.alive.push(name.clone());
+            }
+        }
+        now.iter().filter(|(n, v)| self.alive.contains(n) && (15.0..=115.0).contains(v)).map(|z| z.1 as f32).max_by(f32::total_cmp)
+    }
+}
+
+/// Performance counters of Windows.
+struct Counters {
+    query: PDH_HQUERY,
+    gpu: PDH_HCOUNTER,
+    zones: PDH_HCOUNTER,
+}
+impl Counters {
+    fn new() -> Option<Counters> {
+        unsafe {
+            let mut c = Counters { query: Default::default(), gpu: Default::default(), zones: Default::default() };
+            if PdhOpenQueryW(None, 0, &mut c.query) != 0 {
+                return None;
+            }
+            PdhAddEnglishCounterW(c.query, w!("\\GPU Engine(*)\\Utilization Percentage"), 0, &mut c.gpu);
+            PdhAddEnglishCounterW(c.query, w!("\\Thermal Zone Information(*)\\High Precision Temperature"), 0, &mut c.zones);
+            PdhCollectQueryData(c.query);
+            Some(c)
+        }
+    }
+
+    fn values(&self, c: PDH_HCOUNTER) -> Vec<(String, f64)> {
+        unsafe {
+            let (mut size, mut n) = (0, 0);
+            if c.is_invalid() || PdhGetFormattedCounterArrayW(c, PDH_FMT_DOUBLE, &mut size, &mut n, None) != PDH_MORE_DATA {
+                return vec![];
+            }
+            // The names lie behind the array in the same buffer.
+            let mut buf = vec![0u64; size as usize / 8 + 1];
+            let items = buf.as_mut_ptr() as *mut PDH_FMT_COUNTERVALUE_ITEM_W;
+            if PdhGetFormattedCounterArrayW(c, PDH_FMT_DOUBLE, &mut size, &mut n, Some(items)) != 0 {
+                return vec![];
+            }
+            std::slice::from_raw_parts(items, n as usize).iter().filter(|i| i.FmtValue.CStatus <= PDH_CSTATUS_NEW_DATA).map(|i| (i.szName.to_string().unwrap_or_default(), i.FmtValue.Anonymous.doubleValue)).collect()
+        }
+    }
+}
+impl Drop for Counters {
+    fn drop(&mut self) {
+        unsafe { PdhCloseQuery(self.query) };
+    }
+}
+
+/// Load of the busiest part of one graphics card, counted over all programs.
+fn gpu_load(all: &[(String, f64)], luid: LUID) -> Option<f32> {
+    let card = format!("luid_0x{:08x}_0x{:08x}_", luid.HighPart, luid.LowPart);
+    let mut parts: HashMap<&str, f64> = HashMap::new();
+    for (name, v) in all {
+        // pid_4_luid_0x00000000_0x0000d1f2_phys_0_eng_3_engtype_3d
+        if let Some(at) = name.to_lowercase().find(&card) {
+            *parts.entry(&name[at..]).or_default() += v;
+        }
+    }
+    parts.values().copied().max_by(f64::total_cmp).map(|v| (v / 100.0).clamp(0.0, 1.0) as f32)
+}
+
+/// The card with the most memory of its own.
+fn main_gpu() -> Option<LUID> {
+    unsafe {
+        let f: IDXGIFactory1 = CreateDXGIFactory1().ok()?;
+        (0..).map_while(|i| f.EnumAdapters1(i).ok()).filter_map(|a| a.GetDesc1().ok()).filter(|d| d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 == 0).max_by_key(|d| d.DedicatedVideoMemory).map(|d| d.AdapterLuid)
+    }
+}
+
+/// The same number Task Manager shows; integrated graphics have none.
+fn gpu_temp(luid: LUID) -> Option<f32> {
+    unsafe {
+        let mut open = D3DKMT_OPENADAPTERFROMLUID { AdapterLuid: luid, ..Default::default() };
+        D3DKMTOpenAdapterFromLuid(&mut open).ok().ok()?;
+        let mut data = D3DKMT_ADAPTER_PERFDATA::default();
+        let mut q = D3DKMT_QUERYADAPTERINFO { hAdapter: open.hAdapter, Type: KMTQAITYPE_ADAPTERPERFDATA, pPrivateDriverData: &mut data as *mut _ as _, PrivateDriverDataSize: size_of_val(&data) as u32 };
+        let r = D3DKMTQueryAdapterInfo(&mut q);
+        let _ = D3DKMTCloseAdapter(&D3DKMT_CLOSEADAPTER { hAdapter: open.hAdapter });
+        r.ok().ok()?;
+        (data.Temperature > 0).then_some(data.Temperature as f32 / 10.0)
+    }
+}
+
+struct Sampler {
     at: Instant,
     /// Idle and total processor time.
     cpu: (u64, u64),
     net: (u64, u64),
+    counters: Option<Counters>,
+    gpu: Option<LUID>,
 }
 
 fn cpu() -> (u64, u64) {
@@ -50,29 +207,65 @@ fn net() -> (u64, u64) {
 }
 
 impl Sampler {
-    pub fn new() -> Sampler {
-        Sampler { at: Instant::now(), cpu: cpu(), net: net() }
+    fn new() -> Sampler {
+        Sampler { at: Instant::now(), cpu: cpu(), net: net(), counters: Counters::new(), gpu: main_gpu() }
     }
 
-    pub fn age(&self) -> f32 {
-        self.at.elapsed().as_secs_f32()
-    }
-
-    pub fn sample(&mut self) -> Load {
-        let new = Sampler::new();
-        let secs = (new.at - self.at).as_secs_f64().max(0.05);
-        let total = new.cpu.1.saturating_sub(self.cpu.1).max(1);
-        let idle = new.cpu.0.saturating_sub(self.cpu.0);
+    fn sample(&mut self, zones: &mut Zones) -> Load {
+        let (at, cpu, net) = (Instant::now(), cpu(), net());
+        let secs = (at - self.at).as_secs_f64().max(0.05);
+        let total = cpu.1.saturating_sub(self.cpu.1).max(1);
+        let idle = cpu.0.saturating_sub(self.cpu.0);
         let mut m = MEMORYSTATUSEX { dwLength: size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
-        let _ = unsafe { GlobalMemoryStatusEx(&mut m) };
+        let (mut size, mut free) = (0u64, 0u64);
+        let root = HSTRING::from(format!("{}\\", std::env::var("SystemDrive").unwrap_or("C:".into())));
+        unsafe {
+            let _ = GlobalMemoryStatusEx(&mut m);
+            let _ = GetDiskFreeSpaceExW(&root, None, Some(&mut size), Some(&mut free));
+        }
+        let (mut gpu, mut cpu_temp) = (None, None);
+        if let Some(c) = &self.counters {
+            unsafe { PdhCollectQueryData(c.query) };
+            gpu = self.gpu.and_then(|g| gpu_load(&c.values(c.gpu), g));
+            // Tenths of a kelvin.
+            let now: Vec<_> = c.values(c.zones).into_iter().map(|(n, v)| (n, v / 10.0 - 273.15)).collect();
+            cpu_temp = zones.update(&now);
+        }
         let l = Load {
             cpu: (1.0 - idle as f32 / total as f32).clamp(0.0, 1.0),
+            gpu,
+            cpu_temp,
+            gpu_temp: self.gpu.and_then(gpu_temp),
             ram: m.dwMemoryLoad as f32 / 100.0,
             ram_used: m.ullTotalPhys - m.ullAvailPhys,
-            down: new.net.0.saturating_sub(self.net.0) as f64 / secs,
-            up: new.net.1.saturating_sub(self.net.1) as f64 / secs,
+            disk: 1.0 - free as f32 / size.max(1) as f32,
+            disk_free: free,
+            down: net.0.saturating_sub(self.net.0) as f64 / secs,
+            up: net.1.saturating_sub(self.net.1) as f64 / secs,
         };
-        *self = new;
+        (self.at, self.cpu, self.net) = (at, cpu, net);
         l
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn busiest_engine_of_the_right_card() {
+        let v = |pid: u32, low: &str, eng: &str, x: f64| (format!("pid_{pid}_luid_0x00000000_0x{low}_phys_0_eng_{eng}"), x);
+        let all = [v(4, "0000D1F2", "0_engtype_3D", 20.0), v(9, "0000D1F2", "0_engtype_3D", 15.0), v(9, "0000D1F2", "4_engtype_VideoDecode", 30.0), v(9, "0000AAAA", "0_engtype_3D", 99.0)];
+        assert_eq!(gpu_load(&all, LUID { LowPart: 0xD1F2, HighPart: 0 }), Some(0.35));
+        assert_eq!(gpu_load(&all, LUID { LowPart: 1, HighPart: 0 }), None);
+    }
+
+    #[test]
+    fn zones_that_never_move_are_ignored() {
+        let mut z = Zones::default();
+        let at = |a: f64, b: f64| [("board".to_string(), a), ("cpu".to_string(), b)];
+        assert_eq!(z.update(&at(27.8, 45.0)), None);
+        assert_eq!(z.update(&at(27.8, 47.0)), Some(47.0));
+        assert_eq!(z.update(&at(27.8, 45.0)), Some(45.0));
     }
 }
