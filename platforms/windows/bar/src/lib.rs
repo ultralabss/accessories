@@ -12,6 +12,8 @@ mod capture;
 mod config;
 mod dock;
 mod draw;
+#[path = "../../island/src/fullscreen.rs"]
+mod fullscreen;
 #[allow(dead_code)]
 #[path = "../../island/src/gfx.rs"]
 mod gfx;
@@ -32,6 +34,7 @@ use bar::{Form, Hit, Layout};
 use config::{Config, Edge, Place};
 use dock::{Cell, Kind, Lens, Stand};
 use draw::Spring;
+use fullscreen::State;
 use pop::{Act, Content, Dir, Pop};
 use std::{
     cell::RefCell,
@@ -286,7 +289,12 @@ struct App {
     real_taskbar: isize,
     refresh_at: Option<Instant>,
     push_at: Option<(Instant, isize, bool)>,
-    fullscreen: bool,
+    /// What a program in full screen means for the bar and for the dock.
+    room: [State; 2],
+    watch: [fullscreen::Watch; 2],
+    watched: Instant,
+    /// Whether the windows of the bar and the dock are on screen, also while they leave.
+    up: [bool; 2],
     exposed: Option<Instant>,
     reduced: bool,
     slow: Instant,
@@ -348,7 +356,10 @@ impl App {
             real_taskbar: 0,
             refresh_at: None,
             push_at: None,
-            fullscreen: false,
+            room: Default::default(),
+            watch: Default::default(),
+            watched: Instant::now(),
+            up: [false; 2],
             exposed: None,
             reduced: !anim.as_bool(),
             slow: Instant::now(),
@@ -369,13 +380,17 @@ impl App {
     // --- settings and layout
 
     fn hidden(&self) -> bool {
-        self.fullscreen && self.cfg.fullscreen_hide
+        !self.bar_on() && !self.dock_on()
     }
     fn bar_on(&self) -> bool {
-        self.cfg.bar && !self.hidden()
+        self.cfg.bar && !(self.room[0] == State::Hidden && self.cfg.fullscreen_hide)
     }
     fn dock_on(&self) -> bool {
-        self.cfg.dock && !self.hidden()
+        self.cfg.dock && !(self.room[1] == State::Hidden && self.cfg.fullscreen_hide)
+    }
+    /// A program fills the screen, whether or not something of ours is out over it.
+    fn full(&self) -> bool {
+        self.room[0] != State::Shown
     }
     fn form(&self) -> Form {
         match (self.cfg.place, self.cfg.edge) {
@@ -461,13 +476,26 @@ impl App {
     }
 
     fn show_windows(&mut self) {
-        let on = [(self.bar.hwnd, self.bar_on()), (self.bar_in, self.bar_on()), (self.dock.hwnd, self.dock_on()), (self.dock_in, self.dock_on())];
-        for (h, on) in on {
-            let _ = unsafe { ShowWindow(h, if on { SW_SHOWNOACTIVATE } else { SW_HIDE }) };
+        let on = [self.bar_on(), self.dock_on()];
+        for (n, (h, input)) in [(self.bar.hwnd, self.bar_in), (self.dock.hwnd, self.dock_in)].into_iter().enumerate() {
+            unsafe {
+                if on[n] {
+                    for h in [h, input] {
+                        // A game may have put itself above everything else in the meantime.
+                        let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                    }
+                    self.up[n] = true;
+                } else {
+                    // The picture follows once it has slid away, see `tick`.
+                    let _ = ShowWindow(input, SW_HIDE);
+                }
+            }
         }
-        if self.hidden() {
-            self.tip.close();
+        if !on[0] {
             self.panel.close();
+        }
+        if !on[1] {
+            self.tip.close();
         }
         self.bar_show.aim(self.bar_on() as u8 as f32, 2.0);
         self.dock_show.aim(self.dock_on() as u8 as f32, 2.0);
@@ -1431,21 +1459,36 @@ impl App {
     }
 
     fn check_fullscreen(&mut self) {
-        let full = unsafe {
-            let h = GetForegroundWindow();
+        self.watched = Instant::now();
+        let mut zones = [self.bar_in, self.dock_in].map(|h| {
             let mut r = RECT::default();
-            let _ = GetWindowRect(h, &mut r);
-            let mut b = [0u16; 32];
-            let n = GetClassNameW(h, &mut b).max(0) as usize;
-            let class = String::from_utf16_lossy(&b[..n]);
-            let m = self.screen.m;
-            let framed = GetWindowLongW(h, GWL_STYLE) as u32 & WS_CAPTION.0 == WS_CAPTION.0;
-            r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom && !(framed && IsZoomed(h).as_bool()) && !matches!(class.as_str(), "Progman" | "WorkerW") && apps::is_app(h)
-        };
-        if full != self.fullscreen {
-            self.fullscreen = full;
-            self.show_windows();
-            self.apply_style();
+            let _ = unsafe { GetWindowRect(h, &mut r) };
+            r
+        });
+        if self.cfg.place == Place::Dock && self.cfg.bar {
+            // Side by side they are one thing.
+            let mut both = RECT::default();
+            let _ = unsafe { UnionRect(&mut both, &zones[0], &zones[1]) };
+            zones = [both; 2];
+        }
+        let panel = self.panel.open() && self.panel.content.is_panel();
+        let tip = self.tip.open() || !matches!(self.hold, Hold::None);
+        let hold = if self.cfg.place == Place::Dock { [panel || tip; 2] } else { [panel, tip] };
+        let m = self.screen.m;
+        let room = [0, 1].map(|i| self.watch[i].check(m, zones[i], hold[i]));
+        if self.cfg.fullscreen_hide {
+            self.watch[0].leave(m);
+        }
+        if room != self.room {
+            let was = (self.hidden(), self.bar_on(), self.dock_on());
+            self.room = room;
+            if was != (self.hidden(), self.bar_on(), self.dock_on()) {
+                self.show_windows();
+                self.dirty_all();
+            }
+            if was.0 != self.hidden() {
+                self.apply_style();
+            }
         }
     }
 
@@ -1459,7 +1502,7 @@ impl App {
                 }
                 return;
             }
-            EVENT_SYSTEM_MOVESIZESTART if self.cfg.block && !self.hidden() => return block::begin(hwnd, self.free(), self.screen.m),
+            EVENT_SYSTEM_MOVESIZESTART if self.cfg.block && !self.full() => return block::begin(hwnd, self.free(), self.screen.m),
             EVENT_SYSTEM_MOVESIZEEND => {
                 block::end();
                 // After Windows has finished snapping.
@@ -1530,10 +1573,16 @@ impl App {
             self.refresh_at = None;
             self.refresh_apps();
         }
+        if self.full() {
+            if self.watched.elapsed() >= fullscreen::POLL {
+                self.check_fullscreen();
+            }
+            wait = wait.min(fullscreen::POLL);
+        }
         if let Some((t, h, bottom)) = self.push_at.filter(|p| p.0 <= now) {
             let _ = t;
             self.push_at = None;
-            if self.cfg.block && !self.hidden() {
+            if self.cfg.block && !self.full() {
                 block::push_out(HWND(h as _), self.free(), self.screen.m, bottom);
             }
         }
@@ -1630,11 +1679,18 @@ impl App {
         moving[2] = self.tip.step(dt, r, self.cfg.glass && self.exposed.is_none());
         moving[3] = self.panel.step(dt, r, self.cfg.glass);
         self.capture_mask();
-        for (p, on) in [(&mut self.tip, self.cfg.dock), (&mut self.panel, self.cfg.bar)] {
-            p.show_window(on && !(self.fullscreen && self.cfg.fullscreen_hide));
+        let mut out = [self.bar_on(), self.dock_on()];
+        self.panel.show_window(out[0]);
+        self.tip.show_window(out[1]);
+        for (n, (h, show)) in [(self.bar.hwnd, self.bar_show.x), (self.dock.hwnd, self.dock_show.x)].into_iter().enumerate() {
+            out[n] |= self.up[n] && show > 0.01;
+            if self.up[n] && !out[n] {
+                self.up[n] = false;
+                let _ = unsafe { ShowWindow(h, SW_HIDE) };
+            }
         }
 
-        let on = [self.bar_on(), self.dock_on(), self.dock_on() && (self.tip.visible() || moving[2]), self.bar_on() && (self.panel.visible() || moving[3])];
+        let on = [out[0], out[1], self.dock_on() && (self.tip.visible() || moving[2]), self.bar_on() && (self.panel.visible() || moving[3])];
         let dirty = [self.bar.dirty, self.dock.dirty, self.tip.surface.dirty, self.panel.surface.dirty];
         let mut draw: Vec<usize> = (0..4).filter(|i| on[*i] && (moving[*i] || dirty[*i])).collect();
         // Magnification moves the bubble beside the dock as well.
@@ -1687,7 +1743,7 @@ impl App {
                 let _ = SetWindowPos(h, Some(HWND_TOPMOST), new.left, new.top, width(new), height(new), SWP_NOACTIVATE);
             }
         };
-        if self.bar_on() {
+        if self.cfg.bar {
             let mut r = self.bar_rect(self.bar_place(), self.bar_len.x);
             if self.form() == Form::Line {
                 // Up to the edge of the screen, so the pointer need not be aimed.
@@ -1695,7 +1751,7 @@ impl App {
             }
             put(self.bar_in, self.bar.area, r);
         }
-        if self.dock_on() {
+        if self.cfg.dock {
             let l = self.lens();
             let st = self.stand();
             let far = if self.over_dock && self.cfg.zoom { dock::GAP + dock::PAD + self.size * (1.0 + dock::GROW) + 4.0 } else { dock::GAP + st.thick() };
@@ -1705,7 +1761,7 @@ impl App {
 
     /// Start of the bar, pushed along by a magnified dock.
     fn bar_place(&self) -> f32 {
-        if self.cfg.place == Place::Dock && self.dock_on() {
+        if self.cfg.place == Place::Dock && self.cfg.dock {
             self.bar_x.x + (self.lens().to - self.dock_len.x / 2.0)
         } else {
             self.bar_x.x
