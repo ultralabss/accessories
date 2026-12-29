@@ -63,7 +63,7 @@ const TEXT = {
   windowsBar: ["Windows", "Windows"],
   taskbar: ["Skryť panel úloh Windowsu", "Hide the Windows taskbar"],
   block: ["Nepúšťať okná na hornú lištu", "Keep windows off the top bar"],
-  blockNote: ["Okno podržané pri hornom okraji sa maximalizuje. Pod dock okná môžu.", "A window held at the top edge is maximized. Windows may go under the dock."],
+  blockNote: ["Okno podržané pri hornom okraji sa maximalizuje. Pod dock ho môžeš dať len ručne.", "A window held at the top edge is maximized. It goes under the dock only when you move it there."],
   desktop: ["Voľné ikony a zoradenie", "Free icons and sorting"],
   desktopNote: ["Pridá Sort By do ponuky pravého tlačidla na ploche. Po vypnutí sa ikony vrátia tam, kde ich mal Windows.", "Adds Sort By to the desktop's right-click menu. When turned off, the icons go back to where Windows had them."],
   desktop_menu: ["Ponuka plochy v našom štýle", "Desktop menu in our style"],
