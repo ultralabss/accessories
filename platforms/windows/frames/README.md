@@ -46,15 +46,16 @@ directly above the window they belong to, so whatever covers the window covers t
   a new one with the title in the middle; clicks beside the buttons go through to the real one. Programs with their own title
   bar get the buttons in place of the old ones, with close still in the corner. The colour is read from the screen.
 - **Drawn buttons**: Discord, Razer Synapse, Medal and others draw their buttons as part of a web page and answer nothing.
-  In windows of the Chromium class a flat line, a square and a cross with even distances are looked for in the picture at
-  the upper right. Found once, they are remembered for the window. `frames.log` notes for every window what was found.
+  In every window that stays silent a flat line, a square and a cross with even distances (or a line and a cross) are
+  looked for in the picture at the upper right. Found once, they are remembered for the window. `frames.log` notes for every window what was found.
 - **Yellow button**: the window shrinks into its icon. The dock is asked for the place: registered message
   `UltraAccessories.DockIcon` to the window `UltraBarInput`, `wParam` the window, the answer the middle of the icon as
   `x | y << 16`, or 0. Without an answer Windows minimizes as usual.
 - **Green button** (`grow.rs`): DWM thumbnails of the old and the new state are scaled and mixed for 0.3 s above the
   window (class `UltraFrameStage`). If anything fails, Windows' own transition runs.
+- **Our settings window** draws the same buttons itself; windows of our own exe are left alone.
 - **Games**: nothing is asked or drawn while a program fills the screen. Windows of game engines and everything in the
-  folders of Riot Games and Steam are skipped always.
+  folders of Riot Games and Steam games are skipped always.
 - **Undoing** (`keep.rs`): the pictures vanish with the process. The attributes set on other windows are noted in
   `frames.restore` first and reset at exit, by the guard, or at the next start. Windows cannot be asked for an earlier corner
   preference, so all are reset to its default.

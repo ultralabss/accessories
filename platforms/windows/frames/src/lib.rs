@@ -299,12 +299,14 @@ mod app {
         /// Reads the title bar's colour beside the old buttons, where nothing of ours lies.
         fn sample(&mut self) {
             let Some(l) = self.look else { return };
-            let (x, y) = (self.rect.right - l.left - 2, self.rect.top + 4);
-            let n = l.height - 8;
-            let seen = |y| unsafe { GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT) == self.h };
-            if n < 3 || !seen(y) || !seen(y + n - 1) {
-                return;
+            let (y, n) = (self.rect.top + 4, l.height - 8);
+            let seen = |x, y| unsafe { GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT) == self.h };
+            // Beside our buttons, or under them as long as there are none and that is all there is.
+            let mut at = vec![self.rect.right - l.left - 2];
+            if self.lights.is_none() {
+                at.push(self.rect.right - l.left + 2);
             }
+            let Some(x) = at.into_iter().find(|x| n >= 3 && *x > self.rect.left && seen(*x, y) && seen(*x, y + n - 1)) else { return };
             let c = paint::screen(x, y, 1, n).and_then(|v| paint::main_colour(&v));
             if c.is_some() && c != self.colour {
                 self.colour = c;
@@ -386,7 +388,7 @@ mod app {
     struct App {
         cfg: Config,
         frames: HashMap<isize, Frame>,
-        /// Whether a window belongs to a game, looked up once.
+        /// Whether a window belongs to a game or to us and is left alone, looked up once.
         games: HashMap<isize, bool>,
         hooks: Vec<HWINEVENTHOOK>,
         moves: HashMap<u32, HWINEVENTHOOK>,
@@ -489,13 +491,18 @@ mod app {
             all.retain(|h| {
                 let mut pid = 0;
                 unsafe { GetWindowThreadProcessId(*h, Some(&mut pid)) };
-                pid != me && probe::concerned(*h) && !*games.entry(h.0 as isize).or_insert_with(|| probe::game(*h))
+                pid != me && probe::concerned(*h) && !*games.entry(h.0 as isize).or_insert_with(|| probe::game(*h) || probe::ours(*h))
             });
             games.retain(|h, _| unsafe { IsWindow(Some(HWND(*h as _))) }.as_bool());
             self.frames.retain(|h, _| all.iter().any(|a| a.0 as isize == *h));
             self.kept.add(&all, self.cfg.round);
             for h in all {
                 self.frames.entry(h.0 as isize).or_insert_with(|| Frame { active: h.0 as isize == self.front, ..Frame::new(h) });
+            }
+            // One may have come out from behind another.
+            let soon = Instant::now() + Duration::from_millis(30);
+            for f in self.frames.values_mut().filter(|f| f.look.is_some() && f.colour.is_none()) {
+                f.sample_at = vec![soon];
             }
             self.hook_moves();
         }
@@ -702,7 +709,7 @@ mod app {
             let growing = self.grow.as_ref().map(|g| g.target);
             for f in self.frames.values_mut().filter(|f| Some(f.h) != growing) {
                 // Buttons that are only drawn may appear at any time, such as after signing in.
-                let again = slow && f.active && f.look.is_none() && f.ask_at.is_none() && self.cfg.buttons != Buttons::Off;
+                let again = slow && f.look.is_none() && f.ask_at.is_none() && self.cfg.buttons != Buttons::Off && probe::in_sight(f.h, f.s);
                 if again || f.ask_at.is_some_and(|t| t <= now) {
                     f.ask(&self.cfg, now);
                 }

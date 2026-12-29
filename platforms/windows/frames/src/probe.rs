@@ -110,6 +110,10 @@ pub fn concerned(h: HWND) -> bool {
 
 /// Games stay untouched even in a window: no message is ever sent to them.
 pub fn game(h: HWND) -> bool {
+    // Steam's own windows are made with a library for games.
+    if matches!(program(h).to_lowercase().as_str(), "steam.exe" | "steamwebhelper.exe") {
+        return false;
+    }
     if matches!(class(h).as_str(), "UnrealWindow" | "UnityWndClass" | "SDL_app" | "GLFW30" | "Valve001" | "RiotWindowClass") {
         return true;
     }
@@ -124,6 +128,10 @@ fn path(h: HWND) -> String {
         let _ = CloseHandle(p);
         if ok { String::from_utf16_lossy(&b[..n as usize]) } else { String::new() }
     }
+}
+/// Our own settings window draws the same buttons itself.
+pub fn ours(h: HWND) -> bool {
+    std::env::current_exe().is_ok_and(|e| e.to_string_lossy().eq_ignore_ascii_case(&path(h)))
 }
 /// Name of the program's file, for the log.
 pub fn program(h: HWND) -> String {
@@ -199,13 +207,16 @@ pub fn look(h: HWND, s: f32) -> Asked<Option<Look>> {
     Ok(seen(h, r, s))
 }
 
+/// Whether the corner with the buttons is in sight.
+pub fn in_sight(h: HWND, s: f32) -> bool {
+    let r = frame(h);
+    unsafe { GetAncestor(WindowFromPoint(POINT { x: r.right - (20.0 * s) as i32, y: r.top + (12.0 * s) as i32 }), GA_ROOT) == h }
+}
+
 /// Programs such as Discord and Razer Synapse draw their buttons as part of a web page and tell
 /// nobody. Theirs are found in the picture on the screen.
 fn seen(h: HWND, r: RECT, s: f32) -> Option<Look> {
-    if !class(h).starts_with("Chrome_WidgetWin") {
-        return None;
-    }
-    let (w, n) = ((170.0 * s) as i32, (44.0 * s) as i32);
+    let (w, n) = (((170.0 * s) as i32).min(r.right - r.left), (44.0 * s) as i32);
     let uncovered = |x: i32, y: i32| unsafe { GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT) == h };
     if ![(2, 2), (2, n - 1), (w / 2, n / 2), (w - 1, 2), (w - 1, n - 1)].iter().all(|(x, y)| uncovered(r.right - x, r.top + y)) {
         return None;
@@ -238,18 +249,20 @@ fn symbols(px: &[Rgb], w: i32, n: i32, s: f32) -> Option<Look> {
         let rows: Vec<i32> = (edge..bottom).filter(|y| (left..=right).any(|x| ink(x, *y))).collect();
         found.push([(left + right) as f32 / 2.0 / s, (right - left + 1) as f32 / s, (rows[0] + rows[rows.len() - 1]) as f32 / 2.0 / s, (rows[rows.len() - 1] - rows[0] + 1) as f32 / s]);
     }
-    let [cross, square, line] = found[..] else { return None };
-    let pitch = cross[0] - square[0];
     let like = |a: f32, b: f32, by: f32| (a - b).abs() <= by;
     let boxy = |c: [f32; 4]| (6.0..=16.0).contains(&c[1]) && like(c[1], c[3], 2.5);
-    let ok = boxy(cross) && boxy(square) && (6.0..=16.0).contains(&line[1]) && line[3] <= 3.0
-        && (22.0..=52.0).contains(&pitch) && like(square[0] - line[0], pitch, 2.5) && like(cross[2], square[2], 2.5)
-        && w as f32 / s - cross[0] <= pitch * 0.75 + 4.0;
-    if !ok {
+    let flat = |c: [f32; 4]| (6.0..=16.0).contains(&c[1]) && c[3] <= 3.0;
+    let (cross, line, pitch, has) = match found[..] {
+        [c, q, l] if boxy(c) && boxy(q) && flat(l) && like(q[0] - l[0], c[0] - q[0], 2.5) && like(c[2], q[2], 2.5) => (c, l, c[0] - q[0], [true; 3]),
+        // Windows of a fixed size have no square.
+        [c, l, ..] if boxy(c) && flat(l) && like(c[2], l[2], 6.0) => (c, l, c[0] - l[0], [true, true, false]),
+        _ => return None,
+    };
+    if !(22.0..=52.0).contains(&pitch) || w as f32 / s - cross[0] > pitch * 0.75 + 4.0 {
         return None;
     }
-    let left = w - ((line[0] - pitch / 2.0) * s) as i32;
-    Some(Look { plain: false, left, right: 0, height: (cross[2].min(22.0) * 2.0 * s) as i32, has: [true; 3], drawn: true })
+    let left = (w - ((line[0] - pitch / 2.0) * s) as i32).min(w);
+    Some(Look { plain: false, left, right: 0, height: (cross[2].min(22.0) * 2.0 * s) as i32, has, drawn: true })
 }
 
 fn find(h: HWND, r: RECT, s: f32, at: &dyn Fn(POINT) -> POINT) -> Asked<Option<Look>> {
@@ -358,15 +371,17 @@ mod tests {
         assert_eq!(search(R, 1.0, 31, &|x, y| Ok(bar(x + 100, y, HTCAPTION))), Ok(None));
     }
     /// Buttons drawn into a page: 10 dips large in cells of `pitch`, beside another icon.
-    fn page(s: f32, pitch: f32, flat: bool) -> Option<Look> {
+    fn page(s: f32, pitch: f32, flat: bool, square: bool) -> Option<Look> {
+        let with = square;
+        let last = if with { 2.0 } else { 1.0 };
         let (w, n) = ((170.0 * s) as i32, (44.0 * s) as i32);
         let px: Vec<Rgb> = (0..w * n).map(|i| {
             let (x, y) = (((w - i % w) as f32) / s, (i / w) as f32 / s - 16.0);
             let at = |k: f32| (x - pitch * (k + 0.5)).abs();
             let cross = at(0.0) <= 5.0 && (at(0.0) - y.abs()).abs() < 1.0;
-            let square = at(1.0).max(y.abs()) <= 5.0 && at(1.0).max(y.abs()) > 3.8;
-            let line = at(2.0) <= 5.0 && y.abs() < if flat { 0.8 } else { 5.0 };
-            let other = at(3.0).hypot(y) < 8.0;
+            let square = with && at(1.0).max(y.abs()) <= 5.0 && at(1.0).max(y.abs()) > 3.8;
+            let line = at(last) <= 5.0 && y.abs() < if flat { 0.8 } else { 5.0 };
+            let other = at(last + 1.0).hypot(y) < 8.0;
             if cross || square || line || other { [180, 182, 190] } else { [30, 31, 34] }
         }).collect();
         symbols(&px, w, n, s)
@@ -374,11 +389,14 @@ mod tests {
     #[test]
     fn buttons_in_a_page() {
         for (s, pitch) in [(1.0, 46.0), (1.25, 46.0), (1.25, 28.0), (2.0, 36.0)] {
-            let l = page(s, pitch, true).unwrap();
+            let l = page(s, pitch, true, true).unwrap();
             assert!((l.left as f32 / s - 3.0 * pitch).abs() < 2.0 && (l.height as f32 / s - 32.0).abs() < 2.0, "{s} {pitch} {l:?}");
         }
         // Three other icons are not mistaken for them.
-        assert_eq!(page(1.25, 46.0, false), None);
+        assert_eq!(page(1.25, 46.0, false, true), None);
+        let l = page(1.25, 46.0, true, false).unwrap();
+        assert_eq!(l.has, [true, true, false]);
+        assert!((l.left as f32 / 1.25 - 92.0).abs() < 2.0);
     }
     #[test]
     fn games() {
