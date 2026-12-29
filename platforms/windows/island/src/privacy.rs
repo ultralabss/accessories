@@ -29,8 +29,8 @@ pub struct Use {
     pub pids: Vec<u32>,
     /// Programs that share the screen.
     pub share: Vec<String>,
-    /// Connected VPNs.
-    pub vpn: Vec<String>,
+    /// Connected VPNs and since when, in seconds.
+    pub vpn: Vec<(String, Option<u64>)>,
 }
 
 static NOW: Mutex<Use> = Mutex::new(Use { mic: vec![], pids: vec![], share: vec![], vpn: vec![] });
@@ -79,14 +79,20 @@ pub fn start(hwnd: HWND, msg: u32) {
                 mic.sort_by_key(|n| (n.0.to_lowercase(), n.1));
                 mic.dedup_by(|a, b| a.0 == b.0);
                 let (mic, pids) = mic.into_iter().unzip();
-                #[allow(unused_mut)]
                 let mut new = Use { mic, pids, share: shares.look(), vpn: crate::vpn::connected() };
                 #[cfg(feature = "shots")]
                 if let Ok(t) = std::env::var("ULTRA_TEST_PRIVACY") {
                     (new.mic, new.pids, new.share) = (t.split(',').map(String::from).collect(), vec![7; 9], vec![t]);
-                    new.vpn = vec!["Praca".into()];
+                    new.vpn = vec![("Praca".into(), Some(crate::vpn::now() - 3890)), ("Domov".into(), None)];
                 }
                 let mut old = NOW.lock().unwrap();
+                // The start is worked out anew each time and can differ by a second.
+                for v in &mut new.vpn {
+                    let was = old.vpn.iter().find(|o| o.0 == v.0).and_then(|o| o.1);
+                    if v.1.zip(was).is_some_and(|(a, b)| a.abs_diff(b) < 5) {
+                        v.1 = was;
+                    }
+                }
                 if *old != new {
                     *old = new;
                     drop(old);

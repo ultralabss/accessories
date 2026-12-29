@@ -10,7 +10,7 @@ use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 /// Distance of a floating island from the top of the screen, dips.
 pub const TOP: f32 = 8.0;
 /// Size of the transparent window the island moves in, dips.
-pub const CANVAS: (f32, f32) = (720.0, 284.0);
+pub const CANVAS: (f32, f32) = (840.0, 284.0);
 /// Height of the small island beside the main one.
 pub const SIDE_H: f32 = 32.0;
 
@@ -82,6 +82,10 @@ pub struct Model {
     pub sharing: bool,
     /// Connected VPNs, shown by a small island on the left, with the same as above.
     pub vpn: Vec<String>,
+    /// How long each of them is connected; empty when nobody knows.
+    pub vpn_time: Vec<String>,
+    /// The one whose turn it is on the page, with a fraction while the next one comes.
+    pub vpn_turn: f32,
     pub vpn_tip: bool,
     pub vpn_tip_w: f32,
     /// Everything connected that has a battery.
@@ -185,6 +189,9 @@ pub fn size(m: Mode, d: &Model) -> (f32, f32, f32) {
     match m {
         Mode::Compact => {
             let w = match (d.media.is_some(), d.timer.is_some() || d.stopwatch.is_some(), d.battery.is_some()) {
+                // Beside the note about sharing only the cover and what moves next to it.
+                (true, true, _) if d.sharing => 126.0,
+                (true, false, _) if d.sharing => 68.0,
                 (true, true, _) => 164.0,
                 (true, false, _) => 156.0,
                 (false, true, _) => 158.0,
@@ -249,7 +256,8 @@ fn vpn_title(d: &Model) -> &str {
     d.t("VPN je pripojená", "VPN connected")
 }
 pub fn vpn_tip_width(g: &Gfx, d: &Model) -> f32 {
-    list_width(g, vpn_title(d), &d.vpn)
+    let time = d.vpn_time.iter().take(ROWS).map(|t| g.text_width(t, 12.0, 500)).fold(0.0, f32::max);
+    list_width(g, vpn_title(d), &d.vpn) + if time > 0.0 { time + 14.0 } else { 0.0 }
 }
 fn list_height(all: &[String]) -> f32 {
     SIDE_H + 6.0 + ROW * all.len().min(ROWS) as f32
@@ -503,16 +511,22 @@ impl Pen<'_> {
         }
         Pen { a: self.a * (1.0 - tip * 2.5).max(0.0), ..*self }.headset(w - 12.0, SIDE_H / 2.0, 12.0, d);
         if mic {
-            self.list(w, tip, tip_title(d), &d.mic);
+            self.list(w, tip, tip_title(d), &d.mic, &[]);
         }
     }
 
-    fn list(&self, w: f32, tip: f32, title: &str, all: &[String]) {
+    fn list(&self, w: f32, tip: f32, title: &str, all: &[String], times: &[String]) {
         let p = Pen { a: self.a * ((tip - 0.4) / 0.6).max(0.0), ..*self };
         if p.a > 0.0 {
             p.text(title, [35.0, 0.0, w - 46.0, SIDE_H], 11.5, 500, -1, 0.7);
             for (i, n) in all.iter().take(ROWS).enumerate() {
-                p.text(n, [35.0, SIDE_H - 3.0 + ROW * i as f32, w - 46.0, ROW], 12.5, 600, -1, 1.0);
+                let y = SIDE_H - 3.0 + ROW * i as f32;
+                let time = times.get(i).filter(|t| !t.is_empty());
+                let room = time.map_or(0.0, |t| self.g.text_width(t, 12.0, 500) + 12.0);
+                p.text(n, [35.0, y, w - 46.0 - room, ROW], 12.5, 600, -1, 1.0);
+                if let Some(t) = time {
+                    p.text(t, [w - 12.0 - room, y, room, ROW], 12.0, 500, 1, 0.7);
+                }
             }
         }
     }
@@ -529,7 +543,7 @@ impl Pen<'_> {
     pub fn small_left(&self, w: f32, tip: f32, d: &Model) {
         self.lock((18.0, SIDE_H / 2.0));
         Pen { a: self.a * (1.0 - tip * 2.5).max(0.0), ..*self }.text("VPN", [28.0, 0.0, 30.0, SIDE_H], 12.0, 600, -1, 1.0);
-        self.list(w, tip, vpn_title(d), &d.vpn);
+        self.list(w, tip, vpn_title(d), &d.vpn, &d.vpn_time);
     }
 
     /// What the pages show beside the dots. `main` is 1 on the page that has a list of the rest.
@@ -633,8 +647,22 @@ impl Pen<'_> {
                 Line::Vpn => {
                     ring(p.accent(GREEN), 1.0);
                     p.lock((cx, cy - 1.0));
-                    p.text("VPN", above, 12.0, 500, -1, 0.75);
-                    p.text(&some(p.g, &d.vpn, below[2]), below, 13.0, 600, -1, 1.0);
+                    if d.vpn.len() > 1 {
+                        let (bx, by) = (cx + 12.0, cy - 12.0);
+                        p.fill([bx - 7.5, by - 7.5, 15.0, 15.0], 7.5, p.accent(GREEN), 1.0);
+                        p.g.text(&d.vpn.len().to_string(), p.at([bx - 7.5, by - 7.5, 15.0, 15.0]), 10.0, 700, 0, mix([0.02, 0.12, 0.05], [1.0; 3], p.light), p.a);
+                    }
+                    // The one before leaves upwards while the next one comes from below.
+                    let (now, part) = (d.vpn_turn.floor(), d.vpn_turn.fract());
+                    for (which, dy, a) in [(now, -7.0 * part, 1.0 - part * 2.0), (now + 1.0, 7.0 * (1.0 - part), part * 2.0 - 1.0)] {
+                        let p = Pen { a: p.a * a.max(0.0), y: p.y + dy, ..p };
+                        let i = which as usize % d.vpn.len();
+                        if p.a > 0.0 {
+                            let time = d.vpn_time.get(i).filter(|t| !t.is_empty());
+                            p.text(&time.map_or("VPN".into(), |t| format!("VPN · {t}")), above, 12.0, 500, -1, 0.75);
+                            p.text(&d.vpn[i], below, 13.0, 600, -1, 1.0);
+                        }
+                    }
                 }
                 Line::Battery(name, level, charging, kind) => {
                     ring(p.accent(if *charging || *level > 20 { GREEN } else { RED }), *level as f32 / 100.0);
@@ -840,6 +868,7 @@ impl Pen<'_> {
                 // The rest is laid out as if it were alone.
                 let w = w - off;
                 let this = Pen { x: self.x + off, ..*self };
+                let from = if d.sharing { 30.0 } else { 60.0 };
                 match (&d.media, d.timer.map(|t| t.0).or(d.stopwatch.map(|t| t.0))) {
                     (None, None) => {
                         if let Some((p, c)) = d.battery {
@@ -858,11 +887,11 @@ impl Pen<'_> {
                     let c = this.accent(ORANGE);
                     this.arc((w - 18.0, h / 2.0), 6.5, 0.0, 1.0, 2.2, c, 0.25);
                     this.arc((w - 18.0, h / 2.0), 6.5, 0.0, left / total, 2.2, c, 1.0);
-                    this.g.text(&clock(left.ceil()), this.at([60.0, 0.0, w - 60.0 - 31.0, h]), 13.0, 600, 1, c, this.a);
+                    this.g.text(&clock(left.ceil()), this.at([from, 0.0, w - from - 31.0, h]), 13.0, 600, 1, c, this.a);
                 } else if let Some((secs, on)) = d.stopwatch {
                     let a = if on { 1.0 } else { 0.55 };
                     this.stopwatch((w - 18.0, h / 2.0 + 1.0), 6.0, secs, a);
-                    this.text(&clock(secs), [60.0, 0.0, w - 60.0 - 31.0, h], 13.0, 600, 1, a);
+                    this.text(&clock(secs), [from, 0.0, w - from - 31.0, h], 13.0, 600, 1, a);
                 }
             }
             Mode::Track => {
@@ -1053,7 +1082,7 @@ mod tests {
 
     #[test]
     fn parts_follow_the_pointer() {
-        let d = Model { sk: true, time: String::new(), date: String::new(), battery: None, headset: None, mic: vec![], voice: 0.0, tip: false, tip_w: 0.0, roll: 0.0, sharing: false, vpn: vec![], vpn_tip: false, vpn_tip_w: 0.0, devices: vec![], shelf: Shelf::default(), volume: 0.0, muted: false, media: None, art: None, bars: [0.0; 5], timer: None, glass: true, stopwatch: None, load: Default::default(), alarms: vec![], setting: (7, 0), ring: String::new() };
+        let d = Model { sk: true, time: String::new(), date: String::new(), battery: None, headset: None, mic: vec![], voice: 0.0, tip: false, tip_w: 0.0, roll: 0.0, sharing: false, vpn: vec![], vpn_time: vec![], vpn_turn: 0.0, vpn_tip: false, vpn_tip_w: 0.0, devices: vec![], shelf: Shelf::default(), volume: 0.0, muted: false, media: None, art: None, bars: [0.0; 5], timer: None, glass: true, stopwatch: None, load: Default::default(), alarms: vec![], setting: (7, 0), ring: String::new() };
         let (w, h, _) = size(Mode::Pick, &d);
         let at = |x: f32, y: f32| part_at(&d, (x, y));
         assert_eq!([at(-200.0, 9.0), at(10.0, 9.0), at(w / 2.0, h), at(w + 300.0, 9.0)], [Some(0), Some(0), Some(1), Some(2)]);
