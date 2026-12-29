@@ -8,6 +8,8 @@ mod font;
 mod sample;
 #[cfg(any(test, windows))]
 mod scope;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod startup;
 mod tweaks;
 #[cfg(windows)]
 mod win;
@@ -17,6 +19,7 @@ use sample as os;
 #[cfg(windows)]
 use win as os;
 
+pub use startup::Startup;
 use engine::{changed, has, run, status, Change, Part, Status, Val};
 use tweaks::{After, APPS, TWEAKS};
 
@@ -70,7 +73,8 @@ pub struct State {
 /// Call first in `main`. In the process started with administrator rights this makes the changes and returns
 /// the exit code; in every other process it returns `None`.
 ///
-/// It accepts only `--optimize on|off|undo <SID> <known switch ids>` and `--optimize rebuild-index`: never paths, values or commands.
+/// It accepts only `--optimize on|off|undo <SID> <known switch ids>` `--optimize rebuild-index` and
+/// `--optimize startup on|off <id of an entry that exists>`: never paths, values or commands.
 pub fn elevated() -> Option<i32> {
     let args: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
     if args.first().map(String::as_str) != Some("--optimize") {
@@ -78,6 +82,10 @@ pub fn elevated() -> Option<i32> {
     }
     if args[1..] == [REBUILD] {
         return Some(os::elevated_rebuild());
+    }
+    if args[1..].first().is_some_and(|a| a == "startup") {
+        let Some((on, id)) = startup::parse(&args[2..]) else { return Some(2) };
+        return Some(os::elevated_startup(on, id));
     }
     let Some((change, sid, ids)) = parse(&args[1..]) else { return Some(2) };
     Some(os::elevated(change, sid, &ids))
@@ -188,6 +196,15 @@ pub fn index() -> Option<Index> {
 pub fn rebuild_index() -> Result<(), String> {
     let errors = os::run_admin(REBUILD)?;
     if errors.is_empty() { Ok(()) } else { Err(errors.join("; ")) }
+}
+
+/// What starts with Windows and what loads the PC now. Takes over a second.
+pub fn startup() -> Result<Startup, String> {
+    os::startup()
+}
+/// Lets a program start with Windows or not, as Task Manager does. Asks for administrator rights when it is not the user's own.
+pub fn set_startup(id: &str, on: bool) -> Result<(), String> {
+    os::set_startup(id, on)
 }
 
 fn known(package: &str) -> Result<&'static str, String> {

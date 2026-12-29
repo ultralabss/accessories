@@ -317,11 +317,15 @@ pub enum Trouble {
     Missing,
     /// A VPN of another program did not come up; its name.
     Other(String),
+    /// Windows could not connect one of its own.
+    Dial(String),
 }
 
 /// Programs whose VPNs we show too.
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Debug)]
 pub enum App {
+    /// VPNs set up in Windows itself.
+    Windows,
     WireGuard,
     OpenVpn,
     OpenVpnConnect,
@@ -329,6 +333,7 @@ pub enum App {
 impl App {
     pub fn name(self) -> &'static str {
         match self {
+            App::Windows => "Windows",
             App::WireGuard => "WireGuard",
             App::OpenVpn => "OpenVPN",
             App::OpenVpnConnect => "OpenVPN Connect",

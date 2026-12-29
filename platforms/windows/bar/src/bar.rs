@@ -218,11 +218,41 @@ pub fn layout(m: &Model, form: Form, max: f32, text: impl Fn(&str, f32, i32) -> 
     Layout { size: (x + pad, th), items }
 }
 
+/// Where the bar has only `room` up to the island, the first tray icons go on with the arrow on the
+/// island's other side, where there is `beyond`. Gives both pieces, the second only if it is needed.
+pub fn split(m: &Model, room: f32, beyond: f32, text: impl Fn(&str, f32, i32) -> f32) -> (Layout, Option<Layout>) {
+    let full = layout(m, Form::Line, f32::MAX, &text);
+    let n = m.tray.len();
+    if !m.open || n == 0 || full.size.0 <= room {
+        return (full, None);
+    }
+    let icons = 26.0 * n as f32;
+    let rest = full.size.0 - icons - 20.0;
+    // At least one goes over; an arrow alone would say little.
+    let stay = (((room - rest) / 26.0).max(0.0) as usize).min(n - 1);
+    let first = n - stay;
+    let fit = (((beyond - 36.0) / 26.0).max(0.0) as usize).min(first);
+    if fit == 0 {
+        return (layout(m, Form::Line, room, text), None);
+    }
+    let x = |h: Hit| full.items.iter().find(|i| i.0 == h).map_or(0.0, |i| i.1[0]);
+    // Moves a run of items to the start of a piece.
+    let run = |keep: &dyn Fn(Hit) -> bool, from: f32, to: f32| -> Vec<(Hit, [f32; 4])> { full.items.iter().filter(|i| keep(i.0)).map(|(h, r)| (*h, [r[0] - from + to, r[1], r[2], r[3]])).collect() };
+    let gone = 20.0 + 26.0 * first as f32;
+    let main = run(&|h| h != Hit::Chevron && !matches!(h, Hit::Tray(i) if i < first), gone, 0.0);
+    let mut over = run(&|h| h == Hit::Chevron, 0.0, 0.0);
+    over.extend(run(&|h| matches!(h, Hit::Tray(i) if i < first && i >= first - fit), x(Hit::Tray(first - fit)), 28.0));
+    (Layout { size: (full.size.0 - gone, LINE), items: main }, Some(Layout { size: (36.0 + 26.0 * fit as f32, LINE), items: over }))
+}
+
 /// The bar while its tray icons come out or go: `p` 0..1 is how far they are out, `len` how long
 /// the glass is now. `right`: the end on the right stays where it is, else the one on the left.
 /// The icons next to the end that moves go first, each as the glass reaches it.
 pub fn folding(closed: &Layout, open: &Layout, p: f32, len: f32, right: bool, column: bool) -> (Layout, Vec<f32>) {
-    let n = open.items.iter().filter(|i| matches!(i.0, Hit::Tray(_))).count();
+    // Some may be beyond the island, the first ones.
+    let all: Vec<usize> = open.items.iter().filter_map(|i| if let Hit::Tray(n) = i.0 { Some(n) } else { None }).collect();
+    let n = all.len();
+    let first = all.first().copied().unwrap_or(0);
     let slip = if right && !column { len - open.size.0 } else { 0.0 };
     let items = open.items.iter().map(|(h, r)| {
         let mut r = *r;
@@ -232,7 +262,7 @@ pub fn folding(closed: &Layout, open: &Layout, p: f32, len: f32, right: bool, co
         }
         (*h, r)
     });
-    let out = (0..n).map(|i| (p * n as f32 - if right && !column { n - 1 - i } else { i } as f32).clamp(0.0, 1.0)).collect();
+    let out = std::iter::repeat_n(1.0, first).chain((0..n).map(|i| (p * n as f32 - if right && !column { n - 1 - i } else { i } as f32).clamp(0.0, 1.0))).collect();
     (Layout { size: if column { (open.size.0, len) } else { (len, open.size.1) }, items: items.collect() }, out)
 }
 
@@ -347,6 +377,36 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn goes_on_beyond_the_island() {
+        let measure = |s: &str, z: f32, _| s.chars().count() as f32 * z * 0.55;
+        let m = model(9);
+        let full = layout(&m, Form::Line, 2000.0, measure).size.0;
+        assert!(split(&m, full, 500.0, measure).1.is_none());
+        for room in [full - 1.0, full - 60.0, full - 150.0, 60.0] {
+            for beyond in [500.0, 120.0] {
+                let (a, b) = split(&m, room, beyond, measure);
+                let b = b.unwrap();
+                assert!(room < 100.0 || a.size.0 <= room, "{} in {room}", a.size.0);
+                assert!(b.size.0 <= beyond && b.items[0].0 == Hit::Chevron && b.items.len() >= 2);
+                // Together all icons in their order; only the first ones may be missing.
+                let icons: Vec<usize> = b.items.iter().chain(&a.items).filter_map(|i| if let Hit::Tray(n) = i.0 { Some(n) } else { None }).collect();
+                assert_eq!(icons, (9 - icons.len()..9).collect::<Vec<_>>());
+                assert!(beyond < 200.0 || icons.len() == 9);
+                for l in [&a, &b] {
+                    assert!((l.items[0].1[0] - 8.0).abs() < 0.01);
+                    assert!(l.items.windows(2).all(|w| (w[0].1[0] + w[0].1[2] - w[1].1[0]).abs() < 0.01));
+                    let r = l.items.last().unwrap().1;
+                    assert!((r[0] + r[2] + 8.0 - l.size.0).abs() < 0.01);
+                }
+            }
+        }
+        // No room on either side: as many as fit, as before.
+        let (a, b) = split(&m, full - 60.0, 30.0, measure);
+        assert!(b.is_none() && a.size.0 <= full - 60.0);
+        assert!(split(&Model { open: false, ..model(9) }, 10.0, 500.0, measure).1.is_none());
     }
 
     #[test]

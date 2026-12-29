@@ -13,8 +13,8 @@ use windows::{
     core::{HSTRING, PCWSTR},
     Win32::{
         Foundation::*,
-        NetworkManagement::{IpHelper::*, Ndis::IfOperStatusUp},
-        System::{Diagnostics::ToolHelp::*, Services::*, SystemInformation::GetLocalTime, Threading::*, Time::SystemTimeToFileTime},
+        NetworkManagement::{IpHelper::*, Ndis::IfOperStatusUp, Rras::*},
+        System::{Diagnostics::ToolHelp::*, Services::*, SystemInformation::{GetLocalTime, GetSystemDirectoryW}, Threading::*, Time::SystemTimeToFileTime},
         UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
     },
 };
@@ -31,6 +31,7 @@ fn start(exe: &Path, args: &str) {
 /// Shows the program an entry belongs to.
 pub fn show(o: &Other) {
     let exe = match o.app {
+        App::Windows => return start(Path::new("ms-settings:network-vpn"), ""),
         App::WireGuard => wireguard::exe(),
         App::OpenVpn => openvpn::exe(),
         App::OpenVpnConnect => connect_exe(),
@@ -240,6 +241,87 @@ pub mod openvpn {
         if let Some(exe) = exe() {
             start(&exe, &format!("--command {} \"{id}\"", if on { "connect" } else { "disconnect" }));
         }
+    }
+}
+
+pub mod windows_own {
+    use super::*;
+
+    fn text(s: &[u16]) -> String {
+        String::from_utf16_lossy(&s[..s.iter().position(|c| *c == 0).unwrap_or(s.len())])
+    }
+    /// Names with the file each is written in, those of the account and those of everybody.
+    fn entries() -> Vec<(String, String)> {
+        let empty = RASENTRYNAMEW { dwSize: size_of::<RASENTRYNAMEW>() as u32, ..Default::default() };
+        let mut v = vec![empty; 16];
+        for _ in 0..3 {
+            let (mut size, mut n) = (size_of_val(&v[..]) as u32, 0);
+            match unsafe { RasEnumEntriesW(None, None, Some(v.as_mut_ptr()), &mut size, &mut n) } {
+                0 => return v[..n as usize].iter().map(|e| {
+                    // The structure is packed.
+                    let (name, file) = (e.szEntryName, e.szPhonebookPath);
+                    (text(&name), text(&file))
+                }).collect(),
+                603 => v = vec![empty; size as usize / size_of::<RASENTRYNAMEW>() + 1],
+                _ => break,
+            }
+        }
+        vec![]
+    }
+    /// Connections there are, also those on their way.
+    fn live() -> Vec<(String, Phase, Option<u64>)> {
+        let mut c = [RASCONNW { dwSize: size_of::<RASCONNW>() as u32, ..Default::default() }; 8];
+        let (mut size, mut n) = (size_of_val(&c) as u32, 0);
+        if unsafe { RasEnumConnectionsW(Some(c.as_mut_ptr()), &mut size, &mut n) } != 0 {
+            return vec![];
+        }
+        c[..n as usize].iter().map(|c| {
+            let (name, h) = (c.szEntryName, c.hrasconn);
+            let mut s = RASCONNSTATUSW { dwSize: size_of::<RASCONNSTATUSW>() as u32, ..Default::default() };
+            let up = unsafe { RasGetConnectStatusW(h, &mut s) } == 0 && { s.rasconnstate } == RASCS_Connected;
+            let mut t = RAS_STATS { dwSize: size_of::<RAS_STATS>() as u32, ..Default::default() };
+            let timed = up && unsafe { RasGetConnectionStatistics(h, &mut t) } == 0;
+            (text(&name), if up { Phase::Connected } else { Phase::Connecting }, timed.then_some(t.dwConnectDuration as u64 / 1000))
+        }).collect()
+    }
+    pub fn list() -> Vec<Other> {
+        let (live, mut names) = (live(), entries());
+        names.sort_by_key(|n| n.0.to_lowercase());
+        names.dedup_by(|a, b| a.0 == b.0);
+        names.into_iter().map(|(name, _)| {
+            let on = live.iter().find(|l| l.0 == name);
+            Other { app: App::Windows, id: name.clone(), name, reach: Reach::Full, phase: on.map(|l| l.1), seconds: on.and_then(|l| l.2) }
+        }).collect()
+    }
+    /// Takes as long as the connection needs. Uses the password Windows has stored; without one Windows asks in its own window.
+    pub fn switch(name: &str, on: bool) -> Result<(), Trouble> {
+        let bad = |e: std::io::Error| Trouble::Dial(e.to_string());
+        let file = entries().into_iter().find(|e| e.0 == name).ok_or(Trouble::Missing)?.1;
+        let tool = |exe: &str| Command::new(system().join(exe));
+        let mut c = tool("rasdial.exe");
+        c.arg(name).creation_flags(CREATE_NO_WINDOW.0);
+        if on {
+            c.arg(format!("/PHONEBOOK:{file}"));
+        } else {
+            c.arg("/DISCONNECT");
+        }
+        let code = c.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).status().map_err(bad)?.code().unwrap_or(1) as u32;
+        match code {
+            0 => Ok(()),
+            _ if !on => Err(Trouble::Dial(reason(code))),
+            // Wrong or missing name and password, or a kind that needs its own window.
+            691 | 703 | 798 | 86 | 1326 => tool("rasphone.exe").arg("-f").arg(&file).arg("-d").arg(name).spawn().map(|_| ()).map_err(bad),
+            _ => Err(Trouble::Dial(reason(code))),
+        }
+    }
+    fn reason(code: u32) -> String {
+        let mut b = [0u16; 512];
+        if unsafe { RasGetErrorStringW(code, &mut b) } == 0 { format!("{} ({code})", text(&b).trim()) } else { format!("({code})") }
+    }
+    fn system() -> PathBuf {
+        let mut b = [0u16; 260];
+        let n = unsafe { GetSystemDirectoryW(Some(&mut b)) } as usize;
+        PathBuf::from(String::from_utf16_lossy(&b[..n.min(260)]))
     }
 }
 
