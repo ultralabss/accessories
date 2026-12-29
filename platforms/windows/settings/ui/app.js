@@ -89,7 +89,7 @@ async function change(name, args) {
 const set = (key, value) => change("set", { values: [[key, value]] });
 
 /** Settings whose part of the program is not in yet; their rows wait. */
-const SOON = new Set(["looks", "search_look", "dock_look", "tray_icons", "control_look", "dock_bin", "dock_downloads", "app_menu", "win_glass", "tree_scroll", "win_open"]);
+const SOON = new Set(["looks", "search_look", "dock_look", "tray_icons", "control_look", "dock_bin", "dock_downloads", "app_menu"]);
 const ready = (key, make) => SOON.has(key) ? null : make();
 /** A style sets these all at once. Each stays a setting of its own. */
 const LOOKS = {
@@ -471,9 +471,9 @@ const PAGES = {
       ...(val("win_mac") === "1" ? [card(row("win_buttons", tr("win_buttons"), tr("win_buttonsNote"), segments("win_buttons", tr("win_buttons"), [["left", tr("left")], ["right", tr("right")], ["off", tr("soundOff")]])),
         val("win_buttons") === "off" ? null : flag("win_grow", "win_grow", "win_growNote")),
       card(flag("win_round", "win_round", "win_roundNote"))] : []),
-      SOON.has("win_glass") && SOON.has("tree_scroll") && SOON.has("win_open") ? null : card(
-        ready("win_open", () => row("win_open", tr("win_open"), tr("win_openNote"), toggle(tr("win_open"), val("win_open") === "normal", on => set("win_open", on ? "normal" : "any")))),
-        ready("win_glass", () => flag("win_glass", "win_glass", "win_glassNote")), ready("tree_scroll", () => flag("tree_scroll", "tree_scroll"))),
+      card(
+        row("win_open", tr("win_open"), tr("win_openNote"), toggle(tr("win_open"), val("win_open") === "normal", on => set("win_open", on ? "normal" : "any"))),
+        flag("win_glass", "win_glass", "win_glassNote"), flag("tree_scroll", "tree_scroll")),
     ],
   },
   find: {
