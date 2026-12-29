@@ -37,6 +37,8 @@ function morph(a, b) {
   for (const { name } of [...a.attributes]) if (!b.hasAttribute(name)) a.removeAttribute(name);
   for (const { name, value } of b.attributes) if (a.getAttribute(name) !== value) a.setAttribute(name, value);
   a.on = b.on;
+  // Read now: new options move out of `b` below.
+  const value = a.localName === "select" ? b.querySelector("[selected]")?.value : a.type === "range" ? b.getAttribute("value") : null;
   let at = a.firstChild;
   for (const y of [...b.childNodes]) {
     let x = at;
@@ -59,10 +61,7 @@ function morph(a, b) {
     gone.remove();
   }
   // Once used, a control no longer follows its attributes.
-  if (a.localName === "select" || a.type === "range") {
-    const value = a.localName === "select" ? b.querySelector("[selected]")?.value : b.getAttribute("value");
-    if (a.value !== value) a.value = value;
-  }
+  if (value != null && a.value !== value) a.value = value;
 }
 const svg = (box, body) => {
   const d = new DOMParser().parseFromString(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${box} ${box}" aria-hidden="true">${body}</svg>`, "image/svg+xml");
