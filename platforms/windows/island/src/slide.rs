@@ -95,12 +95,18 @@ impl Slide {
     /// Back to the usual animation, with the picture at its place. True when it was in sight.
     pub fn end(&mut self, g: Option<&Gfx>) -> bool {
         let was = std::mem::take(&mut self.stage);
-        if let Some(g) = g.filter(|_| was != Stage::Away) {
-            g.offset(false, 0.0);
-            g.offset(true, 0.0);
+        if let Some(g) = g {
+            home(g);
         }
         matches!(was, Stage::In(_) | Stage::Here)
     }
+}
+
+/// Puts the picture back at its place. A slide that ends out of sight leaves it aside, so this
+/// comes before a window is shown in the usual way.
+pub fn home(g: &Gfx) {
+    g.offset(false, 0.0);
+    g.offset(true, 0.0);
 }
 
 /// Piece of a motion: start and length in seconds, then a + bt + ct² + dt³ from its start.

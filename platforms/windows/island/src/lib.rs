@@ -256,6 +256,8 @@ struct App {
     input_on: bool,
     /// Moves the island over a program in full screen, instead of the springs.
     slide: Slide,
+    /// The screen has changed; looked at when it has settled.
+    moved: Option<Instant>,
     reduced: bool,
     dirty: bool,
     phase: f32,
@@ -339,6 +341,7 @@ impl App {
             off: false,
             input_on: true,
             slide: Slide::default(),
+            moved: None,
             reduced: !anim.as_bool(),
             dirty: true,
             phase: 0.0,
@@ -480,12 +483,17 @@ config::set("style", if glass { "glass" } else { "solid" });
                 self.away = Spring::at(1.0);
                 let _ = self.draw();
             }
-            self.gfx.offset(true, 0.0);
+            slide::home(&self.gfx);
         } else if self.slides() {
             return self.retarget();
         }
         if old == State::Hidden {
-            self.off = false;
+            if std::mem::take(&mut self.off) {
+                // A slide leaves the picture aside; it goes back with nothing in sight yet.
+                self.away = Spring::at(1.0);
+                let _ = self.draw();
+                slide::home(&self.gfx);
+            }
             self.raise(self.render);
         }
         self.apply_style();
@@ -1149,7 +1157,8 @@ config::set("style", if glass { "glass" } else { "solid" });
                 }
                 self.dirty = true;
             }
-            WM_DISPLAYCHANGE | WM_DPICHANGED => self.relocate()?,
+            // A game that changes the mode of the screen often does it twice in a row.
+            WM_DISPLAYCHANGE | WM_DPICHANGED => self.moved = Some(Instant::now() + Duration::from_millis(400)),
             WM_APPBAR if w.0 as u32 == ABN_FULLSCREENAPP => {
                 self.check_screen(true);
             }
@@ -1283,6 +1292,12 @@ config::set("style", if glass { "glass" } else { "solid" });
             }
         }
         self.follow_drag();
+        if self.moved.is_some_and(|t| now >= t) {
+            self.moved = None;
+            if place() != (self.area, self.scale) {
+                self.relocate()?;
+            }
+        }
         self.check_screen(false);
         self.step_slide(now)?;
         if self.dots.is_some_and(|(_, t)| now - t >= HOLD) {
@@ -1414,6 +1429,9 @@ config::set("style", if glass { "glass" } else { "solid" });
         }
         if self.cfg.fullscreen_hide {
             wait = wait.min(if self.screen == State::Shown { Duration::from_secs(1) } else { POLL });
+        }
+        if let Some(t) = self.moved {
+            wait = wait.min(t.saturating_duration_since(now));
         }
         if let Some(t) = self.slide.wait(now) {
             wait = wait.min(t);
