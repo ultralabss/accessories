@@ -1,6 +1,6 @@
 # Ultra Frames
 
-Rounded corners and Mac-like buttons for the windows of other programs on Windows 11.
+Rounded corners and Mac-like buttons for the windows of other programs on Windows 11, and liquid glass for those of Windows itself.
 
 ## Build
 
@@ -25,14 +25,17 @@ The window `UltraFrameInput` stands for the program; `WM_CLOSE` on it quits. The
 ## Settings
 
 In `%APPDATA%\Ultra Accessories\island.cfg`, default first. After a change, broadcast the registered window message
-`UltraAccessories.SettingsChanged`. With corners and buttons both off, the process only waits.
+`UltraAccessories.SettingsChanged`. With everything off, the process only waits.
 
 | Key | Values |
 | --- | --- |
-| `win_mac` | `1`, `0`; `0` turns off everything below without changing it |
+| `win_mac` | `1`, `0`; `0` turns off the next three without changing them |
 | `win_round` | `1`, `0` |
 | `win_buttons` | `left`, `right`, `off`; `left` applies to title bars drawn by Windows, others get them on the right |
 | `win_grow` | `1`, `0` (own movement for the green and the yellow button) |
+| `win_glass` | `1`, `0` (liquid glass for File Explorer, Settings, Notepad, Calculator and Clock) |
+| `tree_scroll` | `1`, `0` (the folder tree of File Explorer scrolls sideways) |
+| `win_open` | `normal`, `any`; with `normal` programs that start maximized get an ordinary window |
 
 ## How it works
 
@@ -53,11 +56,20 @@ directly above the window they belong to, so whatever covers the window covers t
   `x | y << 16`, or 0. Without an answer Windows minimizes as usual.
 - **Green button** (`grow.rs`): DWM thumbnails of the old and the new state are scaled and mixed for 0.3 s above the
   window (class `UltraFrameStage`). If anything fails, Windows' own transition runs.
+- **Glass** (`glass.rs`): the background of another program cannot be replaced from outside. The whole window, text
+  included, becomes 16 % transparent (`WS_EX_LAYERED`), a window of the class `UltraFrameGlass` directly under it shows
+  the blurred desktop (Windows' acrylic), and four strips above it draw the light on the edge. It is off while the
+  window is dragged. Windows that are layered already are left alone.
+- **Folder tree** (`tree.rs`): it is an ordinary tree view with `TVS_NOHSCROLL`. That style and Explorer's own sideways
+  movement (`TVS_EX_AUTOHSCROLL`) are taken away.
+- **Opening** (`open.rs`): a resizable window that is maximized within 0.7 s after it first appears goes to its normal
+  place, or to the middle of the work area if that place is as large as the screen or outside it. Windows that were
+  there before us, and maximizing later, are not touched.
 - **Our settings window** draws the same buttons itself; windows of our own exe are left alone.
 - **Games**: nothing is asked or drawn while a program fills the screen. Windows of game engines and everything in the
   folders of Riot Games and Steam games are skipped always.
-- **Undoing** (`keep.rs`): the pictures vanish with the process. The attributes set on other windows are noted in
-  `frames.restore` first and reset at exit, by the guard, or at the next start. Windows cannot be asked for an earlier corner
+- **Undoing** (`keep.rs`): the pictures vanish with the process. What is changed on other windows is noted in
+  `frames.restore` first (`<window>`, `glass <window>`, `tree <tree>`, `tree-auto <tree>`) and reset at exit, by the guard, or at the next start. Windows cannot be asked for an earlier corner
   preference, so all are reset to its default.
 
 ## Limits
@@ -65,6 +77,8 @@ directly above the window they belong to, so whatever covers the window covers t
 - Programs that neither answer `WM_NCHITTEST` for their buttons nor draw the usual symbols, and programs running as administrator, keep their buttons.
 - The snap menu does not open over the green button; Win+Z does. Our movement runs for the green button only, not for a
   double click, Win+Up or F11, which can be noticed only once they have happened.
+- With Windows' transparency effects off, or in battery saver, the glass shows a plain colour instead of the blur.
+- A program that starts maximized can be seen large for a moment before it gets its ordinary window.
 - During a fast drag the buttons can trail the window by a frame.
 
 ## Trying it
@@ -74,4 +88,4 @@ Wine delivers no window events between programs, so build with the feature `poll
 
 Measured on Windows 11 (2026-12-29): Discord, Razer Synapse and Medal answer nothing; Opera, Spotify, Terminal, Claude and
 Notepad answer themselves, File Explorer through a child window. Another process may set the corner preference and the
-transitions. Not yet tried there: the movements, snapped windows, drawn buttons.
+transitions. Not yet tried there: the movements, snapped windows, drawn buttons, glass, the folder tree, opening.
