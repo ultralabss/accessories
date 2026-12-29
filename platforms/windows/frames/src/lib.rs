@@ -390,6 +390,8 @@ mod app {
         frames: HashMap<isize, Frame>,
         /// Whether a window belongs to a game or to us and is left alone, looked up once.
         games: HashMap<isize, bool>,
+        /// Buttons and colour of windows that are minimized or hidden, for when they come back.
+        known: HashMap<isize, (Look, Rgb)>,
         hooks: Vec<HWINEVENTHOOK>,
         moves: HashMap<u32, HWINEVENTHOOK>,
         wall: Wall,
@@ -494,10 +496,31 @@ mod app {
                 pid != me && probe::concerned(*h) && !*games.entry(h.0 as isize).or_insert_with(|| probe::game(*h) || probe::ours(*h))
             });
             games.retain(|h, _| unsafe { IsWindow(Some(HWND(*h as _))) }.as_bool());
-            self.frames.retain(|h, _| all.iter().any(|a| a.0 as isize == *h));
+            let known = &mut self.known;
+            self.frames.retain(|h, f| {
+                let stays = all.iter().any(|a| a.0 as isize == *h);
+                if !stays {
+                    known.extend(f.look.zip(f.colour).map(|k| (*h, k)));
+                }
+                stays
+            });
+            known.retain(|h, _| unsafe { IsWindow(Some(HWND(*h as _))) }.as_bool());
             self.kept.add(&all, self.cfg.round);
             for h in all {
-                self.frames.entry(h.0 as isize).or_insert_with(|| Frame { active: h.0 as isize == self.front, ..Frame::new(h) });
+                let id = h.0 as isize;
+                let (front, known) = (self.front, &mut self.known);
+                self.frames.entry(id).or_insert_with(|| {
+                    let mut f = Frame { active: id == front, ..Frame::new(h) };
+                    if let Some((l, c)) = known.remove(&id) {
+                        // Back from the dock: its buttons are there with it, not a moment later.
+                        (f.look, f.colour, f.show_at) = (Some(l), Some(c), None);
+                        f.zoomed = unsafe { IsZoomed(h) }.as_bool();
+                        f.square = f.zoomed || probe::arranged(h);
+                        f.ask_at = Some(Instant::now() + Duration::from_millis(250));
+                        f.sample_at = vec![Instant::now() + Duration::from_millis(120)];
+                    }
+                    f
+                });
             }
             // One may have come out from behind another.
             let soon = Instant::now() + Duration::from_millis(30);
@@ -561,16 +584,15 @@ mod app {
                     self.follow(id);
                 }
                 EVENT_SYSTEM_MINIMIZESTART | EVENT_OBJECT_HIDE | EVENT_OBJECT_DESTROY | EVENT_OBJECT_CLOAKED => {
-                    if self.frames.remove(&id).is_none() {
-                        return;
-                    }
+                    let Some(f) = self.frames.remove(&id) else { return };
+                    self.known.extend(f.look.zip(f.colour).map(|k| (id, k)));
                 }
                 EVENT_OBJECT_REORDER if id == unsafe { GetDesktopWindow() }.0 as isize => {}
                 // Only whole windows, not the parts inside them.
                 _ if unsafe { GetAncestor(HWND(id as _), GA_ROOT) }.0 as isize != id => return,
                 _ => {}
             }
-            self.scan_at.get_or_insert(Instant::now() + Duration::from_millis(15));
+            self.scan_at.get_or_insert(Instant::now() + Duration::from_millis(5));
         }
 
         fn mouse(&mut self, layer: isize, m: u32, x: i32, y: i32) {
@@ -801,6 +823,7 @@ mod app {
             self.cfg = cfg;
             self.grow = None;
             self.frames.clear();
+            self.known.clear();
             if cfg.off() {
                 self.unhook();
                 self.kept.undo();
@@ -837,7 +860,7 @@ mod app {
             // Left behind by a crash that took the guard with it.
             keep::restore();
             keep::start_guard(prefix);
-            let mut a = App { cfg: Config { round: false, buttons: Buttons::Off, grow: false }, frames: HashMap::new(), games: HashMap::new(), hooks: vec![], moves: HashMap::new(), wall: Wall::default(), kept: Default::default(), scan_at: None, dragged: None, front: 0, rest: false, grow: None, tick: Instant::now() };
+            let mut a = App { cfg: Config { round: false, buttons: Buttons::Off, grow: false }, frames: HashMap::new(), games: HashMap::new(), known: HashMap::new(), hooks: vec![], moves: HashMap::new(), wall: Wall::default(), kept: Default::default(), scan_at: None, dragged: None, front: 0, rest: false, grow: None, tick: Instant::now() };
             a.apply(Config::load());
             'run: loop {
                 let ms = a.wait(Instant::now()).as_millis() as u32;
