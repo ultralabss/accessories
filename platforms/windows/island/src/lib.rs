@@ -3,6 +3,7 @@ mod audio;
 mod capture;
 mod config;
 mod files;
+mod fullscreen;
 mod gfx;
 mod headset;
 mod media;
@@ -16,6 +17,7 @@ mod view;
 
 use gfx::{Consts, Gfx, Target};
 use config::Config;
+use fullscreen::{State, POLL};
 use media::Cmd;
 use shelf::Shelf;
 use sound::Sound;
@@ -242,7 +244,12 @@ struct App {
     hit_x: f32,
     timer: Option<(Instant, f32)>,
     art_id: u32,
-    fullscreen: bool,
+    /// Tells when something covers the whole screen and when the island is called back.
+    watch: fullscreen::Watch,
+    screen: State,
+    checked: Instant,
+    /// The windows are hidden, after the island has left the screen.
+    off: bool,
     reduced: bool,
     dirty: bool,
     phase: f32,
@@ -320,7 +327,10 @@ impl App {
             hit_x: 0.0,
             timer: None,
             art_id: 0,
-            fullscreen: false,
+            watch: Default::default(),
+            screen: State::Shown,
+            checked: Instant::now(),
+            off: false,
             reduced: !anim.as_bool(),
             dirty: true,
             phase: 0.0,
@@ -404,9 +414,7 @@ config::set("style", if glass { "glass" } else { "solid" });
         if new.sounds != old.sounds {
             self.play(Sound::Charge);
         }
-        if new.fullscreen_hide != old.fullscreen_hide {
-            self.show_windows();
-        }
+        self.check_screen(true);
         self.retarget();
         Ok(())
     }
@@ -423,16 +431,47 @@ config::set("style", if glass { "glass" } else { "solid" });
     }
 
     fn hidden(&self) -> bool {
-        self.fullscreen && self.cfg.fullscreen_hide
+        self.screen == State::Hidden
     }
 
-    fn show_windows(&mut self) {
-        unsafe {
-            for h in [self.render, self.input] {
-                let _ = ShowWindow(h, if self.hidden() { SW_HIDE } else { SW_SHOWNOACTIVATE });
-            }
+    /// Follows what is on the screen: leaves for a game or a film and returns when it is called.
+    fn check_screen(&mut self, now: bool) {
+        if !now && self.checked.elapsed() < POLL {
+            return;
         }
-        self.apply_style();
+        self.checked = Instant::now();
+        let (s, cx) = (self.scale, (self.area.left + self.area.right) / 2);
+        let hw = (self.size[0].to.max(240.0) / 2.0 * s) as i32;
+        let zone = RECT { left: cx - hw, top: self.area.top, right: cx + hw, bottom: self.area.top + ((self.top() + self.size[1].to) * s) as i32 };
+        let busy = self.expanded.is_some() || self.pick.is_some();
+        let new = if self.cfg.fullscreen_hide {
+            let m = monitor();
+            let new = self.watch.check(m, zone, busy);
+            self.watch.leave(m);
+            new
+        } else {
+            State::Shown
+        };
+        let old = std::mem::replace(&mut self.screen, new);
+        if new == old {
+            return;
+        }
+        if new == State::Hidden {
+            (self.expanded, self.hover, self.hover_since, self.hold, self.dots) = (None, false, None, None, None);
+            self.press.to = 0.0;
+            // It no longer takes the mouse; the picture follows once it has left the screen.
+            let _ = unsafe { ShowWindow(self.input, SW_HIDE) };
+        } else if old == State::Hidden {
+            self.off = false;
+            for h in [self.render, self.input] {
+                unsafe {
+                    let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
+                    // What covers the screen can be topmost as well.
+                    let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                }
+            }
+            self.apply_style();
+        }
         self.retarget();
     }
 
@@ -611,6 +650,11 @@ config::set("style", if glass { "glass" } else { "solid" });
 
     /// Whether the island is on screen; always, unless it waits behind the screen edge.
     fn shown(&self) -> bool {
+        match self.screen {
+            State::Hidden => return false,
+            State::Called => return true,
+            State::Shown => {}
+        }
         !self.cfg.edge || self.expanded.is_some() || self.transient.is_some() || self.hover || self.hover_since.is_some()
     }
 
@@ -1026,8 +1070,7 @@ config::set("style", if glass { "glass" } else { "solid" });
             }
             WM_DISPLAYCHANGE | WM_DPICHANGED => self.relocate()?,
             WM_APPBAR if w.0 as u32 == ABN_FULLSCREENAPP => {
-                self.fullscreen = l.0 != 0;
-                self.show_windows();
+                self.check_screen(true);
             }
             _ if m == config::changed_message() => self.reload()?,
             _ if m == taskbar_created() => {
@@ -1159,6 +1202,7 @@ config::set("style", if glass { "glass" } else { "solid" });
             }
         }
         self.follow_drag();
+        self.check_screen(false);
         if self.dots.is_some_and(|(_, t)| now - t >= HOLD) {
             self.split_pages();
         }
@@ -1244,7 +1288,12 @@ config::set("style", if glass { "glass" } else { "solid" });
         self.last = now;
         let away = self.away.x >= 1.0 && self.away.to >= 1.0;
         capture::set_active(!away as u32);
-        let hidden = self.hidden() || away;
+        if away && self.screen == State::Hidden && !self.off {
+            self.off = true;
+            let _ = unsafe { ShowWindow(self.render, SW_HIDE) };
+            self.apply_style();
+        }
+        let hidden = self.off || away;
         let draw = !hidden && (moving || bars || self.dirty);
         if draw {
             self.dirty = false;
@@ -1282,6 +1331,9 @@ config::set("style", if glass { "glass" } else { "solid" });
         }
         if self.drag.is_some() {
             wait = wait.min(Duration::from_millis(30));
+        }
+        if self.cfg.fullscreen_hide {
+            wait = wait.min(if self.screen == State::Shown { Duration::from_secs(1) } else { POLL });
         }
         if let Some((_, t)) = self.dots {
             wait = wait.min((t + HOLD).saturating_duration_since(now));
@@ -1453,16 +1505,21 @@ fn brightness(bg: &[u8], (w, h): (u32, u32), (iw, ih): (f32, f32), top: Option<f
 }
 
 /// Top centre of the primary monitor.
+/// The screen the island lives on.
+fn monitor() -> RECT {
+    let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    let _ = unsafe { GetMonitorInfoW(MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY), &mut mi) };
+    mi.rcMonitor
+}
+
 fn place() -> (RECT, f32) {
     unsafe {
         let mon = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
-        let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-        let _ = GetMonitorInfoW(mon, &mut mi);
         let (mut dx, mut dy) = (96, 96);
         let _ = GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
         let s = dx as f32 / 96.0;
         let (w, h) = ((CANVAS.0 * s) as i32, (CANVAS.1 * s) as i32);
-        let m = mi.rcMonitor;
+        let m = monitor();
         let x = m.left + (m.right - m.left - w) / 2;
         (RECT { left: x, top: m.top, right: x + w, bottom: m.top + h }, s)
     }
