@@ -1,5 +1,5 @@
 "use strict";
-const DEFAULTS = { style: "glass", lang: "auto", settings_theme: "auto", accent: "blue", music: "1", volume: "1", power: "1", headset: "1", sounds: "glass", dock: "1", dock_pos: "bottom", dock_size: "48", dock_zoom: "1", dock_preview: "1", bar: "1", bar_place: "corner", bar_date: "ddd dd MM", weather: "1", taskbar: "hide", block: "1", hover: "1", fullscreen_hide: "1", placement: "floating", visibility: "always", shelf_hotkey: "Win+Shift+Z", alarms: "" };
+const DEFAULTS = { style: "glass", lang: "auto", settings_theme: "auto", accent: "blue", music: "1", volume: "1", power: "1", headset: "1", sounds: "glass", dock: "1", dock_pos: "bottom", dock_size: "48", dock_zoom: "1", dock_preview: "1", bar: "1", bar_place: "corner", bar_date: "ddd dd MM", weather: "1", taskbar: "hide", block: "1", win_round: "1", win_buttons: "left", win_grow: "1", hover: "1", fullscreen_hide: "1", placement: "floating", visibility: "always", shelf_hotkey: "Win+Shift+Z", alarms: "" };
 const $ = id => document.getElementById(id);
 const systemDark = matchMedia("(prefers-color-scheme: dark)");
 let state, page = "general", recording = false;
@@ -362,6 +362,17 @@ const PAGES = {
         card(dock ? row("taskbar", tr("taskbar"), null, toggle(tr("taskbar"), val("taskbar") === "hide", on => set("taskbar", on ? "hide" : "keep"))) : null, flag("block", "block")),
       ];
     },
+  },
+  frames: {
+    color: "#5e5ce6",
+    icon: '<rect x="2" y="2.8" width="12" height="10.4" rx="2.4"/><path d="M2 6.2h12"/><circle class="f" cx="4.4" cy="4.6" r=".7"/><circle class="f" cx="6.6" cy="4.6" r=".7"/>',
+    finds: ["win_buttons", "win_grow", "win_round"],
+    intro: true,
+    body: () => [
+      card(row("win_buttons", tr("win_buttons"), tr("win_buttonsNote"), segments("win_buttons", tr("win_buttons"), [["left", tr("left")], ["right", tr("right")], ["off", tr("soundOff")]])),
+        val("win_buttons") === "off" ? null : flag("win_grow", "win_grow", "win_growNote")),
+      card(flag("win_round", "win_round", "win_roundNote")),
+    ],
   },
   alarms: {
     color: "#ff9500",

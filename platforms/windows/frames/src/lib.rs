@@ -1,0 +1,840 @@
+//! Ultra Frames: rounded corners and Mac-like buttons for the windows of other programs.
+//!
+//! Everything is drawn in small windows of our own, placed directly above the window they belong
+//! to. Nothing is injected; see README.md for the limits that follow from that.
+#[cfg(windows)]
+mod config;
+#[cfg(windows)]
+mod grow;
+#[cfg(windows)]
+mod keep;
+#[cfg(windows)]
+mod layer;
+#[cfg(windows)]
+mod paint;
+#[cfg(windows)]
+mod probe;
+#[cfg(windows)]
+mod wall;
+
+#[cfg(windows)]
+pub use app::main;
+#[cfg(windows)]
+use app::{data_dir, log, INPUT};
+
+#[cfg(windows)]
+mod app {
+    use super::{
+        config::{self, Buttons, Config},
+        grow::{self, Grow},
+        keep,
+        layer::{self, Layer},
+        paint::{self, Pic, Rgb},
+        probe::{self, Look, CLOSE, MAX, MIN},
+        wall::Wall,
+    };
+    use std::{
+        cell::RefCell,
+        collections::HashMap,
+        time::{Duration, Instant},
+    };
+    use windows::{
+        core::*,
+        Win32::{
+            Foundation::*,
+            Graphics::Dwm::DwmFlush,
+            System::{Com::*, LibraryLoader::*, Threading::*},
+            UI::{Accessibility::*, Controls::*, HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+        },
+    };
+
+    /// The window that stands for the whole program: receives messages, `WM_CLOSE` quits.
+    pub const INPUT: PCWSTR = w!("UltraFrameInput");
+    /// Windows' own animations have ended by then.
+    const SETTLE: Duration = Duration::from_millis(220);
+    const FADE: f32 = 0.10;
+
+    pub fn data_dir() -> std::path::PathBuf {
+        let d = std::path::PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("Ultra Accessories");
+        let _ = std::fs::create_dir_all(&d);
+        d
+    }
+    pub fn log(s: &str) {
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(data_dir().join("frames.log")) {
+            let _ = writeln!(f, "{s}");
+        }
+    }
+
+    /// Windows calls back while we are asking another program something, so events only queue up.
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum Event {
+        Win(u32, isize),
+        /// Mouse on one of our layers: message and point inside it.
+        Mouse(isize, u32, i32, i32),
+        Settings,
+        Display,
+        Wallpaper,
+        Quit,
+    }
+    thread_local! {
+        static QUEUE: RefCell<Vec<Event>> = const { RefCell::new(vec![]) };
+    }
+    fn push(e: Event) {
+        QUEUE.with_borrow_mut(|q| {
+            if q.last() != Some(&e) {
+                q.push(e);
+            }
+        });
+    }
+
+    extern "system" fn winevent(_: HWINEVENTHOOK, e: u32, h: HWND, object: i32, child: i32, _: u32, _: u32) {
+        if object == OBJID_WINDOW.0 && child == 0 && !h.is_invalid() {
+            push(Event::Win(e, h.0 as isize));
+        }
+    }
+
+    extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+        let at = ((l.0 & 0xffff) as i16 as i32, (l.0 >> 16 & 0xffff) as i16 as i32);
+        match m {
+            WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as _),
+            WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MOUSELEAVE => push(Event::Mouse(h.0 as isize, m, at.0, at.1)),
+            _ => {}
+        }
+        unsafe { DefWindowProcW(h, m, w, l) }
+    }
+    extern "system" fn input_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+        match m {
+            WM_CLOSE => {
+                push(Event::Quit);
+                return LRESULT(0);
+            }
+            WM_QUERYENDSESSION => return LRESULT(1),
+            WM_ENDSESSION if w.0 != 0 => push(Event::Quit),
+            WM_DISPLAYCHANGE | WM_DPICHANGED => push(Event::Display),
+            WM_SETTINGCHANGE if w.0 as u32 == SPI_SETDESKWALLPAPER.0 => push(Event::Wallpaper),
+            WM_SETTINGCHANGE if w.0 as u32 == SPI_SETWORKAREA.0 => push(Event::Display),
+            _ if m == config::changed_message() => push(Event::Settings),
+            _ => {}
+        }
+        unsafe { DefWindowProcW(h, m, w, l) }
+    }
+
+    /// Asks for the buttons again when a program was busy or still starting.
+    const RETRY: [u64; 3] = [700, 3000, 12000];
+
+    struct Frame {
+        h: HWND,
+        rect: RECT,
+        zoomed: bool,
+        /// Snapped, or maximized: Windows leaves these square.
+        square: bool,
+        s: f32,
+        look: Option<Look>,
+        tries: usize,
+        ask_at: Option<Instant>,
+        /// Title bar with our title; only over title bars of Windows.
+        cover: Option<Layer>,
+        /// Keeps the old buttons from being clicked through the cover.
+        guard: Option<Layer>,
+        lights: Option<Layer>,
+        corners: Vec<Layer>,
+        colour: Option<Rgb>,
+        sample_at: Vec<Instant>,
+        hover: Option<usize>,
+        inside: bool,
+        down: Option<usize>,
+        active: bool,
+        title: String,
+        /// Hidden until then, because Windows is animating the window.
+        show_at: Option<Instant>,
+        fade: Option<Instant>,
+        dirty: bool,
+        desk_dirty: bool,
+    }
+
+    fn w(r: RECT) -> i32 {
+        r.right - r.left
+    }
+    fn ht(r: RECT) -> i32 {
+        r.bottom - r.top
+    }
+
+    /// Our buttons from left to right, with the middle of each, and what is drawn under them.
+    struct Row {
+        rect: RECT,
+        mids: Vec<(usize, f32)>,
+        y: f32,
+        left: bool,
+    }
+
+    /// Radius, distance between the middles, distance of the outer one from the side, in dips.
+    const LIGHT: (f32, f32, f32) = (6.0, 20.0, 19.0);
+
+    fn row(f: RECT, s: f32, l: &Look, left: bool) -> Row {
+        let (_, pitch, side) = LIGHT;
+        let y = l.height as f32 / 2.0;
+        if left && l.plain {
+            let wide = ((side + 2.0 * pitch + 15.0) * s) as i32;
+            return Row { rect: RECT { left: f.left, top: f.top, right: f.left + wide, bottom: f.top + l.height }, mids: [CLOSE, MIN, MAX].iter().enumerate().map(|(i, b)| (*b, (side + pitch * i as f32) * s)).collect(), y, left };
+        }
+        // In place of the old ones, close stays in the corner where the hand expects it.
+        let rect = RECT { left: f.right - l.left, top: f.top, right: f.right - l.right, bottom: f.top + l.height };
+        let have: Vec<usize> = [CLOSE, MAX, MIN].into_iter().filter(|b| l.has[*b]).collect();
+        let first = if have.len() == 1 { w(rect) as f32 / 2.0 } else { side * s };
+        Row { rect, mids: have.iter().enumerate().rev().map(|(i, b)| (*b, w(rect) as f32 - first - pitch * i as f32 * s)).collect(), y, left: false }
+    }
+    impl Row {
+        fn at(&self, x: i32, s: f32) -> Option<usize> {
+            let reach = LIGHT.1 / 2.0 * s;
+            // Up to the side of the window, so that a corner can be hit without aiming.
+            let side = |i: usize, m: f32| if self.left { i == 0 && (x as f32) < m } else { i + 1 == self.mids.len() && x as f32 > m };
+            self.mids.iter().enumerate().find(|(i, (_, m))| (x as f32 - m).abs() <= reach || side(*i, *m)).map(|(_, b)| b.0)
+        }
+    }
+
+    fn draw_lights(p: &mut Pic, r: &Row, s: f32, f: &Frame, bg: Rgb) {
+        let light = paint::bright(bg);
+        for &(b, x) in &r.mids {
+            let has = f.look.is_some_and(|l| l.has[b]);
+            let colour: Rgb = if !has || !(f.active || f.inside) {
+                if light { [205, 205, 207] } else { [84, 84, 88] }
+            } else {
+                match b {
+                    CLOSE => [255, 95, 87],
+                    MIN => [254, 188, 46],
+                    _ => [40, 200, 64],
+                }
+            };
+            let colour = if f.down == Some(b) && f.hover == Some(b) { paint::mix(colour, [0; 3], 0.22) } else { colour };
+            let q = LIGHT.0 * s;
+            p.dot(x, r.y, q, paint::mix(colour, [0; 3], 0.14), 1.0);
+            p.dot(x, r.y, q - 0.6 * s, colour, 1.0);
+            if f.inside && has {
+                let ink = paint::mix(colour, [0; 3], 0.62);
+                let (k, line) = (2.5 * s, 1.25 * s);
+                match b {
+                    CLOSE => {
+                        p.line([x - k, r.y - k], [x + k, r.y + k], line, ink, 1.0);
+                        p.line([x - k, r.y + k], [x + k, r.y - k], line, ink, 1.0);
+                    }
+                    MIN => p.line([x - 3.2 * s, r.y], [x + 3.2 * s, r.y], line, ink, 1.0),
+                    _ => {
+                        p.line([x - 3.2 * s, r.y], [x + 3.2 * s, r.y], line, ink, 1.0);
+                        p.line([x, r.y - 3.2 * s], [x, r.y + 3.2 * s], line, ink, 1.0);
+                    }
+                }
+            }
+        }
+    }
+
+    impl Frame {
+        fn new(h: HWND) -> Frame {
+            let now = Instant::now();
+            Frame { h, rect: probe::frame(h), zoomed: false, square: false, s: probe::scale(h), look: None, tries: 0, ask_at: Some(now), cover: None, guard: None, lights: None, corners: vec![], colour: None, sample_at: vec![], hover: None, inside: false, down: None, active: false, title: probe::title(h), show_at: Some(now + SETTLE), fade: None, dirty: true, desk_dirty: true }
+        }
+        fn layers(&self) -> Vec<HWND> {
+            // From the lowest up.
+            [&self.cover, &self.guard, &self.lights].into_iter().flatten().chain(&self.corners).filter(|l| l.shown).map(|l| l.hwnd).collect()
+        }
+        fn each(&mut self, mut f: impl FnMut(&mut Layer)) {
+            [&mut self.cover, &mut self.guard, &mut self.lights].into_iter().flatten().chain(&mut self.corners).for_each(&mut f);
+        }
+        fn hide(&mut self) {
+            self.each(|l| l.show(false));
+            (self.hover, self.down, self.inside) = (None, None, false);
+        }
+        fn settle(&mut self) {
+            self.hide();
+            self.show_at = Some(Instant::now() + SETTLE);
+            self.dirty = true;
+            self.desk_dirty = true;
+        }
+        fn left(&self, cfg: &Config) -> bool {
+            cfg.buttons == Buttons::Left && self.look.is_some_and(|l| l.plain)
+        }
+
+        /// Reads the title bar's colour beside the old buttons, where nothing of ours lies.
+        fn sample(&mut self) {
+            let Some(l) = self.look else { return };
+            let (x, y) = (self.rect.right - l.left - 2, self.rect.top + 4);
+            let n = l.height - 8;
+            let seen = |y| unsafe { GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT) == self.h };
+            if n < 3 || !seen(y) || !seen(y + n - 1) {
+                return;
+            }
+            let c = paint::screen(x, y, 1, n).and_then(|v| paint::main_colour(&v));
+            if c.is_some() && c != self.colour {
+                self.colour = c;
+                self.dirty = true;
+            }
+        }
+
+        fn draw_buttons(&mut self, cfg: &Config) -> Result<()> {
+            let (Some(l), Some(bg)) = (self.look, self.colour) else { return Ok(()) };
+            let (f, s, left) = (self.rect, self.s, self.left(cfg));
+            let alpha = self.alpha();
+            let r = row(f, s, &l, left);
+            // Windows' own rounding under ours, and its thin border at the top.
+            let round = if self.square { 0.0 } else { 8.0 * s - 1.0 };
+            let edge = if self.zoomed { 0 } else { 1 };
+            if left {
+                let mut p = Pic::new(w(f) - 2 * edge, l.height - edge);
+                p.fill(bg);
+                p.round_top(round, true, true);
+                let gap = p.w + edge - l.left;
+                p.clear_columns(gap - 4, gap);
+                let ink = if paint::bright(bg) { [0; 3] } else { [255; 3] };
+                // Clear of our buttons on the left and of the seen-through gap on the right.
+                p.text(&self.title, 13.0 * s, p.w / 2, w(r.rect), gap - (10.0 * s) as i32, ink, if self.active { 0.86 } else { 0.45 });
+                let c = match &mut self.cover {
+                    Some(c) => c,
+                    None => self.cover.insert(Layer::new(false)?),
+                };
+                c.draw(f.left + edge, f.top + edge, p, alpha);
+                let g = match &mut self.guard {
+                    Some(g) => g,
+                    None => self.guard.insert(Layer::new(true)?),
+                };
+                g.draw(f.right - l.left, f.top + edge, Pic::catcher(l.left - l.right, l.height - edge), 255);
+            } else {
+                (self.cover, self.guard) = (None, None);
+            }
+            let mut p = if left { Pic::catcher(w(r.rect), ht(r.rect)) } else { Pic::new(w(r.rect), ht(r.rect)) };
+            if !left {
+                p.fill(bg);
+                if l.right == 0 {
+                    p.round_top(round, false, true);
+                }
+                if edge == 1 {
+                    // The border of the window stays in sight.
+                    p.px[..p.w as usize].fill(0);
+                }
+            }
+            draw_lights(&mut p, &r, s, self, bg);
+            let g = match &mut self.lights {
+                Some(g) => g,
+                None => self.lights.insert(Layer::new(true)?),
+            };
+            g.draw(r.rect.left, r.rect.top, p, alpha);
+            Ok(())
+        }
+
+        fn draw_corners(&mut self, wall: &mut Wall) -> Result<()> {
+            let (f, r) = (self.rect, 12.0 * self.s);
+            let n = r.ceil() as i32;
+            let m = probe::monitor(self.h).rcMonitor;
+            while self.corners.len() < 4 {
+                self.corners.push(Layer::new(false)?);
+            }
+            let alpha = self.alpha();
+            for (i, c) in self.corners.iter_mut().enumerate() {
+                let (right, bottom) = (i % 2 == 1, i > 1);
+                let (x, y) = (if right { f.right - n } else { f.left }, if bottom { f.bottom - n } else { f.top });
+                c.draw(x, y, paint::corner(n, r, right, bottom, &wall.corner(x, y, n, right, bottom, m)), alpha);
+            }
+            Ok(())
+        }
+
+        fn alpha(&self) -> u8 {
+            self.fade.map_or(255, |t| (t.elapsed().as_secs_f32() / FADE * 255.0).min(255.0) as u8)
+        }
+    }
+
+    struct App {
+        cfg: Config,
+        frames: HashMap<isize, Frame>,
+        /// Whether a window belongs to a game, looked up once.
+        games: HashMap<isize, bool>,
+        hooks: Vec<HWINEVENTHOOK>,
+        moves: HashMap<u32, HWINEVENTHOOK>,
+        wall: Wall,
+        kept: keep::Rounded,
+        scan_at: Option<Instant>,
+        dragged: Option<isize>,
+        front: isize,
+        /// A program fills the screen; nothing is asked or drawn until it is gone.
+        rest: bool,
+        grow: Option<Grow>,
+        tick: Instant,
+    }
+
+    unsafe extern "system" fn collect(h: HWND, l: LPARAM) -> BOOL {
+        unsafe { &mut *(l.0 as *mut Vec<HWND>) }.push(h);
+        true.into()
+    }
+
+    impl App {
+        fn hook(&mut self) {
+            let groups = [
+                (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
+                (EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND),
+                (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
+                (EVENT_OBJECT_DESTROY, EVENT_OBJECT_REORDER),
+                (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED),
+            ];
+            self.unhook();
+            // At rest only the question which window is in front remains.
+            let n = if self.rest { 1 } else { groups.len() };
+            self.hooks = groups[..n].iter().map(|(a, b)| unsafe { SetWinEventHook(*a, *b, None, Some(winevent), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS) }).collect();
+        }
+        fn unhook(&mut self) {
+            for k in self.hooks.drain(..).chain(self.moves.drain().map(|m| m.1)) {
+                let _ = unsafe { UnhookWinEvent(k) };
+            }
+        }
+        /// Movement and titles only from threads that own one of the windows. For the whole system
+        /// there would be an event for every movement of the mouse.
+        fn hook_moves(&mut self) {
+            let want: HashMap<u32, u32> = self.frames.values().map(|f| {
+                let mut pid = 0;
+                (unsafe { GetWindowThreadProcessId(f.h, Some(&mut pid)) }, pid)
+            }).collect();
+            self.moves.retain(|t, k| {
+                let keep = want.contains_key(t);
+                if !keep {
+                    let _ = unsafe { UnhookWinEvent(*k) };
+                }
+                keep
+            });
+            for (t, p) in want {
+                self.moves.entry(t).or_insert_with(|| unsafe { SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_NAMECHANGE, None, Some(winevent), p, t, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS) });
+            }
+        }
+
+        fn front(&mut self) {
+            let h = unsafe { GetForegroundWindow() };
+            if h.is_invalid() {
+                return;
+            }
+            let id = h.0 as isize;
+            let rest = probe::fills(h);
+            if rest != self.rest {
+                self.rest = rest;
+                if rest {
+                    self.grow = None;
+                }
+                self.hook();
+                self.scan_at = Some(Instant::now());
+            }
+            if id == self.front {
+                return;
+            }
+            let now = Instant::now();
+            for i in [self.front, id] {
+                if let Some(f) = self.frames.get_mut(&i) {
+                    f.active = i == id;
+                    f.dirty = true;
+                    // The title bar changes its colour with a short transition.
+                    f.sample_at = [30, 130, 300].map(|t| now + Duration::from_millis(t)).into();
+                    if f.look.is_none() && f.tries >= RETRY.len() && i == id {
+                        f.tries = RETRY.len() - 1;
+                        f.ask_at = Some(now);
+                    }
+                }
+            }
+            self.front = id;
+        }
+
+        fn scan(&mut self) {
+            if self.rest || self.cfg.off() {
+                return;
+            }
+            let mut all: Vec<HWND> = vec![];
+            let _ = unsafe { EnumWindows(Some(collect), LPARAM(&mut all as *mut _ as _)) };
+            let me = unsafe { GetCurrentProcessId() };
+            let games = &mut self.games;
+            all.retain(|h| {
+                let mut pid = 0;
+                unsafe { GetWindowThreadProcessId(*h, Some(&mut pid)) };
+                pid != me && probe::concerned(*h) && !*games.entry(h.0 as isize).or_insert_with(|| probe::game(*h))
+            });
+            games.retain(|h, _| unsafe { IsWindow(Some(HWND(*h as _))) }.as_bool());
+            self.frames.retain(|h, _| all.iter().any(|a| a.0 as isize == *h));
+            self.kept.add(&all, self.cfg.round);
+            for h in all {
+                self.frames.entry(h.0 as isize).or_insert_with(|| Frame { active: h.0 as isize == self.front, ..Frame::new(h) });
+            }
+            self.hook_moves();
+        }
+
+        /// Brings a frame in line with where its window is.
+        fn follow(&mut self, id: isize) {
+            let Some(f) = self.frames.get_mut(&id) else { return };
+            if self.grow.as_ref().is_some_and(|g| g.target == f.h) {
+                return;
+            }
+            let (r, s) = (probe::frame(f.h), probe::scale(f.h));
+            let zoomed = unsafe { IsZoomed(f.h) }.as_bool();
+            let square = zoomed || probe::arranged(f.h);
+            if (r, s, zoomed, square) == (f.rect, f.s, f.zoomed, f.square) {
+                return;
+            }
+            let was = f.rect;
+            let same = (w(r), ht(r)) == (w(was), ht(was));
+            let other = zoomed != f.zoomed || s != f.s;
+            (f.rect, f.s, f.zoomed, f.square) = (r, s, zoomed, square);
+            if other {
+                // The buttons may have another size now.
+                (f.tries, f.ask_at) = (0, Some(Instant::now() + Duration::from_millis(60)));
+            }
+            if other || !same && self.dragged != Some(id) {
+                f.settle();
+            } else if same && !f.dirty && !square {
+                let (dx, dy) = (r.left - was.left, r.top - was.top);
+                f.each(|l| l.place(l.rect.left + dx, l.rect.top + dy));
+            } else {
+                f.dirty = true;
+                f.desk_dirty = true;
+            }
+        }
+
+        fn window_event(&mut self, e: u32, id: isize) {
+            match e {
+                EVENT_OBJECT_LOCATIONCHANGE => return self.follow(id),
+                EVENT_OBJECT_NAMECHANGE => {
+                    if let Some(f) = self.frames.get_mut(&id) {
+                        let t = probe::title(f.h);
+                        if t != f.title {
+                            (f.title, f.dirty) = (t, true);
+                        }
+                    }
+                    return;
+                }
+                EVENT_SYSTEM_FOREGROUND => self.front(),
+                EVENT_SYSTEM_MOVESIZESTART => self.dragged = Some(id),
+                EVENT_SYSTEM_MOVESIZEEND => {
+                    self.dragged = None;
+                    self.follow(id);
+                }
+                EVENT_SYSTEM_MINIMIZESTART | EVENT_OBJECT_HIDE | EVENT_OBJECT_DESTROY | EVENT_OBJECT_CLOAKED => {
+                    if self.frames.remove(&id).is_none() {
+                        return;
+                    }
+                }
+                EVENT_OBJECT_REORDER if id == unsafe { GetDesktopWindow() }.0 as isize => {}
+                // Only whole windows, not the parts inside them.
+                _ if unsafe { GetAncestor(HWND(id as _), GA_ROOT) }.0 as isize != id => return,
+                _ => {}
+            }
+            self.scan_at.get_or_insert(Instant::now() + Duration::from_millis(15));
+        }
+
+        fn mouse(&mut self, layer: isize, m: u32, x: i32, y: i32) {
+            let Some(f) = self.frames.values_mut().find(|f| [&f.lights, &f.guard].into_iter().flatten().any(|l| l.hwnd.0 as isize == layer)) else { return };
+            let Some(l) = f.look else { return };
+            let on_guard = f.guard.as_ref().is_some_and(|g| g.hwnd.0 as isize == layer);
+            let r = row(f.rect, f.s, &l, f.left(&self.cfg));
+            let over = if on_guard || y < 0 || y >= ht(r.rect) || x < 0 || x >= w(r.rect) { None } else { r.at(x, f.s).filter(|b| l.has[*b]) };
+            let old = (f.hover, f.down, f.inside);
+            match m {
+                WM_MOUSEMOVE => {
+                    let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: HWND(layer as _), dwHoverTime: 0 };
+                    let _ = unsafe { TrackMouseEvent(&mut t) };
+                    (f.hover, f.inside) = (over, over.is_some());
+                }
+                WM_MOUSELEAVE => (f.hover, f.inside, f.down) = (None, false, None),
+                WM_LBUTTONDOWN if over.is_some() => (f.hover, f.inside, f.down) = (over, true, over),
+                WM_LBUTTONDOWN => {
+                    // Beside the buttons the title bar is for dragging.
+                    let mut p = POINT::default();
+                    unsafe {
+                        let _ = GetCursorPos(&mut p);
+                        let _ = SetForegroundWindow(f.h);
+                        let at = LPARAM(((p.y as u16 as u32) << 16 | p.x as u16 as u32) as isize);
+                        let _ = PostMessageW(Some(f.h), WM_NCLBUTTONDOWN, WPARAM(HTCAPTION as usize), at);
+                    }
+                }
+                WM_LBUTTONUP => {
+                    if let Some(b) = f.down.take().filter(|b| over == Some(*b)) {
+                        let h = f.h;
+                        f.dirty = true;
+                        return self.press(h, b);
+                    }
+                }
+                _ => {}
+            }
+            f.dirty |= old != (f.hover, f.down, f.inside);
+        }
+
+        fn press(&mut self, h: HWND, b: usize) {
+            unsafe {
+                if !IsWindowEnabled(h).as_bool() {
+                    // A dialog of the program waits for an answer first.
+                    let _ = SetForegroundWindow(GetLastActivePopup(h));
+                    return;
+                }
+                if b == MAX {
+                    let _ = SetForegroundWindow(h);
+                    if self.cfg.grow && self.grow.is_none() {
+                        match Grow::start(h) {
+                            Ok(g) => {
+                                self.grow = Some(g);
+                                if let Some(f) = self.frames.get_mut(&(h.0 as isize)) {
+                                    f.hide();
+                                }
+                                return;
+                            }
+                            Err(e) => log(&format!("no animation: {e}")),
+                        }
+                    }
+                }
+                let cmd = match b {
+                    CLOSE => SC_CLOSE,
+                    MIN => SC_MINIMIZE,
+                    _ if IsZoomed(h).as_bool() => SC_RESTORE,
+                    _ => SC_MAXIMIZE,
+                };
+                if let Err(e) = PostMessageW(Some(h), WM_SYSCOMMAND, WPARAM(cmd as usize), LPARAM(0)) {
+                    log(&format!("button: {e}"));
+                }
+            }
+        }
+
+        fn update(&mut self, now: Instant) {
+            let slow = now - self.tick >= Duration::from_secs(1);
+            if slow {
+                self.tick = now;
+                self.front();
+            }
+            if self.scan_at.is_some_and(|t| t <= now) {
+                self.scan_at = None;
+                self.scan();
+            }
+            if self.rest {
+                return;
+            }
+            if self.grow.as_mut().is_some_and(|g| !g.step()) {
+                let id = self.grow.take().map_or(0, |g| g.target.0 as isize);
+                self.follow(id);
+                if let Some(f) = self.frames.get_mut(&id) {
+                    // Nothing moves any more.
+                    f.show_at = Some(now + Duration::from_millis(40));
+                }
+            }
+            if slow {
+                // Some programs move without telling.
+                for id in self.frames.keys().copied().collect::<Vec<_>>() {
+                    self.follow(id);
+                }
+            }
+            let growing = self.grow.as_ref().map(|g| g.target);
+            for f in self.frames.values_mut().filter(|f| Some(f.h) != growing) {
+                if f.ask_at.is_some_and(|t| t <= now) {
+                    f.look = if self.cfg.buttons == Buttons::Off { None } else { probe::look(f.h, f.s) };
+                    f.ask_at = if f.look.is_none() && self.cfg.buttons != Buttons::Off { RETRY.get(f.tries).map(|t| now + Duration::from_millis(*t)) } else { None };
+                    f.tries += 1;
+                    if f.look.is_none() {
+                        (f.cover, f.guard, f.lights) = (None, None, None);
+                    }
+                    f.sample_at = vec![now];
+                    f.dirty = true;
+                }
+                if f.show_at.is_some_and(|t| t > now) {
+                    continue;
+                }
+                let shows = f.show_at.take().is_some();
+                if shows {
+                    f.fade = Some(now);
+                    f.dirty = true;
+                }
+                if shows || f.sample_at.iter().any(|t| *t <= now) || slow && (f.active || f.colour.is_none()) {
+                    f.sample_at.retain(|t| *t > now);
+                    f.sample();
+                    f.desk_dirty |= slow || shows;
+                }
+                if std::mem::take(&mut f.dirty) {
+                    if let Err(e) = f.draw_buttons(&self.cfg) {
+                        log(&format!("buttons: {e}"));
+                    }
+                }
+                if !(f.square && self.cfg.round) {
+                    f.corners.clear();
+                } else if std::mem::take(&mut f.desk_dirty) {
+                    if let Err(e) = f.draw_corners(&mut self.wall) {
+                        log(&format!("corners: {e}"));
+                    }
+                }
+                if f.fade.is_some() {
+                    let a = f.alpha();
+                    if a == 255 {
+                        f.fade = None;
+                    }
+                    let guard = f.guard.as_ref().map(|g| g.hwnd);
+                    f.each(|l| if Some(l.hwnd) != guard { l.fade(a) });
+                }
+                f.each(|l| l.show(true));
+                layer::stack(f.h, &f.layers());
+            }
+        }
+
+        /// Stands in for the events, which Wine does not deliver between programs.
+        #[cfg(feature = "poll")]
+        fn poll(&mut self) {
+            self.front();
+            for id in self.frames.keys().copied().collect::<Vec<_>>() {
+                self.follow(id);
+            }
+            self.scan_at.get_or_insert(Instant::now() + Duration::from_millis(50));
+        }
+
+        #[cfg_attr(feature = "poll", allow(unused_variables))]
+        fn wait(&self, now: Instant) -> Duration {
+            #[cfg(feature = "poll")]
+            return Duration::from_millis(10);
+            #[cfg(not(feature = "poll"))]
+            self.next(now)
+        }
+        #[cfg_attr(feature = "poll", allow(dead_code))]
+        fn next(&self, now: Instant) -> Duration {
+            if self.grow.is_some() {
+                return Duration::ZERO;
+            }
+            let mut w = Duration::from_secs(1);
+            if self.cfg.off() {
+                return w * 60;
+            }
+            let mut due = |t: Option<Instant>| {
+                if let Some(t) = t {
+                    w = w.min(t.saturating_duration_since(now));
+                }
+            };
+            due(self.scan_at);
+            if !self.rest {
+                for f in self.frames.values() {
+                    due(f.show_at);
+                    due(f.ask_at);
+                    f.sample_at.iter().for_each(|t| due(Some(*t)));
+                    due((f.dirty && f.show_at.is_none() || f.fade.is_some()).then(|| now + Duration::from_millis(8)));
+                }
+            }
+            w
+        }
+
+        fn apply(&mut self, cfg: Config) {
+            if self.cfg.round != cfg.round {
+                self.kept.undo();
+            }
+            self.cfg = cfg;
+            self.grow = None;
+            self.frames.clear();
+            if cfg.off() {
+                self.unhook();
+                self.kept.undo();
+            } else {
+                self.front();
+                self.hook();
+                self.scan_at = Some(Instant::now());
+            }
+        }
+    }
+
+    fn message_window() -> Result<HWND> {
+        unsafe {
+            // A copy that is already running gives way.
+            for _ in 0..60 {
+                let Ok(h) = FindWindowW(INPUT, None) else { break };
+                let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            let i: HINSTANCE = GetModuleHandleW(None)?.into();
+            let arrow = LoadCursorW(None, IDC_ARROW)?;
+            for (name, p) in [(INPUT, input_proc as extern "system" fn(_, _, _, _) -> _), (layer::CLASS, proc), (grow::CLASS, proc)] {
+                RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(std::mem::transmute::<extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT, unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT>(p)), hInstance: i, hCursor: arrow, lpszClassName: name, ..Default::default() });
+            }
+            CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, INPUT, None, WS_POPUP, 0, 0, 0, 0, None, None, Some(i), None)
+        }
+    }
+
+    fn run(prefix: &[&str]) -> Result<()> {
+        unsafe {
+            let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+            let input = message_window()?;
+            // Left behind by a crash that took the guard with it.
+            keep::restore();
+            keep::start_guard(prefix);
+            let mut a = App { cfg: Config { round: false, buttons: Buttons::Off, grow: false }, frames: HashMap::new(), games: HashMap::new(), hooks: vec![], moves: HashMap::new(), wall: Wall::default(), kept: Default::default(), scan_at: None, dragged: None, front: 0, rest: false, grow: None, tick: Instant::now() };
+            a.apply(Config::load());
+            'run: loop {
+                let ms = a.wait(Instant::now()).as_millis() as u32;
+                if a.grow.is_some() {
+                    // One frame of the screen.
+                    let _ = DwmFlush();
+                } else {
+                    MsgWaitForMultipleObjectsEx(None, ms + 1, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+                }
+                let mut m = MSG::default();
+                while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+                    let _ = TranslateMessage(&m);
+                    DispatchMessageW(&m);
+                }
+                for e in QUEUE.take() {
+                    match e {
+                        Event::Win(e, h) => a.window_event(e, h),
+                        Event::Mouse(h, m, x, y) => a.mouse(h, m, x, y),
+                        Event::Settings => {
+                            let c = Config::load();
+                            if c != a.cfg {
+                                a.apply(c);
+                            }
+                        }
+                        Event::Display | Event::Wallpaper => {
+                            a.wall.forget();
+                            for id in a.frames.keys().copied().collect::<Vec<_>>() {
+                                a.follow(id);
+                            }
+                            // The new picture fades in.
+                            let t = Instant::now() + Duration::from_millis(900);
+                            a.frames.values_mut().for_each(|f| {
+                                f.desk_dirty = true;
+                                f.sample_at.push(t);
+                            });
+                        }
+                        Event::Quit => break 'run,
+                    }
+                }
+                #[cfg(feature = "poll")]
+                a.poll();
+                a.update(Instant::now());
+            }
+            a.grow = None;
+            a.frames.clear();
+            a.unhook();
+            a.kept.undo();
+            let _ = DestroyWindow(input);
+            Ok(())
+        }
+    }
+
+    /// `prefix` holds the arguments with which the program that contains this one gets here again.
+    pub fn main(prefix: &[&str], args: &[String]) {
+        match args.iter().map(|a| a.as_str()).collect::<Vec<_>>()[..] {
+            ["--guard", pid] => return keep::guard(pid.parse().unwrap_or(0)),
+            ["--restore"] => return keep::restore(),
+            _ => {}
+        }
+        // Started anew with every sign-in, so the log cannot grow without end.
+        let _ = std::fs::remove_file(data_dir().join("frames.log"));
+        std::panic::set_hook(Box::new(|p| log(&format!("crash: {p}"))));
+        if let Err(e) = run(prefix) {
+            log(&format!("stopped: {e}"));
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn buttons_in_the_corner() {
+            let f = RECT { left: 100, top: 50, right: 1100, bottom: 800 };
+            let l = Look { plain: true, left: 138, right: 0, height: 30, has: [true; 3] };
+            let r = row(f, 1.0, &l, true);
+            assert_eq!((r.at(0, 1.0), r.at(39, 1.0), r.at(59, 1.0), r.at(73, 1.0)), (Some(CLOSE), Some(MIN), Some(MAX), None));
+            let r = row(f, 1.0, &l, false);
+            assert_eq!((r.rect.left, r.rect.right), (962, 1100));
+            assert_eq!((r.at(137, 1.0), r.at(99, 1.0), r.at(79, 1.0), r.at(10, 1.0)), (Some(CLOSE), Some(MAX), Some(MIN), None));
+        }
+    }
+}

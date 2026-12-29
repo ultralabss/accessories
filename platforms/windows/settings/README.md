@@ -8,6 +8,7 @@ libraries from the neighbouring folders. Each part runs as its own process of th
 | none | everything: the bar and the island |
 | `--island` | Dynamic Island |
 | `--bar` | dock and top bar; `--bar --restore` brings the Windows taskbar back by hand |
+| `--frames` | corners and buttons of other programs' windows; `--frames --restore` resets them by hand |
 | `--settings` | the settings window, only while it is open |
 | `--optimize …` | started by the settings window with administrator rights for one change, see `../optimize` |
 
@@ -56,6 +57,9 @@ message `UltraAccessories.SettingsChanged`; the others then reread the file.
 | `weather_place` | empty (Windows location) or `latitude,longitude`; not in the window |
 | `taskbar` | `hide`, `keep`: the Windows taskbar while the app runs |
 | `block` | `1`, `0`: keep dragged windows out of the bar and the dock |
+| `win_round` | `1`, `0`: rounded corners, also when maximized |
+| `win_buttons` | `left`, `right`, `off`: Mac-style buttons |
+| `win_grow` | `1`, `0`: own animation of the green button |
 | `settings_theme` | `auto`, `light`, `dark`: this window only |
 | `accent` | `blue`, `purple`, `pink`, `red`, `orange`, `yellow`, `green`, `gray`, `windows` (the Windows accent color): this window only |
 

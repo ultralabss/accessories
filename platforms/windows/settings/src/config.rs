@@ -37,11 +37,12 @@ pub fn valid(key: &str, value: &str) -> bool {
         "visibility" => matches!(value, "always" | "edge"),
         "settings_theme" => matches!(value, "auto" | "light" | "dark"),
         "music" | "volume" | "power" | "headset" | "hover" | "fullscreen_hide" => matches!(value, "0" | "1"),
-        "dock" | "dock_zoom" | "dock_preview" | "bar" | "weather" | "block" => matches!(value, "0" | "1"),
+        "dock" | "dock_zoom" | "dock_preview" | "bar" | "weather" | "block" | "win_round" | "win_grow" => matches!(value, "0" | "1"),
         "dock_pos" => matches!(value, "bottom" | "left" | "right"),
         "dock_size" => value.parse::<u32>().is_ok_and(|n| (28..=80).contains(&n)),
         "bar_place" => matches!(value, "corner" | "island" | "dock"),
         "bar_date" => (1..=40).contains(&value.len()) && value.chars().all(|c| "dMy .,/-".contains(c)),
+        "win_buttons" => matches!(value, "left" | "right" | "off"),
         "taskbar" => matches!(value, "hide" | "keep"),
         "alarms" => value.is_empty() || (value.split(',').all(time) && value.split(',').count() <= 4),
         "shelf_hotkey" => value.is_empty() || hotkey(value).is_some(),
@@ -121,10 +122,10 @@ mod tests {
 
     #[test]
     fn checks_values() {
-        for (k, v) in [("alarms", ""), ("alarms", "07:00,23:59"), ("shelf_hotkey", ""), ("shelf_hotkey", "Win+Shift+Z"), ("shelf_hotkey", "Shift+F9"), ("hover", "0"), ("placement", "attached"), ("dock_size", "80"), ("bar_date", "ddd d MMM")] {
+        for (k, v) in [("alarms", ""), ("alarms", "07:00,23:59"), ("shelf_hotkey", ""), ("shelf_hotkey", "Win+Shift+Z"), ("shelf_hotkey", "Shift+F9"), ("hover", "0"), ("placement", "attached"), ("dock_size", "80"), ("win_buttons", "off"), ("bar_date", "ddd d MMM")] {
             assert!(valid(k, v), "{k}={v}");
         }
-        for (k, v) in [("alarms", "24:00"), ("alarms", "7:00"), ("alarms", "07:60"), ("alarms", "07:00,"), ("shelf_hotkey", "Shift+Z"), ("shelf_hotkey", "Z"), ("shelf_hotkey", "Ctrl+Ctrl+Z"), ("shelf_hotkey", "F9"), ("shelf_hotkey", "Ctrl+F25"), ("alarms", "01:00,02:00,03:00,04:00,05:00"), ("style", "x\ny=1"), ("other", "1"), ("dock_size", "81"), ("bar_date", "HH:mm")] {
+        for (k, v) in [("alarms", "24:00"), ("alarms", "7:00"), ("alarms", "07:60"), ("alarms", "07:00,"), ("shelf_hotkey", "Shift+Z"), ("shelf_hotkey", "Z"), ("shelf_hotkey", "Ctrl+Ctrl+Z"), ("shelf_hotkey", "F9"), ("shelf_hotkey", "Ctrl+F25"), ("alarms", "01:00,02:00,03:00,04:00,05:00"), ("style", "x\ny=1"), ("other", "1"), ("dock_size", "81"), ("win_buttons", "top"), ("bar_date", "HH:mm")] {
             assert!(!valid(k, v), "{k}={v}");
         }
         assert_eq!(hotkey("Win+Shift+Z"), Some((12, 0x5a)));

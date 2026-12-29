@@ -8,5 +8,6 @@ Small, fast tools that improve the desktop. One repository for all platforms.
 | `platforms/windows/settings` | the settings window and the single exe with all parts (Rust, Tauri 2) |
 | `platforms/windows/optimize` | reversible switches for Copilot, telemetry, ads and background work (Rust library) |
 | `platforms/windows/bar` | Ultra Bar, a dock and a top bar in place of the taskbar (Rust, prototype) |
+| `platforms/windows/frames` | Ultra Frames, rounded corners and Mac-like buttons for all windows (Rust, prototype) |
 | `platforms/linux` | not started |
 | `platforms/mac` | not started |
