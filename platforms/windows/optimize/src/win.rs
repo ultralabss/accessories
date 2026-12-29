@@ -672,6 +672,10 @@ pub fn restore_app(package: &str) -> Res<bool> {
     open(&format!("ms-windows-store://pdp/?PFN={family}")).map(|_| true)
 }
 
+#[path = "win_startup.rs"]
+mod startup;
+pub use startup::{elevated_startup, set_startup, startup};
+
 // Load
 
 pub fn load() -> Load {

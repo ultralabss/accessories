@@ -38,10 +38,19 @@ whether the rules work and fails when they do not. The rules we added are listed
 `rebuild_index()` restarts the service and resets the catalog. It is not a switch and has no undo; Windows builds the index
 again by itself.
 
+## Startup and load
+
+`src/startup.rs` and `src/win_startup.rs` list what starts with Windows (`Run`, the Startup folders, sign-in tasks of other
+companies, Store apps) and turn it off the way Task Manager does, in `StartupApproved`. That state is Windows' own, so there
+is no backup and "undo everything" does not touch it. Windows, drivers, antivirus and anticheat have no switch, and the
+administrator process refuses them too. The load comes from one question about all processes, asked twice a second apart.
+
 ## Administrator rights
 
 The window has none. For changes that need them the crate starts the same program again as
-`--optimize on|off|undo <SID> <ids>` or `--optimize rebuild-index` and Windows asks the user. That process accepts only ids from the table.
+`--optimize on|off|undo <SID> <ids>` `--optimize rebuild-index` or
+`--optimize startup on|off <ids>` and Windows asks the user. That process accepts only ids from the table and
+startup entries that exist.
 So `ultra_optimize::elevated()` must be the first call in `main`.
 
 ## Tests

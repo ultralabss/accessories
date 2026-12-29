@@ -36,8 +36,8 @@ pub fn valid(key: &str, value: &str) -> bool {
         "placement" => matches!(value, "floating" | "attached"),
         "visibility" => matches!(value, "always" | "edge"),
         "settings_theme" => matches!(value, "auto" | "light" | "dark"),
-        "music" | "volume" | "power" | "headset" | "mic" | "sharing" | "hover" | "fullscreen_hide" => matches!(value, "0" | "1"),
-        "desktop" | "dock" | "dock_zoom" | "dock_preview" | "dock_desktop" | "bar" | "weather" | "block" | "tray_menus" | "win_mac" | "win_round" | "win_grow" | "search" | "search_key" | "search_files" | "search_web" | "search_clip" => matches!(value, "0" | "1"),
+        "music" | "volume" | "power" | "headset" | "mic" | "sharing" | "vpn" | "hover" | "fullscreen_hide" => matches!(value, "0" | "1"),
+        "desktop" | "desktop_menu" | "dock" | "dock_zoom" | "dock_preview" | "dock_desktop" | "bar" | "weather" | "block" | "tray_menus" | "win_mac" | "win_round" | "win_grow" | "search" | "search_key" | "search_files" | "search_web" | "search_clip" => matches!(value, "0" | "1"),
         // Empty: the icons lie as Windows has them.
         "desktop_sort" => matches!(value, "" | "none" | "grid" | "name" | "kind" | "opened" | "added" | "modified" | "created" | "size" | "tags" | "az" | "za"),
         "dock_pos" => matches!(value, "bottom" | "left" | "right"),
@@ -125,7 +125,7 @@ mod tests {
 
     #[test]
     fn checks_values() {
-        for (k, v) in [("alarms", ""), ("alarms", "07:00,23:59"), ("shelf_hotkey", ""), ("shelf_hotkey", "Win+Shift+Z"), ("shelf_hotkey", "Shift+F9"), ("hover", "0"), ("placement", "attached"), ("dock_size", "80"), ("win_buttons", "off"), ("desktop_sort", ""), ("desktop_sort", "za"), ("win_mac", "0"), ("search_key", "0"), ("control_center", "windows"), ("bar_date", "ddd d MMM")] {
+        for (k, v) in [("alarms", ""), ("alarms", "07:00,23:59"), ("shelf_hotkey", ""), ("shelf_hotkey", "Win+Shift+Z"), ("shelf_hotkey", "Shift+F9"), ("hover", "0"), ("placement", "attached"), ("dock_size", "80"), ("win_buttons", "off"), ("desktop_menu", "0"), ("desktop_sort", ""), ("desktop_sort", "za"), ("win_mac", "0"), ("search_key", "0"), ("control_center", "windows"), ("bar_date", "ddd d MMM")] {
             assert!(valid(k, v), "{k}={v}");
         }
         for (k, v) in [("alarms", "24:00"), ("alarms", "7:00"), ("alarms", "07:60"), ("alarms", "07:00,"), ("shelf_hotkey", "Shift+Z"), ("shelf_hotkey", "Z"), ("shelf_hotkey", "Ctrl+Ctrl+Z"), ("shelf_hotkey", "F9"), ("shelf_hotkey", "Ctrl+F25"), ("alarms", "01:00,02:00,03:00,04:00,05:00"), ("style", "x\ny=1"), ("other", "1"), ("dock_size", "81"), ("win_buttons", "top"), ("desktop_sort", "date"), ("search", "on"), ("control_center", "1"), ("bar_date", "HH:mm")] {

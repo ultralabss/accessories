@@ -24,6 +24,7 @@ From Linux: install `gcc-mingw-w64-x86-64`, then
 - `snap.rs` notices a coming screenshot, so that the glass island is in it; stands alone and can be included elsewhere
 - `config.rs` settings shared with the settings window
 - `privacy.rs` who uses the microphone (recording sessions of Windows and their level, nothing is recorded) and who shares the screen
+- `vpn.rs` connected VPNs, from the network adapters that are up. Ours counts once `HKCU\Software\Ultra Accessories\VPN` holds its name in `Connected`; one of the WireGuard program counts when it is switched on. The time is the age of the adapter's address (within 2 s of the tunnel's start on a real PC); if the address is set anew, it starts again
 - `shots.rs` renders all states to files: `cargo run --features shots -- <folder>` (needs `dark.png`, `light.png`, `photo.png`)
 
 ## Settings
@@ -41,6 +42,7 @@ After a change, broadcast the registered window message `UltraAccessories.Settin
 | `headset` | `1`, `0` (battery of wireless headphones, in a small island beside the main one) |
 | `mic` | `1`, `0` (microphone in the small island while a program uses it) |
 | `sharing` | `1`, `0` (purple glass and a note while the screen is shared) |
+| `vpn` | `1`, `0` (small island on the left while a VPN is connected) |
 | `hover` | `1`, `0` (opens only on click); with `visibility=edge` it always opens only on click |
 | `fullscreen_hide` | `1`, `0` |
 | `shelf_hotkey` | `Win+Shift+Z`; empty turns it off |
@@ -89,6 +91,6 @@ The island is visible to others in shared screens and recordings. Only where the
 
 ## Microphone and shared screen
 
-Sharing is read from two places. Older builds of Windows note every capture in the ConsentStore part of the registry. Newer ones (seen on 26H2, build 26300) stopped, so a known sharing program also counts when it has loaded `GraphicsCapture.dll` and the graphics card encodes its video. Not seen there: video encoded by the processor, which browsers often do. A camera turned on after sharing can be mistaken for it. Recorders such as Medal or OBS never count; `island.log` names who was seen.
+Sharing is read from two places. Older builds of Windows note every capture in the ConsentStore part of the registry. Newer ones (seen on 26H2, build 26300) stopped, so there a known sharing program is recognised by its threads: one that began in `GraphicsCapture.dll` and is there for two looks in a row (2 to 4 s), or one named `Soundshare…`, which Discord has while it shares sound. Measured on a real PC: both were there through a whole Discord share without anything being encoded, and never in a call alone. Browsers also capture while a screen is being chosen, so they must encode video on the graphics card as well; a browser that encodes on the processor is not seen. Not tried: sharing a single window or a game in Discord. Recorders such as Medal or OBS never count; `island.log` names who was seen.
 
 For the top bar, the window of class `UltraIslandInput` has the property `UltraAccessories.Microphone`: 1 the island shows the microphone, plus 2 when Discord is one of the programs; 0 or missing otherwise. A registered message of the same name follows every change. A right click on the microphone posts `UltraAccessories.TrayMenu` with a process ID, and the bar opens the tray menu of that program.

@@ -4,11 +4,11 @@ use crate::{
     controls::{self, *},
     draw::*,
     icons,
-    peek::Peeks,
+    peek::{Peeks, Pixels},
     surface::{Shape, Surface, Tile},
     weather::{describe, Weather},
 };
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 use windows::{
     core::*,
     Win32::{
@@ -29,6 +29,10 @@ pub struct Item {
     /// Cannot be chosen.
     pub off: bool,
     pub sub: Vec<Item>,
+    /// Has a submenu that is not read yet.
+    pub more: bool,
+    /// In front of the text.
+    pub icon: Option<Arc<Pixels>>,
 }
 impl Item {
     pub fn new(id: u32, text: &str, on: bool) -> Item {
@@ -44,6 +48,12 @@ const ROW: f32 = 28.0;
 const LINE: f32 = 9.0;
 /// Between a menu and its submenu.
 const BESIDE: f32 = 6.0;
+/// Side of the picture in front of a row.
+const PICTURE: f32 = 16.0;
+/// Where the text of the rows begins: all move in when one has a picture.
+fn indent(list: &[Item]) -> f32 {
+    if list.iter().any(|i| i.icon.is_some()) { 40.0 } else { 34.0 }
+}
 /// Top and height of every line of a menu.
 fn rows(list: &[Item]) -> impl Iterator<Item = (f32, f32)> + '_ {
     let mut y = 7.0;
@@ -146,7 +156,7 @@ impl Content {
         match self {
             Content::Menu(l) => {
                 let w = l.iter().map(|i| text(&i.text, 12.5, 500)).fold(0.0, f32::max);
-                ((w + 68.0).clamp(150.0, 360.0), rows(l).map(|r| r.1).sum::<f32>() + 14.0, 16.0)
+                ((w + 34.0 + indent(l)).clamp(150.0, 360.0), rows(l).map(|r| r.1).sum::<f32>() + 14.0, 16.0)
             }
             Content::Label(s) => (text(s, 12.5, 600).min(340.0) + 24.0, 28.0, 14.0),
             Content::Preview(w, _) => (w.iter().map(|w| thumb_width(w.2) + 10.0).sum::<f32>() + 10.0, THUMB + 42.0, 18.0),
@@ -339,6 +349,8 @@ impl Pop {
                 self.old = (!fresh && content.is_panel() && self.content.is_panel()).then(|| (self.content.clone(), (self.rect[2].x, self.rect[3].x), self.feels.clone()));
             }
             self.thumbs.clear();
+            // Known by their address, which another picture may get once they are gone.
+            self.surface.keep(|k| !k.starts_with("row:"));
             self.content = content;
         }
         let boxed = (self.content != Content::Control) as u8 as f32;
@@ -605,6 +617,9 @@ impl Pop {
                 let pic = |k: &str, px| self.surface.bitmap(&format!("{k}{h}"), p.rev, px);
                 (p.sharp.as_ref().and_then(|s| pic("peek:", s)), pic("peed:", &p.dim), self.clear.get(h).copied().unwrap_or(0.0))
             }).collect(),
+            Content::Menu(l) if l.iter().any(|i| i.icon.is_some()) => l.iter().map(|i| {
+                (i.icon.as_ref().and_then(|p| self.surface.bitmap(&format!("row:{:p}", Arc::as_ptr(p)), 0, p)), None, 1.0)
+            }).collect(),
             _ => vec![],
         };
         let paint = |i: &Ink, light: f32| {
@@ -688,6 +703,7 @@ pub fn draw(i: &Ink, view: View, content: &Content, m: &Model, (w, h): (f32, f32
         Content::Vpn => crate::vpn::draw(&kit, &m.vpn, |a| f.get(Act::InVpn(a))),
         Content::Label(s) => i.g.text(s, [10.0, 0.0, w - 20.0, h], 12.5, 600, 0, c, 0.96 * a),
         Content::Menu(l) => {
+            let left = indent(l);
             for (n, (item, (y, h))) in l.iter().zip(rows(l)).enumerate() {
                 if item.text.is_empty() {
                     i.g.rrect([14.0, y + h / 2.0 - 0.5, w - 28.0, 1.0], 0.5, c, 0.16 * a);
@@ -700,10 +716,12 @@ pub fn draw(i: &Ink, view: View, content: &Content, m: &Model, (w, h): (f32, f32
                 let c = if on { on_accent() } else { c };
                 let a = if item.off { 0.4 } else { 0.96 } * a;
                 if item.on {
-                    i.icon(icons::CHECK, (21.0, y + h / 2.0), 13.0, 2.2, c, a);
+                    i.icon(icons::CHECK, (left - 13.0, y + h / 2.0), 13.0, 2.2, c, a);
+                } else if let Some((Some(b), ..)) = still.get(n) {
+                    i.picture(b, [left - 25.0, y + (h - PICTURE) / 2.0, PICTURE, PICTURE], a);
                 }
-                i.g.text(&item.text, [34.0, y, w - 64.0, h], 12.5, 500, -1, c, a);
-                if !item.sub.is_empty() {
+                i.g.text(&item.text, [left, y, w - left - 30.0, h], 12.5, 500, -1, c, a);
+                if item.more || !item.sub.is_empty() {
                     i.icon(icons::CHEVRON_RIGHT, (w - 20.0, y + h / 2.0), 14.0, 1.8, c, 0.8 * a);
                 }
             }

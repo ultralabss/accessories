@@ -139,6 +139,14 @@ fn optimize_index() -> Option<ultra_optimize::Index> {
 fn optimize_rebuild_index() -> Result<(), String> {
     ultra_optimize::rebuild_index()
 }
+#[tauri::command(async)]
+fn optimize_startup() -> Result<ultra_optimize::Startup, String> {
+    ultra_optimize::startup()
+}
+#[tauri::command(async)]
+fn optimize_set_startup(ids: Vec<String>, on: bool) -> Result<(), String> {
+    ultra_optimize::set_startup(&ids, on)
+}
 
 pub fn main() {
     tauri::Builder::default()
@@ -155,7 +163,7 @@ pub fn main() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![state, set, set_running, set_autostart, hotkey_free, headset_report, open_data, look, licenses, optimize_state, optimize_set, optimize_basic, optimize_undo, optimize_remove_app, optimize_restore_app, optimize_index, optimize_rebuild_index])
+        .invoke_handler(tauri::generate_handler![state, set, set_running, set_autostart, hotkey_free, headset_report, open_data, look, licenses, optimize_state, optimize_set, optimize_basic, optimize_undo, optimize_remove_app, optimize_restore_app, optimize_index, optimize_rebuild_index, optimize_startup, optimize_set_startup])
         .run(tauri::generate_context!())
         .expect("the settings window could not start");
 }

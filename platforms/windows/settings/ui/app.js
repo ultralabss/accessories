@@ -1,5 +1,5 @@
 "use strict";
-const DEFAULTS = { style: "glass", lang: "auto", settings_theme: "auto", accent: "windows", music: "1", volume: "1", power: "1", headset: "1", mic: "1", sharing: "1", sounds: "glass", dock: "1", dock_pos: "bottom", dock_size: "48", dock_zoom: "1", dock_preview: "1", dock_desktop: "1", bar: "1", bar_place: "corner", bar_date: "ddd dd MM", weather: "1", taskbar: "hide", block: "1", control_center: "own", tray_menus: "1", win_mac: "1", win_round: "1", win_buttons: "left", win_grow: "1", desktop: "1", desktop_sort: "", search: "1", search_key: "1", search_files: "1", search_web: "1", search_clip: "1", hover: "1", fullscreen_hide: "1", placement: "floating", visibility: "always", shelf_hotkey: "Win+Shift+Z", alarms: "" };
+const DEFAULTS = { style: "glass", lang: "auto", settings_theme: "auto", accent: "windows", music: "1", volume: "1", power: "1", headset: "1", mic: "1", sharing: "1", vpn: "1", sounds: "glass", dock: "1", dock_pos: "bottom", dock_size: "48", dock_zoom: "1", dock_preview: "1", dock_desktop: "1", desktop_menu: "1", bar: "1", bar_place: "corner", bar_date: "ddd dd MM", weather: "1", taskbar: "hide", block: "1", control_center: "own", tray_menus: "1", win_mac: "1", win_round: "1", win_buttons: "left", win_grow: "1", desktop: "1", desktop_menu: "1", desktop_sort: "", search: "1", search_key: "1", search_files: "1", search_web: "1", search_clip: "1", hover: "1", fullscreen_hide: "1", placement: "floating", visibility: "always", shelf_hotkey: "Win+Shift+Z", alarms: "" };
 const $ = id => document.getElementById(id);
 const systemDark = matchMedia("(prefers-color-scheme: dark)");
 let state, page = "general", recording = false;
@@ -179,6 +179,7 @@ function hideTip() {
 const row = (id, text, note, ...control) => el("div", { class: "row", "data-id": id }, el("div", { class: "l" }, el("span", { "data-id": id + "-name" }, text), note ? info(text, note) : null), ...control);
 const flag = (key, id, note) => row(id, tr(id), note && tr(note), toggle(tr(id), val(key) === "1", on => set(key, on ? "1" : "0")));
 const card = (...rows) => el("div", { class: "card", "data-id": "card-" + (rows.find(r => r?.dataset.id)?.dataset.id ?? "") }, ...rows);
+const named = (id, e) => { e.dataset.id = id; return e; };
 const head = (k, note) => el("h2", { "data-id": "h-" + k }, tr(k), note ? info(tr(k), tr(note)) : null);
 
 function islandPicture(style, placement = "floating") {
@@ -237,9 +238,10 @@ function alarmRows() {
   input.addEventListener("keydown", e => input.on.keydown(e));
   return [
     card(row("newAlarm", tr("newAlarm"), tr("alarmsNote"), input, el("button", { class: "btn main", onclick: add, disabled: list.length >= 4 }, tr("add")))),
-    list.length
+    // The card stays the same one when its first alarm changes.
+    named("alarms", list.length
       ? card(...list.map(t => el("div", { class: "row", "data-id": t }, el("span", { class: "l time" }, t), el("button", { class: "x", "aria-label": `${tr("remove")} ${t}`, title: tr("remove"), onclick: () => save(list.filter(x => x !== t)) }, svg(10, CROSS)))))
-      : card(row("none", el("span", { class: "v" }, tr("noAlarms")))),
+      : card(row("none", el("span", { class: "v" }, tr("noAlarms"))))),
   ];
 }
 
@@ -312,7 +314,9 @@ function headsetRows() {
 // Pages
 
 const ACCENTS = { blue: "#3478f6", purple: "#9a55a3", pink: "#e55a9c", red: "#ec5f5d", orange: "#e8883a", yellow: "#f6c844", green: "#6fb24c", gray: "#8c8c8c" };
-const accent = a => ACCENTS[a] ?? state.windows_accent ?? ACCENTS.blue;
+/** With a grey Windows color, what is on would look off, so it is blue then, as in the dock. */
+const vivid = hex => { const c = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)); return Math.max(...c) - Math.min(...c) >= .14 * 255; };
+const accent = a => ACCENTS[a] ?? (state.windows_accent && vivid(state.windows_accent) ? state.windows_accent : ACCENTS.blue);
 /** Dark text on light accents such as yellow. */
 function inkOn(hex) {
   const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255);
@@ -385,8 +389,8 @@ const PAGES = {
     parent: "island",
     color: "#ff375f",
     icon: '<path d="M6 11.6V4l6.4-1.4v7.6"/><circle class="f" cx="4.6" cy="11.6" r="1.6"/><circle class="f" cx="11" cy="10.2" r="1.6"/>',
-    finds: ["music", "volume", "power", "headset", "mic", "sharing"],
-    body: () => [card(flag("music", "music", "musicNote"), flag("volume", "volume", "volumeNote"), flag("power", "power", "powerNote"), flag("headset", "headset", "headsetNote"), ...headsetRows(), flag("mic", "mic", "micNote"), flag("sharing", "sharing", "sharingNote"))],
+    finds: ["music", "volume", "power", "headset", "mic", "sharing", "vpn"],
+    body: () => [card(flag("music", "music", "musicNote"), flag("volume", "volume", "volumeNote"), flag("power", "power", "powerNote"), flag("headset", "headset", "headsetNote"), ...headsetRows(), flag("mic", "mic", "micNote"), flag("sharing", "sharing", "sharingNote"), flag("vpn", "vpn", "vpnNote"))],
   },
   desk: {
     color: "#34c759",
@@ -432,9 +436,10 @@ const PAGES = {
     parent: "desk",
     color: "#ff9500",
     icon: '<rect x="2.6" y="2.6" width="4.4" height="4.4" rx="1.3"/><rect x="9" y="2.6" width="4.4" height="4.4" rx="1.3"/><rect x="2.6" y="9" width="4.4" height="4.4" rx="1.3"/><rect x="9" y="9" width="4.4" height="4.4" rx="1.3"/>',
-    finds: ["desktop", "desktop_sort"],
+    finds: ["desktop", "desktop_sort", "desktop_menu"],
     body: () => [
-      card(flag("desktop", "desktop", "desktopNote"), val("desktop") === "1" ? row("desktop_sort", tr("desktop_sort"), null, menu("desktop_sort", tr("desktop_sort"), ["", "none", "grid", "name", "kind", "opened", "added", "modified", "created", "size", "tags", "az", "za"].map(v => [v, tr("sort_" + v)]))) : null),
+      card(flag("desktop", "desktop", "desktopNote"), val("desktop") === "1" ? row("desktop_sort", tr("desktop_sort"), null, menu("desktop_sort", tr("desktop_sort"), ["", "none", "grid", "name", "kind", "opened", "added", "modified", "created", "size", "tags", "az", "za"].map(v => [v, tr("sort_" + v)]))) : null,
+        val("desktop") === "1" ? flag("desktop_menu", "desktop_menu", "desktop_menuNote") : null),
     ],
   },
   frames: {
@@ -597,13 +602,62 @@ function render() {
   if (old?.dataset.id !== page) {
     hideTip();
     slide(old, view);
+  } else if (old.querySelector(".loading") && !view.querySelector(".loading")) {
+    $("page").replaceChildren(view);
   } else {
-    const heights = new Map([...old.children].map(c => [c, c.offsetHeight]));
-    morph(old, view);
-    for (const [c, from] of heights) grow(c, from);
+    redraw(old, view);
   }
   placeThumbs();
 }
+
+/* The logo as a stone with two equal sides: thick in the middle, thin along its outline. */
+const GEM = LOGO.flatMap(([color, ...n]) => {
+  const side = [];
+  for (let i = 0; i < n.length; i += 2) {
+    const [x, y] = [n[i], n[i + 1]];
+    const half = y < -.39 ? 1 + (y + .39) * .63 : (.82 - y) / 1.21;
+    side.push([x, y, .5 * half * Math.sqrt(Math.max(0, 1 - (x / Math.max(half, .01)) ** 2))]);
+  }
+  const rgb = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16));
+  return [[rgb, side], [rgb, side.map(([x, y, z]) => [x, y, -z])]];
+});
+/** The sides that face the viewer, as SVG. It turns slower while the logo can be read. */
+function gemSides(now) {
+  const t = now / 1100, turn = t - .32 * Math.sin(2 * t), c = Math.cos(turn), s = Math.sin(turn);
+  return GEM.map(([rgb, side]) => {
+    const p = side.map(([x, y, z]) => [x * c + z * s, y, z * c - x * s]);
+    const [u, v] = [1, 2].map(i => p[i].map((n, k) => n - p[0][k]));
+    let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    const mid = [0, 1, 2].map(k => p.reduce((m, q) => m + q[k], 0) / p.length);
+    // Outwards is away from the middle of the stone.
+    const long = Math.hypot(...n) * (n[0] * mid[0] + n[1] * mid[1] + n[2] * mid[2] < 0 ? -1 : 1);
+    n = n.map(k => k / long);
+    if (n[2] <= 0) return null;
+    const light = 1.12 - .5 * n[0] - .3 * n[1];
+    const color = `rgb(${rgb.map(k => Math.min(255, Math.round(k * light + 14))).join(" ")})`;
+    return [mid[2], `<polygon points="${p.map(q => q[0].toFixed(3) + "," + q[1].toFixed(3)).join(" ")}" fill="${color}" stroke="${color}"/>`];
+  }).filter(Boolean).sort((a, b) => a[0] - b[0]).map(f => f[1]).join("");
+}
+function gem() {
+  const g = el("span", { class: "gem", "aria-hidden": "true" });
+  g.innerHTML = `<svg viewBox="-1.02 -1.02 2.04 2.04">${gemSides(performance.now())}</svg>`;
+  if (!gem.runs && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    gem.runs = true;
+    const step = now => {
+      const svg = document.querySelector(".gem svg");
+      gem.runs = !!svg;
+      if (!svg) return;
+      svg.innerHTML = gemSides(now);
+      requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }
+  return g;
+}
+/** In the middle of a page until its data come: what is loading, or why it failed. The text is `load_<page>`. */
+const loading = (id, error = "", again) => el("div", { class: "loading", "data-id": error ? "loadFailed" : "loading", role: "status" },
+  error ? null : gem(), el("strong", {}, tr(error ? "loadFailed" : "loading")), el("p", {}, error || tr("load_" + id)),
+  error ? el("button", { class: "btn", onclick: again }, tr("again")) : null);
 
 /** A page below another comes from the right, the way back goes there; others just change. */
 function slide(old, view) {
@@ -618,17 +672,62 @@ function slide(old, view) {
   box.replaceChildren(view);
   gone.append(old);
   box.after(gone);
-  const time = { duration: 320, easing: "cubic-bezier(.32, .72, 0, 1)" };
-  view.animate([{ transform: `translateX(${way * 100}%)` }, { transform: "none" }], time);
-  old.animate([{ transform: "none" }, { transform: `translateX(${-way * 100}%)` }], { ...time, fill: "forwards" }).finished.finally(() => gone.remove());
+  // First the old page goes, then the new one comes, so the two are never seen together.
+  // Both start slowly and then speed up; the new one also settles.
+  const OUT = 140, IN = 260;
+  const move = (e, frames, o) => e.animate(frames.map(x => ({ transform: `translateX(${x * way}px)` })), o);
+  move(old, [0, -26], { duration: OUT, easing: "cubic-bezier(.6, 0, .9, .5)", fill: "forwards" });
+  old.animate([{ opacity: 1 }, { opacity: 0 }], { duration: OUT, easing: "cubic-bezier(.6, 0, .8, .6)", fill: "forwards" }).finished.finally(() => gone.remove());
+  move(view, [30, 0], { duration: IN, delay: OUT, easing: "cubic-bezier(.5, 0, .1, 1)", fill: "backwards" });
+  view.animate([{ opacity: 0 }, { opacity: 1 }], { duration: IN * .6, delay: OUT, easing: "ease-in-out", fill: "backwards" });
 }
 
-/** Cards open and close over their height when rows come or go. */
-function grow(c, from) {
-  const to = c.offsetHeight;
-  if (!c.isConnected || from === to || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  c.style.overflow = "hidden";
-  c.animate([{ height: from + "px" }, { height: to + "px" }], { duration: 280, easing: "cubic-bezier(.3, 0, .1, 1)" }).finished.finally(() => { c.style.overflow = ""; });
+const EASE = "cubic-bezier(.45, 0, .1, 1)";
+/** Rows of the page and what else stands in it, except the cards around rows: these follow their rows. */
+const parts = view => [...view.children].flatMap(c => c.classList.contains("card") && c.children.length ? [c, ...c.children] : [c]);
+/** Redraws a page. What comes, goes or changes its height does so smoothly, and the rest moves along with it. */
+function redraw(old, view) {
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return morph(old, view);
+  const isCard = e => e.classList.contains("card") && e.children.length > 0;
+  const key = e => e.dataset.id && e.parentNode.dataset.id + "/" + e.dataset.id;
+  const was = new Map(parts(old).map(e => [e, { h: e.offsetHeight, top: e.offsetTop, up: e.parentNode, prev: e.previousElementSibling, key: key(e), card: isCard(e) }]));
+  morph(old, view);
+  const now = parts(old);
+  for (const e of now) { e.sizing?.cancel(); e.sizing = null; }
+  // A row that changed its place can be a new element.
+  const moved = new Map([...was].filter(([e, w]) => !e.isConnected && w.key).map(([e, w]) => [w.key, w]));
+  const back = new Set(now.filter(e => !was.has(e)).map(key).filter(k => moved.has(k)));
+  const gone = [...was].filter(([e, w]) => !e.isConnected && w.up.isConnected && !back.has(w.key));
+  const from = e => was.get(e) ?? moved.get(key(e));
+  // A list of the busiest programs that keeps its length only swaps places.
+  const swaps = (e, card) => e.matches(".busy") && [...card.children].filter(x => x.matches(".busy")).length === [...was].filter(([x, w]) => w.up === card && x.matches(".busy")).length;
+  // All is measured before anything moves.
+  const run = [];
+  for (const e of now) {
+    const w = from(e), to = e.offsetHeight, top = e.offsetTop;
+    // A card follows its rows, and a new card opens as a whole.
+    if (isCard(e) ? w : e.parentNode !== old && !from(e.parentNode)) continue;
+    if (swaps(e, e.parentNode)) {
+      if (w?.top !== top) run.push(() => e.animate(w ? [{ transform: `translateY(${w.top - top}px)` }, {}] : [{ opacity: 0 }, {}], { duration: 380, easing: EASE }));
+    } else if (!w || Math.abs(w.h - to) > 1) run.push(() => size(e, w ? w.h : 0, to));
+  }
+  const leave = gone.filter(([e, w]) => w.h && !swaps(e, w.up));
+  for (const f of run) f();
+  for (const [e, w] of leave) {
+    let at = w.prev;
+    while (at && at.parentNode !== w.up) at = was.get(at)?.prev;
+    if (at) at.after(e); else w.up.prepend(e);
+    e.inert = true;
+    size(e, w.h, 0);
+  }
+}
+/** Opens or closes `e` from one height to another. An inert one is leaving and goes away at the end. */
+function size(e, from, to) {
+  e.sizing?.cancel();
+  const css = getComputedStyle(e), full = Math.max(from, to, 1);
+  const at = h => ({ height: h + "px", minHeight: "0px", opacity: h ? 1 : 0, overflow: "clip", ...Object.fromEntries(["paddingTop", "paddingBottom", "marginTop", "marginBottom"].map(k => [k, h ? css[k] : "0px"])) });
+  const a = e.sizing = e.animate([at(from), at(to)], { duration: Math.min(420, 260 + full / 3), easing: EASE, fill: to ? "none" : "forwards" });
+  a.onfinish = () => { if (e.inert && !to) e.remove(); else if (e.sizing === a) e.sizing = null; };
 }
 
 /** How far each page was scrolled when it was left. */

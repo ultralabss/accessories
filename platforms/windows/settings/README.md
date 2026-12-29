@@ -41,7 +41,7 @@ message `UltraAccessories.SettingsChanged`; the others then reread the file.
 | `placement` | `floating`, `attached` (to the top edge of the monitor) |
 | `visibility` | `always`, `edge` (hidden until the mouse reaches the top edge) |
 | `lang` | `auto`, `sk`, `en` |
-| `music`, `volume`, `power`, `headset`, `mic`, `sharing` | `1`, `0`: what the island shows |
+| `music`, `volume`, `power`, `headset`, `mic`, `sharing`, `vpn` | `1`, `0`: what the island shows |
 | `sounds` | `glass`, `soft`, `off`; the island plays a sample when it changes |
 | `hover` | `1`, `0` (opens only with a click); no effect with `visibility=edge` |
 | `fullscreen_hide` | `1`, `0`: the island, dock and bar hide while a program fills the screen |
@@ -71,6 +71,7 @@ message `UltraAccessories.SettingsChanged`; the others then reread the file.
 | `search_files` | `1`, `0` |
 | `search_clip` | `1`, `0`: clipboard history in the search |
 | `search_web` | `1`, `0`: a last row that opens the web search |
+| `desktop_menu` | `1`, `0`: the menu of the desktop in our glass |
 | `desktop` | `1`, `0`: our desktop icons and `Sort By` in the menu of the desktop |
 | `desktop_sort` | empty (as Windows has them), `none`, `grid`, `name`, `kind`, `opened`, `added`, `modified`, `created`, `size`, `tags`, `az`, `za` |
 | `settings_theme` | `auto`, `light`, `dark`: this window only |
