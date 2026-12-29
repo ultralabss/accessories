@@ -71,6 +71,7 @@ message `UltraAccessories.SettingsChanged`; the others then reread the file.
 | `search_files` | `1`, `0` |
 | `search_clip` | `1`, `0`: clipboard history in the search |
 | `search_web` | `1`, `0`: a last row that opens the web search |
+| `desktop_menu` | `1`, `0`: the menu of the desktop in our glass |
 | `desktop` | `1`, `0`: our desktop icons and `Sort By` in the menu of the desktop |
 | `desktop_sort` | empty (as Windows has them), `none`, `grid`, `name`, `kind`, `opened`, `added`, `modified`, `created`, `size`, `tags`, `az`, `za` |
 | `settings_theme` | `auto`, `light`, `dark`: this window only |

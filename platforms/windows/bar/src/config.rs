@@ -45,6 +45,8 @@ pub struct Config {
     pub hide_taskbar: bool,
     /// Menus of tray icons in our look.
     pub tray_glass: bool,
+    /// The desktop's own menu in our look.
+    pub desk_glass: bool,
     /// Our panel in place of the quick settings of Windows.
     pub own_panel: bool,
     pub block: bool,
@@ -98,6 +100,7 @@ impl Config {
             preview: on("dock_preview"),
             hide_taskbar: get("taskbar") != Some("keep"),
             tray_glass: on("tray_menus"),
+            desk_glass: on("desktop_menu"),
             own_panel: get("control_center") != Some("windows"),
             block: on("block"),
         }

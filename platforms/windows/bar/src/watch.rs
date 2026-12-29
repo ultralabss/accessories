@@ -18,8 +18,8 @@ use windows::Win32::{
 /// What the main thread is at, a detail, and since when; none while it waits for something to do.
 static AT: Mutex<Option<(&str, u32, Instant)>> = Mutex::new(None);
 
-/// Pictures drawn since the last look, for the bar, the dock, the previews, the panels and submenus.
-static DRAWN: [AtomicU32; 5] = [const { AtomicU32::new(0) }; 5];
+/// Pictures drawn since the last look, for the bar, the dock, the previews, the panels, submenus and the menu of the desktop with its submenu.
+static DRAWN: [AtomicU32; 7] = [const { AtomicU32::new(0) }; 7];
 pub fn drew(n: usize) {
     DRAWN[n].fetch_add(1, Ordering::Relaxed);
 }

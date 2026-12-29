@@ -48,6 +48,8 @@ const TEXT = {
   blockNote: ["Okno podržané pri hornom okraji sa maximalizuje. Pod dock okná môžu.", "A window held at the top edge is maximized. Windows may go under the dock."],
   desktop: ["Voľné ikony a zoradenie", "Free icons and sorting"],
   desktopNote: ["Pridá Sort By do ponuky pravého tlačidla na ploche. Po vypnutí sa ikony vrátia tam, kde ich mal Windows.", "Adds Sort By to the desktop's right-click menu. When turned off, the icons go back to where Windows had them."],
+  desktop_menu: ["Ponuka plochy v našom štýle", "Desktop menu in our style"],
+  desktop_menuNote: ["Funguje, keď je na stránke optimalizácie zapnuté Staré menu pravého tlačidla.", "Works when Classic context menu is on, on the optimization page."],
   desktop_sort: ["Zoradiť", "Sort by"],
   sort_: ["Ako vo Windowse", "As in Windows"],
   sort_none: ["Voľne", "None"],
