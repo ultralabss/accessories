@@ -27,6 +27,10 @@ fn start(part: &str) -> std::io::Result<()> {
 }
 
 fn main() {
+    // The VPN service, and its installation with administrator rights.
+    if let Some(code) = ultra_vpn::run() {
+        std::process::exit(code);
+    }
     // The process with administrator rights for the optimization page; it opens nothing.
     if let Some(code) = ultra_optimize::elevated() {
         std::process::exit(code);
