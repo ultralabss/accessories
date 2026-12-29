@@ -141,24 +141,115 @@ pub fn corner(n: i32, r: f32, right: bool, bottom: bool, desk: &[Rgb]) -> Pic {
     p
 }
 
-/// Light on the edge of glass, for one strip (`x`, `y`, width, height) of a window of `size`:
-/// a thin bright line, strongest where the light comes from at the upper left, and a soft glow inside.
-pub fn rim(part: (i32, i32, i32, i32), size: (i32, i32), r: f32, s: f32) -> Pic {
-    let mut p = Pic::new(part.2, part.3);
+/// Colour and strength of glass all over a window. It changes slowly, so it is kept for every 16th pixel, premultiplied.
+#[derive(Default)]
+pub struct Sheet {
+    w: usize,
+    px: Vec<[f32; 4]>,
+}
+const STEP: usize = 16;
+
+impl Sheet {
+    /// `tint` gives a colour and how strong it is, for a place in the window.
+    pub fn new(size: (i32, i32), s: f32, tint: impl Fn(f32, f32) -> ([f32; 3], f32)) -> Sheet {
+        let (w, h) = (size.0.max(1) as usize / STEP + 2, size.1.max(1) as usize / STEP + 2);
+        let px = (0..w * h).map(|i| {
+            let (x, y) = ((i % w * STEP) as f32, (i / w * STEP) as f32);
+            let (c, a) = tint(x, y);
+            // White light from the upper left on top.
+            let light = 0.05 * (-y / s / 70.0).exp() + 0.04 * (1.0 - x / size.0 as f32 - y / size.1 as f32).max(0.0);
+            let k = |v: f32| light + a * v * (1.0 - light);
+            [k(c[0]), k(c[1]), k(c[2]), k(1.0)]
+        });
+        Sheet { w, px: px.collect() }
+    }
+    fn at(&self, x: i32, y: i32) -> [f32; 4] {
+        let (x, y) = (x.max(0) as usize, y.max(0) as usize);
+        let i = (y / STEP * self.w + x / STEP).min(self.px.len() - self.w - 2);
+        let (u, v) = ((x % STEP) as f32 / STEP as f32, (y % STEP) as f32 / STEP as f32);
+        let p = &self.px;
+        std::array::from_fn(|k| (p[i][k] * (1.0 - u) + p[i + 1][k] * u) * (1.0 - v) + (p[i + self.w][k] * (1.0 - u) + p[i + self.w + 1][k] * u) * v)
+    }
+    pub fn over(&self, x: i32, y: i32, c: Rgb) -> Rgb {
+        if self.px.is_empty() {
+            return c;
+        }
+        let g = self.at(x, y);
+        std::array::from_fn(|i| (g[i] * 255.0 + c[i] as f32 * (1.0 - g[3])).round() as u8)
+    }
+    /// Takes the glass off a pixel again.
+    pub fn without(&self, x: i32, y: i32, c: Rgb) -> Rgb {
+        if self.px.is_empty() {
+            return c;
+        }
+        let g = self.at(x, y);
+        std::array::from_fn(|i| ((c[i] as f32 - g[i] * 255.0) / (1.0 - g[3])).round().clamp(0.0, 255.0) as u8)
+    }
+}
+
+/// The picture of the glass with a thin bright line on its edge, strongest at the upper left and the
+/// lower right, and a soft glow inside. `dots` are the middles of our buttons, which stay clear.
+pub fn glass(sheet: &Sheet, size: (i32, i32), r: f32, s: f32, dots: &[(f32, f32)]) -> Pic {
+    let mut p = Pic::new(size.0, size.1);
     let (w, h) = (size.0 as f32, size.1 as f32);
-    for y in 0..p.h {
-        for x in 0..p.w {
-            let (px, py) = ((part.0 + x) as f32 + 0.5, (part.1 + y) as f32 + 0.5);
-            // How deep inside the rounded rectangle.
-            let (qx, qy) = ((px - w / 2.0).abs() - w / 2.0 + r, (py - h / 2.0).abs() - h / 2.0 + r);
-            let d = r - qx.max(0.0).hypot(qy.max(0.0)) - qx.max(qy).min(0.0);
-            if d <= 0.0 {
+    let band = (16.0 * s) as i32;
+    // Keeps slow changes of colour from showing steps.
+    const NOISE: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
+    let width = p.w as usize;
+    let line = |y: i32, row: &mut [u32]| {
+        for x0 in (0..size.0).step_by(STEP) {
+            let (a, b) = (sheet.at(x0, y), sheet.at(x0 + STEP as i32, y));
+            let end = (x0 + STEP as i32).min(size.0);
+            let noise = &NOISE[(y & 3) as usize];
+            if x0 >= band && y >= band && end <= size.0 - band && y < size.1 - band {
+                // Most of the window, so in whole numbers.
+                let k = |v: f32| (v * 255.0 * 65536.0) as u32;
+                let mut c: [u32; 4] = std::array::from_fn(|i| k(a[i]));
+                let step: [u32; 4] = std::array::from_fn(|i| k(b[i]).wrapping_sub(c[i]).cast_signed().div_euclid(STEP as i32) as u32);
+                for (i, d) in row[x0 as usize..end as usize].iter_mut().enumerate() {
+                    let n = (noise[i & 3] as u32) << 12 | 1 << 11;
+                    let v = c.map(|v| (v + n) >> 16);
+                    *d = v[3] << 24 | v[0] << 16 | v[1] << 8 | v[2];
+                    c = std::array::from_fn(|i| c[i].wrapping_add(step[i]));
+                }
                 continue;
             }
-            let d = d / s;
-            let light = 0.55 + 0.45 * (1.0 - px / w - py / h).clamp(-1.0, 1.0).abs();
-            let a = (0.42 * (1.0 - (d - 0.9).max(0.0)).clamp(0.0, 1.0) * d.min(1.0) + 0.07 * (-d / 3.5).exp()) * light;
-            p.px[(y * p.w + x) as usize] = pack([255; 3], a);
+            for x in x0..end {
+                let t = (x - x0) as f32 / STEP as f32;
+                let mut c: [f32; 4] = std::array::from_fn(|k| a[k] + (b[k] - a[k]) * t);
+                if x < band || y < band || x >= size.0 - band || y >= size.1 - band {
+                    let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+                    // How deep inside the rounded rectangle.
+                    let (qx, qy) = ((px - w / 2.0).abs() - w / 2.0 + r, (py - h / 2.0).abs() - h / 2.0 + r);
+                    let d = r - qx.max(0.0).hypot(qy.max(0.0)) - qx.max(qy).min(0.0);
+                    let inside = d.clamp(0.0, 1.0);
+                    let d = d.max(0.0) / s;
+                    let light = 0.5 + 0.5 * (1.0 - px / w - py / h).clamp(-1.0, 1.0).abs();
+                    let e = (0.5 * (1.0 - (d - 0.9).max(0.0)).clamp(0.0, 1.0) + 0.12 * (-d / 3.5).exp()) * light;
+                    c = c.map(|v| (e + v * (1.0 - e)) * inside);
+                }
+                let n = (noise[(x & 3) as usize] as f32 + 0.5) / 16.0;
+                let k = |v: f32| ((v * 255.0 + n) as u32).min(255);
+                row[x as usize] = k(c[3]) << 24 | k(c[0]) << 16 | k(c[1]) << 8 | k(c[2]);
+            }
+        }
+    };
+    // A maximized window has millions of pixels.
+    let part = (size.1 as usize / 4 + 1).max(64);
+    std::thread::scope(|t| {
+        for (i, rows) in p.px.chunks_mut(width * part).enumerate() {
+            let line = &line;
+            t.spawn(move || rows.chunks_mut(width).enumerate().for_each(|(y, row)| line((i * part + y) as i32, row)));
+        }
+    });
+    let q = 6.0 * s;
+    for &(mx, my) in dots {
+        for y in ((my - q - 1.0) as i32).max(0)..((my + q + 2.0) as i32).min(p.h) {
+            for x in ((mx - q - 1.0) as i32).max(0)..((mx + q + 2.0) as i32).min(p.w) {
+                let k = ((x as f32 + 0.5 - mx).hypot(y as f32 + 0.5 - my) - q + 0.5).clamp(0.0, 1.0);
+                let d = &mut p.px[(y * p.w + x) as usize];
+                *d = (0..4).fold(0, |o, i| o | (((*d >> (8 * i) & 255) as f32 * k) as u32) << (8 * i));
+            }
         }
     }
     p
@@ -203,6 +294,21 @@ pub fn main_colour(px: &[Rgb]) -> Option<Rgb> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn glass_comes_off_again() {
+        let size = (300, 200);
+        let sheet = Sheet::new(size, 1.0, |x, _| ([0.3, 0.4, 1.0], 0.1 + x / 3000.0));
+        let p = glass(&sheet, size, 8.0, 1.0, &[(250.0, 60.0)]);
+        assert_eq!((p.px[0], p.px[60 * 300 + 250]), (0, 0));
+        let g = p.px[(100 * 300 + 170) as usize];
+        // Colours never exceed the coverage, and white text stays light.
+        assert!((0..3).all(|i| g >> (8 * i) & 255 <= g >> 24));
+        let over = |c: u8| -> Rgb { [16, 8, 0].map(|i| ((g >> i & 255) as f32 + c as f32 * (1.0 - (g >> 24) as f32 / 255.0)).round() as u8) };
+        assert!(over(255).iter().all(|c| *c > 200));
+        let back = sheet.without(170, 100, over(32));
+        assert!(back.iter().all(|c| c.abs_diff(32) <= 1), "{back:?}");
+    }
 
     #[test]
     fn corners_cover_only_the_outside() {

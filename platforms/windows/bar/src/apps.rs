@@ -13,7 +13,7 @@ use windows::{
         Foundation::*,
         Graphics::{Dwm::*, Gdi::*, Imaging::*},
         Storage::Packaging::Appx::GetApplicationUserModelId,
-        System::{Com::{StructuredStorage::PropVariantToStringAlloc, *}, Threading::*},
+        System::{Com::{StructuredStorage::PropVariantToStringAlloc, *}, Registry::*, Threading::*},
         UI::{Input::KeyboardAndMouse::IsWindowEnabled, Shell::{PropertiesSystem::*, *}, WindowsAndMessaging::*},
     },
 };
@@ -380,7 +380,7 @@ pub fn icon_loader(owner: HWND, msg: u32, slot: IconSlot) -> Sender<String> {
     std::thread::spawn(move || {
         let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
         for what in rx {
-            match icon(&what) {
+            match picture(&what) {
                 Ok(p) => {
                     slot.lock().unwrap().push((what, p));
                     let _ = unsafe { PostMessageW(Some(HWND(owner as _)), msg, WPARAM(0), LPARAM(0)) };
@@ -392,11 +392,71 @@ pub fn icon_loader(owner: HWND, msg: u32, slot: IconSlot) -> Sender<String> {
     tx
 }
 
+/// Pictures and films show what is in them.
+pub fn pictured(name: &str) -> bool {
+    let end = name.rsplit('.').next().unwrap_or("").to_lowercase();
+    ["jpg", "jpeg", "jfif", "png", "gif", "webp", "bmp", "tif", "tiff", "heic", "heif", "avif", "mp4", "mov", "mkv", "avi", "webm", "m4v", "wmv"].contains(&end.as_str())
+}
+
+/// An icon by its shell path, `bin:empty` and `bin:full`, or `file:` and the path of a file whose
+/// contents are shown where Windows has a picture of them.
+fn picture(what: &str) -> Result<Pixels> {
+    if let Some(full) = what.strip_prefix("bin:") {
+        return bin(full).or_else(|_| icon("shell:RecycleBinFolder"));
+    }
+    let Some(path) = what.strip_prefix("file:") else { return icon(what) };
+    // Wine has no pictures of files.
+    #[cfg(feature = "shots")]
+    if let Some((w, h, px)) = std::fs::read(path).ok().filter(|_| pictured(path)).and_then(|b| crate::gfx::decode_pixels(&b, None).ok()) {
+        return Ok((w, h, px));
+    }
+    let r = image(path, SIIGBF_RESIZETOFIT, pictured(path));
+    if pictured(path) { r } else { r.map(trim) }
+}
 pub(crate) fn icon(what: &str) -> Result<Pixels> {
+    // The shortcut's target draws the icon without the little arrow.
+    image(what, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK, false).map(trim)
+}
+
+/// The bin as the user has set it up in Windows, `which` is "empty" or "full".
+fn bin(which: &str) -> Result<Pixels> {
+    let mut b = [0u16; 512];
+    let mut n = size_of_val(&b) as u32;
+    let key = w!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\CLSID\{645FF040-5081-101B-9F08-00AA002F954E}\DefaultIcon");
+    let r = unsafe { RegGetValueW(HKEY_CURRENT_USER, key, &HSTRING::from(which), RRF_RT_REG_SZ, None, Some(b.as_mut_ptr() as _), Some(&mut n)) };
+    let set = if r.is_ok() { String::from_utf16_lossy(&b[..b.iter().position(|c| *c == 0).unwrap_or(0)]) } else { String::new() };
+    let system = std::env::var("SystemRoot").unwrap_or(r"C:\Windows".into());
+    let usual = (format!(r"{system}\System32\imageres.dll"), if which == "full" { -54 } else { -55 });
+    let own = set.rsplit_once(',').and_then(|(f, i)| Some((f.trim_matches('"').to_string(), i.trim().parse().ok()?)));
+    let (file, index) = own.unwrap_or(usual);
+    let mut path = [0u16; 260];
+    file.encode_utf16().take(259).enumerate().for_each(|(i, c)| path[i] = c);
+    let mut found = [HICON::default()];
     unsafe {
-        // The shortcut's target draws the icon without the little arrow.
+        if !matches!(PrivateExtractIconsW(&path, index, 256, 256, Some(&mut found), None, 0), 1..=9) || found[0].is_invalid() {
+            return Err(E_FAIL.into());
+        }
+        let read = || -> Result<Pixels> {
+            let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+            let to = wic.CreateFormatConverter()?;
+            to.Initialize(&wic.CreateBitmapFromHICON(found[0])?, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)?;
+            let (mut w, mut h) = (0, 0);
+            to.GetSize(&mut w, &mut h)?;
+            let mut px = vec![0; (w * h * 4) as usize];
+            to.CopyPixels(std::ptr::null(), w * 4, &mut px)?;
+            Ok((w, h, px))
+        };
+        let r = read();
+        let _ = DestroyIcon(found[0]);
+        r.map(trim)
+    }
+}
+
+/// `solid`: a picture without transparency is one that fills everything.
+fn image(what: &str, how: SIIGBF, solid: bool) -> Result<Pixels> {
+    unsafe {
         let f: IShellItemImageFactory = SHCreateItemFromParsingName(&HSTRING::from(what), None)?;
-        let bmp = f.GetImage(SIZE { cx: 256, cy: 256 }, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK)?;
+        let bmp = f.GetImage(SIZE { cx: 256, cy: 256 }, how)?;
         let read = || -> Result<Pixels> {
             let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
             let src = wic.CreateBitmapFromHBITMAP(bmp, HPALETTE::default(), WICBitmapUsePremultipliedAlpha)?;
@@ -406,13 +466,16 @@ pub(crate) fn icon(what: &str) -> Result<Pixels> {
             src.CopyPixels(std::ptr::null(), w * 4, &mut px)?;
             if px.chunks(4).all(|p| p[3] == 0) {
                 // Without transparency data the plain tile is better than a hole in the dock.
-                return Err(E_NOTIMPL.into());
+                if !solid {
+                    return Err(E_NOTIMPL.into());
+                }
+                px.chunks_mut(4).for_each(|p| p[3] = 255);
             }
             Ok((w, h, px))
         };
         let r = read();
         let _ = DeleteObject(bmp.into());
-        r.map(trim)
+        r
     }
 }
 

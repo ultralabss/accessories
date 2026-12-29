@@ -3474,7 +3474,7 @@ dependencies = [
 
 [[package]]
 name = "ultra-accessories"
-version = "21.0.0"
+version = "22.0.0"
 dependencies = [
  "serde",
  "tauri",
@@ -3502,6 +3502,7 @@ dependencies = [
  "ultra-vpn",
  "windows",
  "windows-core",
+ "windows-future",
  "windows-numerics",
  "winresource",
 ]
@@ -3563,6 +3564,7 @@ dependencies = [
 name = "ultra-search"
 version = "0.1.0"
 dependencies = [
+ "miniz_oxide 0.9.1",
  "serde_json",
  "windows",
  "windows-core",

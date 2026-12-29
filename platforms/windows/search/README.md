@@ -17,7 +17,7 @@ The crate is a library: `ultra_search::main(args)`. The feature `standalone` (de
 
 The window has the class `UltraSearch`; `WM_CLOSE` on it quits the program. To open or close the box, send (not post) the registered message `UltraAccessories.Search` to it, after `AllowSetForegroundWindow` for its process. The answer is 1, or 0 while the search is switched off.
 
-In `%APPDATA%\Ultra Accessories`: `search.log`, and `search.txt` with how often things were opened from here. What was typed is not kept.
+In `%APPDATA%\Ultra Accessories`: `search.log`, and `search.txt` with how often things were opened from here. What was typed is not kept. The clipboard's history is in `%LOCALAPPDATA%\Ultra Accessories\clipboard`.
 
 ## Settings
 
@@ -29,7 +29,7 @@ In `island.cfg`, shared with the other parts, default first. After a change, bro
 | `search_key` | `1`, `0` (the Windows key opens the search instead of Start) |
 | `search_files` | `1`, `0` (keeps the names of the user's files in memory) |
 | `search_web` | `1`, `0` (a last row that opens the web search in the browser) |
-| `search_clip` | `1`, `0` (remembers what was copied) |
+| `search_clip` | `1`, `0` (remembers what was copied, on the disk) |
 | `search_look` | `mac`, `windows` (see below) |
 
 `style` and `lang` are the island's.
@@ -70,7 +70,8 @@ The Windows key opens and closes it, Esc clears, goes to the first page and then
 - `key.rs` has no hook. Raw input tells that the Windows key went down, and a key without a meaning pressed meanwhile keeps Start closed. Shortcuts with the Windows key work as before, and when this program is not running, Start opens. It stays out of the way while a program fills the screen (then `fullscreen.rs` decides), and is not told about the key while a program running as administrator is in front, so there Start opens.
 - `programs.rs` reads `shell:AppsFolder`, Start's own list. The first page orders it by the counts Windows keeps (`UserAssist`) and by use from here.
 - `files.rs` reads the names on built-in disks into memory, at most 400 000, at background priority. At an opening more than 20 seconds later it asks each folder for its time of change and reads only those that differ. Windows' own index is not used, so the service `WSearch` may be off. Hidden folders, those of Windows and programs, `AppData`, `node_modules` and cloud folders not on the disk are left out. Contents are not searched.
-- `clips.rs` keeps up to 60 copied things in memory, never on the disk, and forgets them when the program ends. What a program marks as not for history (`ExcludeClipboardContentFromMonitorProcessing`, `CanIncludeInClipboardHistory` = 0, `Clipboard Viewer Ignore`), as password managers do, is not taken. Enter puts it back and presses Ctrl+V in the window that was in front.
+- `clips.rs` remembers everything that is copied, without a limit, also after a restart. What a program marks as not for history (`ExcludeClipboardContentFromMonitorProcessing`, `CanIncludeInClipboardHistory` = 0, `Clipboard Viewer Ignore`), as password managers do, is not taken. A password copied from elsewhere without such a mark is remembered; Delete or the bin in its row removes it. Enter puts a thing back and presses Ctrl+V in the window that was in front.
+- `vault.rs` keeps that history in `%LOCALAPPDATA%\Ultra Accessories\clipboard`, encrypted with AES-256-GCM under a key that Windows locks for the account (DPAPI). Programs of the same account could still read it, as with every such store. Things up to 4 kB lie in `history`, larger ones in compressed files of their own that are read only when needed, pictures with a small preview. A removed thing is overwritten or its file deleted; Clear all deletes the key too. If Windows no longer unlocks the key, the old folder is set aside as `clipboard.unreadable` and a new history begins. One thing may have 256 MB, and large ones stay only in memory while the disk has less than 1 GB left. With `search_clip=0` nothing is remembered or shown, but what is stored stays.
 - `tools.rs` has the rest: windows, services (changing one asks for an administrator), `winget`, Terminal profiles, registry, load. `pages.rs` turns them into contents.
 - `view.rs`: `Morph` leads from one content to the next. What is in both glides to its new place, the rest fades.
 - Nothing is sent anywhere, except when the web row is opened, and what is typed on the Store page, which `winget` looks up in Microsoft's catalogue.

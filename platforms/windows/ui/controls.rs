@@ -218,6 +218,50 @@ impl Kit<'_> {
         let k = 16.0 + 2.0 * f.hover.x;
         self.knob((x + (len - 8.0) * v + 4.0, y), (k + 4.0 * f.press.x.max(0.0), k), f.press.x);
     }
+    /// A tile as in the control centre of Windows, its name (up to two rows) below it. With `more`
+    /// the icon is a button of its own and the arrow beside it opens something; `arrow` alone
+    /// only says that something opens.
+    pub fn cell(&self, r: [f32; 4], picture: &'static str, name: &str, icon: &Feel, more: Option<&Feel>, arrow: bool) {
+        let (i, a, on) = (self.i, self.a, icon.on.x);
+        let rad = 13.0;
+        self.bounce(r, more.unwrap_or(icon), || {
+            i.g.piece(r, rad, active(), 0.0, more.map_or(0.0, |m| m.hover.x).max(icon.hover.x * (1.0 - on.clamp(0.0, 1.0))), a);
+            let part = if more.is_some() { [r[0], r[1], r[2] / 2.0, r[3]] } else { r };
+            let y = r[1] + r[3] / 2.0;
+            let k = 1.0 - 0.06 * icon.press.x * more.is_some() as u8 as f32;
+            let lit = [part[0] + part[2] * (1.0 - k) / 2.0, part[1] + part[3] * (1.0 - k) / 2.0, part[2] * k, part[3] * k];
+            i.g.rrect(lit, rad, WHITE, (0.86 + 0.08 * icon.hover.x) * on.clamp(0.0, 1.0) * a);
+            let c = mix(self.c, active(), on);
+            let split = more.is_some() || arrow;
+            let x = r[0] + if split { r[2] / 4.0 } else { r[2] / 2.0 } + if arrow && more.is_none() { 5.0 } else { 0.0 };
+            i.icon(picture, (x, y), 20.0 * k, 1.6, c, 0.96 * a);
+            if split {
+                let h = more.unwrap_or(icon).hover.x;
+                i.icon(icons::CHEVRON_RIGHT, (r[0] + r[2] * 0.70 + 2.0 * h, y), 16.0, 1.7, self.c, (0.8 + 0.2 * h) * a);
+            }
+        });
+        for (n, l) in lines(name, r[2] + 8.0, 2, |s| i.g.text_width(s, 11.0, 500)).iter().enumerate() {
+            i.g.text(l, [r[0] - 5.0, r[1] + r[3] + 6.0 + 14.0 * n as f32, r[2] + 10.0, 14.0], 11.0, 500, 0, self.c, 0.94 * a);
+        }
+    }
+    /// A thick track with a wide knob of glass, `v` 0..1.
+    pub fn thick(&self, r: [f32; 4], v: f32, f: &Feel) {
+        let (i, a, y) = (self.i, self.a, r[1] + r[3] / 2.0);
+        let (x, len) = track(r);
+        i.g.rrect([x, y - 6.0, len, 12.0], 4.0, self.c, 0.34 * a);
+        i.g.rrect([x, y - 6.0, (len * v).max(8.0), 12.0], 4.0, active(), a);
+        let (w, h) = (34.0 + 10.0 * f.press.x + 2.0 * f.hover.x, 28.0 + 5.0 * f.press.x + 2.0 * f.hover.x);
+        let at = x + w / 2.0 - 6.0 + (len - w + 12.0) * v;
+        i.g.rrect([at - w / 2.0, y - h / 2.0, w, h], 9.0, WHITE, 0.10 * a);
+        i.g.bubble([at - w / 2.0, y - h / 2.0, w, h], 10.0, a);
+    }
+    /// An icon alone, which lights up under the pointer.
+    pub fn bare(&self, r: [f32; 4], picture: &'static str, size: f32, weight: f32, f: &Feel) {
+        self.bounce(r, f, || {
+            self.i.g.rrect(r, 9.0, self.c, 0.11 * f.hover.x * self.a);
+            self.i.icon(picture, (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0), size, weight, self.c, 0.94 * self.a);
+        });
+    }
     /// `SWITCH` large. The knob turns into a bubble while it is held.
     pub fn switch(&self, r: [f32; 4], f: &Feel) {
         let on = f.on.x.clamp(0.0, 1.0);

@@ -47,6 +47,7 @@ mod start;
 #[path = "../../bar/src/surface.rs"]
 mod surface;
 mod tools;
+mod vault;
 mod view;
 
 use config::Config;
@@ -87,6 +88,8 @@ const WM_ICON: u32 = WM_APP + 2;
 const WM_NEWS: u32 = WM_APP + 3;
 const WM_CLIPS: u32 = WM_APP + 5;
 const HOTKEY: i32 = 1;
+/// The clipboard's history is laid out by so many.
+const SCREENFUL: usize = 150;
 /// How long to wait for the first picture of the desktop.
 const PATIENCE: Duration = Duration::from_millis(90);
 
@@ -379,6 +382,9 @@ struct App {
     store: (String, Option<Vec<tools::Package>>),
     shop: Sender<String>,
     clips: clips::Shelf,
+    /// How much of the clipboard's history is laid out, and whether there is more.
+    shown: usize,
+    more: bool,
     meter: tools::Meter,
     load: tools::Load,
     measured: Instant,
@@ -606,6 +612,10 @@ impl App {
         let act = self.sel.and_then(|s| self.l.cells.get(s)).map(|c| c.item.act.clone());
         let (from, dir) = (self.scroll.x, std::mem::take(&mut self.dir));
         let look = self.cfg.windows_look;
+        if !keep {
+            self.shown = SCREENFUL;
+        }
+        self.more = false;
         let mut new = match self.page.clone() {
             Page::Home if look => self.start_page(),
             Page::Group(n) => self.group_page(n),
@@ -940,16 +950,13 @@ impl App {
             Do::Window(h) => apps::activate(h),
             Do::Clip(id) if side => return self.forget(id),
             Do::Clip(id) => {
-                let c = self.clips.lock().unwrap().list.iter().find(|c| c.id == id).cloned();
                 let to = Some(self.before).filter(|b| !b.is_invalid());
                 self.close(true);
-                if let Some(c) = c {
-                    clips::restore(self.hwnd, &c, to);
-                }
-                return;
+                return clips::restore(&self.clips, id, to);
             }
             Do::ClearClips => {
-                self.clips.lock().unwrap().list.clear();
+                self.armed = None;
+                clips::clear(&self.clips);
                 return self.clipped();
             }
             // These stay in the box.
@@ -981,14 +988,15 @@ impl App {
     }
 
     /// Takes one thing out of the clipboard's history.
-    fn forget(&mut self, id: u32) {
-        self.clips.lock().unwrap().list.retain(|c| c.id != id);
+    fn forget(&mut self, id: u64) {
+        clips::remove(&self.clips, id);
         self.clipped();
     }
     /// The history has changed.
     fn clipped(&mut self) {
         let shelf = self.clips.lock().unwrap();
-        let gone = |k: &String| k.strip_prefix("clip:").is_some_and(|n| !shelf.list.iter().any(|c| c.id.to_string() == n));
+        let have: HashSet<u64> = shelf.list.iter().filter(|c| c.kind == vault::Kind::Picture).map(|c| c.id).collect();
+        let gone = |k: &String| k.strip_prefix("clip:").and_then(|n| n.parse().ok()).is_some_and(|n| !have.contains(&n));
         self.pics.retain(|k, _| !gone(k));
         self.wanted.borrow_mut().retain(|k| !gone(k));
         drop(shelf);
@@ -1167,6 +1175,15 @@ impl App {
                     let side = if what.starts_with("photo:") { u32::MAX } else if what.starts_with("clip:") { side * 5 / 2 } else { side };
                     self.pics.insert(what, shrink(px, side));
                 }
+                // Of a long history only the pictures near the visible ones stay.
+                if self.pics.keys().filter(|k| k.starts_with("clip:")).count() > 80 {
+                    let at = self.scroll.x;
+                    let near: HashSet<String> = self.l.cells.iter().filter(|c| (c.rect[1] - at).abs() < 2000.0).filter_map(|c| if let Pic::Shell(k) = &c.item.pic { Some(k.clone()) } else { None }).collect();
+                    let keep = |k: &str| !k.starts_with("clip:") || near.contains(k);
+                    self.pics.retain(|k, _| keep(k));
+                    self.wanted.borrow_mut().retain(|k| keep(k));
+                    self.surf.keep(keep);
+                }
                 self.surf.dirty = true;
             }
             WM_NEWS => self.news(),
@@ -1326,11 +1343,11 @@ impl App {
                     return start::decode(f, p.clone(), self.icon_slot.clone(), self.hwnd);
                 }
                 if let Some(id) = p.strip_prefix("clip:") {
-                    let c = self.clips.lock().unwrap().list.iter().find(|c| c.id.to_string() == id).cloned();
+                    let (clips, id) = (self.clips.clone(), id.parse().unwrap_or(0));
                     let (slot, owner, p) = (self.icon_slot.clone(), self.hwnd.0 as isize, p.clone());
                     std::thread::spawn(move || unsafe {
                         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-                        if let Some(px) = c.and_then(|c| gfx::decode_pixels(&c.bmp()?, Some(240)).ok()) {
+                        if let Some(px) = clips::thumb(&clips, id) {
                             slot.lock().unwrap().push((p, px));
                             let _ = PostMessageW(Some(HWND(owner as _)), WM_ICON, WPARAM(0), LPARAM(0));
                         }
@@ -1357,7 +1374,7 @@ impl App {
         set_language(&self.cfg.lang);
         ON.store(self.cfg.on, Ordering::Relaxed);
         key::enable(self.cfg.on && self.cfg.key);
-        clips::enable(self.cfg.on && self.cfg.clip, &self.clips);
+        clips::enable(self.cfg.on && self.cfg.clip);
         if !self.cfg.on {
             self.close(true);
         }
@@ -1401,6 +1418,11 @@ impl App {
         busy |= self.tools.step(dt, false, (0..view::TOOLS).map(|n| (n, on == Some(n))), self.over);
         if self.open && self.page == Page::Load && self.measured.elapsed() >= Duration::from_secs(1) {
             self.measure();
+            self.fill(true);
+        }
+        // The rest of a long history comes before its end is seen.
+        if self.more && self.page == Page::Clip && self.scroll.to > self.deepest() - 1500.0 {
+            self.shown += SCREENFUL;
             self.fill(true);
         }
         busy |= self.surf.light.step(dt, 120.0, 22.0, 0.01);
@@ -1637,6 +1659,8 @@ fn run() -> Result<()> {
             store: Default::default(),
             shop,
             clips: Default::default(),
+            shown: SCREENFUL,
+            more: false,
             meter: Default::default(),
             load: Default::default(),
             measured: Instant::now(),
@@ -1659,6 +1683,7 @@ fn run() -> Result<()> {
         if let Some(i) = &a.surf.ink {
             let _ = i.g.prepare_tiles();
         }
+        clips::prepare(hwnd, WM_CLIPS, a.clips.clone());
         a.apply();
         a.fill(false);
         key::start(hwnd);
@@ -1672,6 +1697,7 @@ fn run() -> Result<()> {
             while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
                 if m.message == WM_QUIT {
                     capture::stop();
+                    clips::flush();
                     let _ = UnregisterHotKey(Some(hwnd), HOTKEY);
                     return Ok(());
                 }

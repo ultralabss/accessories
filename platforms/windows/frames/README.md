@@ -56,12 +56,15 @@ directly above the window they belong to, so whatever covers the window covers t
   `x | y << 16`, or 0. Without an answer Windows minimizes as usual.
 - **Green button** (`grow.rs`): DWM thumbnails of the old and the new state are scaled and mixed for 0.3 s above the
   window (class `UltraFrameStage`). If anything fails, Windows' own transition runs.
-- **Glass** (`glass.rs`): the background of another program cannot be replaced from outside. The whole window, text
-  included, becomes 16 % transparent (`WS_EX_LAYERED`), a window of the class `UltraFrameGlass` directly under it shows
-  the blurred desktop (Windows' acrylic), and four strips above it draw the light on the edge. It is off while the
-  window is dragged. Windows that are layered already are left alone.
+- **Glass** (`glass.rs`): the background of another program cannot be replaced from outside. One picture lies over the
+  whole window and lets the mouse through: a tint from the strongly blurred wallpaper (`wall.rs`), a sheen and light on
+  the edge. It covers at most about a quarter, so text stays readable, and the window itself is not changed. What lies
+  behind the window is not shown. The window's own blur (acrylic) is not used, because it is plain grey when Windows'
+  transparency effects are off. The content of Settings and Calculator joins its frame a moment after the window
+  appears, so frames are asked again. For the colour behind our buttons the glass is subtracted from what the screen shows.
 - **Folder tree** (`tree.rs`): it is an ordinary tree view with `TVS_NOHSCROLL`. That style and Explorer's own sideways
-  movement (`TVS_EX_AUTOHSCROLL`) are taken away.
+  movement (`TVS_EX_AUTOHSCROLL`) are taken away. The wheel with Shift, which a tree view ignores, scrolls it sideways:
+  raw input on a thread of its own, only while File Explorer is in front, answered with `WM_HSCROLL`.
 - **Opening** (`open.rs`): a resizable window that is maximized within 0.7 s after it first appears goes to its normal
   place, or to the middle of the work area if that place is as large as the screen or outside it. Windows that were
   there before us, and maximizing later, are not touched.
@@ -69,7 +72,7 @@ directly above the window they belong to, so whatever covers the window covers t
 - **Games**: nothing is asked or drawn while a program fills the screen. Windows of game engines and everything in the
   folders of Riot Games and Steam games are skipped always.
 - **Undoing** (`keep.rs`): the pictures vanish with the process. What is changed on other windows is noted in
-  `frames.restore` first (`<window>`, `glass <window>`, `tree <tree>`, `tree-auto <tree>`) and reset at exit, by the guard, or at the next start. Windows cannot be asked for an earlier corner
+  `frames.restore` first (`<window>`, `tree <tree>`, `tree-auto <tree>`) and reset at exit, by the guard, or at the next start. Windows cannot be asked for an earlier corner
   preference, so all are reset to its default.
 
 ## Limits
@@ -77,7 +80,6 @@ directly above the window they belong to, so whatever covers the window covers t
 - Programs that neither answer `WM_NCHITTEST` for their buttons nor draw the usual symbols, and programs running as administrator, keep their buttons.
 - The snap menu does not open over the green button; Win+Z does. Our movement runs for the green button only, not for a
   double click, Win+Up or F11, which can be noticed only once they have happened.
-- With Windows' transparency effects off, or in battery saver, the glass shows a plain colour instead of the blur.
 - A program that starts maximized can be seen large for a moment before it gets its ordinary window.
 - During a fast drag the buttons can trail the window by a frame.
 

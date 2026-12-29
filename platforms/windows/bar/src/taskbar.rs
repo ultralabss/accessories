@@ -90,7 +90,7 @@ pub fn start_guard(prefix: &[&str]) {
 fn restore_all() {
     // The pointer may have been held out of the strip.
     let _ = unsafe { ClipCursor(None) };
-    crate::snapbar::restore();
+    crate::snapbar::restore(false);
     restore();
 }
 /// How often the dock may come back by itself, and in what time.
@@ -204,6 +204,13 @@ impl Strip {
     }
     pub fn rect(&self) -> Option<RECT> {
         self.rect
+    }
+    /// Explorer still knows the window, but not its place.
+    pub fn anew(&mut self) {
+        if self.rect.is_some() {
+            self.send(ABM_REMOVE, RECT::default());
+            self.again();
+        }
     }
     /// Explorer has restarted and forgotten everything.
     pub fn again(&mut self) {

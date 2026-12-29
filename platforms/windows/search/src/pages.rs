@@ -1,7 +1,7 @@
 //! The contents of the box beside programs: Store, folders, clipboard, services, load; and what
 //! else can be typed: commands, addresses, the registry, time.
 use super::*;
-use crate::{clips::Kind, tools::Place};
+use crate::{vault::Kind, tools::Place};
 
 /// One thing in a folder.
 #[derive(Clone, PartialEq)]
@@ -90,11 +90,13 @@ pub fn date(ticks: u64) -> String {
     }
     format!("{}. {}. {}", s.wDay, s.wMonth, s.wYear)
 }
-fn ago(t: Instant) -> String {
-    match t.elapsed().as_secs() {
+/// `ms` since 1970.
+fn ago(ms: u64) -> String {
+    match clips::now().saturating_sub(ms) / 1000 {
         0..60 => t_("pred chvíľou", "just now").into(),
         s @ 60..3600 => if slovak() { format!("pred {} min", s / 60) } else { format!("{} min ago", s / 60) },
-        s => if slovak() { format!("pred {} h", s / 3600) } else { format!("{} h ago", s / 3600) },
+        s @ 3600..43200 => if slovak() { format!("pred {} h", s / 3600) } else { format!("{} h ago", s / 3600) },
+        _ => date((ms + 11_644_473_600_000) * 10_000),
     }
 }
 use super::t as t_;
@@ -331,39 +333,36 @@ impl App {
         self.foot(l, line(t("Hľadám v katalógu…", "Searching the catalogue…"), "", lucide::SEARCH, Do::Link(format!("ms-windows-store://search/?query={}&", encode(q)))), vec![])
     }
 
-    pub fn clip_page(&self) -> Layout {
+    pub fn clip_page(&mut self) -> Layout {
         let q = find::fold(self.field.string().trim());
-        let shelf = self.clips.lock().unwrap();
-        let items: Vec<Item> = shelf
-            .list
-            .iter()
-            .filter_map(|c| {
-                let (name, detail, pic) = match &c.kind {
-                    Kind::Text(s) => {
-                        let first: String = s.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("").chars().take(200).collect();
-                        let link = address(first.trim()).is_some();
-                        let n = s.chars().count();
+        let shelf = self.clips.clone();
+        let shelf = shelf.lock().unwrap();
+        let picture = find::fold(t("Obrázok", "Picture"));
+        let mut hits = shelf.list.iter().filter(|c| q.is_empty() || c.hay.contains(&q) || c.kind == Kind::Picture && picture.contains(&q));
+        let items: Vec<Item> = hits
+            .by_ref()
+            .take(self.shown)
+            .map(|c| {
+                let (name, detail, pic) = match c.kind {
+                    Kind::Text => {
+                        let link = address(&c.first).is_some();
+                        let n = c.n.0;
                         let what = if link { t("Odkaz", "Link").into() } else if slovak() { format!("Text · {n} {}", match n { 1 => "znak", 2..=4 => "znaky", _ => "znakov" }) } else { format!("Text · {n} characters") };
-                        (first, what, Pic::Line(if link { icons::LINK } else { icons::FILE }))
+                        (c.first.clone(), what, Pic::Line(if link { icons::LINK } else { icons::FILE }))
                     }
-                    Kind::Picture(w, h) => (t("Obrázok", "Picture").into(), format!("{w} × {h}"), Pic::Shell(format!("clip:{}", c.id))),
-                    Kind::Files(l) => {
-                        let first = Path::new(l.first().map_or("", |s| s)).file_name().unwrap_or_default().to_string_lossy().to_string();
-                        let more = l.len().saturating_sub(1);
-                        (if more > 0 { format!("{first} + {more}") } else { first }, t("Súbory", "Files").into(), Pic::Line(icons::FOLDER))
-                    }
+                    Kind::Picture => (t("Obrázok", "Picture").into(), format!("{} × {}", c.n.0, c.n.1), Pic::Shell(format!("clip:{}", c.id))),
+                    Kind::Files => (if c.n.0 > 1 { format!("{} + {}", c.first, c.n.0 - 1) } else { c.first.clone() }, t("Súbory", "Files").into(), Pic::Line(icons::FOLDER)),
                 };
-                let hay = match &c.kind {
-                    Kind::Text(s) => find::fold(&s.chars().take(5000).collect::<String>()),
-                    _ => find::fold(&format!("{name} {detail}")),
-                };
-                (q.is_empty() || hay.contains(&q)).then(|| Item { name, detail: format!("{detail} · {}", ago(c.at)), pic, act: Do::Clip(c.id) })
+                Item { name, detail: format!("{detail} · {}", ago(c.time)), pic, act: Do::Clip(c.id) }
             })
             .collect();
+        self.more = hits.next().is_some();
         if items.is_empty() {
             return Layout::default();
         }
-        let l = Layout::list(vec![(t("História schránky", "Clipboard history"), items)]);
+        let head = format!("{} · {} · {}", t("História schránky", "Clipboard history"), shelf.list.len(), size(shelf.size));
+        drop(shelf);
+        let l = Layout::list(vec![(&head, items)]);
         self.foot(l, line(t("Vymazať všetko", "Clear all"), "", icons::TRASH, Do::ClearClips), vec![])
     }
 

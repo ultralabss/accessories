@@ -50,6 +50,15 @@ pub struct Config {
     /// Our panel in place of the quick settings of Windows.
     pub own_panel: bool,
     pub block: bool,
+    /// The bin and the newest downloads at the end of the dock.
+    pub bin: bool,
+    pub downloads: bool,
+    /// The dock as wide as the screen, without a gap, like the taskbar of Windows.
+    pub full: bool,
+    /// Tray icons in a menu behind the arrow instead of in a row.
+    pub tray_menu: bool,
+    /// Our control centre laid out like the one of Windows.
+    pub win_panel: bool,
     /// The program in front and its menus at the top left.
     pub app_menu: bool,
 }
@@ -105,6 +114,11 @@ impl Config {
             desk_glass: on("desktop_menu"),
             own_panel: get("control_center") != Some("windows"),
             block: on("block"),
+            bin: on("dock_bin"),
+            downloads: on("dock_downloads"),
+            full: get("dock_look") == Some("full"),
+            tray_menu: get("tray_icons") == Some("menu"),
+            win_panel: get("control_look") == Some("windows"),
             app_menu: on("app_menu"),
         }
     }
@@ -153,6 +167,14 @@ mod tests {
         assert_eq!(Config::parse("dock=0\nbar_place=dock").place, Place::Corner);
         assert_eq!(Config::parse("weather_place=Bratislava\ndock_size=NaN").weather_place, None);
         assert_eq!(Config::parse("dock_size=NaN").size, 48.0);
+    }
+
+    #[test]
+    fn looks() {
+        let c = Config::parse("");
+        assert_eq!((c.bin, c.downloads, c.full, c.tray_menu, c.win_panel), (true, true, false, false, false));
+        let c = Config::parse("dock_bin=0\ndock_downloads=0\ndock_look=full\ntray_icons=menu\ncontrol_look=windows");
+        assert_eq!((c.bin, c.downloads, c.full, c.tray_menu, c.win_panel), (false, false, true, true, true));
     }
 
     #[test]
