@@ -180,13 +180,14 @@
   // What starts with Windows. Measured only while its page is open.
   let startup = null, startupError = "", startupAsked = 0;
   // The last few answers, because one second alone jumps. Entries keep their section until the page is opened again.
-  let answers = [], placed = null;
-  const opened = new Set(), before = new Map();
+  let answers = [], placed = null, stale = false;
+  const unfolded = new Set(), before = new Map();
   async function askStartup() {
     startupAsked = Infinity;
     try {
       startup = await call("optimize_startup");
-      answers = [...answers, startup].slice(-4);
+      answers = [...(stale ? [] : answers), startup].slice(-4);
+      stale = false;
       startupError = "";
     } catch (e) {
       startupError = String(e);
@@ -221,7 +222,7 @@
     if (wait) return wait;
     if (!busy && Date.now() - startupAsked > 4000) {
       // Opened again after a while.
-      if (Date.now() - startupAsked > 15000) { answers = []; placed = null; }
+      if (Date.now() - startupAsked > 15000) { stale = true; placed = null; }
       askStartup();
     }
     if (!startup) return [loading(page, startupError, () => { startupError = ""; startupAsked = 0; render(); })];
@@ -248,8 +249,8 @@
   /** One app, or the parts of one under a row that opens. */
   function pack({ id, parts, name }) {
     if (parts.length === 1) return [entry(parts[0])];
-    const on = parts.filter(e => e.on).length, open = opened.has(id);
-    const rows = [row("pack_" + id, el("button", { class: "fold", "aria-expanded": String(open), onclick: () => { open ? opened.delete(id) : opened.add(id); render(); } },
+    const on = parts.filter(e => e.on).length, open = unfolded.has(id);
+    const rows = [row("pack_" + id, el("button", { class: "fold", "aria-expanded": String(open), onclick: () => { open ? unfolded.delete(id) : unfolded.add(id); render(); } },
       el("span", {}, name), el("span", { class: "v" }, `${on} ${tr("optOf")} ${parts.length}`), svg(10, '<path d="m2 3.5 3 3 3-3"/>')), null, badge(...parts), usage(parts),
       toggle(name, on > 0, to => flipStart(id, parts, to), busy))];
     if (open) rows.push(...parts.map(e => { const r = entry(e); r.classList.add("part"); return r; }));
