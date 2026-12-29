@@ -3,12 +3,16 @@
 //!
 //! Commands go only to receivers whose protocol is known, and only ones that
 //! read. Anything else is just listed, so that its owner can ask for support.
+mod airpods;
 mod hid;
 mod models;
 mod razer;
 
 use std::{
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
     time::Duration,
 };
 use windows::{
@@ -16,6 +20,7 @@ use windows::{
     Win32::{
         Devices::{DeviceAndDriverInstallation::*, Properties::*},
         Foundation::*,
+        System::Com::*,
         UI::WindowsAndMessaging::PostMessageW,
     },
 };
@@ -24,6 +29,44 @@ pub static ENABLED: AtomicBool = AtomicBool::new(true);
 
 /// Percent and whether it charges.
 pub type Level = (u8, bool);
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Kind {
+    Audio,
+    Mouse,
+    Keyboard,
+    Gamepad,
+    Case,
+    Computer,
+    Other,
+}
+impl Kind {
+    fn guess(name: &str) -> Kind {
+        let n = name.to_lowercase();
+        let has = |w: &[&str]| w.iter().any(|w| n.contains(w));
+        if has(&["mouse", "myš"]) {
+            Kind::Mouse
+        } else if has(&["keyboard", "keys", "kláves"]) {
+            Kind::Keyboard
+        } else if has(&["controller", "gamepad", "joy-con", "dualsense", "dualshock"]) {
+            Kind::Gamepad
+        } else if has(&["buds", "pods", "headphone", "headset", "earphone"]) {
+            Kind::Audio
+        } else {
+            Kind::Other
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Device {
+    pub name: String,
+    pub level: Level,
+    pub kind: Kind,
+}
+
+/// Everything connected that reported its battery; headphones first.
+pub static DEVICES: Mutex<Vec<Device>> = Mutex::new(vec![]);
 
 /// The part of a reader that depends on the model.
 enum Driver {
@@ -69,9 +112,25 @@ struct Reading {
     name: String,
     /// For the log.
     note: String,
+    devices: Vec<Device>,
 }
 
-fn read() -> Reading {
+fn read(listener: &mut Option<airpods::Listener>) -> Reading {
+    let mut r = receiver();
+    let mut devices = bluetooth(listener);
+    // Headphones first; the order is stable otherwise.
+    devices.sort_by_key(|d| (d.kind != Kind::Audio) as u8);
+    match (r.level, devices.first().filter(|d| d.kind == Kind::Audio)) {
+        (Some(level), _) => devices.insert(0, Device { name: r.name.clone(), level, kind: Kind::Audio }),
+        (None, Some(d)) => r = Reading { level: Some(d.level), state: "ok", name: d.name.clone(), note: "Bluetooth headset".into(), ..Default::default() },
+        _ => {}
+    }
+    r.devices = devices;
+    r
+}
+
+/// Headphones with their own USB receiver.
+fn receiver() -> Reading {
     let all = hid::interfaces();
     let sound = sound_devices();
     let name = |id: hid::Id| sound.iter().find(|d| d.0 == id).map_or_else(|| format!("{:04X}:{:04X}", id.0, id.1), |d| d.1.clone());
@@ -81,19 +140,16 @@ fn read() -> Reading {
         let note = format!("receiver {:04X}:{:04X}", id.0, id.1);
         match ask(path, d, page) {
             Ok(None) => {}
-            Ok(Some(Some(level))) => return Reading { level: Some(level), state: "ok", name: name(*id), note: note + " answers" },
-            Ok(Some(None)) => found = Reading { level: None, state: "off", name: name(*id), note: note + ": headset is off, out of range or silent" },
-            Err(e) => found = Reading { level: None, state: "error", name: name(*id), note: format!("{note}: {e}") },
+            Ok(Some(Some(level))) => return Reading { level: Some(level), state: "ok", name: name(*id), note: note + " answers", ..Default::default() },
+            Ok(Some(None)) => found = Reading { level: None, state: "off", name: name(*id), note: note + ": headset is off, out of range or silent", ..Default::default() },
+            Err(e) => found = Reading { level: None, state: "error", name: name(*id), note: format!("{note}: {e}"), ..Default::default() },
         }
-    }
-    if let Some((p, name)) = bluetooth() {
-        return Reading { level: Some((p, false)), state: "ok", name, note: "Bluetooth headset".into() };
     }
     if found.state == "none" {
         // A sound device with its own control channel is most likely a wireless headset.
         let other = sound.iter().find(|d| driver(d.0).is_none() && all.iter().any(|(id, path)| *id == d.0 && hid::caps(path).is_ok_and(|c| c.page >= 0xFF00)));
         if let Some((id, name)) = other {
-            return Reading { level: None, state: "unsupported", name: name.clone(), note: format!("no reader for {:04X}:{:04X}", id.0, id.1) };
+            return Reading { level: None, state: "unsupported", name: name.clone(), note: format!("no reader for {:04X}:{:04X}", id.0, id.1), ..Default::default() };
         }
         found.note = "no headset".into();
     }
@@ -129,13 +185,17 @@ fn publish(r: &Reading) {
 pub fn start(hwnd: HWND, msg: u32) {
     let hwnd = hwnd.0 as isize;
     std::thread::spawn(move || {
+        // For the Bluetooth listener.
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
         let mut last = Reading::default();
+        let mut listener = None;
         loop {
-            let new = if ENABLED.load(Ordering::Relaxed) { read() } else { Reading { state: "disabled", note: "off".into(), ..Default::default() } };
+            let new = if ENABLED.load(Ordering::Relaxed) { read(&mut listener) } else { Reading { state: "disabled", note: "off".into(), ..Default::default() } };
             if new.note != last.note {
                 crate::log(&format!("headset: {}", new.note));
             }
-            if new.level != last.level {
+            if new.level != last.level || new.devices != last.devices {
+                *DEVICES.lock().unwrap() = new.devices.clone();
                 let w = new.level.map_or(0, |(p, c)| 0x10000 | (c as usize) << 8 | p as usize);
                 let _ = unsafe { PostMessageW(Some(HWND(hwnd as _)), msg, WPARAM(w), LPARAM(0)) };
             }
@@ -185,15 +245,48 @@ fn sound_devices() -> Vec<(hid::Id, String)> {
     v
 }
 
-/// Battery and name of the first connected hands-free Bluetooth device.
-fn bluetooth() -> Option<(u8, String)> {
-    let ids = devices(w!("BTHENUM"), CM_GETIDLIST_FILTER_ENUMERATOR);
-    ids.iter().filter(|id| id.starts_with("BTHENUM\\{0000111E-")).find_map(|id| {
-        let level = byte(id, &BT_BATTERY)?;
-        // The level stays after the headset disconnects, so ask the device itself.
-        let device = ids.iter().find(|d| d.strip_prefix("BTHENUM\\DEV_").and_then(|a| a.get(..12)).is_some_and(|a| id.contains(a)))?;
-        (byte(device, &BT_CONNECTED)? != 0 && level <= 100).then(|| (level, text(device, &NAME).unwrap_or_else(|| "Bluetooth".into())))
-    })
+/// Everything connected over Bluetooth whose level Windows knows, and AirPods.
+fn bluetooth(listener: &mut Option<airpods::Listener>) -> Vec<Device> {
+    let ids: Vec<String> = [w!("BTHENUM"), w!("BTHLE"), w!("BTHLEDEVICE")].into_iter().flat_map(|e| devices(e, CM_GETIDLIST_FILTER_ENUMERATOR)).collect();
+    let (mut found, mut apple): (Vec<Device>, _) = (vec![], false);
+    for device in &ids {
+        let Some(address) = address(device) else { continue };
+        // The level stays after a device disconnects, so ask whether it is here.
+        if byte(device, &BT_CONNECTED).unwrap_or(0) == 0 {
+            continue;
+        }
+        let mine: Vec<_> = ids.iter().filter(|id| id.contains(address)).collect();
+        let name = text(device, &NAME).unwrap_or_else(|| "Bluetooth".into());
+        let model = mine.iter().find_map(|id| u16::from_str_radix(id.split_once("VID&0001004C_PID&")?.1.get(..4)?, 16).ok());
+        if let Some(model) = model {
+            apple = true;
+            let v = airpods::devices(model, &name);
+            if !v.is_empty() {
+                found.extend(v);
+                continue;
+            }
+        }
+        // Both radios of one device may be listed.
+        if found.iter().any(|d| d.name == name) {
+            continue;
+        }
+        if let Some(level) = mine.iter().find_map(|id| byte(id, &BT_BATTERY)).filter(|l| *l <= 100) {
+            let kind = if mine.iter().any(|id| id.starts_with("BTHENUM\\{0000111E-")) { Kind::Audio } else { Kind::guess(&name) };
+            found.push(Device { name, level: (level, false), kind });
+        }
+    }
+    if !apple {
+        *listener = None;
+    } else if listener.is_none() {
+        *listener = airpods::Listener::start().map_err(|e| crate::log(&format!("AirPods: {e}"))).ok();
+    }
+    found
+}
+
+/// Address inside the id of a Bluetooth device itself, not of one of its services.
+fn address(id: &str) -> Option<&str> {
+    let a = id.strip_prefix("BTHENUM\\DEV_").or_else(|| id.strip_prefix("BTHLE\\DEV_"))?.get(..12)?;
+    a.bytes().all(|b| b.is_ascii_hexdigit()).then_some(a)
 }
 
 fn property(id: &str, key: &DEVPROPKEY, out: &mut [u8]) -> Option<usize> {
@@ -231,5 +324,8 @@ mod tests {
         assert_eq!(unpack(WPARAM(0)), None);
         assert!(driver((0x1532, 0x0574)).is_some_and(|d| d.1 == 0xFF14));
         assert!(driver((0x1532, 0x0099)).is_none());
+        assert_eq!(address("BTHENUM\\DEV_AABBCCDDEEFF\\7&1&0&BLUETOOTHDEVICE_AABBCCDDEEFF"), Some("AABBCCDDEEFF"));
+        assert_eq!(address("BTHENUM\\{0000111E-0000-1000-8000-00805F9B34FB}_VID&0001004C_PID&200E\\7&1&0&AABBCCDDEEFF_C00000000"), None);
+        assert_eq!((Kind::guess("MX Master 3 Mouse"), Kind::guess("Xbox Wireless Controller"), Kind::guess("Pixel 9")), (Kind::Mouse, Kind::Gamepad, Kind::Other));
     }
 }

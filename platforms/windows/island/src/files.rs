@@ -203,7 +203,11 @@ pub fn recycle(p: &Path) {
 }
 
 pub enum Drop {
+    /// Repeated while the pointer moves.
     Over,
+    /// Something that is not a file.
+    Refused,
+    Leave,
     Files(Vec<PathBuf>),
 }
 
@@ -224,7 +228,7 @@ const HDROP_FORMAT: FORMATETC = FORMATETC { cfFormat: CF_HDROP.0, ptd: std::ptr:
 impl DropTarget_Impl {
     fn effect(&self, e: *mut DROPEFFECT) {
         if let Some(e) = unsafe { e.as_mut() } {
-            // The shelf only remembers where a file is, which is a link.
+            // The island only remembers where a file is, which is a link.
             *e = if !self.ok.get() {
                 DROPEFFECT_NONE
             } else if e.contains(DROPEFFECT_LINK) {
@@ -240,16 +244,18 @@ impl IDropTarget_Impl for DropTarget_Impl {
     fn DragEnter(&self, d: Ref<IDataObject>, _: MODIFIERKEYS_FLAGS, _: &POINTL, e: *mut DROPEFFECT) -> Result<()> {
         self.ok.set(d.as_ref().is_some_and(|d| unsafe { d.QueryGetData(&HDROP_FORMAT) } == S_OK));
         self.effect(e);
+        (self.sink)(if self.ok.get() { Drop::Over } else { Drop::Refused });
+        Ok(())
+    }
+    fn DragOver(&self, _: MODIFIERKEYS_FLAGS, _: &POINTL, e: *mut DROPEFFECT) -> Result<()> {
+        self.effect(e);
         if self.ok.get() {
             (self.sink)(Drop::Over);
         }
         Ok(())
     }
-    fn DragOver(&self, _: MODIFIERKEYS_FLAGS, _: &POINTL, e: *mut DROPEFFECT) -> Result<()> {
-        self.effect(e);
-        Ok(())
-    }
     fn DragLeave(&self) -> Result<()> {
+        (self.sink)(Drop::Leave);
         Ok(())
     }
     fn Drop(&self, d: Ref<IDataObject>, _: MODIFIERKEYS_FLAGS, _: &POINTL, e: *mut DROPEFFECT) -> Result<()> {
