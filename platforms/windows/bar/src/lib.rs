@@ -609,7 +609,8 @@ impl App {
         let sc = self.screen;
         self.fit();
         let depth = self.dock_depth();
-        let pop_room = 460.0 + Pop::margin();
+        // Enough for the longest form of the VPN page; on a small screen it rolls.
+        let pop_room = (620.0 + Pop::margin()).min(sc.h() - TOP - bar::LINE);
         let (bar_area, panel_area) = if self.cfg.place == Place::Dock {
             (sc.along(self.cfg.edge, depth), sc.along(self.cfg.edge, depth + pop_room))
         } else {
@@ -1659,7 +1660,18 @@ impl App {
         self.capture_mask();
     }
 
+    /// Tells the VPN page how high it may get.
+    fn vpn_room(&mut self, h: Hit) {
+        let ((_, y), dir) = self.anchor(h);
+        let all = height(self.panel.surface.area) as f32 / self.screen.s;
+        self.d.vpn.room = match dir {
+            Dir::Down => all - y - 12.0,
+            Dir::Up => y - 12.0,
+            _ => all - 16.0,
+        };
+    }
     fn open_panel(&mut self, h: Hit, c: Content) {
+        self.vpn_room(h);
         let _ = self.status_tx.send(if c == Content::Network { status::Cmd::Networks } else { status::Cmd::Look });
         let _ = self.bright_tx.send(brightness::Cmd::Look);
         let (at, dir) = self.anchor(h);
@@ -1673,6 +1685,7 @@ impl App {
     /// Fits an open panel to what it shows now.
     fn refit(&mut self) {
         if self.panel.open() && self.panel.content.is_panel() {
+            self.vpn_room(self.panel_at);
             let (at, dir) = self.anchor(self.panel_at);
             self.panel.open_at(self.panel.content.clone(), &self.d, at, dir, true);
         }
@@ -2670,7 +2683,8 @@ impl App {
         self.cells.retain(stays);
         moving[1] |= gone != self.cells.len();
         moving[2] = self.tip.step(dt, r, self.cfg.glass && self.exposed.is_none(), &self.d);
-        moving[3] = self.panel.step(dt, r, self.cfg.glass, &self.d);
+        moving[3] = self.d.vpn.step(dt, r);
+        moving[3] |= self.panel.step(dt, r, self.cfg.glass, &self.d);
         self.capture_mask();
         let mut out = [self.bar_on(), self.dock_on()];
         self.panel.show_window(out[0]);

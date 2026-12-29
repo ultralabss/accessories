@@ -90,6 +90,32 @@ const set = (key, value) => change("set", { key, value });
 
 // Controls
 
+/** Switches can also be dragged; while held the knob is a bubble of glass. */
+let pull = null;
+addEventListener("pointerdown", e => {
+  const b = e.button === 0 && e.target.closest?.(".sw:not(:disabled)");
+  pull = b ? { b, x: e.clientX, on: b.getAttribute("aria-checked") === "true", at: null } : null;
+  if (b) b.setPointerCapture(e.pointerId);
+});
+addEventListener("pointermove", e => {
+  if (!pull) return;
+  const d = e.clientX - pull.x;
+  if (pull.at == null && Math.abs(d) < 4) return;
+  pull.at = Math.min(1, Math.max(0, pull.on + d / 14));
+  pull.b.classList.add("pulled");
+  pull.b.style.setProperty("--at", pull.at);
+});
+for (const end of ["pointerup", "pointercancel"]) addEventListener(end, () => {
+  const p = pull;
+  if (!p || p.at == null) return pull = null;
+  p.b.classList.remove("pulled");
+  p.b.style.removeProperty("--at");
+  // The click that follows a drag must not switch it again.
+  setTimeout(() => { if (pull === p) pull = null; });
+  if (end === "pointerup" && (p.at > .5) !== p.on) p.b.on.click();
+});
+addEventListener("click", e => { if (pull?.at != null) { e.stopPropagation(); e.preventDefault(); } }, true);
+
 const toggle = (label, on, f, disabled) => el("button", { class: "sw", role: "switch", "aria-label": label, "aria-checked": String(on), disabled, onclick: () => f(!on) });
 
 /** One choice of several; arrow keys move it, as in native controls. */
@@ -306,6 +332,11 @@ const avatar = () => state.account?.picture
   : el("span", { class: "avatar" }, svg(16, '<circle cx="8" cy="6.1" r="2.7"/><path d="M2.9 14.2a5.2 5.2 0 0 1 10.2 0z"/>'));
 const accountText = () => el("span", {}, el("strong", {}, state.account?.name ?? tr("signedOut")), el("small", {}, "Ultra Account"));
 
+/** The page in the sidebar that a page belongs to. */
+const top_ = p => PAGES[p].parent ?? p;
+/** A row that opens a page below this one. */
+const link = (p, value) => el("button", { class: "row link", "data-id": "to-" + p, onclick: () => go(p) }, pageIcon(p), el("span", { class: "l" }, tr(p)), value ? el("span", { class: "v" }, value) : null, svg(10, '<path d="m3.5 1.5 3.5 3.5-3.5 3.5"/>'));
+
 const PAGES = {
   account: {
     hidden: true,
@@ -339,44 +370,72 @@ const PAGES = {
     gap: true,
     color: "#007aff",
     icon: '<rect class="f" x="1.5" y="4.6" width="13" height="6.8" rx="3.4"/>',
-    finds: ["show", "placement", "visibility", "music", "volume", "power", "headset", "mic", "sharing", "sounds", "hover"],
+    finds: ["show", "placement", "visibility", "hover", "sounds"],
     body: () => [
       card(
         el("div", { class: "hero" + (state.running ? "" : " off"), "aria-hidden": "true" }, islandPicture(val("style"), val("placement"))),
         row("show", tr("show"), null, toggle(tr("show"), state.running, running)),
       ),
       card(pictures("placement", "placement", ["floating", "attached"].map(p => [p, el("span", { class: "pic" }, islandPicture(val("style"), p)), tr(p)])), row("visibility", tr("visibility"), tr("edgeNote"), segments("visibility", tr("visibility"), [["always", tr("always")], ["edge", tr("edge")]])), val("visibility") === "edge" ? null : flag("hover", "hover", "hoverNote")),
-      head("contents"),
-      card(flag("music", "music", "musicNote"), flag("volume", "volume", "volumeNote"), flag("power", "power", "powerNote"), flag("headset", "headset", "headsetNote"), ...headsetRows(), flag("mic", "mic", "micNote"), flag("sharing", "sharing", "sharingNote")),
+      card(link("island_shows")),
       card(row("sounds", tr("sounds"), tr("soundsNote"), segments("sounds", tr("sounds"), [["glass", tr("soundGlass")], ["soft", tr("soundSoft")], ["off", tr("soundOff")]]))),
     ],
+  },
+  island_shows: {
+    parent: "island",
+    color: "#ff375f",
+    icon: '<path d="M6 11.6V4l6.4-1.4v7.6"/><circle class="f" cx="4.6" cy="11.6" r="1.6"/><circle class="f" cx="11" cy="10.2" r="1.6"/>',
+    finds: ["music", "volume", "power", "headset", "mic", "sharing"],
+    body: () => [card(flag("music", "music", "musicNote"), flag("volume", "volume", "volumeNote"), flag("power", "power", "powerNote"), flag("headset", "headset", "headsetNote"), ...headsetRows(), flag("mic", "mic", "micNote"), flag("sharing", "sharing", "sharingNote"))],
   },
   desk: {
     color: "#34c759",
     icon: '<rect x="2" y="2.8" width="12" height="10.4" rx="2.2"/><rect class="f" x="4.6" y="9.2" width="6.8" height="2.2" rx="1.1"/>',
-    finds: ["dock", "dock_pos", "dock_size", "dock_zoom", "dock_preview", "dock_desktop", "bar", "bar_place", "bar_date", "weather", "control_center", "tray_menus", "taskbar", "block", "desktop", "desktop_sort"],
+    finds: ["taskbar", "block"],
+    body: () => [
+      card(screen()),
+      card(link("desk_dock"), link("desk_bar"), link("desk_icons")),
+      head("windowsBar"),
+      // The taskbar always stays when there is no dock.
+      card(val("dock") === "1" ? row("taskbar", tr("taskbar"), null, toggle(tr("taskbar"), val("taskbar") === "hide", on => set("taskbar", on ? "hide" : "keep"))) : null, flag("block", "block", "blockNote")),
+    ],
+  },
+  desk_dock: {
+    parent: "desk",
+    color: "#34c759",
+    icon: '<rect x="2" y="5.4" width="12" height="5.2" rx="2.4"/><path d="M5 8h.1M8 8h.1M11 8h.1"/>',
+    finds: ["dock", "dock_pos", "dock_size", "dock_zoom", "dock_preview", "dock_desktop"],
+    body: () => [
+      card(screen(), flag("dock", "dock"), ...(val("dock") === "1" ? [
+        row("dock_pos", tr("dock_pos"), null, menu("dock_pos", tr("dock_pos"), [["bottom", tr("bottom")], ["left", tr("left")], ["right", tr("right")]])),
+        row("dock_size", tr("dock_size"), null, slider("dock_size", tr("dock_size"), 28, 80)),
+        flag("dock_zoom", "dock_zoom"), flag("dock_preview", "dock_preview", "dock_previewNote"), flag("dock_desktop", "dock_desktop", "dock_desktopNote")] : [])),
+    ],
+  },
+  desk_bar: {
+    parent: "desk",
+    color: "#0a84ff",
+    icon: '<rect x="2" y="2.8" width="12" height="10.4" rx="2.4"/><path d="M2 6.4h12M10.6 4.6h1.2"/>',
+    finds: ["bar", "bar_place", "bar_date", "weather", "control_center", "tray_menus"],
     body: () => {
-      const dock = val("dock") === "1", bar = val("bar") === "1";
       const dates = ["ddd dd MM", "ddd d MMM", "dddd d. MMMM", "d. M. yyyy"];
       if (!dates.includes(val("bar_date"))) dates.push(val("bar_date"));
-      return [
-        card(screen(), flag("dock", "dock"), ...(dock ? [
-          row("dock_pos", tr("dock_pos"), null, menu("dock_pos", tr("dock_pos"), [["bottom", tr("bottom")], ["left", tr("left")], ["right", tr("right")]])),
-          row("dock_size", tr("dock_size"), null, slider("dock_size", tr("dock_size"), 28, 80)),
-          flag("dock_zoom", "dock_zoom"), flag("dock_preview", "dock_preview", "dock_previewNote"), flag("dock_desktop", "dock_desktop", "dock_desktopNote")] : [])),
-        card(flag("bar", "bar", "barNote"), ...(bar ? [
-          row("bar_place", tr("bar_place"), null, menu("bar_place", tr("bar_place"), [["corner", tr("corner")], ["island", tr("nextIsland")], ...(dock ? [["dock", tr("nextDock")]] : [])], place())),
-          row("bar_date", tr("bar_date"), null, menu("bar_date", tr("bar_date"), dates.map(f => [f, sampleDate(f)]))),
-          flag("weather", "weather"),
-          row("control_center", tr("control_center"), tr("control_centerNote"), toggle(tr("control_center"), val("control_center") === "own", on => set("control_center", on ? "own" : "windows"))),
-          flag("tray_menus", "tray_menus", "tray_menusNote")] : [])),
-        head("windowsBar"),
-        // The taskbar always stays when there is no dock.
-        card(dock ? row("taskbar", tr("taskbar"), null, toggle(tr("taskbar"), val("taskbar") === "hide", on => set("taskbar", on ? "hide" : "keep"))) : null, flag("block", "block", "blockNote")),
-        head("icons"),
-        card(flag("desktop", "desktop", "desktopNote"), val("desktop") === "1" ? row("desktop_sort", tr("desktop_sort"), null, menu("desktop_sort", tr("desktop_sort"), ["", "none", "grid", "name", "kind", "opened", "added", "modified", "created", "size", "tags", "az", "za"].map(v => [v, tr("sort_" + v)]))) : null),
-      ];
+      return [card(screen(), flag("bar", "bar", "barNote"), ...(val("bar") === "1" ? [
+        row("bar_place", tr("bar_place"), null, menu("bar_place", tr("bar_place"), [["corner", tr("corner")], ["island", tr("nextIsland")], ...(val("dock") === "1" ? [["dock", tr("nextDock")]] : [])], place())),
+        row("bar_date", tr("bar_date"), null, menu("bar_date", tr("bar_date"), dates.map(f => [f, sampleDate(f)]))),
+        flag("weather", "weather"),
+        row("control_center", tr("control_center"), tr("control_centerNote"), toggle(tr("control_center"), val("control_center") === "own", on => set("control_center", on ? "own" : "windows"))),
+        flag("tray_menus", "tray_menus", "tray_menusNote")] : []))];
     },
+  },
+  desk_icons: {
+    parent: "desk",
+    color: "#ff9500",
+    icon: '<rect x="2.6" y="2.6" width="4.4" height="4.4" rx="1.3"/><rect x="9" y="2.6" width="4.4" height="4.4" rx="1.3"/><rect x="2.6" y="9" width="4.4" height="4.4" rx="1.3"/><rect x="9" y="9" width="4.4" height="4.4" rx="1.3"/>',
+    finds: ["desktop", "desktop_sort"],
+    body: () => [
+      card(flag("desktop", "desktop", "desktopNote"), val("desktop") === "1" ? row("desktop_sort", tr("desktop_sort"), null, menu("desktop_sort", tr("desktop_sort"), ["", "none", "grid", "name", "kind", "opened", "added", "modified", "created", "size", "tags", "az", "za"].map(v => [v, tr("sort_" + v)]))) : null),
+    ],
   },
   frames: {
     color: "#5e5ce6",
@@ -463,10 +522,10 @@ function renderNav() {
   const items = [];
   // Other files add pages too; About stays last.
   for (const p of Object.keys(PAGES).sort((a, b) => (a === "about") - (b === "about"))) {
-    if (PAGES[p].hidden) continue;
     if (!q) {
+      if (PAGES[p].hidden || PAGES[p].parent) continue;
       if (PAGES[p].gap) items.push(el("div", { class: "gap" }));
-      items.push(el("button", { "aria-current": p === page && "page", "data-id": p, onclick: () => go(p) }, icon(p), tr(p)));
+      items.push(el("button", { "aria-current": p === top_(page) && "page", "data-id": p, onclick: () => go(p) }, icon(p), tr(p)));
       continue;
     }
     if (fold(tr(p)).includes(q)) items.push(el("button", { onclick: () => go(p) }, icon(p), tr(p)));
@@ -537,13 +596,31 @@ function render() {
   const view = el("div", { "data-id": page }, PAGES[page].intro ? intro(page) : null, ...PAGES[page].body());
   if (old?.dataset.id !== page) {
     hideTip();
-    $("page").replaceChildren(view);
+    slide(old, view);
   } else {
     const heights = new Map([...old.children].map(c => [c, c.offsetHeight]));
     morph(old, view);
     for (const [c, from] of heights) grow(c, from);
   }
   placeThumbs();
+}
+
+/** A page below another comes from the right, the way back goes there; others just change. */
+function slide(old, view) {
+  const box = $("page");
+  const from = old?.dataset.id;
+  const way = !from || top_(from) !== top_(page) ? 0 : !!PAGES[page].parent - !!PAGES[from].parent;
+  document.querySelector(".leaving")?.remove();
+  if (!way || matchMedia("(prefers-reduced-motion: reduce)").matches) return box.replaceChildren(view);
+  view.className = "slid";
+  const gone = el("div", { class: "leaving", inert: true, "aria-hidden": "true", style: `top:${box.offsetTop}px;height:${box.offsetHeight}px` });
+  old.style.marginTop = -box.scrollTop + "px";
+  box.replaceChildren(view);
+  gone.append(old);
+  box.after(gone);
+  const time = { duration: 320, easing: "cubic-bezier(.32, .72, 0, 1)" };
+  view.animate([{ transform: `translateX(${way * 100}%)` }, { transform: "none" }], time);
+  old.animate([{ transform: "none" }, { transform: `translateX(${-way * 100}%)` }], { ...time, fill: "forwards" }).finished.finally(() => gone.remove());
 }
 
 /** Cards open and close over their height when rows come or go. */
@@ -554,18 +631,22 @@ function grow(c, from) {
   c.animate([{ height: from + "px" }, { height: to + "px" }], { duration: 280, easing: "cubic-bezier(.3, 0, .1, 1)" }).finished.finally(() => { c.style.overflow = ""; });
 }
 
+/** How far each page was scrolled when it was left. */
+const seen = {};
 /** One step in the visited pages, back or forward. */
 function step(from, to) {
   if (!from.length) return;
   to.push(page);
+  seen[page] = $("page").scrollTop;
   page = from.pop();
   render();
-  $("page").scrollTop = 0;
+  $("page").scrollTop = seen[page] ?? 0;
 }
 function go(p, find) {
   if (p !== page) {
     past.push(page);
     future = [];
+    seen[page] = $("page").scrollTop;
   }
   page = p;
   $("toast").classList.remove("on");
@@ -599,7 +680,7 @@ $("back").addEventListener("click", () => step(past, future));
 $("forward").addEventListener("click", () => step(future, past));
 addEventListener("mouseup", e => e.button === 3 ? step(past, future) : e.button === 4 && step(future, past));
 // The island updates the headphones without a message.
-setInterval(() => document.visibilityState === "visible" && page === "island" && state.running && reload().catch(() => {}), 3000);
+setInterval(() => document.visibilityState === "visible" && top_(page) === "island" && state.running && reload().catch(() => {}), 3000);
 for (const id of ["min", "yellowlight"]) $(id).addEventListener("click", () => backend.minimize());
 for (const id of ["close", "redlight"]) $(id).addEventListener("click", () => backend.close());
 $("account").addEventListener("click", () => go("account"));
