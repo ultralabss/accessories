@@ -21,7 +21,7 @@ mod controls;
   Rectangles are `[x, y, width, height]` in dips of the panel.
 - Glass comes in two kinds. Loose tiles over a blur: `glass(..)` gives a `Tile`, a list of them (32
   at most) goes to `Surface::frame_tiles` with `boxed` 0. Inside one box of glass: use
-  `Surface::frame`, the controls are then drawn on it without glass of their own.
+  `Surface::frame`; buttons in it are glass of their own (see below).
 - Between the two it is liquid: with `boxed` on its way from 0 to 1 the tiles swell, run together
   and become the box, and the other way round. Keep passing the tiles, stretched to the present
   size of the panel, and let the old contents go before the new ones come (`Pop::draw`).
@@ -37,12 +37,23 @@ mod controls;
 | `back` | Round arrow back, 28 x 28 |
 | `row` | Line of a list with icon, name and note or tick |
 
+## Glass in the glass
+
+While the contents are drawn, `i.g.piece(rect, radius, colour, fill, glow, opacity)` notes a piece
+of glass that lies under everything written, and `i.g.bubble(rect, radius, opacity)` a clear bubble
+over it that bends what it covers. The renderer adds them to the frame, 32 at most. All buttons of
+`Kit` use them; `POUR` is how much colour goes into tinted glass.
+
+A switch or slider shows its white knob at rest and a bubble while it is held (`press`). A switch of
+the size `SWITCH` can be dragged too: `Feels::pull` while it is held, and on release it is on if the
+pointer is past the middle (`Pop::press`, `step` and `release`).
+
 ## Rules
 
 - Colour: `draw::accent()`, which follows Windows, and `draw::on_accent()` on top of it. No fixed blue.
 - Tiles have a radius of `ROUND` (18) and `GAP` (8) between them; panels have 24 to 28 and 12 of padding.
 - A click presses in and springs back past its size (stiffness 620, damping 17), as on the island.
-- Switching on: the accent colour grows out of the middle. Arrows only on hover, fading slowly.
+- Switching on: the accent colour is poured into the glass, which stays clear enough to see through. Arrows only on hover, fading slowly.
 - An icon that switches and a tile that opens are two buttons; the smaller one comes first in the
   list of places.
 - With animations off in Windows pass `reduced`, everything then jumps to its end.

@@ -226,6 +226,14 @@ pub fn run(dir: &str) -> Result<()> {
                 let view = View { k: 1.0, x: at[0] - x, y: at[1] - y };
                 let mut f = crate::controls::Feels::default();
                 f.step(1.0, true, c.buttons(&m).into_iter().map(|b| (b.0, lit(b.0, &m, true))), hot);
+                if light > 0.5 || c == Content::Control {
+                    // Held.
+                    f.down(Act::Volume);
+                    f.down(Act::Mute);
+                    for _ in 0..60 {
+                        f.step(0.01, false, c.buttons(&m).into_iter().map(|b| (b.0, lit(b.0, &m, true))), hot);
+                    }
+                }
                 // The first picture has just begun to sharpen, the second is there.
                 let px = app_icon(3);
                 let still: Vec<Still> = (0..2).map(|n| (s.bitmap("a", 0, &px), s.bitmap("b", 0, &crate::peek::wash(&px)), n as f32)).collect();

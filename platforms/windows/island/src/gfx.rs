@@ -44,6 +44,16 @@ pub struct Consts {
     pub fade: f32,
 }
 
+/// Controls of glass, noted by `Gfx::piece` while the contents are drawn; the third buffer.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Pieces {
+    at: [[f32; 4]; 32],
+    look: [[f32; 4]; 32],
+    tone: [[f32; 4]; 32],
+    count: f32,
+    rest: [f32; 3],
+}
 /// Pieces of glass drawn by `frame_tiles`; the layout of the shader's second buffer.
 #[repr(C, align(16))]
 #[derive(Clone, Copy, Default)]
@@ -84,6 +94,9 @@ pub struct Gfx {
     ps_blur: ID3D11PixelShader,
     /// Only made where it is used.
     tiles: std::cell::OnceCell<(ID3D11PixelShader, ID3D11Buffer)>,
+    /// Shader of a window with controls of glass, and their buffer.
+    rich: std::cell::OnceCell<(ID3D11PixelShader, ID3D11Buffer)>,
+    pieces: RefCell<Vec<[[f32; 4]; 3]>>,
     cb: ID3D11Buffer,
     smp: ID3D11SamplerState,
     bg: Tex,
@@ -274,6 +287,8 @@ impl Gfx {
                 ps: ps.unwrap(),
                 ps_blur: ps_blur.unwrap(),
                 tiles: Default::default(),
+                rich: Default::default(),
+                pieces: Default::default(),
                 cb: cb.unwrap(),
                 smp: smp.unwrap(),
                 dev,
@@ -410,16 +425,51 @@ impl Gfx {
             return Ok(());
         }
         static CODE: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
-        if CODE.get().is_none() {
-            let _ = CODE.set(bytes(&compile(s!("tiles"), s!("ps_4_0"))?).to_vec());
+        let _ = self.tiles.set(self.extra(&CODE, s!("tiles"), size_of::<Tiles>())?);
+        self.rich()?;
+        Ok(())
+    }
+    fn rich(&self) -> Result<&(ID3D11PixelShader, ID3D11Buffer)> {
+        if self.rich.get().is_none() {
+            static CODE: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+            let _ = self.rich.set(self.extra(&CODE, s!("rich"), size_of::<Pieces>())?);
+        }
+        Ok(self.rich.get().unwrap())
+    }
+    /// A shader, compiled once for all windows, and a buffer for it.
+    fn extra(&self, code: &std::sync::OnceLock<Vec<u8>>, entry: PCSTR, size: usize) -> Result<(ID3D11PixelShader, ID3D11Buffer)> {
+        if code.get().is_none() {
+            let _ = code.set(bytes(&compile(entry, s!("ps_4_0"))?).to_vec());
         }
         let (mut ps, mut cb) = (None, None);
         unsafe {
-            self.dev.CreatePixelShader(CODE.get().unwrap(), None, Some(&mut ps))?;
-            self.dev.CreateBuffer(&D3D11_BUFFER_DESC { ByteWidth: size_of::<Tiles>() as u32, Usage: D3D11_USAGE_DEFAULT, BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32, ..Default::default() }, None, Some(&mut cb))?;
+            self.dev.CreatePixelShader(code.get().unwrap(), None, Some(&mut ps))?;
+            self.dev.CreateBuffer(&D3D11_BUFFER_DESC { ByteWidth: size as u32, Usage: D3D11_USAGE_DEFAULT, BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32, ..Default::default() }, None, Some(&mut cb))?;
         }
-        let _ = self.tiles.set((ps.unwrap(), cb.unwrap()));
-        Ok(())
+        Ok((ps.unwrap(), cb.unwrap()))
+    }
+
+    /// A control of glass, noted while the contents of a frame are drawn, in the same dips as
+    /// they are. It lies under everything written, whatever the order. `fill` is how much of
+    /// `rgb` is poured into the glass, `glow` how much it is lit up. 32 at most.
+    #[allow(dead_code)]
+    pub fn piece(&self, r: [f32; 4], rad: f32, rgb: [f32; 3], fill: f32, glow: f32, a: f32) {
+        self.note(r, rad, rgb, fill, glow.max(0.0), a);
+    }
+    /// A bubble of clear glass over the contents, which it magnifies.
+    #[allow(dead_code)]
+    pub fn bubble(&self, r: [f32; 4], rad: f32, a: f32) {
+        self.note(r, rad, [0.0; 3], 0.0, -1.0, a);
+    }
+    fn note(&self, [x, y, w, h]: [f32; 4], rad: f32, [r, g, b]: [f32; 3], fill: f32, glow: f32, a: f32) {
+        let mut list = self.pieces.borrow_mut();
+        if a <= 0.004 || list.len() >= 32 {
+            return;
+        }
+        let mut m = Matrix3x2::default();
+        unsafe { self.d2d.GetTransform(&mut m) };
+        let (k, w, h) = (m.M11, w / 2.0, h / 2.0);
+        list.push([[(x + w) * k + m.M31, (y + h) * k + m.M32, w * k, h * k], [rad.min(w).min(h) * k, fill.clamp(0.0, 1.0), a.min(1.0), glow], [r, g, b, 0.0]]);
     }
 
     fn compose(&self, ps: &ID3D11PixelShader, mut c: Consts, sync: bool, draw: impl FnOnce(&Gfx)) -> Result<()> {
@@ -429,10 +479,25 @@ impl Gfx {
             self.d2d.BeginDraw();
             self.d2d.Clear(Some(&D2D1_COLOR_F::default()));
             self.d2d.SetTransform(&Matrix3x2 { M11: c.s, M12: 0.0, M21: 0.0, M22: c.s, M31: 0.0, M32: 0.0 });
+            self.pieces.borrow_mut().clear();
             draw(self);
             let r = self.d2d.EndDraw(None, None);
             self.d2d.SetTarget(None);
             r?;
+            let list = self.pieces.borrow();
+            let tiled = self.tiles.get().is_some_and(|t| t.0 == *ps);
+            let ps = if list.is_empty() && !tiled {
+                ps
+            } else {
+                let (rich, cb) = self.rich()?;
+                let mut p = Pieces { at: [[0.0; 4]; 32], look: [[0.0; 4]; 32], tone: [[0.0; 4]; 32], count: list.len() as f32, rest: [0.0; 3] };
+                for (n, x) in list.iter().enumerate() {
+                    (p.at[n], p.look[n], p.tone[n]) = (x[0], x[1], x[2]);
+                }
+                self.ctx.UpdateSubresource(cb, 0, None, &p as *const _ as _, 0, 0);
+                self.ctx.PSSetConstantBuffers(2, Some(&[Some(cb.clone())]));
+                if tiled { ps } else { rich }
+            };
             c.res = [self.w as f32, self.h as f32];
             c.hasbg = self.has_bg as u32 as f32;
             let srvs = [Some(self.bg.srv.clone()), Some(self.half_b.srv.clone()), Some(self.content.srv.clone())];
