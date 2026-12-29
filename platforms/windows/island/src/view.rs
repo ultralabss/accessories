@@ -76,6 +76,8 @@ pub struct Model {
     pub tip: bool,
     /// Width it needs for that.
     pub tip_w: f32,
+    /// How far the list beside the music has moved, in lines.
+    pub roll: f32,
     /// The screen is shared.
     pub sharing: bool,
     /// Connected VPNs, shown by a small island on the left, with the same as above.
@@ -122,6 +124,63 @@ const DOTS: f32 = 8.0;
 const LEFT: f32 = 380.0;
 const RIGHT: f32 = 184.0;
 
+/// One line beside the music.
+enum Line<'a> {
+    Mic,
+    Vpn,
+    /// Name, level, whether it charges, and what it is.
+    Battery(&'a str, u8, bool, Kind),
+}
+/// So many are seen at once; the wheel shows the others.
+const LINES: usize = 3;
+fn lines(d: &Model) -> Vec<Line<'_>> {
+    let mut v = vec![];
+    if !d.mic.is_empty() {
+        v.push(Line::Mic);
+    }
+    if !d.vpn.is_empty() {
+        v.push(Line::Vpn);
+    }
+    v.extend(d.devices.iter().map(|b| Line::Battery(short(&b.name), b.level.0, b.level.1, b.kind)));
+    if let Some((p, c)) = d.battery {
+        v.push(Line::Battery(d.t("Počítač", "Computer"), p, c, Kind::Computer));
+    }
+    v
+}
+/// How far the list beside the music can move, in lines.
+pub fn roll_max(d: &Model) -> f32 {
+    lines(d).len().saturating_sub(LINES) as f32
+}
+/// Whether the pointer is over that list.
+pub fn on_list(m: Mode, (x, _): (f32, f32)) -> bool {
+    m == Mode::Main && x > LEFT
+}
+/// As many names as fit, and the number of the others.
+fn some(g: &Gfx, all: &[String], w: f32) -> String {
+    for n in (2..=all.len()).rev() {
+        let s = all[..n].join(", ") + &if n < all.len() { format!(" +{}", all.len() - n) } else { String::new() };
+        if g.text_width(&s, 13.0, 600) <= w {
+            return s;
+        }
+    }
+    match all {
+        [] => String::new(),
+        [one] => one.clone(),
+        [one, rest @ ..] => {
+            // The number stays in sight even after a long name.
+            let more = format!(" +{}", rest.len());
+            let mut n = one.chars().count();
+            loop {
+                let s: String = if n < one.chars().count() { one.chars().take(n).collect::<String>().trim_end().to_string() + "…" } else { one.clone() } + &more;
+                if n < 4 || g.text_width(&s, 13.0, 600) <= w {
+                    return s;
+                }
+                n -= 1;
+            }
+        }
+    }
+}
+
 pub fn size(m: Mode, d: &Model) -> (f32, f32, f32) {
     match m {
         Mode::Compact => {
@@ -139,7 +198,7 @@ pub fn size(m: Mode, d: &Model) -> (f32, f32, f32) {
         Mode::Power => (250.0, 40.0, 20.0),
         Mode::Headset => (264.0, 40.0, 20.0),
         Mode::Ring => (250.0, 48.0, 24.0),
-        Mode::Main => (if d.devices.is_empty() && d.battery.is_none() { LEFT } else { LEFT + RIGHT }, if d.media.is_some() { 168.0 } else { 160.0 }, 34.0),
+        Mode::Main => (if lines(d).is_empty() { LEFT } else { LEFT + RIGHT }, if d.media.is_some() { 168.0 } else { 160.0 }, 34.0),
         Mode::System => (480.0, 178.0, 34.0),
         Mode::Files => (480.0, 172.0, 34.0),
         Mode::Clock => (LEFT, if d.alarms.is_empty() { 214.0 } else { 254.0 }, 34.0),
@@ -473,16 +532,17 @@ impl Pen<'_> {
         self.list(w, tip, vpn_title(d), &d.vpn);
     }
 
-    /// What the pages show beside the dots.
-    pub fn marks(&self, d: &Model) {
+    /// What the pages show beside the dots. `main` is 1 on the page that has a list of the rest.
+    pub fn marks(&self, main: f32, d: &Model) {
         if d.sharing {
             self.screen((-46.0, 11.0));
         }
+        let this = Pen { a: self.a * (1.0 - main), ..*self };
         if !d.mic.is_empty() {
-            self.mic((46.0, 11.0), d.voice);
+            this.mic((46.0, 11.0), d.voice);
         }
         if !d.vpn.is_empty() {
-            self.lock((if d.sharing { -70.0 } else { -46.0 }, 10.0));
+            this.lock((if d.sharing { -70.0 } else { -46.0 }, 10.0));
         }
     }
 
@@ -544,41 +604,53 @@ impl Pen<'_> {
         }
     }
 
-    /// Batteries of all devices, as rings around their icons.
+    /// Beside the music: who uses the microphone, VPNs and batteries, as rings around their icons.
     fn devices(&self, x: f32, h: f32, d: &Model) {
-        let mut all: Vec<(&str, u8, bool, Kind)> = d.devices.iter().map(|v| (short(&v.name), v.level.0, v.level.1, v.kind)).collect();
-        if let Some((p, c)) = d.battery {
-            all.push((d.t("Počítač", "Computer"), p, c, Kind::Computer));
-        }
+        let all = lines(d);
         self.fill([x, 14.0, 1.0, h - 28.0], 0.5, self.ink(), 0.16);
-        let ring = |cx: f32, cy: f32, v: &(&str, u8, bool, Kind)| {
-            let c = if v.2 || v.1 > 20 { self.accent(GREEN) } else { self.accent(RED) };
-            self.arc((cx, cy), 16.0, 0.0, 1.0, 3.2, self.ink(), 0.16);
-            self.arc((cx, cy), 16.0, 0.0, v.1 as f32 / 100.0, 3.2, c, 1.0);
-            self.device((cx, cy), v.3);
-        };
-        let percent = |v: &(&str, u8, bool, Kind), r: [f32; 4], align: i32| {
-            self.text(&format!("{} %", v.1), r, 13.0, 600, align, 1.0);
-            if v.2 {
-                let w = 13.0 * (0.62 * v.1.to_string().len() as f32 + 1.15);
-                self.bolt((if align < 0 { r[0] + w + 7.0 } else { r[0] + (r[2] + w) / 2.0 + 6.0 }, r[1] + r[3] / 2.0), self.accent(GREEN));
+        let n = all.len().min(LINES) as f32;
+        let step = if all.len() >= LINES { 45.0 } else { 52.0 };
+        for (i, v) in all.iter().enumerate() {
+            let at = i as f32 - d.roll;
+            // A line fades while it leaves the list.
+            let p = Pen { a: self.a * (at + 1.0).min(LINES as f32 - at).clamp(0.0, 1.0), ..*self };
+            if p.a <= 0.0 {
+                continue;
             }
-        };
-        if all.len() <= 3 {
-            let (step, n) = (if all.len() == 3 { 45.0 } else { 52.0 }, all.len() as f32);
-            for (i, v) in all.iter().enumerate() {
-                let cy = h / 2.0 - 3.0 + step * (i as f32 - (n - 1.0) / 2.0);
-                ring(x + 32.0, cy, v);
-                self.text(v.0, [x + 58.0, cy - 17.0, RIGHT - 72.0, 17.0], 12.0, 500, -1, 0.75);
-                percent(v, [x + 58.0, cy - 1.0, RIGHT - 72.0, 18.0], -1);
+            let (cx, cy) = (x + 32.0, h / 2.0 - 3.0 + step * (at - (n - 1.0) / 2.0));
+            let ring = |c: [f32; 3], part: f32| {
+                p.arc((cx, cy), 16.0, 0.0, 1.0, 3.2, p.ink(), 0.16);
+                p.arc((cx, cy), 16.0, 0.0, part, 3.2, c, 1.0);
+            };
+            let (above, below) = ([x + 58.0, cy - 17.0, RIGHT - 72.0, 17.0], [x + 58.0, cy - 1.0, RIGHT - 72.0, 18.0]);
+            match v {
+                Line::Mic => {
+                    p.arc((cx, cy), 16.0, 0.0, 1.0, 3.2, mix(p.ink(), p.accent(GREEN), d.voice), 0.16 + 0.84 * d.voice);
+                    p.mic((cx, cy), d.voice);
+                    p.text(d.t("Mikrofón", "Microphone"), above, 12.0, 500, -1, 0.75);
+                    p.text(&some(p.g, &d.mic, below[2]), below, 13.0, 600, -1, 1.0);
+                }
+                Line::Vpn => {
+                    ring(p.accent(GREEN), 1.0);
+                    p.lock((cx, cy - 1.0));
+                    p.text("VPN", above, 12.0, 500, -1, 0.75);
+                    p.text(&some(p.g, &d.vpn, below[2]), below, 13.0, 600, -1, 1.0);
+                }
+                Line::Battery(name, level, charging, kind) => {
+                    ring(p.accent(if *charging || *level > 20 { GREEN } else { RED }), *level as f32 / 100.0);
+                    p.device((cx, cy), *kind);
+                    p.text(name, above, 12.0, 500, -1, 0.75);
+                    p.text(&format!("{level} %"), below, 13.0, 600, -1, 1.0);
+                    if *charging {
+                        p.bolt((below[0] + 13.0 * (0.62 * level.to_string().len() as f32 + 1.15) + 7.0, below[1] + 9.0), p.accent(GREEN));
+                    }
+                }
             }
-        } else {
-            // Too many for names.
-            for (i, v) in all.iter().take(4).enumerate() {
-                let (cx, cy) = (x + 48.0 + 74.0 * (i % 2) as f32, h / 2.0 - 44.0 + 68.0 * (i / 2) as f32);
-                ring(cx, cy, v);
-                percent(v, [cx - 34.0, cy + 19.0, 68.0, 18.0], 0);
-            }
+        }
+        if all.len() > LINES {
+            let (track, share) = (h - 44.0, LINES as f32 / all.len() as f32);
+            self.fill([x + RIGHT - 9.0, 20.0, 3.0, track], 1.5, self.ink(), 0.10);
+            self.fill([x + RIGHT - 9.0, 20.0 + track * (1.0 - share) * d.roll / roll_max(d), 3.0, track * share], 1.5, self.ink(), 0.45);
         }
     }
 
@@ -981,7 +1053,7 @@ mod tests {
 
     #[test]
     fn parts_follow_the_pointer() {
-        let d = Model { sk: true, time: String::new(), date: String::new(), battery: None, headset: None, mic: vec![], voice: 0.0, tip: false, tip_w: 0.0, sharing: false, vpn: vec![], vpn_tip: false, vpn_tip_w: 0.0, devices: vec![], shelf: Shelf::default(), volume: 0.0, muted: false, media: None, art: None, bars: [0.0; 5], timer: None, glass: true, stopwatch: None, load: Default::default(), alarms: vec![], setting: (7, 0), ring: String::new() };
+        let d = Model { sk: true, time: String::new(), date: String::new(), battery: None, headset: None, mic: vec![], voice: 0.0, tip: false, tip_w: 0.0, roll: 0.0, sharing: false, vpn: vec![], vpn_tip: false, vpn_tip_w: 0.0, devices: vec![], shelf: Shelf::default(), volume: 0.0, muted: false, media: None, art: None, bars: [0.0; 5], timer: None, glass: true, stopwatch: None, load: Default::default(), alarms: vec![], setting: (7, 0), ring: String::new() };
         let (w, h, _) = size(Mode::Pick, &d);
         let at = |x: f32, y: f32| part_at(&d, (x, y));
         assert_eq!([at(-200.0, 9.0), at(10.0, 9.0), at(w / 2.0, h), at(w + 300.0, 9.0)], [Some(0), Some(0), Some(1), Some(2)]);

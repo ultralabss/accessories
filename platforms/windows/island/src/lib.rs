@@ -255,6 +255,8 @@ struct App {
     left_split: Spring,
     left: [Spring; 2],
     left_tip: Spring,
+    /// Moves the list beside the music.
+    roll: Spring,
     /// How brightly the microphone is lit.
     voice: Spring,
     /// Their processes, and what the top bar was told about them.
@@ -320,7 +322,7 @@ impl App {
             render,
             input,
             gfx,
-            d: Model { sk: slovak(), time, date, battery: battery(), headset: None, mic: vec![], voice: 0.0, tip: false, tip_w: 0.0, sharing: false, vpn: vec![], vpn_tip: false, vpn_tip_w: 0.0, devices: vec![], shelf, volume, muted, media: None, art: None, bars: [0.0; 5], timer: None, glass, stopwatch: None, load: Default::default(), alarms: cfg.alarms.clone(), setting: (7, 0), ring: String::new() },
+            d: Model { sk: slovak(), time, date, battery: battery(), headset: None, mic: vec![], voice: 0.0, tip: false, tip_w: 0.0, roll: 0.0, sharing: false, vpn: vec![], vpn_tip: false, vpn_tip_w: 0.0, devices: vec![], shelf, volume, muted, media: None, art: None, bars: [0.0; 5], timer: None, glass, stopwatch: None, load: Default::default(), alarms: cfg.alarms.clone(), setting: (7, 0), ring: String::new() },
             cfg,
             clipboard: None,
             stopwatch: None,
@@ -362,6 +364,7 @@ impl App {
             left_split: Spring::at(0.0),
             left: [Spring::at(62.0), Spring::at(view::SIDE_H)],
             left_tip: Spring::at(0.0),
+            roll: Spring::at(0.0),
             voice: Spring::at(0.0),
             pour: Spring::at(0.0),
             pids: vec![],
@@ -596,7 +599,7 @@ config::set("style", if glass { "glass" } else { "solid" });
 
     /// Ends every animation at once.
     fn settle(&mut self) {
-        for s in self.size.iter_mut().chain(&mut self.art).chain([&mut self.glass, &mut self.light, &mut self.tint, &mut self.attach, &mut self.away, &mut self.press, &mut self.split, &mut self.spread, &mut self.tip, &mut self.voice, &mut self.pour, &mut self.left_split, &mut self.left_tip]).chain(&mut self.lit).chain(&mut self.side).chain(&mut self.left) {
+        for s in self.size.iter_mut().chain(&mut self.art).chain([&mut self.glass, &mut self.light, &mut self.tint, &mut self.attach, &mut self.away, &mut self.press, &mut self.split, &mut self.spread, &mut self.tip, &mut self.voice, &mut self.pour, &mut self.left_split, &mut self.left_tip, &mut self.roll]).chain(&mut self.lit).chain(&mut self.side).chain(&mut self.left) {
             self.dirty |= s.x != s.to;
             *s = Spring::at(s.to);
         }
@@ -811,6 +814,7 @@ config::set("style", if glass { "glass" } else { "solid" });
             self.mode = m;
             self.fade = 0.0;
         }
+        self.roll.to = if view::expanded(m) { self.roll.to.min(view::roll_max(&self.d)) } else { 0.0 };
         let (w, h, r) = view::size(m, &self.d);
         for (s, to) in self.size.iter_mut().zip([w, h, r]) {
             s.to = to;
@@ -1201,6 +1205,9 @@ config::set("style", if glass { "glass" } else { "solid" });
                 } else if self.mode == Mode::Files && self.d.shelf.items.len() > shelf::SHOWN && self.pointer.1 > 40.0 {
                     self.d.shelf.scroll(-step);
                     self.dirty = true;
+                } else if view::on_list(self.mode, self.pointer) && view::roll_max(&self.d) > 0.0 {
+                    self.roll.to = (self.roll.to - step as f32).clamp(0.0, view::roll_max(&self.d));
+                    self.dirty = true;
                 } else if let Some(i) = view::PAGES.iter().position(|p| *p == self.mode) {
                     self.act(Action::Page(view::PAGES[(i as i32 - step).clamp(0, view::PAGES.len() as i32 - 1) as usize]));
                 }
@@ -1488,7 +1495,7 @@ config::set("style", if glass { "glass" } else { "solid" });
             for s in &mut self.art {
                 moving |= s.step(dt, 330.0, 30.0);
             }
-            for s in [&mut self.glass, &mut self.light, &mut self.tint, &mut self.attach, &mut self.away, &mut self.tip, &mut self.left_tip, &mut self.voice, &mut self.pour].into_iter().chain(&mut self.lit) {
+            for s in [&mut self.glass, &mut self.light, &mut self.tint, &mut self.attach, &mut self.away, &mut self.tip, &mut self.left_tip, &mut self.roll, &mut self.voice, &mut self.pour].into_iter().chain(&mut self.lit) {
                 // Unit range, so settle on a finer threshold than sizes do.
                 let d = (s.to - s.x) * (1.0 - (-dt * 11.0).exp());
                 s.x += d;
@@ -1516,7 +1523,7 @@ config::set("style", if glass { "glass" } else { "solid" });
             }
         }
 
-        self.d.voice = self.voice.x;
+        (self.d.voice, self.d.roll) = (self.voice.x, self.roll.x);
         self.last = now;
         let away = self.away.x >= 1.0 && self.away.to >= 1.0;
         capture::set_active(!away as u32);
@@ -1726,7 +1733,10 @@ pub fn draw_island(gfx: &Gfx, d: &Model, k: Look, sync: bool) -> Result<()> {
                 let on = |m: Mode| if m == Mode::Pick { k.lit[i] } else { (m == view::PAGES[i]) as u8 as f32 };
                 on(k.prev) + (on(k.mode) - on(k.prev)) * k.fade
             }));
-            row(a * (1.0 - apart * 4.0).max(0.0)).marks(d);
+            row(a * (1.0 - apart * 4.0).max(0.0)).marks({
+                let on = |m: Mode| (m == Mode::Main) as u8 as f32;
+                on(k.prev) + (on(k.mode) - on(k.prev)) * k.fade
+            }, d);
         }
         let (from, to) = (view::art_rect(k.prev, d).is_some(), view::art_rect(k.mode, d).is_some());
         let a = match (from, to) {
