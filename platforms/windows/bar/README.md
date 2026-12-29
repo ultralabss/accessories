@@ -45,6 +45,7 @@ In `%APPDATA%\Ultra Accessories\island.cfg`, shared with the island, default fir
 | `control_center` | `own`, `windows` (what opens in place of Windows' quick settings, also with Win+A) |
 | `control_look` | `mac`, `windows` (how our own control centre is laid out; `windows` also shows what plays) |
 | `app_menu` | `1`, `0` (the logo of Windows, the program in front and its menus at the top left; needs the bar) |
+| `files` | `1`, `0` (folders and the icon of the Explorer open in our own file manager, `../files`, whose windows stand at that icon; the bin and Windows' own windows stay with the Explorer) |
 | `bar_date` | `ddd dd MM` |
 | `bar_tray` | `open`, `closed` |
 | `tray_icons` | `row`, `menu` (behind the arrow, like in Windows; `bar_tray` then means nothing) |

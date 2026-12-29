@@ -1437,7 +1437,7 @@ impl App {
             return self.fan.close();
         }
         if self.stack.files.is_empty() {
-            return apps::open(&self.stack.folder.to_string_lossy());
+            return apps::folder(&self.stack.folder);
         }
         if self.vertical() {
             // Beside the dock there is no room for a curve.
@@ -1729,7 +1729,7 @@ impl App {
             WM_MOUSELEAVE => self.fan.pointer = (-999.0, 0.0),
             WM_LBUTTONUP => {
                 if let Some(p) = self.fan.choose() {
-                    apps::open(&p.to_string_lossy());
+                    if p.is_dir() { apps::folder(&p) } else { apps::open(&p.to_string_lossy()) }
                 }
             }
             WM_RBUTTONUP => self.fan.close(),
@@ -2513,7 +2513,7 @@ impl App {
             Menu::Bin if id == 1 => apps::open("shell:RecycleBinFolder"),
             Menu::Downloads(files) => {
                 let to = (id as usize).checked_sub(10).and_then(|n| files.get(n)).unwrap_or(&self.stack.folder);
-                apps::open(&to.to_string_lossy());
+                if to.is_dir() { apps::folder(to) } else { apps::open(&to.to_string_lossy()) }
             }
             // It asks before anything is deleted.
             Menu::Bin => {
@@ -2555,6 +2555,9 @@ impl App {
             items.push((0, "", false));
         }
         items.push((1, if a.windows.is_empty() { if sk { "Otvoriť" } else { "Open" } } else if sk { "Nové okno" } else { "New window" }, false));
+        if self.cfg.files && apps::has_files() && a.is_explorer() {
+            items.push((5, if sk { "Prieskumník Windowsu" } else { "File Explorer of Windows" }, false));
+        }
         items.push((2, if sk { "Ponechať v docku" } else { "Keep in dock" }, a.pinned));
         if !a.windows.is_empty() {
             items.push((0, "", false));
@@ -2573,6 +2576,7 @@ impl App {
                 self.keep_order();
             }
             3 => windows.iter().for_each(|h| apps::close(*h)),
+            5 => apps::run("explorer.exe"),
             k if k >= 100 => windows.get(k as usize - 100).into_iter().for_each(|h| apps::activate(*h)),
             _ => {}
         }

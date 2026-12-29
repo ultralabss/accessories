@@ -61,6 +61,8 @@ pub struct Config {
     pub win_panel: bool,
     /// The program in front and its menus at the top left.
     pub app_menu: bool,
+    /// Our own file manager in place of the Explorer.
+    pub files: bool,
 }
 
 pub const SIZES: (f32, f32) = (28.0, 80.0);
@@ -77,7 +79,9 @@ fn path() -> std::path::PathBuf {
 
 impl Config {
     pub fn load() -> Config {
-        Self::parse(&std::fs::read_to_string(path()).unwrap_or_default())
+        let c = Self::parse(&std::fs::read_to_string(path()).unwrap_or_default());
+        crate::apps::OWN_FILES.store(c.files && crate::apps::has_files(), std::sync::atomic::Ordering::Relaxed);
+        c
     }
 
     pub fn parse(s: &str) -> Config {
@@ -120,6 +124,7 @@ impl Config {
             tray_menu: get("tray_icons") == Some("menu"),
             win_panel: get("control_look") == Some("windows"),
             app_menu: on("app_menu"),
+            files: on("files"),
         }
     }
 }
