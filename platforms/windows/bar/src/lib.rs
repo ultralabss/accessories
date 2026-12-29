@@ -8,9 +8,12 @@ mod away;
 mod audio;
 mod bar;
 mod block;
+mod brightness;
 #[path = "../../island/src/capture.rs"]
 mod capture;
 mod config;
+#[path = "../../ui/controls.rs"]
+mod controls;
 mod dock;
 mod draw;
 #[path = "../../island/src/fullscreen.rs"]
@@ -22,6 +25,7 @@ mod icons;
 mod edges;
 mod snapbar;
 mod output;
+mod peek;
 mod pop;
 #[cfg(feature = "shots")]
 mod shots;
@@ -35,6 +39,7 @@ mod taskbar;
 mod tray;
 mod traymenu;
 mod weather;
+mod wlan;
 
 use apps::Apps;
 use bar::{Form, Hit, Layout};
@@ -54,6 +59,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
+use wlan::Network;
 use surface::{height, width, Shape, Surface};
 use windows::{
     core::*,
@@ -77,7 +83,10 @@ const WM_ICON: u32 = WM_APP + 5;
 const WM_STATUS: u32 = WM_APP + 6;
 const WM_WEATHER: u32 = WM_APP + 7;
 const WM_TRAYMENU: u32 = WM_APP + 8;
-const WM_APPBAR: u32 = WM_APP + 9;
+// WM_APP + 9 belongs to the VPN page.
+const WM_BRIGHT: u32 = WM_APP + 10;
+const WM_PEEK: u32 = WM_APP + 11;
+const WM_APPBAR: u32 = WM_APP + 12;
 
 pub fn data_dir() -> PathBuf {
     let d = PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("Ultra Accessories");
@@ -346,6 +355,9 @@ struct App {
     audio: Option<audio::Audio>,
     status_slot: status::Slot,
     status_tx: Sender<status::Cmd>,
+    bright_tx: Sender<brightness::Cmd>,
+    peek_slot: peek::Slot,
+    peek_tx: Sender<(Vec<isize>, i32)>,
     weather_slot: weather::Slot,
     weather_tx: Sender<weather::Order>,
     strips: [taskbar::Strip; 2],
@@ -368,6 +380,10 @@ struct App {
     /// Quick settings of Windows came up: when to go on, and whether they were sent away.
     quick: Option<(Instant, bool)>,
     edges: edges::Edges,
+    /// Windows' own arranging is off for a drag, and the button was last seen down then.
+    paused: Option<Instant>,
+    /// Windows of Explorer that came up during drags, for the log.
+    came: Vec<String>,
     /// What a program in full screen means for the bar and for the dock.
     room: [State; 2],
     watch: [fullscreen::Watch; 2],
@@ -401,6 +417,7 @@ impl App {
         let icon_slot = apps::IconSlot::default();
         let status_slot = status::Slot::default();
         let tray_slot = traymenu::Slot::default();
+        let peek_slot = peek::Slot::default();
         let weather_slot = weather::Slot::default();
         let mut a = App {
             screen: Screen::read(),
@@ -438,6 +455,9 @@ impl App {
             audio: audio::Audio::new(bar_in, WM_VOLUME, WM_AUDIODEV).map_err(|e| log(&format!("audio: {e}"))).ok(),
             status_tx: status::start(bar_in, WM_STATUS, status_slot.clone()),
             status_slot,
+            bright_tx: brightness::start(bar_in, WM_BRIGHT),
+            peek_tx: peek::start(bar_in, WM_PEEK, peek_slot.clone()),
+            peek_slot,
             weather_tx: weather::start(bar_in, WM_WEATHER, weather_slot.clone()),
             weather_slot,
             strips: [taskbar::Strip::new(bar_in, WM_APPBAR), taskbar::Strip::new(dock_in, WM_APPBAR)],
@@ -455,6 +475,8 @@ impl App {
             tip_of: None,
             quick: None,
             edges: edges::Edges::new(edges),
+            paused: None,
+            came: vec![],
             room: Default::default(),
             watch: Default::default(),
             watched: Instant::now(),
@@ -541,6 +563,9 @@ impl App {
         if self.cfg.bar {
             self.bar.place(bar_area, sc.s)?;
             self.panel.surface.place(panel_area, sc.s)?;
+            if let Some(i) = &self.panel.surface.ink {
+                i.g.prepare_tiles()?;
+            }
         }
         if self.cfg.dock {
             self.dock.place(sc.along(self.cfg.edge, depth), sc.s)?;
@@ -556,24 +581,39 @@ impl App {
     fn reserve(&mut self) {
         let sc = self.screen;
         // A game in full screen does not need the strips moved, so they stay as they are.
-        let top = (self.cfg.bar && self.cfg.place != Place::Dock).then(|| (ABE_TOP, sc.top(0.0, self.top() + bar::LINE + 4.0)));
-        let reach = self.dock_reach().max(if let Form::Column(t) = self.form() { dock::GAP + t } else { 0.0 }) + 4.0;
+        // As deep as the island, which stays there wherever the bar goes.
+        let top = (self.cfg.bar || self.cfg.dock).then(|| (ABE_TOP, sc.top(0.0, self.top() + bar::LINE + 4.0)));
         let edge = match self.cfg.edge {
             Edge::Bottom => ABE_BOTTOM,
             Edge::Left => ABE_LEFT,
             Edge::Right => ABE_RIGHT,
         };
-        let side = self.cfg.dock.then(|| (edge, sc.along(self.cfg.edge, reach)));
+        let side = self.cfg.dock.then(|| (edge, self.dock_strip()));
         self.strips[0].set(top);
         self.strips[1].set(side);
         self.place_row();
+    }
+
+    fn dock_strip(&self) -> RECT {
+        let reach = self.dock_reach().max(if let Form::Column(t) = self.form() { dock::GAP + t } else { 0.0 }) + 4.0;
+        self.screen.along(self.cfg.edge, reach)
+    }
+    /// Makes room for a dock that has come to another edge. Later, windows may go under it.
+    fn clear_dock(&self) {
+        if !self.cfg.dock || !self.cfg.block || self.full() {
+            return;
+        }
+        let strip = self.dock_strip();
+        for h in self.apps.list.iter().flat_map(|a| &a.windows) {
+            block::make_room(HWND(*h as _), strip, self.cfg.edge, self.free(), self.screen.m);
+        }
     }
 
     /// Screen without the strips.
     fn free(&self) -> RECT {
         let mut r = self.screen.m;
         let px = |d: f32| (d * self.screen.s).ceil() as i32;
-        if self.cfg.bar && self.cfg.place != Place::Dock {
+        if self.cfg.bar || self.cfg.dock {
             r.top += px(self.top() + bar::LINE + 4.0);
         }
         // Beside a dock on the left or right only maximized windows keep their distance.
@@ -800,6 +840,9 @@ impl App {
         }
         self.sync_cells(false);
         self.arrange_all()?;
+        if new.dock && (new.edge != old.edge || !old.dock) {
+            self.clear_dock();
+        }
         if moved || new.glass != old.glass || new.fullscreen_hide != old.fullscreen_hide {
             self.apply_style();
         }
@@ -1003,6 +1046,8 @@ impl App {
         self.apps.refresh();
         self.sync_cells(false);
         self.relayout();
+        let apps = &self.apps.list;
+        self.tip.forget(|h| apps.iter().any(|a| a.windows.contains(&h)));
     }
 
     fn launch(&mut self, i: usize) {
@@ -1306,8 +1351,11 @@ impl App {
             self.over = key.map(|k| (k, Instant::now()));
             if self.over.is_none() {
                 self.tip.close();
-            } else if self.tip.open() {
-                self.show_name();
+            } else {
+                self.peek();
+                if self.tip.open() {
+                    self.show_name();
+                }
             }
         }
     }
@@ -1353,6 +1401,20 @@ impl App {
         self.tip.open_at(Content::Label(name), &self.d, at, dir, true);
         self.capture_mask();
     }
+    /// Has the windows of the program under the pointer painted for its preview.
+    fn peek(&mut self) {
+        let Some(i) = self.over_index() else { return };
+        let Kind::App(n) = self.cells[i].kind else { return };
+        let a = &self.apps.list[n];
+        // Games are left alone, above all those with an anticheat.
+        if !self.cfg.preview || self.full() || peek::hands_off(&a.id.exe) {
+            return;
+        }
+        let list: Vec<isize> = a.windows.iter().take(4).copied().filter(|h| block::frame(HWND(*h as _)) != self.screen.m).collect();
+        if !list.is_empty() {
+            let _ = self.peek_tx.send((list, (pop::THUMB * self.screen.s).round() as i32));
+        }
+    }
     fn has_windows(&self, i: usize) -> bool {
         matches!(self.cells[i].kind, Kind::App(n) if !self.apps.list[n].windows.is_empty())
     }
@@ -1367,6 +1429,11 @@ impl App {
             (*h, apps::title(*h), k)
         });
         let c = Content::Preview(list.collect(), a.name.clone());
+        let none: Vec<isize> = a.windows.iter().take(4).copied().filter(|h| self.tip.peeks.get(*h).is_none()).collect();
+        if let Some(icon) = self.icons.get(&self.cells[i].key).filter(|_| !none.is_empty()) {
+            let wash = peek::wash(icon);
+            none.into_iter().for_each(|h| self.tip.peeks.put(h, None, wash.clone()));
+        }
         let (at, dir) = self.tip_at(i);
         self.tip.open_at(c, &self.d, at, dir, true);
         self.capture_mask();
@@ -1468,7 +1535,8 @@ impl App {
     }
 
     fn open_panel(&mut self, h: Hit, c: Content) {
-        let _ = self.status_tx.send(status::Cmd::Look);
+        let _ = self.status_tx.send(if c == Content::Network { status::Cmd::Networks } else { status::Cmd::Look });
+        let _ = self.bright_tx.send(brightness::Cmd::Look);
         let (at, dir) = self.anchor(h);
         self.panel_at = h;
         // Forgets the click that opened it.
@@ -1477,7 +1545,17 @@ impl App {
         self.capture_mask();
     }
 
+    /// Fits an open panel to what it shows now.
+    fn refit(&mut self) {
+        if self.panel.open() && self.panel.content.is_panel() {
+            let (at, dir) = self.anchor(self.panel_at);
+            self.panel.open_at(self.panel.content.clone(), &self.d, at, dir, true);
+        }
+    }
+
     fn bar_click(&mut self, h: Hit) {
+        // A menu still on its way is no longer wanted.
+        self.tray_icon = None;
         self.bar_since = None;
         let toggle = |a: &mut App, c: Content| {
             if a.panel.open() && a.panel.content.is_panel() && a.panel_at == h {
@@ -1487,7 +1565,8 @@ impl App {
         };
         match h {
             Hit::Net if self.cfg.own_panel => toggle(self, Content::Control),
-            Hit::Control | Hit::Volume | Hit::Battery => toggle(self, Content::Control),
+            Hit::Control | Hit::Battery => toggle(self, Content::Control),
+            Hit::Volume => toggle(self, Content::Outputs),
             Hit::Bluetooth => toggle(self, Content::Bluetooth),
             Hit::Weather => toggle(self, Content::Weather),
             _ => self.panel.close(),
@@ -1513,19 +1592,28 @@ impl App {
         }
     }
 
+    fn slide_to(&mut self, a: Act, v: f32) {
+        if a == Act::Bright {
+            self.d.bright = Some(v);
+            let _ = self.bright_tx.send(brightness::Cmd::Set(v));
+        } else {
+            self.set_volume(v);
+        }
+        self.panel.surface.dirty = true;
+    }
+
     fn pop_event(&mut self, win: Win, m: u32) {
         let pop = if win == Win::Tip { &mut self.tip } else { &mut self.panel };
         match m {
             WM_MOUSEMOVE => {
                 pop.inside = true;
                 self.left_at = None;
-                let held = unsafe { GetKeyState(VK_LBUTTON.0 as i32) } < 0;
-                let (hot, v) = (pop.hot(&self.d).map(|h| h.0), pop.slider());
+                let (held, v) = (pop.held, pop.slider(&self.d));
                 pop.surface.dirty = true;
                 let h = pop.input;
                 self.track(h);
-                if held && hot == Some(Act::Volume) {
-                    self.set_volume(v);
+                if let Some(a) = held {
+                    self.slide_to(a, v);
                 }
             }
             WM_MOUSELEAVE => {
@@ -1535,16 +1623,20 @@ impl App {
                     self.left_at = Some(Instant::now());
                 }
             }
-            WM_LBUTTONDOWN if pop.hot(&self.d).map(|h| h.0) == Some(Act::Volume) => {
-                let v = pop.slider();
-                self.set_volume(v);
+            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+                pop.press(&self.d);
+                if let (Some(a), v) = (pop.held, pop.slider(&self.d)) {
+                    self.slide_to(a, v);
+                }
             }
             WM_LBUTTONUP | WM_MBUTTONUP => {
-                let Some((mut act, _)) = pop.hot(&self.d) else { return };
-                if let (WM_MBUTTONUP, Act::Window(i)) = (m, act) {
-                    act = Act::Close(i);
+                // The live pictures only report the end of a click.
+                let act = if m == WM_LBUTTONUP && !matches!(pop.content, Content::Preview(..)) { pop.release(&self.d) } else { pop.hot(&self.d).map(|h| h.0) };
+                match (m, act) {
+                    (WM_MBUTTONUP, Some(Act::Window(i))) => self.act(Act::Close(i)),
+                    (_, Some(a)) => self.act(a),
+                    _ => {}
                 }
-                self.act(act);
             }
             _ => {}
         }
@@ -1562,6 +1654,9 @@ impl App {
                 Some(on) => {
                     self.d.status.wifi = Some(!on);
                     order = Some(status::Cmd::Wifi(!on));
+                    if self.panel.content == Content::Network {
+                        let _ = self.status_tx.send(status::Cmd::Networks);
+                    }
                 }
                 None => apps::open("ms-settings:network"),
             },
@@ -1581,13 +1676,28 @@ impl App {
                 self.d.status.dark = !st.dark;
                 order = Some(status::Cmd::Dark(!st.dark));
             }
-            Act::Volume => {}
+            Act::Volume | Act::Bright => {}
+            Act::Mute => {
+                if let (Some(a), Some((_, off))) = (&self.audio, self.d.volume) {
+                    a.set_mute(!off);
+                }
+            }
+            Act::Network => self.open_panel(self.panel_at, Content::Network),
+            Act::Join(i) => match st.networks.get(i) {
+                Some(n) if n.on => {}
+                Some(Network { profile: Some(p), .. }) => order = Some(status::Cmd::Join(p.clone())),
+                // Windows asks for the password.
+                _ => {
+                    apps::open("ms-settings:network-wifi");
+                    self.panel.close();
+                }
+            },
             Act::Settings => apps::open("ms-settings:"),
             Act::NetSettings => apps::open(if st.wifi == Some(true) { "ms-settings:network-wifi" } else { "ms-settings:network" }),
             Act::Devices => self.open_panel(self.panel_at, Content::Bluetooth),
             Act::Outputs => self.open_panel(self.panel_at, Content::Outputs),
-            Act::Back => self.open_panel(self.panel_at, Content::Control),
-            Act::Vpn => apps::open("ms-settings:network-vpn"),
+            Act::Back => self.open_panel(Hit::Control, Content::Control),
+            Act::Vpn | Act::VpnMenu => apps::open("ms-settings:network-vpn"),
             Act::Airplane => match st.airplane {
                 Some(off) => {
                     self.d.status.airplane = Some(!off);
@@ -1595,6 +1705,7 @@ impl App {
                 }
                 None => apps::open("ms-settings:network-airplanemode"),
             },
+            Act::AirplaneSettings => apps::open("ms-settings:network-airplanemode"),
             Act::Night => apps::open("ms-settings:nightlight"),
             Act::Access => apps::open("ms-settings:easeofaccess"),
             Act::Share => apps::open("ms-settings:crossdevice"),
@@ -1628,7 +1739,7 @@ impl App {
         if let Some(o) = order {
             let _ = self.status_tx.send(o);
         }
-        if matches!(a, Act::Settings | Act::NetSettings | Act::Vpn | Act::Night | Act::Access | Act::Share | Act::Shot | Act::SoundSettings | Act::Lock | Act::BluetoothSettings | Act::LocationSettings) || (a == Act::Wifi && st.wifi.is_none()) || (a == Act::Airplane && st.airplane.is_none()) {
+        if matches!(a, Act::Settings | Act::NetSettings | Act::Vpn | Act::VpnMenu | Act::AirplaneSettings | Act::Night | Act::Access | Act::Share | Act::Shot | Act::SoundSettings | Act::Lock | Act::BluetoothSettings | Act::LocationSettings) || (a == Act::Wifi && st.wifi.is_none()) || (a == Act::Airplane && st.airplane.is_none()) {
             self.panel.close();
         }
         self.panel.surface.dirty = true;
@@ -1835,8 +1946,10 @@ impl App {
                 self.relayout();
             }
             WM_TRAYMENU => {
-                let items = self.tray_slot.lock().unwrap().take();
-                if let (Some(items), Some(icon), true) = (items, self.tray_icon.clone(), self.bar_on()) {
+                let read = self.tray_slot.lock().unwrap().take();
+                // Only for the icon clicked last.
+                let read = read.filter(|r| self.tray_icon.as_ref().is_some_and(|i| (i.hwnd, i.uid) == (r.0.hwnd, r.0.uid)));
+                if let (Some((icon, items)), true) = (read, self.bar_on()) {
                     // The icon may have moved meanwhile, or gone.
                     if let Some(i) = self.d.tray.iter().position(|t| (t.hwnd, t.uid) == (icon.hwnd, icon.uid)) {
                         let at = self.anchor(Hit::Tray(i));
@@ -1850,8 +1963,25 @@ impl App {
             }
             WM_STATUS => {
                 self.d.status = self.status_slot.lock().unwrap().clone();
+                if let Some(c) = self.d.status.accent {
+                    draw::set_accent(c);
+                    self.dirty_all();
+                }
                 self.panel.surface.dirty = true;
                 self.relayout();
+                self.refit();
+            }
+            WM_BRIGHT => {
+                if self.panel.held != Some(Act::Bright) {
+                    self.d.bright = (w.0 != usize::MAX).then_some(w.0 as f32 / 1000.0);
+                    self.panel.surface.dirty = true;
+                    self.refit();
+                }
+            }
+            WM_PEEK => {
+                let new = std::mem::take(&mut *self.peek_slot.lock().unwrap());
+                new.into_iter().for_each(|(h, sharp, dim)| self.tip.peeks.put(h, Some(sharp), dim));
+                self.tip.surface.dirty = true;
             }
             WM_WEATHER => {
                 if self.cfg.weather {
@@ -1991,11 +2121,17 @@ impl App {
                 let free = self.free();
                 block::begin(hwnd, free, self.screen.m);
                 if block::moving().is_some() {
+                    if snapbar::pause() {
+                        self.paused = Some(now);
+                    }
                     self.edges.prepare(free, self.screen.m, self.cfg.edge);
                 }
                 return;
             }
             EVENT_SYSTEM_MOVESIZEEND => {
+                if self.paused.take().is_some() {
+                    snapbar::resume();
+                }
                 // Esc ends it as well, with the button still down and the window back in its place.
                 let to = self.edges.drop().filter(|_| !block::dragging());
                 block::end();
@@ -2013,6 +2149,14 @@ impl App {
             EVENT_SYSTEM_FOREGROUND if self.cfg.own_panel && self.bar_on() && !self.full() && class(hwnd) == "ControlCenterWindow" => {
                 self.quick.get_or_insert((now, false));
                 return;
+            }
+            EVENT_OBJECT_SHOW | EVENT_OBJECT_UNCLOAKED if block::moving().is_some() => {
+                // Says how the layouts still get on the screen, should they.
+                let c = class(hwnd);
+                if !self.came.contains(&c) && self.came.len() < 20 && !c.starts_with("Ultra") {
+                    log(&format!("came up during a drag: {c}"));
+                    self.came.push(c);
+                }
             }
             EVENT_SYSTEM_FOREGROUND => {
                 self.recent.retain(|r| *r != h);
@@ -2119,6 +2263,16 @@ impl App {
                 block::push_out(HWND(h as _), self.free(), self.screen.m);
             }
         }
+        if let Some(t) = &mut self.paused {
+            // In case the end of the drag goes unreported.
+            if block::dragging() {
+                *t = now;
+            } else if now - *t > Duration::from_secs(1) {
+                self.paused = None;
+                snapbar::resume();
+            }
+            wait = wait.min(Duration::from_millis(200));
+        }
         if block::check() {
             wait = wait.min(Duration::from_millis(40));
             if self.edges.follow(now, self.screen.s)? {
@@ -2183,7 +2337,7 @@ impl App {
             let mut p = POINT::default();
             let _ = unsafe { GetCursorPos(&mut p) };
             let at = unsafe { WindowFromPoint(p) };
-            if escape || (left || right) && ( at != self.panel.input && at != self.tip.input && at != self.bar_in) {
+            if escape || (left || right) && self.panel.held.is_none() && ( at != self.panel.input && at != self.tip.input && at != self.bar_in) {
                 self.panel.close();
                 if self.tip.is_menu() {
                     self.tip.close();
@@ -2243,8 +2397,8 @@ impl App {
         }
         self.cells.retain(stays);
         moving[1] |= gone != self.cells.len();
-        moving[2] = self.tip.step(dt, r, self.cfg.glass && self.exposed.is_none());
-        moving[3] = self.panel.step(dt, r, self.cfg.glass);
+        moving[2] = self.tip.step(dt, r, self.cfg.glass && self.exposed.is_none(), &self.d);
+        moving[3] = self.panel.step(dt, r, self.cfg.glass, &self.d);
         self.capture_mask();
         let mut out = [self.bar_on(), self.dock_on()];
         self.panel.show_window(out[0]);
@@ -2398,8 +2552,8 @@ impl App {
                     dock::draw(&self.dock, ink, &dock::Scene { cells: &self.cells, lens: &lens, stand, icons: &self.icons, drag }, light);
                 })
             }
-            2 => self.tip.draw(&self.d, glass, self.d.status.dark, sync),
-            _ => self.panel.draw(&self.d, glass, self.d.status.dark, sync),
+            2 => self.tip.draw(&self.d, glass, sync),
+            _ => self.panel.draw(&self.d, glass, sync),
         }
     }
 }
@@ -2555,13 +2709,16 @@ fn run(prefix: &[&str]) -> Result<()> {
                 }
             }
         })();
-        // The taskbar first: whatever fails after this, the user has it back.
+        // Everything as it was before us, should this fail the guard does it. The strips go
+        // before the taskbar comes, or it would lie beside them.
         block::end();
         tray::stop();
         snapbar::restore();
-        taskbar::restore();
-        capture::stop();
         app.strips.iter_mut().for_each(|s| s.set(None));
+        taskbar::restore();
+        app.away.bring_back(None);
+        block::give_back();
+        capture::stop();
         for h in app.hooks.drain(..).chain(app.island.take().map(|i| i.1)) {
             let _ = UnhookWinEvent(h);
         }

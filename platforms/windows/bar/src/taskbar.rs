@@ -87,6 +87,8 @@ pub fn start_guard(prefix: &[&str]) {
 
 /// Body of the guard process.
 fn restore_all() {
+    // The pointer may have been held out of the strip.
+    let _ = unsafe { ClipCursor(None) };
     crate::snapbar::restore();
     restore();
 }

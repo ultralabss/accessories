@@ -103,6 +103,12 @@ impl Audio {
             }
         }
     }
+    #[allow(dead_code)]
+    pub fn set_mute(&self, on: bool) {
+        if let Some(e) = &self.ep {
+            let _ = unsafe { e.vol.SetMute(on, std::ptr::null()) };
+        }
+    }
     pub fn peak(&self) -> f32 {
         self.ep.as_ref().and_then(|e| unsafe { e.meter.GetPeakValue().ok() }).unwrap_or(0.0)
     }
