@@ -539,6 +539,8 @@ struct App {
     tray_slot: traymenu::Slot,
     /// Icon the bubble beside the dock belongs to.
     tip_of: Option<String>,
+    /// The icon clicked last. No name or preview there until the pointer has been elsewhere.
+    clicked: Option<String>,
     /// Quick settings of Windows came up: when to go on, and whether they were sent away.
     quick: Option<(Instant, bool)>,
     edges: edges::Edges,
@@ -676,6 +678,7 @@ impl App {
             tray_tx: traymenu::start(bar_in, WM_TRAYMENU, tray_slot.clone()),
             tray_slot,
             tip_of: None,
+            clicked: None,
             quick: None,
             edges: edges::Edges::new(edges),
             paused: None,
@@ -1510,6 +1513,7 @@ impl App {
 
     fn click(&mut self, i: usize) {
         self.tip.close();
+        self.clicked = Some(self.cells[i].key.clone());
         self.over = None;
         if self.cells[i].kind != Kind::Downloads {
             self.fan.close();
@@ -1669,7 +1673,10 @@ impl App {
             WM_MOUSEMOVE => {
                 self.track(self.dock_in);
                 self.over_dock = true;
-                self.left_at = None;
+                // Windows coming and going under the pointer are not a visit elsewhere.
+                if self.left_at.take().is_some_and(|t| t.elapsed() > Duration::from_millis(300)) {
+                    self.clicked = None;
+                }
                 let _ = self.aim_zoom();
                 let (p, far) = self.along();
                 match &mut self.hold {
@@ -1702,6 +1709,7 @@ impl App {
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK if self.away.active() => self.swallow = true,
             WM_LBUTTONUP if std::mem::take(&mut self.swallow) => {
                 self.tip.close();
+                self.clicked = self.over.take().map(|o| o.0);
                 self.come_back();
             }
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
@@ -1876,7 +1884,8 @@ impl App {
             }
             if self.over.is_none() {
                 self.tip.close();
-            } else {
+            } else if !self.still_clicked() {
+                self.clicked = None;
                 self.peek();
                 if self.tip.open() {
                     self.show_name();
@@ -1885,6 +1894,10 @@ impl App {
         }
     }
 
+    /// Whether the pointer has not gone to another icon since a click.
+    fn still_clicked(&self) -> bool {
+        self.clicked.is_some() && self.clicked.as_ref() == self.over.as_ref().map(|o| &o.0)
+    }
     fn over_index(&self) -> Option<usize> {
         let (k, _) = self.over.as_ref()?;
         // One that is just leaving no longer has a program behind it.
@@ -3376,7 +3389,7 @@ impl App {
         }
         if self.tip.is_menu() {
             // Stays until something is chosen or clicked elsewhere, see below.
-        } else if let (Some((_, since)), Some(i)) = (self.over.clone().filter(|_| !self.tip.inside), self.over_index()) {
+        } else if let (Some((_, since)), Some(i)) = (self.over.clone().filter(|_| !self.tip.inside && !self.still_clicked()), self.over_index()) {
             let t = (now - since).as_secs_f32();
             let preview = self.cfg.preview && self.has_windows(i);
             let shown = self.tip.open() && matches!(self.tip.content, Content::Preview(..));
