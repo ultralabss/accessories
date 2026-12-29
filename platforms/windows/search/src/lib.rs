@@ -1571,6 +1571,9 @@ fn run() -> Result<()> {
         // The renderer is made ahead, so that the first opening is as quick as the others.
         a.surf.s = GetDpiForSystem() as f32 / 96.0;
         a.place(a.surf.s)?;
+        if let Some(i) = &a.surf.ink {
+            let _ = i.g.prepare_tiles();
+        }
         a.apply();
         a.fill(false);
         key::start(hwnd);
