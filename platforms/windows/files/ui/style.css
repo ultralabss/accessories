@@ -26,6 +26,13 @@
 :root[data-glass] { --side: linear-gradient(105deg, rgba(255,255,255,.26), rgba(255,255,255,.04) 45%, rgba(255,255,255,.12)), rgba(20,20,35,.075); --window: rgba(250,250,252,.7); --card: rgba(255,255,255,.6); }
 :root[data-glass][data-theme=dark] { --side: linear-gradient(105deg, rgba(255,255,255,.08), rgba(255,255,255,.01) 45%, rgba(255,255,255,.035)), rgba(0,0,0,.3); --window: rgba(24,24,27,.66); --card: rgba(255,255,255,.065); }
 
+/* Where Windows does not blur, the wallpaper lies under the window instead, in its true place (app.js, wall). */
+#wall { display: none; position: fixed; inset: 0; z-index: -1; overflow: hidden; background: #f4f4f6; }
+#wall canvas { position: absolute; left: 0; top: 0; opacity: .6; will-change: transform; }
+:root[data-wall] #wall { display: block; }
+:root[data-theme=dark] #wall { background: #1b1b1e; }
+:root[data-theme=dark] #wall canvas { opacity: .5; }
+
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; overflow: hidden; }
 body { display: flex; user-select: none; cursor: default; }
@@ -94,7 +101,6 @@ header #lights { flex-direction: row-reverse; margin: 16px 12px 0 2px; }
 #winbuttons svg { width: 10px; height: 10px; fill: none; stroke: currentColor; }
 #winbuttons button:hover { background: var(--hover); }
 #winbuttons #close:hover { background: #c42b1c; color: #fff; }
-:root[data-lights=off] #side { padding-top: 8px; }
 
 /* Toolbar */
 main { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--window); }

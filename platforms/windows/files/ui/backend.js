@@ -58,6 +58,7 @@ const backend = (() => {
   const calls = {
     state: () => ({ values, prefs: structuredClone(prefs), glass: q.has("glass"), accent: "#0078d4", at: q.get("at") ?? "", home: U }),
     set_prefs: a => Object.assign(prefs, structuredClone(a.change)),
+    wall: () => { if (!q.has("wall")) throw "none"; return { path: "wall.jpg", colour: "#204060", how: "fill", screen: [0, 0, 1920, 1080], at: [300, 150] }; },
     look() {}, watch() {}, stop() {}, properties() {}, explorer() {}, eject() {}, new_window() {}, menu: () => "",
     side: () => ({
       pins: prefs.pins.map(id => ({ id, path: id === "apps" ? "" : known[id] ? U + "\\" + known[id] : id, name: name(known[id] ?? id), gone: false })),
@@ -123,7 +124,7 @@ const backend = (() => {
         : `<path d="M22 6h36l18 18v62a4 4 0 0 1-4 4H22a4 4 0 0 1-4-4V10a4 4 0 0 1 4-4z" fill="#f4f4f6" stroke="#0002"/><path d="M58 6v14a4 4 0 0 0 4 4h14z" fill="#d5d5da"/><text x="47" y="70" font-size="15" font-weight="700" text-anchor="middle" fill="hsl(${h} 60% 45%)" font-family="sans-serif">${(/\.(\w{1,4})$/.exec(p)?.[1] ?? "").toUpperCase()}</text>`;
       return "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96">${s}</svg>`);
     },
-    on: (n, f) => (listeners[n] ??= []).push(f), onDrop: f => (listeners.drop ??= []).push(f),
+    say, on: (n, f) => (listeners[n] ??= []).push(f), onDrop: f => (listeners.drop ??= []).push(f),
     show() {}, title(s) { document.title = s; }, minimize() {}, maximize() {}, maximized: async () => false, close() {},
   };
 })();

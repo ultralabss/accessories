@@ -83,8 +83,68 @@ fn bmp(w: u32, h: u32, px: &[u8]) -> Vec<u8> {
     out
 }
 
+/// Where the wallpaper lies: the picture glass is made of when Windows does not blur by itself.
+#[derive(serde::Serialize)]
+pub struct Wall {
+    path: String,
+    colour: String,
+    how: &'static str,
+    /// The monitor: left, top, width, height.
+    screen: [i32; 4],
+    /// The page in it.
+    at: [i32; 2],
+}
+pub fn wall(window: isize) -> Res<Wall> {
+    sta(move || unsafe {
+        let h = HWND(window as _);
+        let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let _ = GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut m);
+        let r = m.rcMonitor;
+        let mut at = POINT::default();
+        let _ = ClientToScreen(h, &mut at);
+        let d: IDesktopWallpaper = CoCreateInstance(&DesktopWallpaper, None, CLSCTX_ALL).map_err(text)?;
+        let [red, green, blue, _] = d.GetBackgroundColor().map_err(text)?.0.to_le_bytes();
+        let mut path = String::new();
+        for i in 0..d.GetMonitorDevicePathCount().map_err(text)? {
+            let Ok(id) = d.GetMonitorDevicePathAt(i) else { continue };
+            if d.GetMonitorRECT(PCWSTR(id.0)).is_ok_and(|x| x == r) {
+                path = d.GetWallpaper(PCWSTR(id.0)).map(take).unwrap_or_default();
+            }
+            CoTaskMemFree(Some(id.0 as _));
+        }
+        let how = match d.GetPosition().map_err(text)? {
+            DWPOS_FIT => "fit",
+            DWPOS_CENTER | DWPOS_TILE => "center",
+            DWPOS_STRETCH => "stretch",
+            _ => "fill",
+        };
+        Ok(Wall { path, colour: format!("#{red:02x}{green:02x}{blue:02x}"), how, screen: [r.left, r.top, r.right - r.left, r.bottom - r.top], at: [at.x, at.y] })
+    })
+}
+/// The wallpaper, small: only its light is needed.
+fn wallpaper(path: &str) -> Result<Vec<u8>> {
+    unsafe {
+        let f: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+        let pic = f.CreateDecoderFromFilename(&HSTRING::from(path), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)?.GetFrame(0)?;
+        let (mut w, mut h) = (0, 0);
+        pic.GetSize(&mut w, &mut h)?;
+        let k = (320.0 / w.max(h).max(1) as f32).min(1.0);
+        let (w, h) = (((w as f32 * k) as u32).max(1), ((h as f32 * k) as u32).max(1));
+        let small = f.CreateBitmapScaler()?;
+        small.Initialize(&pic, w, h, WICBitmapInterpolationModeFant)?;
+        let c = f.CreateFormatConverter()?;
+        c.Initialize(&small, &GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)?;
+        let mut px = vec![0u8; (w * h * 4) as usize];
+        c.CopyPixels(std::ptr::null(), w * 4, &mut px)?;
+        Ok(bmp(w, h, &px))
+    }
+}
+
 /// The picture of a file, or only its icon, at most `side` pixels large.
 fn picture(path: &str, side: i32, only_icon: bool) -> Result<Vec<u8>> {
+    if let Some(p) = path.strip_prefix("wall:") {
+        return wallpaper(p);
+    }
     unsafe {
         let f: IShellItemImageFactory = SHCreateItemFromParsingName(&HSTRING::from(path), None)?;
         let h = f.GetImage(SIZE { cx: side, cy: side }, if only_icon { SIIGBF_ICONONLY } else { SIIGBF_RESIZETOFIT })?;
@@ -106,6 +166,44 @@ fn picture(path: &str, side: i32, only_icon: bool) -> Result<Vec<u8>> {
         };
         let r = read();
         let _ = DeleteObject(h.into());
+        r
+    }
+}
+
+/// The shell sometimes refuses at first, while it is still taking the icon out. What has none gets that of its kind.
+fn sure_picture(path: &str, side: i32, only_icon: bool) -> Option<Vec<u8>> {
+    if path.starts_with("wall:") {
+        return picture(path, side, only_icon).ok();
+    }
+    for wait in [0, 60, 200] {
+        std::thread::sleep(std::time::Duration::from_millis(wait));
+        if let Ok(b) = picture(path, side, only_icon) {
+            return Some(b);
+        }
+        if !Path::new(path).exists() {
+            return None;
+        }
+    }
+    kind_icon(path).ok()
+}
+fn kind_icon(path: &str) -> Result<Vec<u8>> {
+    unsafe {
+        let mut i = SHFILEINFOW::default();
+        SHGetFileInfoW(&HSTRING::from(path), windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_NORMAL, Some(&mut i), size_of::<SHFILEINFOW>() as u32, SHGFI_ICON | SHGFI_LARGEICON | SHGFI_USEFILEATTRIBUTES);
+        if i.hIcon.is_invalid() {
+            return Err(ERROR_FILE_NOT_FOUND.into());
+        }
+        let read = || -> Result<_> {
+            let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+            let b = wic.CreateBitmapFromHICON(i.hIcon)?;
+            let (mut w, mut h) = (0, 0);
+            b.GetSize(&mut w, &mut h)?;
+            let mut px = vec![0u8; (w * h * 4) as usize];
+            b.CopyPixels(std::ptr::null(), w * 4, &mut px)?;
+            Ok(bmp(w, h, &px))
+        };
+        let r = read();
+        let _ = DestroyIcon(i.hIcon);
         r
     }
 }
@@ -135,7 +233,7 @@ pub fn picture_later(path: String, side: i32, only_icon: bool, done: Answer) {
                         }
                     };
                     drop(l);
-                    (j.done)(picture(&j.path, j.side, j.only_icon).ok());
+                    (j.done)(sure_picture(&j.path, j.side, j.only_icon));
                 }
             });
         }

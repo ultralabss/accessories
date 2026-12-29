@@ -91,6 +91,12 @@ fn look(window: WebviewWindow, theme: String) -> Res<()> {
     window.set_effects(fx).map_err(|e| e.to_string())
 }
 
+/// The wallpaper under the window, for glass where Windows does not blur.
+#[tauri::command(async)]
+fn wall(window: WebviewWindow) -> Res<shell::Wall> {
+    shell::wall(window.hwnd().map_err(|e| e.to_string())?.0 as isize)
+}
+
 // Reading
 
 #[derive(Serialize)]
@@ -327,6 +333,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM, _: usize, 
     unsafe {
         if m == changed || m == WM_SETTINGCHANGE || m == WM_DWMCOLORIZATIONCOLORCHANGED {
             let _ = (*data).emit_to((*data).label(), "changed", ());
+        } else if m == WM_MOVE {
+            let _ = (*data).emit_to((*data).label(), "moved", [l.0 as i16, (l.0 >> 16) as i16]);
         } else if m == WM_DEVICECHANGE {
             let _ = (*data).emit_to((*data).label(), "drives", ());
         } else if m == WM_NCDESTROY {
@@ -453,7 +461,7 @@ pub fn main(context: tauri::Context, args: &[String]) {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![state, set_prefs, look, side, pc, list, recents, kinds, what, read_text, search, watch, work, stop, clashes, rename, make, undo, has_bin, clip_set, clip_get, clip_clear, open, explorer, properties, menu, drag, drop_moves, eject, new_window, programs, remove_program])
+        .invoke_handler(tauri::generate_handler![state, set_prefs, look, wall, side, pc, list, recents, kinds, what, read_text, search, watch, work, stop, clashes, rename, make, undo, has_bin, clip_set, clip_get, clip_clear, open, explorer, properties, menu, drag, drop_moves, eject, new_window, programs, remove_program])
         .run(context)
         .expect("the window of files could not start");
 }

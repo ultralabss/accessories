@@ -113,6 +113,15 @@ const tests = {
     await p.evaluate(() => backend.call("make", { dir: "C:\\Riot Games", name: "Nové", folder: true })); await cell(p, "Nové").waitFor();
     await p.evaluate(() => go("C:\\nie je")); await p.locator(".empty", { hasText: "neexistuje" }).waitFor();
   },
+  async "without the blur of Windows the wallpaper is the glass"(p) {
+    const has = () => p.evaluate(() => document.documentElement.hasAttribute("data-glass"));
+    assert.equal(await has(), false);
+    await p.goto(p.url() + "&wall"); await p.waitForFunction(() => document.documentElement.hasAttribute("data-wall")); assert.equal(await has(), true);
+    const t = () => p.evaluate(() => document.querySelector("#wall canvas").style.transform);
+    assert.equal(await t(), "translate(-300px, -150px)");
+    await p.waitForFunction(() => tab()); await p.waitForTimeout(400); await p.evaluate(() => backend.say("moved", [500, 90])); assert.equal(await t(), "translate(-500px, -90px)");
+    await p.goto(p.url() + "&win_glass=0"); await p.waitForFunction(() => typeof view !== "undefined" && view?.drawn); assert.equal(await has(), false);
+  },
   async "preview"(p) {
     await cell(p, "poznámky").click(); await p.keyboard.press("Space"); await p.locator(".peek pre", { hasText: "chlieb" }).waitFor(); await p.keyboard.press("Space"); await p.waitForFunction(() => !document.querySelector(".peek"));
   },
