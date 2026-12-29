@@ -202,7 +202,7 @@ fn identify(h: HWND) -> Ident {
     }
 }
 
-fn describe(source: &str, exe: bool) -> Option<String> {
+pub(crate) fn describe(source: &str, exe: bool) -> Option<String> {
     unsafe {
         let i: IShellItem2 = SHCreateItemFromParsingName(&HSTRING::from(source), None).ok()?;
         let s = if exe { i.GetString(&PKEY_DESCRIPTION).ok()? } else { i.GetDisplayName(SIGDN_NORMALDISPLAY).ok()? };
@@ -219,6 +219,10 @@ pub struct Apps {
 }
 
 impl Apps {
+    /// Only what runs, without the pinned ones and without the file they are kept in.
+    pub fn none() -> Apps {
+        Apps { list: vec![], known: Default::default() }
+    }
     pub fn load() -> Apps {
         let list = match std::fs::read_to_string(pins_path()) {
             Ok(s) => read_pins(&s),
@@ -409,7 +413,7 @@ fn picture(what: &str) -> Result<Pixels> {
     let r = image(path, SIIGBF_RESIZETOFIT, pictured(path));
     if pictured(path) { r } else { r.map(trim) }
 }
-fn icon(what: &str) -> Result<Pixels> {
+pub(crate) fn icon(what: &str) -> Result<Pixels> {
     // The shortcut's target draws the icon without the little arrow.
     image(what, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK, false).map(trim)
 }

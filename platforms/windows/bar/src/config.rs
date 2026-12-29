@@ -59,6 +59,8 @@ pub struct Config {
     pub tray_menu: bool,
     /// Our control centre laid out like the one of Windows.
     pub win_panel: bool,
+    /// The program in front and its menus at the top left.
+    pub app_menu: bool,
 }
 
 pub const SIZES: (f32, f32) = (28.0, 80.0);
@@ -117,6 +119,7 @@ impl Config {
             full: get("dock_look") == Some("full"),
             tray_menu: get("tray_icons") == Some("menu"),
             win_panel: get("control_look") == Some("windows"),
+            app_menu: on("app_menu"),
         }
     }
 }
