@@ -94,7 +94,7 @@ pub fn close_settings() {
 }
 #[cfg(feature = "bar")]
 pub fn close_bar() {
-    if let Ok(h) = unsafe { FindWindowW(w!("UltraBar"), None) } {
+    if let Ok(h) = unsafe { FindWindowW(w!("UltraBarInput"), None) } {
         let _ = unsafe { PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)) };
     }
 }

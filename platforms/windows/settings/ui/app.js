@@ -219,7 +219,7 @@ function alarmRows() {
 }
 
 /** A pop-up menu; the browser opens, places and closes it. */
-const menu = (key, label, options) => el("select", { "aria-label": label, onchange: e => set(key, e.currentTarget.value) }, el("button", {}, document.createElement("selectedcontent")), ...options.map(([v, text]) => el("option", { value: v, selected: v === val(key) }, text)));
+const menu = (key, label, options, now = val(key)) => el("select", { "aria-label": label, onchange: e => set(key, e.currentTarget.value) }, el("button", {}, document.createElement("selectedcontent")), ...options.map(([v, text]) => el("option", { value: v, selected: v === now }, text)));
 function slider(key, label, min, max) {
   const fill = v => `--fill:${(v - min) / (max - min) * 100}%`;
   return el("input", { type: "range", min, max, step: 2, value: val(key), style: fill(val(key)), "aria-label": label, oninput: e => { e.currentTarget.style = fill(e.currentTarget.value); }, onchange: e => set(key, e.currentTarget.value) });
@@ -232,12 +232,12 @@ function sampleDate(f) {
   const map = { dddd: part({ weekday: "long" }), ddd: part({ weekday: "short" }), dd: two(d.getDate()), d: d.getDate(), MMMM: d.toLocaleDateString(lang, { day: "numeric", month: "long" }).replace(/[\d. ]/g, ""), MMM: part({ month: "short" }), MM: two(d.getMonth() + 1), M: d.getMonth() + 1, yyyy: d.getFullYear() };
   return f.replace(/d+|M+|y+/g, m => map[m] ?? m);
 }
+/** Without a dock the icons have nothing to stand beside. */
+const place = () => val("bar_place") === "dock" && val("dock") !== "1" ? "corner" : val("bar_place");
 /** A small screen that shows where the island, the dock and the icons are. */
 function screen() {
   const dock = val("dock") === "1", bar = val("bar") === "1", pos = val("dock_pos");
-  // Without a dock the icons have nothing to stand beside.
-  const place = val("bar_place") === "dock" && !dock ? "corner" : val("bar_place");
-  return el("div", { class: `hero screen pos-${pos} tray-${place}${dock ? "" : " nodock"}${bar ? "" : " nobar"}`, style: `--size:${val("dock_size") / 48}`, "aria-hidden": "true" },
+  return el("div", { class: `hero screen pos-${pos} tray-${place()}${dock ? "" : " nodock"}${bar ? "" : " nobar"}`, style: `--size:${val("dock_size") / 48}`, "aria-hidden": "true" },
     el("span", { class: "strip" }), el("span", { class: "sisl" }),
     el("span", { class: "sdock" }, ...["#3478f6", "#34c759", "#ff9500", "#af52de", "#ff3b30"].map(c => el("i", { style: `background:${c}` }))),
     el("span", { class: "stray" }, el("i"), el("i"), el("i"), el("b")));
@@ -355,11 +355,12 @@ const PAGES = {
           row("dock_size", tr("dock_size"), null, slider("dock_size", tr("dock_size"), 28, 80)),
           flag("dock_zoom", "dock_zoom"), flag("dock_preview", "dock_preview", "dock_previewNote")] : [])),
         card(flag("bar", "bar", "barNote"), ...(bar ? [
-          row("bar_place", tr("bar_place"), null, menu("bar_place", tr("bar_place"), [["corner", tr("corner")], ["island", tr("nextIsland")], ["dock", tr("nextDock")]])),
+          row("bar_place", tr("bar_place"), null, menu("bar_place", tr("bar_place"), [["corner", tr("corner")], ["island", tr("nextIsland")], ...(dock ? [["dock", tr("nextDock")]] : [])], place())),
           row("bar_date", tr("bar_date"), null, menu("bar_date", tr("bar_date"), dates.map(f => [f, sampleDate(f)]))),
           flag("weather", "weather")] : [])),
         head("windowsBar"),
-        card(row("taskbar", tr("taskbar"), null, toggle(tr("taskbar"), val("taskbar") === "hide", on => set("taskbar", on ? "hide" : "keep"))), flag("block", "block")),
+        // The taskbar always stays when there is no dock.
+        card(dock ? row("taskbar", tr("taskbar"), null, toggle(tr("taskbar"), val("taskbar") === "hide", on => set("taskbar", on ? "hide" : "keep"))) : null, flag("block", "block")),
       ];
     },
   },
