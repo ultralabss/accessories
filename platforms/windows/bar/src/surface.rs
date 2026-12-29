@@ -1,5 +1,6 @@
 //! One glass bubble in its own click-through window.
 use crate::{capture, draw::*, gfx::*};
+use std::time::{Duration, Instant};
 use std::{cell::RefCell, collections::HashMap};
 use windows::{
     core::*,
@@ -26,6 +27,8 @@ pub struct Surface {
     pub light: Spring,
     pub dirty: bool,
     bg: Vec<u8>,
+    /// A picture that differs only away from the bubble, where that is, and when it is used.
+    later: Option<(Vec<u8>, [f32; 4], Instant)>,
     bitmaps: RefCell<HashMap<String, (u32, ID2D1Bitmap1)>>,
 }
 
@@ -36,9 +39,22 @@ pub fn height(r: RECT) -> i32 {
     r.bottom - r.top
 }
 
+/// Between pictures that change only the blur.
+const PAUSE: Duration = Duration::from_millis(400);
+/// The part that shows clearly through the glass, in pixels: left, top, right, bottom.
+fn near(r: [f32; 4], s: f32) -> [usize; 4] {
+    let m = 3.0;
+    [r[0] - m, r[1] - m, r[0] + r[2] + m, r[1] + r[3] + m].map(|v| (v * s).max(0.0) as usize)
+}
+/// Whether two pictures `w` pixels wide are the same in one part.
+fn alike(a: &[u8], b: &[u8], w: usize, [l, t, r, u]: [usize; 4]) -> bool {
+    let (r, u) = (r.min(w), u.min(b.len() / 4 / w.max(1)));
+    a.len() == b.len() && (t..u).all(|y| l >= r || a[(y * w + l) * 4..(y * w + r) * 4] == b[(y * w + l) * 4..(y * w + r) * 4])
+}
+
 impl Surface {
     pub fn new(hwnd: HWND) -> Surface {
-        Surface { hwnd, area: RECT::default(), s: 1.0, ink: None, slot: Default::default(), light: Spring::at(0.0), dirty: true, bg: vec![], bitmaps: Default::default() }
+        Surface { hwnd, area: RECT::default(), s: 1.0, ink: None, slot: Default::default(), light: Spring::at(0.0), dirty: true, bg: vec![], later: None, bitmaps: Default::default() }
     }
 
     /// Moves the window; the renderer is made on first use and again when the size changes.
@@ -59,6 +75,7 @@ impl Surface {
             i.g.release();
         }
         self.ink = None;
+        self.later = None;
         self.ink = Some(Ink::new(Gfx::new(Target::Window(self.hwnd), width(self.area) as u32, height(self.area) as u32)?, self.s));
         self.bg.clear();
         self.dirty = true;
@@ -69,14 +86,43 @@ impl Surface {
     pub fn take_background(&mut self, rect: [f32; 4]) {
         let px = self.slot.lock().unwrap().take();
         let Some((px, ink)) = px.zip(self.ink.as_mut()) else { return };
+        self.later = None;
         ink.g.set_background(&px);
         self.bg = px;
         self.measure(rect);
         self.dirty = true;
     }
+    /// The same for a bubble that is small in its window. What changes away from it, such as a
+    /// video below the bar, only tints its blur a little, so that waits for its turn.
+    #[allow(dead_code)] // the search shares this file
+    pub fn take_near(&mut self, rect: [f32; 4]) {
+        let new = self.slot.lock().unwrap().take();
+        let (Some(px), Some(ink)) = (new, &self.ink) else { return };
+        if ink.g.has_bg && alike(&self.bg, &px, ink.g.w as usize, near(rect, self.s)) {
+            let due = self.later.as_ref().map_or_else(|| Instant::now() + PAUSE, |l| l.2);
+            self.later = Some((px, rect, due));
+            return;
+        }
+        *self.slot.lock().unwrap() = Some(px);
+        self.take_background(rect);
+    }
+    /// Uses a picture that waited long enough; otherwise says how much longer.
+    #[allow(dead_code)]
+    pub fn settle(&mut self) -> Option<Duration> {
+        let left = self.later.as_ref()?.2.saturating_duration_since(Instant::now());
+        if !left.is_zero() {
+            return Some(left);
+        }
+        let (px, rect, _) = self.later.take()?;
+        // One that came meanwhile is newer.
+        self.slot.lock().unwrap().get_or_insert(px);
+        self.take_background(rect);
+        None
+    }
     /// Dark glass that needs no picture of the desktop.
     pub fn plain(&mut self) {
         let _ = self.slot.lock().unwrap().take();
+        self.later = None;
         if let Some(i) = &mut self.ink {
             i.g.has_bg = false;
         }
@@ -175,4 +221,24 @@ fn brightness(bg: &[u8], w: usize, r: [usize; 4]) -> Option<f32> {
         }
     }
     (n > 0.0).then(|| sum / n)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_changes_near_the_bubble_count() {
+        let old = vec![0u8; 20 * 10 * 4];
+        let with = |x: usize, y: usize| {
+            let mut v = old.clone();
+            v[(y * 20 + x) * 4 + 1] = 9;
+            v
+        };
+        let part = near([6.0, 0.0, 6.0, 4.0], 1.0);
+        assert_eq!(part, [3, 0, 15, 7]);
+        assert!(alike(&old, &with(5, 8), 20, part) && alike(&old, &with(17, 2), 20, part));
+        assert!(!alike(&old, &with(14, 6), 20, part) && !alike(&old, &[], 20, part));
+        assert!(!alike(&old, &with(19, 9), 20, [0, 0, 99, 99]));
+    }
 }

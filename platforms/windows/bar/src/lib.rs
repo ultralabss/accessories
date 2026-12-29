@@ -2227,23 +2227,23 @@ impl App {
                     match w.0 {
                         0 => {
                             let r = self.bar_rect(self.bar_x.to, self.bar_len.to);
-                            self.bar.take_background(r);
+                            self.bar.take_near(r);
                         }
                         1 => {
                             let r = self.stand().glass(&Lens { cells: vec![], from: -self.dock_len.to / 2.0, to: self.dock_len.to / 2.0 });
-                            self.dock.take_background(r);
+                            self.dock.take_near(r);
                         }
                         2 => {
                             let r = self.tip.target();
-                            self.tip.surface.take_background(r);
+                            self.tip.surface.take_near(r);
                         }
                         3 => {
                             let r = self.panel.target();
-                            self.panel.surface.take_background(r);
+                            self.panel.surface.take_near(r);
                         }
                         _ => {
                             let r = self.side.target();
-                            self.side.surface.take_background(r);
+                            self.side.surface.take_near(r);
                         }
                     }
                 }
@@ -2728,6 +2728,11 @@ impl App {
             wait = wait.min(w);
         }
 
+        for s in [&mut self.bar, &mut self.dock, &mut self.tip.surface, &mut self.panel.surface, &mut self.side.surface] {
+            if let Some(w) = s.settle() {
+                wait = wait.min(w);
+            }
+        }
         let mut moving = [false; 5];
         let r = self.reduced;
         let go = |s: &mut Spring, k: f32, d: f32, eps: f32| {
@@ -2821,6 +2826,7 @@ impl App {
         }
         for (n, i) in draw.iter().enumerate() {
             // Only the last one waits for the display.
+            watch::drew(*i);
             watch::at("picture", *i as u32);
             if let Err(e) = self.draw(*i, n + 1 == draw.len()) {
                 log(&format!("render {i}: {e}, restarting graphics"));

@@ -3,7 +3,10 @@
 //! The guard, see `taskbar.rs`, ends a dock that no longer answers. Without this the log would not
 //! say what it was waiting for.
 use std::{
-    sync::Mutex,
+    sync::{
+        atomic::{AtomicU32, Ordering},
+        Mutex,
+    },
     time::{Duration, Instant},
 };
 use windows::Win32::{
@@ -14,6 +17,12 @@ use windows::Win32::{
 
 /// What the main thread is at, a detail, and since when; none while it waits for something to do.
 static AT: Mutex<Option<(&str, u32, Instant)>> = Mutex::new(None);
+
+/// Pictures drawn since the last look, for the bar, the dock, the previews, the panels and submenus.
+static DRAWN: [AtomicU32; 5] = [const { AtomicU32::new(0) }; 5];
+pub fn drew(n: usize) {
+    DRAWN[n].fetch_add(1, Ordering::Relaxed);
+}
 
 pub fn at(step: &'static str, detail: u32) {
     *AT.lock().unwrap_or_else(|e| e.into_inner()) = Some((step, detail, Instant::now()));
@@ -82,9 +91,11 @@ pub fn start() {
             if span >= 10.0 {
                 let end = used(main);
                 let (one, all) = ((end.0 - was.0) / span, (end.1 - was.1) / span);
-                if all > 0.6 && Instant::now() >= quiet {
-                    crate::log(&format!("busy: {:.1} processor cores for {span:.0} s, {:.1} of them the main thread", all, one));
-                    quiet = Instant::now() + Duration::from_secs(60);
+                let drawn = DRAWN.each_ref().map(|d| d.swap(0, Ordering::Relaxed));
+                // Little while nobody does anything is worth knowing too.
+                if all > 0.08 && Instant::now() >= quiet {
+                    crate::log(&format!("busy: {all:.2} processor cores for {span:.0} s, {one:.2} of them the main thread, pictures {drawn:?}"));
+                    quiet = Instant::now() + Duration::from_secs(300);
                 }
                 (from, was) = (Instant::now(), end);
             }
