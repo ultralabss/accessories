@@ -53,8 +53,7 @@ button:disabled { cursor: default; }
 #grip { position: absolute; right: -3px; top: 0; bottom: 0; width: 7px; cursor: ew-resize; z-index: 3; }
 #nav { position: relative; flex: 1; overflow: hidden auto; padding: 8px 10px 14px; scrollbar-width: none; }
 #nav[data-down] { mask: linear-gradient(transparent, #000 18px); }
-#mark { position: absolute; left: 10px; right: 10px; top: 0; height: 30px; border-radius: 9px; background: var(--accent); box-shadow: inset 0 1px 0 rgba(255,255,255,.28); transition: transform .4s cubic-bezier(.3,1.12,.4,1), opacity .2s; pointer-events: none; }
-#mark.now { transition: opacity .2s; }
+#mark { position: absolute; left: 10px; right: 10px; top: 0; height: 30px; border-radius: 9px; background: var(--accent); background-image: linear-gradient(rgba(255,255,255,.2), rgba(255,255,255,0) 60%); box-shadow: inset 0 0 0 .5px rgba(255,255,255,.22), inset 0 1px .5px rgba(255,255,255,.45), 0 1px 2px rgba(0,0,0,.22), 0 5px 14px color-mix(in srgb, var(--accent) 45%, transparent); transition: opacity .2s; pointer-events: none; }
 #mark.off { opacity: 0; }
 .row { position: relative; display: flex; align-items: center; gap: 9px; width: 100%; height: 30px; margin-bottom: 1px; padding: 0 9px; border-radius: 9px; transition: color .2s; }
 .row > span:not(.eject) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -170,22 +169,33 @@ main > header { flex: none; height: 54px; display: flex; align-items: center; ga
 .heads .right { justify-content: flex-end; }
 .cell .in { height: 100%; }
 .cell img, .cell .folder { display: block; max-width: 100%; max-height: 100%; }
+.cell.only, .cell.over { z-index: 2; }
+[data-mode=icons] .only .name > span, [data-mode=icons] .over .name > span { display: block; -webkit-line-clamp: none; }
+[data-mode=icons] .over:not(.sel) .name { background: var(--window); }
 .cell.faint .pic, .cell.cut .pic { opacity: .45; }
 .cell.away { opacity: .4; pointer-events: none; }
 .cell .pic { transition: transform .32s cubic-bezier(.3,1.5,.5,1); }
 .pic .photo { border-radius: 5%; }
 .noicon { display: grid; place-items: center; width: 100%; height: 100%; }
 .noicon .i { width: 62%; height: 62%; stroke-width: 1.2; color: var(--dim); }
-[data-mode=icons] .cell { height: calc(var(--icon) + 56px); display: flex; justify-content: center; }
+[data-mode=icons] .cell { height: calc(var(--icon) + 58px); pointer-events: none; display: flex; justify-content: center; }
 [data-mode=icons] .in { width: max(calc(var(--icon) + 32px), 100px); display: flex; flex-direction: column; align-items: center; padding-top: 7px; border-radius: 14px; }
-[data-mode=icons] .pic { width: var(--icon); height: var(--icon); display: flex; align-items: center; justify-content: center; border-radius: 10px; }
-[data-mode=icons] .pic img:not(.photo) { width: 100%; height: 100%; object-fit: contain; }
+[data-mode=icons] .pic { width: var(--icon); height: var(--icon); display: flex; align-items: flex-end; justify-content: center; }
+/* Only the picture is marked: 6 px around it, and 1 px of air to the mark of the name. */
+.hug { position: relative; display: block; max-width: 100%; max-height: 100%; }
+.hug::before { content: ""; position: absolute; inset: -6px; border-radius: 10px; }
+.hug > * { position: relative; }
+.hug:has(.folder, .noicon) { width: 100%; }
+.hug:has(.noicon) { height: 100%; }
+[data-mode=icons] .hug, [data-mode=icons] .name { pointer-events: auto; }
+[data-mode=icons] .sel .hug::before, .ghost.sel .hug::before { background: color-mix(in srgb, var(--text) 13%, transparent); }
+[data-mode=icons] .into .hug::before { background: color-mix(in srgb, var(--accent) 34%, transparent); box-shadow: inset 0 0 0 2px var(--accent); }
+[data-mode=icons] .pic img { max-height: var(--icon); }
 [data-mode=icons] .photo { box-shadow: 0 0 0 .5px var(--edge), 0 2px 7px rgba(0,0,0,.16); border-radius: 5px; }
-[data-mode=icons] .folder { width: 100%; height: 100%; filter: drop-shadow(0 2px 3px rgba(0,0,0,.16)); }
-[data-mode=icons] .sel .in { background: var(--field); }
-[data-mode=icons] .name { max-width: 100%; margin-top: 5px; padding: 1.5px 6px; border-radius: 7px; text-align: center; font-size: 12px; line-height: 1.28; overflow: hidden; }
+[data-mode=icons] .folder { width: 100%; height: auto; filter: drop-shadow(0 2px 3px rgba(0,0,0,.16)); }
+[data-mode=icons] .name { max-width: 100%; flex: none; margin-top: 7px; padding: 1.5px 6px; border-radius: 7px; text-align: center; font-size: 12px; line-height: 1.28; overflow: hidden; }
 [data-mode=icons] .name > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
-[data-mode=icons] .sel .name { background: var(--accent); color: var(--on); }
+[data-mode=icons] .sel .name, [data-mode=icons] .into .name { background: var(--accent); color: var(--on); }
 [data-mode=icons] .in:active .pic { transform: scale(.94); }
 [data-mode=list] .cell { height: 32px; padding: 0 12px; }
 [data-mode=list] .in { display: flex; align-items: center; border-radius: 8px; }
@@ -201,8 +211,24 @@ main > header { flex: none; height: 54px; display: flex; align-items: center; ga
 :root[data-glass] .cell input { background: #fff; }
 :root[data-glass][data-theme=dark] .cell input { background: #2a2a2c; }
 [data-mode=list] .name:has(input) { flex: 1; padding: 2px; }
-.cell.into .in { background: color-mix(in srgb, var(--accent) 25%, transparent); box-shadow: inset 0 0 0 2px var(--accent); }
-[data-mode=icons] .into .pic { transform: scale(1.1); }
+[data-mode=list] .cell.into .in { background: color-mix(in srgb, var(--accent) 25%, transparent); box-shadow: inset 0 0 0 2px var(--accent); }
+[data-mode=icons] .into .pic { transform: scale(1.06); }
+
+/* The whole of a long name */
+#tip { position: fixed; left: 0; top: 0; z-index: 50; max-width: min(420px, calc(100vw - 24px)); width: max-content; padding: 7px 12px; border-radius: 12px; font-size: 12px; overflow-wrap: anywhere; opacity: 0; transform: scale(.92); transform-origin: 50% 0; pointer-events: none; transition: opacity .16s, transform .26s cubic-bezier(.3,1.35,.5,1); }
+#tip.on { opacity: 1; transform: none; }
+
+/* Files under the pointer */
+#ghosts { position: fixed; inset: 0; z-index: 40; pointer-events: none; will-change: transform; transition: opacity .15s; }
+#ghosts.off { opacity: 0; }
+#ghosts * { pointer-events: none !important; }
+.ghost { position: absolute; opacity: .72; }
+#ghosts .ghost.sel .hug::before { background: none; }
+#ghosts[data-mode=icons] .ghost .name { background: var(--accent); color: var(--on); }
+#ghosts[data-mode=list] .ghost { display: flex; align-items: center; height: 30px; padding: 0 12px 0 8px; border-radius: 8px; background: var(--accent); color: var(--on); }
+#ghosts > b { position: absolute; min-width: 20px; padding: 0 6px; border-radius: 10px; background: #ff3b30; color: #fff; font-size: 11.5px; line-height: 20px; text-align: center; }
+:root[data-drag] * { cursor: default !important; }
+:root[data-drag][data-copy] * { cursor: copy !important; }
 .row.into, .tab.into, #where button.into { box-shadow: inset 0 0 0 2px var(--accent); background: color-mix(in srgb, var(--accent) 22%, transparent); }
 .canvas > .band { position: absolute; z-index: 1; border-radius: 5px; background: color-mix(in srgb, var(--accent) 16%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 70%, transparent); }
 .folder .fb { fill: color-mix(in srgb, var(--accent) 80%, #000 12%); }

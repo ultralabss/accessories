@@ -1,7 +1,7 @@
 //! The windows and what their page may ask for. One process holds all windows and ends with the last.
 use crate::{
     apps, model,
-    model::Prefs,
+    model::{Places, Prefs, Spots},
     ops,
     places::{self, Item, Pin},
     shell::{self, Res},
@@ -235,7 +235,28 @@ fn clashes(paths: Vec<String>, to: String) -> Vec<String> {
 }
 #[tauri::command(async)]
 fn rename(path: String, name: String) -> Res<String> {
-    ops::rename(path, name)
+    let to = ops::rename(path.clone(), name)?;
+    let _one = PLACES.lock().unwrap();
+    let mut p = Places::load(&data("places.json"));
+    if p.renamed(&path, &to) {
+        let _ = p.save(&data("places.json"));
+    }
+    Ok(to)
+}
+static PLACES: Mutex<()> = Mutex::new(());
+/// Where the icons of a folder lie.
+#[tauri::command(async)]
+fn places(path: String) -> Spots {
+    Places::load(&data("places.json")).of(&path)
+}
+#[tauri::command(async)]
+fn set_places(app: AppHandle, window: WebviewWindow, path: String, places: Spots) -> Res<()> {
+    let _one = PLACES.lock().unwrap();
+    let mut p = Places::load(&data("places.json"));
+    p.set(&path, places);
+    p.save(&data("places.json")).map_err(|e| e.to_string())?;
+    let me = window.label().to_string();
+    app.emit_filter("touched", path, |t| !matches!(t, tauri::EventTarget::WebviewWindow { label } if *label == me)).map_err(|e| e.to_string())
 }
 #[tauri::command(async)]
 fn make(dir: String, name: String, folder: bool) -> Res<String> {
@@ -405,10 +426,10 @@ fn show(app: &AppHandle, at: String) -> Res<()> {
     Ok(())
 }
 
-/// `icon://…/<path>?s=64&i=1`: the picture of a file, `i` for its icon only.
-fn icons(uri: &tauri::http::Uri) -> (String, i32, bool) {
+/// `icon://…/<path>?s=64&i=1`: the picture of a file, `i` for its icon only, `t` without empty edges.
+fn icons(uri: &tauri::http::Uri) -> (String, i32, bool, bool) {
     let q = |k: &str| uri.query().unwrap_or("").split('&').find_map(|p| p.strip_prefix(k)).unwrap_or("").to_string();
-    (decode(uri.path().trim_start_matches('/')), q("s=").parse().unwrap_or(64).clamp(16, 1600), q("i=") == "1")
+    (decode(uri.path().trim_start_matches('/')), q("s=").parse().unwrap_or(64).clamp(16, 1600), q("i=") == "1", q("t=") == "1")
 }
 /// Undoes `encodeURIComponent`.
 fn decode(s: &str) -> String {
@@ -448,11 +469,11 @@ pub fn main(context: tauri::Context, args: &[String]) {
             std::thread::spawn(move || show(&app, at));
         }))
         .register_asynchronous_uri_scheme_protocol("icon", |_, request, answer| {
-            let (path, side, only) = icons(request.uri());
+            let (path, side, only, tight) = icons(request.uri());
             shell::picture_later(path, side, only, Box::new(move |b| {
                 let r = tauri::http::Response::builder().header("Content-Type", "image/bmp").header("Cache-Control", "max-age=86400");
                 let r = match b {
-                    Some(b) => r.body(b),
+                    Some(b) => r.body(if tight { model::trim(b) } else { b }),
                     None => r.status(404).header("Cache-Control", "no-store").body(vec![]),
                 };
                 answer.respond(r.expect("a plain answer"));
@@ -469,7 +490,7 @@ pub fn main(context: tauri::Context, args: &[String]) {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![state, set_prefs, look, wall, side, pc, list, recents, kinds, what, read_text, search, watch, work, stop, clashes, rename, make, undo, has_bin, clip_set, clip_get, clip_clear, open, explorer, properties, menu, drag, drop_moves, eject, new_window, programs, remove_program])
+        .invoke_handler(tauri::generate_handler![state, set_prefs, look, wall, side, pc, list, places, set_places, recents, kinds, what, read_text, search, watch, work, stop, clashes, rename, make, undo, has_bin, clip_set, clip_get, clip_clear, open, explorer, properties, menu, drag, drop_moves, eject, new_window, programs, remove_program])
         .run(context)
         .expect("the window of files could not start");
 }

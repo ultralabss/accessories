@@ -8,6 +8,7 @@ const TEXT = {
   icons: ["Ikonky", "Icons"], list: ["Zoznam", "List"], sort: ["Zoradiť", "Sort"], more: ["Viac", "More"], search: ["Hľadať", "Search"],
   name: ["Názov", "Name"], modified: ["Upravené", "Modified"], created: ["Pridané", "Added"], kind: ["Druh", "Kind"], size: ["Veľkosť", "Size"], folder: ["Priečinok", "Folder"],
   ascending: ["Vzostupne", "Ascending"], descending: ["Zostupne", "Descending"],
+  none: ["Žiadne", "None"], snap: ["Zarovnať do mriežky", "Snap to grid"], cleanUp: ["Upratať", "Clean up"], cleaned: ["Ikonky sú znova v radoch", "Icons are in rows again"], rawPath: ["Vypísať surovú cestu", "Show raw path"],
   open: ["Otvoriť", "Open"], openWith: ["Otvoriť v…", "Open with…"], openTab: ["Otvoriť na novej karte", "Open in new tab"], openWindow: ["Otvoriť v novom okne", "Open in new window"], runas: ["Spustiť ako správca", "Run as administrator"],
   preview: ["Rýchly náhľad", "Quick Look"], cut: ["Vystrihnúť", "Cut"], copy: ["Kopírovať", "Copy"], paste: ["Prilepiť", "Paste"], copyPath: ["Kopírovať cestu", "Copy path"], rename: ["Premenovať", "Rename"],
   pin: ["Pripnúť do bočného panela", "Pin to sidebar"], unpin: ["Odopnúť", "Unpin"], pinDefaults: ["Obnoviť predvolené", "Restore defaults"],
