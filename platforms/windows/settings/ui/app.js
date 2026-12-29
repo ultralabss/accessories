@@ -1,11 +1,11 @@
 "use strict";
-const DEFAULTS = { style: "glass", lang: "auto", settings_theme: "auto", accent: "windows", music: "1", volume: "1", power: "1", headset: "1", mic: "1", sharing: "1", vpn: "1", sounds: "glass", dock: "1", dock_pos: "bottom", dock_size: "48", dock_zoom: "1", dock_preview: "1", dock_desktop: "1", desktop_menu: "1", bar: "1", bar_place: "corner", bar_date: "ddd dd MM", weather: "1", taskbar: "hide", block: "1", control_center: "own", tray_menus: "1", win_mac: "1", win_round: "1", win_buttons: "left", win_grow: "1", win_glass: "1", tree_scroll: "1", win_open: "normal", search_look: "mac", dock_look: "floating", tray_icons: "row", control_look: "mac", dock_bin: "1", dock_downloads: "1", app_menu: "1", files: "1", desktop: "1", desktop_menu: "1", desktop_sort: "", search: "1", search_key: "1", search_files: "1", search_web: "1", search_clip: "1", hover: "1", fullscreen_hide: "1", placement: "floating", visibility: "always", shelf_hotkey: "Win+Shift+Z", alarms: "" };
+const DEFAULTS = { style: "glass", lang: "auto", settings_theme: "auto", accent: "windows", music: "1", volume: "1", power: "1", headset: "1", mic: "1", sharing: "1", vpn: "1", sounds: "glass", dock: "1", dock_pos: "bottom", dock_size: "48", dock_zoom: "1", dock_preview: "1", dock_desktop: "1", desktop_menu: "1", bar: "1", bar_place: "corner", bar_date: "ddd dd MM", weather: "1", taskbar: "hide", block: "1", control_center: "own", tray_menus: "1", win_mac: "1", win_round: "1", win_buttons: "left", win_grow: "1", win_glass: "1", tree_scroll: "1", win_open: "normal", search_look: "mac", dock_look: "floating", tray_icons: "row", control_look: "mac", dock_bin: "1", dock_downloads: "1", dock_badges: "1", app_menu: "1", files: "1", desktop: "1", desktop_menu: "1", desktop_sort: "", search: "1", search_key: "1", search_files: "1", search_web: "1", search_clip: "1", hover: "1", fullscreen_hide: "1", placement: "floating", visibility: "always", shelf_hotkey: "Win+Shift+Z", alarms: "" };
 const $ = id => document.getElementById(id);
 const systemDark = matchMedia("(prefers-color-scheme: dark)");
 let state, page = "general", recording = false;
 let past = [], future = [];
 
-const val = k => state.values[k] ?? DEFAULTS[k];
+const val = k => state.values[k] ?? (k === "block_top" ? (val("dock_look") === "full" ? "0" : "1") : DEFAULTS[k]);
 const sk = () => (val("lang") === "auto" ? navigator.language : val("lang")).startsWith("sk");
 const tr = k => TEXT[k][sk() ? 0 : 1];
 
@@ -90,8 +90,8 @@ const set = (key, value) => change("set", { values: [[key, value]] });
 
 /** A style sets these all at once. Each stays a setting of its own. */
 const LOOKS = {
-  mac: { search_look: "mac", dock_look: "floating", tray_icons: "row", control_look: "mac", dock_bin: "1", dock_downloads: "1", app_menu: "1", bar_place: "corner", dock_zoom: "1", win_mac: "1" },
-  windows: { search_look: "windows", dock_look: "full", tray_icons: "menu", control_look: "windows", dock_bin: "0", dock_downloads: "0", app_menu: "0", bar_place: "dock", dock_pos: "bottom", dock_zoom: "0", win_mac: "0" },
+  mac: { search_look: "mac", dock_look: "floating", tray_icons: "row", control_look: "mac", dock_bin: "1", dock_downloads: "1", app_menu: "1", bar_place: "corner", dock_zoom: "1", win_mac: "1", block_top: "1" },
+  windows: { search_look: "windows", dock_look: "full", tray_icons: "menu", control_look: "windows", dock_bin: "0", dock_downloads: "0", app_menu: "0", bar_place: "dock", dock_pos: "bottom", dock_zoom: "0", win_mac: "0", block_top: "0" },
 };
 /** The style whose looks are all in use, whatever else was changed since. */
 const look = () => Object.keys(LOOKS).find(l => ["search_look", "dock_look", "tray_icons", "control_look"].every(k => val(k) === LOOKS[l][k]));
@@ -406,27 +406,27 @@ const PAGES = {
   desk: {
     color: "#34c759",
     icon: '<rect x="2" y="2.8" width="12" height="10.4" rx="2.2"/><rect class="f" x="4.6" y="9.2" width="6.8" height="2.2" rx="1.1"/>',
-    finds: ["taskbar", "block"],
+    finds: ["taskbar", "block_top", "block"],
     body: () => [
       card(screen()),
       card(link("desk_dock"), link("desk_bar"), link("desk_icons")),
       head("windowsBar"),
       // The taskbar always stays when there is no dock.
-      card(val("dock") === "1" ? row("taskbar", tr("taskbar"), null, toggle(tr("taskbar"), val("taskbar") === "hide", on => set("taskbar", on ? "hide" : "keep"))) : null, flag("block", "block", "blockNote")),
+      card(val("dock") === "1" ? row("taskbar", tr("taskbar"), null, toggle(tr("taskbar"), val("taskbar") === "hide", on => set("taskbar", on ? "hide" : "keep"))) : null, flag("block_top", "block_top", "block_topNote"), flag("block", "block", "blockNote")),
     ],
   },
   desk_dock: {
     parent: "desk",
     color: "#34c759",
     icon: '<rect x="2" y="5.4" width="12" height="5.2" rx="2.4"/><path d="M5 8h.1M8 8h.1M11 8h.1"/>',
-    finds: ["dock", "dock_pos", "dock_size", "dock_zoom", "dock_preview", "dock_desktop", "dock_look", "dock_bin", "dock_downloads"],
+    finds: ["dock", "dock_pos", "dock_size", "dock_zoom", "dock_preview", "dock_desktop", "dock_look", "dock_badges", "dock_bin", "dock_downloads"],
     body: () => [
       card(screen(), flag("dock", "dock"), ...(val("dock") === "1" ? [
         row("dock_look", tr("dock_look"), null, segments("dock_look", tr("dock_look"), [["floating", tr("floatingDock")], ["full", tr("fullDock")]])),
         row("dock_pos", tr("dock_pos"), null, menu("dock_pos", tr("dock_pos"), [["bottom", tr("bottom")], ["left", tr("left")], ["right", tr("right")]])),
         row("dock_size", tr("dock_size"), null, slider("dock_size", tr("dock_size"), 28, 80)),
         flag("dock_zoom", "dock_zoom"), flag("dock_preview", "dock_preview", "dock_previewNote"), flag("dock_desktop", "dock_desktop", "dock_desktopNote"),
-        flag("dock_bin", "dock_bin"), flag("dock_downloads", "dock_downloads", "dock_downloadsNote")] : [])),
+        flag("dock_badges", "dock_badges", "dock_badgesNote"), flag("dock_bin", "dock_bin"), flag("dock_downloads", "dock_downloads", "dock_downloadsNote")] : [])),
     ],
   },
   desk_bar: {
