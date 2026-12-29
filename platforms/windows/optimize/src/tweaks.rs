@@ -47,6 +47,8 @@ pub enum Action {
     Task(&'static str),
     /// Inter in place of Segoe UI, see font.rs.
     Font,
+    /// Folders of developer tools left out of the Windows index, see scope.rs.
+    Scope,
 }
 
 /// When the change is visible.
@@ -68,7 +70,7 @@ pub struct Tweak {
     pub actions: &'static [Action],
 }
 
-use Action::{Font, Service, Task};
+use Action::{Font, Scope, Service, Task};
 use After::{Now, Restart};
 use Data::{None as Unset, Num, Text};
 
@@ -266,6 +268,18 @@ pub const TWEAKS: &[Tweak] = &[
         machine(r"SOFTWARE\Policies\Microsoft\Windows\GameDVR", "AllowGameDVR", 0),
     ]),
     tweak("background", "indexing", false, Restart, 0, &[Service { name: "WSearch", on: 4, default: 2 }]),
+    // Not basic until it has been seen working on real Windows.
+    // After `indexing`: undoing everything has to start the service before the rules can go.
+    tweak("background", "calmindex", false, Restart, 0, &[
+        // Processor 5 is below normal and 1 idle, disk 1 is low.
+        machine(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\SearchIndexer.exe\PerfOptions", "CpuPriorityClass", 5),
+        machine(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\SearchIndexer.exe\PerfOptions", "IoPriority", 1),
+        machine(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\SearchProtocolHost.exe\PerfOptions", "CpuPriorityClass", 1),
+        machine(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\SearchProtocolHost.exe\PerfOptions", "IoPriority", 1),
+        machine(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\SearchFilterHost.exe\PerfOptions", "CpuPriorityClass", 1),
+        machine(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\SearchFilterHost.exe\PerfOptions", "IoPriority", 1),
+        Scope,
+    ]),
     tweak("background", "vendorapps", false, Restart, 0, &[
         machine(r"SOFTWARE\Policies\Microsoft\Windows\Device Metadata", "PreventDeviceMetadataFromNetwork", 1),
         machine(r"SYSTEM\CurrentControlSet\Control\Session Manager", "DisableWpbtExecution", 1),

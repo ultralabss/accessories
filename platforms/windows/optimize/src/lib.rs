@@ -6,6 +6,8 @@ mod engine;
 mod font;
 #[cfg(not(windows))]
 mod sample;
+#[cfg(any(test, windows))]
+mod scope;
 mod tweaks;
 #[cfg(windows)]
 mod win;
@@ -42,6 +44,15 @@ pub struct Load {
     pub processes: u32,
     pub memory_mb: u32,
 }
+/// What the Windows index is doing.
+#[derive(serde::Serialize, Clone, Debug)]
+pub struct Index {
+    /// `idle`, `working`, `paused`, or `silent` when it does not answer.
+    pub status: &'static str,
+    pub items: u32,
+    /// Still to be indexed.
+    pub waiting: u32,
+}
 #[derive(serde::Serialize)]
 pub struct State {
     pub items: Vec<Item>,
@@ -59,15 +70,19 @@ pub struct State {
 /// Call first in `main`. In the process started with administrator rights this makes the changes and returns
 /// the exit code; in every other process it returns `None`.
 ///
-/// It accepts only `--optimize on|off|undo <SID> <known switch ids>`: never paths, values or commands.
+/// It accepts only `--optimize on|off|undo <SID> <known switch ids>` and `--optimize rebuild-index`: never paths, values or commands.
 pub fn elevated() -> Option<i32> {
     let args: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
     if args.first().map(String::as_str) != Some("--optimize") {
         return None;
     }
+    if args[1..] == [REBUILD] {
+        return Some(os::elevated_rebuild());
+    }
     let Some((change, sid, ids)) = parse(&args[1..]) else { return Some(2) };
     Some(os::elevated(change, sid, &ids))
 }
+const REBUILD: &str = "rebuild-index";
 fn parse(args: &[String]) -> Option<(Change, &str, Vec<&str>)> {
     let [change, sid, ids] = args else { return None };
     let change = match change.as_str() {
@@ -162,6 +177,16 @@ fn change(ids: &[&str], change: Change) -> Result<(), String> {
     }
     errors.extend(run(ids, change, Part::User, &s));
     os::tell_windows();
+    if errors.is_empty() { Ok(()) } else { Err(errors.join("; ")) }
+}
+
+/// `None` when the Windows index is turned off. Takes up to three seconds when it hangs.
+pub fn index() -> Option<Index> {
+    os::index()
+}
+/// Restarts the Windows index and lets it start from nothing. Asks for administrator rights.
+pub fn rebuild_index() -> Result<(), String> {
+    let errors = os::run_admin(REBUILD)?;
     if errors.is_empty() { Ok(()) } else { Err(errors.join("; ")) }
 }
 

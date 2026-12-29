@@ -33,7 +33,8 @@
     startupdelay: ["Spúšťať appky hneď po prihlásení", "Start apps right after sign-in", "Windows inak pred nimi chvíľu čaká.", "Windows otherwise waits a moment first."],
     storeapps: ["Appky z obchodu nenechať na pozadí", "No Store apps in the background", "Neprídu ti oznámenia zo zavretých appiek, napríklad z WhatsAppu.", "Closed apps such as WhatsApp no longer notify you."],
     gamedvr: ["Vypnúť nahrávanie hier", "Turn off game recording", "Vypne nahrávanie a klipy cez Xbox Game Bar.", "Turns off recording and clips with Xbox Game Bar."],
-    indexing: ["Vypnúť indexovanie súborov", "Turn off file indexing", "Menej práce pre disk, ale hľadanie súborov bude pomalé a v Outlooku neúplné.", "Less work for the disk, but searching files is slow and in Outlook incomplete."],
+    calmindex: ["Skrotiť indexovanie", "Calm the indexing", "Windows bude indexovať s nízkou prioritou a vynechá priečinky programátorov ako node_modules a .git. Súbory v nich potom hľadanie vo Windowse nenájde.", "Windows indexes at low priority and leaves out developer folders such as node_modules and .git. Windows search then does not find files in them."],
+    indexing: ["Vypnúť indexovanie úplne", "Turn off indexing completely", "Hľadanie v Prieskumníkovi bude pomalé, v klasickom Outlooku neúplné a text vnútri dokumentov sa nenájde. Naše vyhľadávanie index Windowsu nepoužíva, hľadá však len podľa názvu.", "Searching in File Explorer is slow, in classic Outlook incomplete, and text inside documents is not found. Our own search does not use the Windows index, but looks at names only."],
     vendorapps: ["Bez appiek od výrobcov", "No apps from manufacturers", "Windows po pripojení myši či slúchadiel nestiahne ich appku. Ovládače to neovplyvní.", "Windows does not download the app of a mouse or headset you connect. Drivers are not affected."],
     sleepnetwork: ["Bez siete počas spánku", "No network during sleep", "Šetrí batériu notebooku. Správy a hudba počas spánku nejdú.", "Saves laptop battery. No messages or music during sleep."],
     font: ["Písmo ako na Macu", "Font like on a Mac", "Celý Windows dostane písmo Inter, podobné tomu z Macu. Programy a weby s vlastným písmom ostanú, ako sú. Vypnutie vráti pôvodné.", "All of Windows gets Inter, which is close to the font of the Mac. Programs and websites with their own font stay as they are. Turning it off brings the old one back."],
@@ -68,6 +69,15 @@
     optCancelled: ["Bez povolenia sa nič nezmenilo.", "Nothing changed without permission."],
     optRestart: ["Všetko sa prejaví po reštarte počítača.", "Everything takes effect after a restart."],
     optNoPoint: ["Bod obnovenia sa nepodarilo vytvoriť, lebo Ochrana systému je asi vypnutá. Zmeny sa dajú vrátiť aj bez neho.", "No restore point could be made, probably because System Protection is off. The changes can be undone without it."],
+    optIndex: ["Index Windowsu", "Windows index"],
+    optIndexNote: ["Keď indexovanie nekončí, zostav index odznova. Windows ho zmaže a vytvorí znova, čo môže trvať aj deň. Hľadanie je dovtedy neúplné, súborov sa to nedotkne.", "When indexing never ends, build the index again. Windows deletes it and starts over, which can take up to a day. Search is incomplete until then; your files are not touched."],
+    optIndexRun: ["Zostaviť znova", "Rebuild"],
+    optIndexStarted: ["Windows zostavuje index odznova.", "Windows is building the index again."],
+    optIndex_idle: ["Hotový, položiek:", "Done, items:"],
+    optIndex_working: ["Indexuje, zostáva:", "Indexing, left:"],
+    optIndex_paused: ["Pozastavený, zostáva:", "Paused, left:"],
+    optIndex_silent: ["Neodpovedá", "Not answering"],
+    optIndexBig: ["Položiek je veľa. Nad 400-tisíc býva index pomalý, pomôže vynechať priečinky.", "That is a lot of items. Above 400 thousand the index tends to be slow; leaving out folders helps."],
     optBroken: ["Windows to vrátil späť", "Windows changed it back"],
     optTag: ["Súčasť základnej optimalizácie", "Part of the basic optimization"],
     optApps: ["Predinštalované appky", "Preinstalled apps"],
@@ -83,13 +93,16 @@
   // In a plain browser the page works on sample data, as in backend.js.
   const call = window.__TAURI__ ? backend.call : (() => {
     const group = { copilot: "ai", telemetry: "privacy", startads: "ads", widgets: "background", font: "comfort" };
-    const extra = ["appai", "browserai", "speech", "errors", "location", "edgeads", "storeapps", "gamedvr", "indexing", "vendorapps", "sleepnetwork"];
+    const extra = ["appai", "browserai", "speech", "errors", "location", "edgeads", "storeapps", "gamedvr", "calmindex", "indexing", "vendorapps", "sleepnetwork"];
     let g;
     const items = Object.keys(ITEMS).map(id => ({ id, group: g = group[id] ?? g, on: id === "extensions", broken: false, basic: g !== "comfort" && !extra.includes(id), admin: true, restart: true }));
     const apps = ["Copilot", "Clipchamp", "Solitaire & Casual Games", "Teams"].map(name => ({ name, package: name, installed: true }));
+    const index = { status: "working", items: 412380, waiting: 18250 };
     const s = { items, apps, changed: 0, restore_point: null, load: { processes: 212, memory_mb: 8120 }, load_before: null };
     const put = (ids, on) => { for (const i of items) if (ids.includes(i.id)) i.on = on; s.changed = items.filter(i => i.on).length; };
     const sample = {
+      optimize_index: () => items.find(i => i.id === "indexing").on ? null : { ...index },
+      optimize_rebuild_index: () => { index.items = 0; index.waiting = 96400; },
       optimize_state: () => structuredClone(s),
       optimize_set: a => put(a.ids, a.on),
       optimize_basic: () => { s.load_before = { ...s.load }; s.load = { processes: 168, memory_mb: 6340 }; put(items.filter(i => i.basic).map(i => i.id), true); },
@@ -100,7 +113,7 @@
     return async (n, a) => { await new Promise(r => setTimeout(r, 150)); return sample[n](a); };
   })();
 
-  let data, error = "", busy = false, restart = false, sure = "", loading = false, loaded = 0;
+  let index = null, asked = 0, data, error = "", busy = false, restart = false, sure = "", loading = false, loaded = 0;
 
   async function load() {
     if (loading) return;
@@ -114,6 +127,23 @@
     loading = false;
     loaded = Date.now();
     if (state) render();
+  }
+  /** Separate from the rest, because an indexer that hangs answers late. Looks again while it works. */
+  async function askIndex() {
+    asked = Infinity;
+    index = await call("optimize_index").catch(() => null);
+    asked = Date.now();
+    if (!document.querySelector('[data-id="optIndex"]') && !index) return;
+    if (state) render();
+    if (index && index.status !== "idle") setTimeout(() => { if (asked !== Infinity && document.querySelector('[data-id="optIndex"]')) askIndex(); }, 5000);
+  }
+  const count = n => n.toLocaleString(sk() ? "sk" : "en");
+  function indexRow() {
+    if (!index || data.items.some(i => i.id === "indexing" && i.on)) return null;
+    const { status, items, waiting } = index;
+    const now = tr("optIndex_" + status) + (status === "silent" ? "" : " " + count(status === "idle" ? items : waiting));
+    return row("optIndex", tr("optIndex"), [tr("optIndexNote"), items > 400000 ? tr("optIndexBig") : ""].join(" ").trim(), el("span", { class: "v" }, now),
+      twice("index", "optIndexRun", () => act("optimize_rebuild_index", {}, () => { toast(tr("optIndexStarted")); askIndex(); })));
   }
   /** One change at a time; afterwards the page shows what is really set. */
   async function act(name, args, done) {
@@ -150,7 +180,7 @@
   }, svg(12, '<path d="M6.8 1 2.6 6.9h3L5.2 11l4.2-5.9h-3z"/>'));
   const item = i => row(key(i.id), tr(key(i.id)), TEXT[key(i.id) + "Note"] && tr(key(i.id) + "Note"),
     i.broken ? el("span", { class: "v" }, tr("optBroken")) : i.basic ? basicIcon() : null,
-    toggle(tr(key(i.id)), i.on, on => flip(i, on), busy));
+    toggle(tr(key(i.id)), i.on, on => flip(i, on), busy || (i.id === "calmindex" && data.items.some(x => x.id === "indexing" && x.on))));
 
   const gb = mb => (mb / 1024).toLocaleString(sk() ? "sk" : "en", { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + " GB";
   const stat = (name, now, before) => el("div", { class: "stat" }, el("strong", {}, now), el("span", {}, tr(name)), before ? el("small", {}, `${tr("optBefore")} ${before}`) : null);
@@ -162,6 +192,7 @@
     }
     // The switches can change outside this window, so look again when the page is opened later.
     if (!busy && Date.now() - loaded > 30000) load();
+    if (!busy && Date.now() - asked > 30000) askIndex();
     const left = data.items.filter(i => i.basic && !i.on).length;
     const b = data.load_before;
     return [
@@ -175,7 +206,7 @@
       ),
       ...Object.keys(GROUPS).flatMap(g => {
         const list = data.items.filter(i => i.group === g);
-        return list.length ? [head("optGroup_" + g), card(...list.map(item))] : [];
+        return list.length ? [head("optGroup_" + g), card(...list.map(item), g === "background" ? indexRow() : null)] : [];
       }),
       ...(data.apps.length ? [head("optApps", "optAppsNote"), card(...data.apps.map(a => row("app_" + a.package, a.name, null, a.installed
         ? twice(a.package, "optRemove", () => act("optimize_remove_app", { package: a.package }))
@@ -186,7 +217,7 @@
   PAGES.optimize = {
     color: "#34c759",
     icon: '<path d="M3 11.6a5.6 5.6 0 1 1 10 0"/><path d="m8 9.2 2.6-3"/><circle class="f" cx="8" cy="9.4" r="1.1"/>',
-    finds: ["optBasic", ...Object.keys(ITEMS).map(key), "optApps"],
+    finds: ["optBasic", ...Object.keys(ITEMS).map(key), "optIndex", "optApps"],
     body,
   };
 
