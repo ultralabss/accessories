@@ -78,6 +78,10 @@ pub struct Model {
     pub tip_w: f32,
     /// The screen is shared.
     pub sharing: bool,
+    /// Connected VPNs, shown by a small island on the left, with the same as above.
+    pub vpn: Vec<String>,
+    pub vpn_tip: bool,
+    pub vpn_tip_w: f32,
     /// Everything connected that has a battery.
     pub devices: Vec<Device>,
     pub shelf: Shelf,
@@ -154,7 +158,7 @@ const BOLT: f32 = 10.0;
 /// Size of the small island with the microphone and the battery of the headphones.
 pub fn side_size(d: &Model) -> (f32, f32) {
     if d.tip && !d.mic.is_empty() {
-        return (d.tip_w, SIDE_H + 6.0 + ROW * d.mic.len().min(ROWS) as f32);
+        return (d.tip_w, list_height(&d.mic));
     }
     let headset = d.headset.map(|h| 56.5 + 7.4 * h.0.to_string().len() as f32 + if h.1 { BOLT } else { 0.0 });
     let w = match (d.mic.is_empty(), headset) {
@@ -175,11 +179,31 @@ pub fn tip_row(d: &Model, y: f32) -> Option<usize> {
     (d.tip && i >= 0.0 && (i as usize) < d.mic.len().min(ROWS)).then_some(i as usize)
 }
 
+/// Whether the small island for VPNs is out on the left.
+pub fn left(m: Mode, d: &Model) -> bool {
+    !expanded(m) && !d.vpn.is_empty()
+}
+pub fn left_size(d: &Model) -> (f32, f32) {
+    if d.vpn_tip && !d.vpn.is_empty() { (d.vpn_tip_w, list_height(&d.vpn)) } else { (62.0, SIDE_H) }
+}
+fn vpn_title(d: &Model) -> &str {
+    d.t("VPN je pripojená", "VPN connected")
+}
+pub fn vpn_tip_width(g: &Gfx, d: &Model) -> f32 {
+    list_width(g, vpn_title(d), &d.vpn)
+}
+fn list_height(all: &[String]) -> f32 {
+    SIDE_H + 6.0 + ROW * all.len().min(ROWS) as f32
+}
+fn list_width(g: &Gfx, title: &str, all: &[String]) -> f32 {
+    all.iter().take(ROWS).map(|n| g.text_width(n, 12.5, 600)).fold(g.text_width(title, 11.5, 500), f32::max).min(148.0) + 50.0
+}
+
 fn tip_title(d: &Model) -> &str {
     d.t("Mikrofón používa", "Microphone used by")
 }
 pub fn tip_width(g: &Gfx, d: &Model) -> f32 {
-    d.mic.iter().take(ROWS).map(|n| g.text_width(n, 12.5, 600)).fold(g.text_width(tip_title(d), 11.5, 500), f32::max).min(148.0) + 50.0
+    list_width(g, tip_title(d), &d.mic)
 }
 
 /// Whether the small island is out beside this state. The pages show its contents themselves.
@@ -419,13 +443,34 @@ impl Pen<'_> {
             self.mic((18.0, SIDE_H / 2.0), d.voice);
         }
         Pen { a: self.a * (1.0 - tip * 2.5).max(0.0), ..*self }.headset(w - 12.0, SIDE_H / 2.0, 12.0, d);
+        if mic {
+            self.list(w, tip, tip_title(d), &d.mic);
+        }
+    }
+
+    fn list(&self, w: f32, tip: f32, title: &str, all: &[String]) {
         let p = Pen { a: self.a * ((tip - 0.4) / 0.6).max(0.0), ..*self };
-        if p.a > 0.0 && mic {
-            p.text(tip_title(d), [35.0, 0.0, w - 46.0, SIDE_H], 11.5, 500, -1, 0.7);
-            for (i, n) in d.mic.iter().take(ROWS).enumerate() {
+        if p.a > 0.0 {
+            p.text(title, [35.0, 0.0, w - 46.0, SIDE_H], 11.5, 500, -1, 0.7);
+            for (i, n) in all.iter().take(ROWS).enumerate() {
                 p.text(n, [35.0, SIDE_H - 3.0 + ROW * i as f32, w - 46.0, ROW], 12.5, 600, -1, 1.0);
             }
         }
+    }
+
+    fn lock(&self, (x, y): (f32, f32)) {
+        self.fill([x - 5.2, y - 1.4, 10.4, 7.8], 2.2, self.accent(GREEN), 1.0);
+        self.arc((x, y - 2.4), 3.3, 0.75, 0.5, 1.5, self.accent(GREEN), 1.0);
+        for s in [-1.0, 1.0] {
+            self.fill([x + s * 3.3 - 0.75, y - 2.6, 1.5, 2.0], 0.0, self.accent(GREEN), 1.0);
+        }
+    }
+
+    /// The small island on the left, as above.
+    pub fn small_left(&self, w: f32, tip: f32, d: &Model) {
+        self.lock((18.0, SIDE_H / 2.0));
+        Pen { a: self.a * (1.0 - tip * 2.5).max(0.0), ..*self }.text("VPN", [28.0, 0.0, 30.0, SIDE_H], 12.0, 600, -1, 1.0);
+        self.list(w, tip, vpn_title(d), &d.vpn);
     }
 
     /// What the pages show beside the dots.
@@ -435,6 +480,9 @@ impl Pen<'_> {
         }
         if !d.mic.is_empty() {
             self.mic((46.0, 11.0), d.voice);
+        }
+        if !d.vpn.is_empty() {
+            self.lock((if d.sharing { -70.0 } else { -46.0 }, 10.0));
         }
     }
 
@@ -933,7 +981,7 @@ mod tests {
 
     #[test]
     fn parts_follow_the_pointer() {
-        let d = Model { sk: true, time: String::new(), date: String::new(), battery: None, headset: None, mic: vec![], voice: 0.0, tip: false, tip_w: 0.0, sharing: false, devices: vec![], shelf: Shelf::default(), volume: 0.0, muted: false, media: None, art: None, bars: [0.0; 5], timer: None, glass: true, stopwatch: None, load: Default::default(), alarms: vec![], setting: (7, 0), ring: String::new() };
+        let d = Model { sk: true, time: String::new(), date: String::new(), battery: None, headset: None, mic: vec![], voice: 0.0, tip: false, tip_w: 0.0, sharing: false, vpn: vec![], vpn_tip: false, vpn_tip_w: 0.0, devices: vec![], shelf: Shelf::default(), volume: 0.0, muted: false, media: None, art: None, bars: [0.0; 5], timer: None, glass: true, stopwatch: None, load: Default::default(), alarms: vec![], setting: (7, 0), ring: String::new() };
         let (w, h, _) = size(Mode::Pick, &d);
         let at = |x: f32, y: f32| part_at(&d, (x, y));
         assert_eq!([at(-200.0, 9.0), at(10.0, 9.0), at(w / 2.0, h), at(w + 300.0, 9.0)], [Some(0), Some(0), Some(1), Some(2)]);

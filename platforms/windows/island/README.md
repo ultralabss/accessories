@@ -24,6 +24,7 @@ From Linux: install `gcc-mingw-w64-x86-64`, then
 - `snap.rs` notices a coming screenshot, so that the glass island is in it; stands alone and can be included elsewhere
 - `config.rs` settings shared with the settings window
 - `privacy.rs` who uses the microphone (recording sessions of Windows and their level, nothing is recorded) and who shares the screen
+- `vpn.rs` connected VPNs, from the network adapters that are up. Ours counts once `HKCU\Software\Ultra Accessories\VPN` holds its name in `Connected`; one of the WireGuard program counts when it is switched on
 - `shots.rs` renders all states to files: `cargo run --features shots -- <folder>` (needs `dark.png`, `light.png`, `photo.png`)
 
 ## Settings
@@ -41,6 +42,7 @@ After a change, broadcast the registered window message `UltraAccessories.Settin
 | `headset` | `1`, `0` (battery of wireless headphones, in a small island beside the main one) |
 | `mic` | `1`, `0` (microphone in the small island while a program uses it) |
 | `sharing` | `1`, `0` (purple glass and a note while the screen is shared) |
+| `vpn` | `1`, `0` (small island on the left while a VPN is connected) |
 | `hover` | `1`, `0` (opens only on click); with `visibility=edge` it always opens only on click |
 | `fullscreen_hide` | `1`, `0` |
 | `shelf_hotkey` | `Win+Shift+Z`; empty turns it off |

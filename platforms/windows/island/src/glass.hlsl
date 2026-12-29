@@ -18,6 +18,10 @@ cbuffer C : register(b0) {
   float over;     // 1 lets the content reach outside the glass
   float fade;     // 0 visible .. 1 gone
   float4 pour;    // a colour poured into the first shape, and how much of it
+  float2 c3;      // another small island on the other side, as above
+  float2 h3;
+  float r3;
+  float blend3;
 };
 Texture2D bg : register(t0);
 Texture2D blurred : register(t1);
@@ -44,9 +48,14 @@ float box(float2 p, float2 h, float r) {
   return min(max(q.x, q.y), 0) + length(max(q, 0)) - r;
 }
 
-// The island and the small one, joined by a neck while they are close.
+// The island and the small ones, joined by a neck while they are close.
 float sd(float2 px) {
   float a = box(px - c, h, r);
+  if (h3.x >= 0.5) {
+    float e = box(px - c3, h3, r3);
+    float j = max(blend3, 1e-3), w = max(j - abs(a - e), 0) / j;
+    a = min(a, e) - w * w * j * 0.25;
+  }
   if (h2.x < 0.5) return a;
   float2 q = px;
   if (mirror > 0.5) q.x = c.x + abs(px.x - c.x);
@@ -182,6 +191,7 @@ float4 window(V i, bool more) {
 
   float4 fill = pour;
   if (h2.x >= 0.5 && mirror < 0.5) fill.a *= smoothstep(-6 * s, 6 * s, box(q - c2, h2, r2) - box(p, h, r));
+  if (h3.x >= 0.5) fill.a *= smoothstep(-6 * s, 6 * s, box(q - c3, h3, r3) - box(p, h, r));
   float4 body = matter(i.p.xy, p.y / h.y, d, n, h.y, tint, 0.75, fill);
   if (more) body = under(i.p.xy, body);
 

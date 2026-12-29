@@ -30,6 +30,8 @@ pub struct Config {
     /// Who uses the microphone, and whether the screen is shared.
     pub mic: bool,
     pub sharing: bool,
+    /// Whether a VPN is connected.
+    pub vpn: bool,
     /// Opens on hover; otherwise only on click.
     pub hover: bool,
     pub fullscreen_hide: bool,
@@ -78,6 +80,7 @@ impl Config {
             headset: on("headset"),
             mic: on("mic"),
             sharing: on("sharing"),
+            vpn: on("vpn"),
             hover: on("hover"),
             fullscreen_hide: on("fullscreen_hide"),
             attached: get("placement") == Some("attached"),

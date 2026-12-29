@@ -1,4 +1,4 @@
-//! Which programs listen to the microphone, whether sound comes in, and who shares the screen.
+//! Which programs listen to the microphone, whether sound comes in, who shares the screen, and VPNs.
 //! Nothing is recorded: Windows itself says who has a recording open and how loud it is.
 use std::{
     collections::HashMap,
@@ -28,9 +28,11 @@ pub struct Use {
     pub pids: Vec<u32>,
     /// Programs that share the screen.
     pub share: Vec<String>,
+    /// Connected VPNs.
+    pub vpn: Vec<String>,
 }
 
-static NOW: Mutex<Use> = Mutex::new(Use { mic: vec![], pids: vec![], share: vec![] });
+static NOW: Mutex<Use> = Mutex::new(Use { mic: vec![], pids: vec![], share: vec![], vpn: vec![] });
 static HEARD: AtomicBool = AtomicBool::new(true);
 static WATCHED: AtomicBool = AtomicBool::new(true);
 
@@ -77,10 +79,11 @@ pub fn start(hwnd: HWND, msg: u32) {
                 mic.dedup_by(|a, b| a.0 == b.0);
                 let (mic, pids) = mic.into_iter().unzip();
                 #[allow(unused_mut)]
-                let mut new = Use { mic, pids, share: shares.look() };
+                let mut new = Use { mic, pids, share: shares.look(), vpn: crate::vpn::connected() };
                 #[cfg(feature = "shots")]
                 if let Ok(t) = std::env::var("ULTRA_TEST_PRIVACY") {
                     (new.mic, new.pids, new.share) = (t.split(',').map(String::from).collect(), vec![7; 9], vec![t]);
+                    new.vpn = vec!["Praca".into()];
                 }
                 let mut old = NOW.lock().unwrap();
                 if *old != new {
