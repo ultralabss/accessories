@@ -607,39 +607,44 @@ function render() {
   placeThumbs();
 }
 
-/* The Ultra diamond: a low-poly stone that turns. Corners are [x, y, z], y goes down. */
-const GEM = (() => {
-  const ring = (r, y, off) => [...Array(6)].map((_, i) => { const a = (i + off) * Math.PI / 3; return [r * Math.cos(a), y, r * Math.sin(a)]; });
-  const top = ring(.56, -.62, .5), wide = ring(1, -.24, 0), tip = [0, .92, 0];
-  return [top, ...top.flatMap((t, i) => { const j = (i + 1) % 6; return [[t, wide[i], wide[j]], [t, wide[j], top[j]], [wide[i], wide[j], tip]]; })];
-})();
-/** The sides that face the viewer after a turn by `turn`, as SVG. */
-function gemSides(turn) {
-  const c = Math.cos(turn), s = Math.sin(turn), tc = Math.cos(.32), ts = Math.sin(.32);
-  return GEM.map(side => {
-    const p = side.map(([x, y, z]) => { const a = x * c - z * s, b = x * s + z * c; return [a, y * tc + b * ts, b * tc - y * ts]; });
+/* The logo as a stone with two equal sides: thick in the middle, thin along its outline. */
+const GEM = LOGO.flatMap(([color, ...n]) => {
+  const side = [];
+  for (let i = 0; i < n.length; i += 2) {
+    const [x, y] = [n[i], n[i + 1]];
+    const half = y < -.39 ? 1 + (y + .39) * .63 : (.82 - y) / 1.21;
+    side.push([x, y, .5 * half * Math.sqrt(Math.max(0, 1 - (x / Math.max(half, .01)) ** 2))]);
+  }
+  const rgb = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16));
+  return [[rgb, side], [rgb, side.map(([x, y, z]) => [x, y, -z])]];
+});
+/** The sides that face the viewer, as SVG. It turns slower while the logo can be read. */
+function gemSides(now) {
+  const t = now / 1100, turn = t - .32 * Math.sin(2 * t), c = Math.cos(turn), s = Math.sin(turn);
+  return GEM.map(([rgb, side]) => {
+    const p = side.map(([x, y, z]) => [x * c + z * s, y, z * c - x * s]);
     const [u, v] = [1, 2].map(i => p[i].map((n, k) => n - p[0][k]));
     let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
-    const long = Math.hypot(...n), mid = [0, 1, 2].map(k => p.reduce((m, q) => m + q[k], 0) / p.length);
+    const mid = [0, 1, 2].map(k => p.reduce((m, q) => m + q[k], 0) / p.length);
     // Outwards is away from the middle of the stone.
-    const out = n[0] * mid[0] + n[1] * mid[1] + n[2] * mid[2] < 0 ? -1 : 1;
-    n = n.map(k => k * out / long);
-    if (n[2] <= 0) return "";
-    const light = Math.max(0, .42 - .52 * n[0] - .36 * n[1] + .2 * n[2]);
-    const color = `hsl(${268 + light * 12} ${72 + light * 14}% ${30 + light * 46}%)`;
-    return `<polygon points="${p.map(q => q[0].toFixed(3) + "," + q[1].toFixed(3)).join(" ")}" fill="${color}" stroke="${color}"/>`;
-  }).join("");
+    const long = Math.hypot(...n) * (n[0] * mid[0] + n[1] * mid[1] + n[2] * mid[2] < 0 ? -1 : 1);
+    n = n.map(k => k / long);
+    if (n[2] <= 0) return null;
+    const light = 1.12 - .5 * n[0] - .3 * n[1];
+    const color = `rgb(${rgb.map(k => Math.min(255, Math.round(k * light + 14))).join(" ")})`;
+    return [mid[2], `<polygon points="${p.map(q => q[0].toFixed(3) + "," + q[1].toFixed(3)).join(" ")}" fill="${color}" stroke="${color}"/>`];
+  }).filter(Boolean).sort((a, b) => a[0] - b[0]).map(f => f[1]).join("");
 }
 function gem() {
   const g = el("span", { class: "gem", "aria-hidden": "true" });
-  g.innerHTML = `<svg viewBox="-1.1 -1.1 2.2 2.2">${gemSides(performance.now() / 900)}</svg>`;
+  g.innerHTML = `<svg viewBox="-1.02 -1.02 2.04 2.04">${gemSides(performance.now())}</svg>`;
   if (!gem.runs && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
     gem.runs = true;
     const step = now => {
       const svg = document.querySelector(".gem svg");
       gem.runs = !!svg;
       if (!svg) return;
-      svg.innerHTML = gemSides(now / 900);
+      svg.innerHTML = gemSides(now);
       requestAnimationFrame(step);
     };
     requestAnimationFrame(step);
