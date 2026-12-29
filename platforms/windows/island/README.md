@@ -23,6 +23,7 @@ From Linux: install `gcc-mingw-w64-x86-64`, then
 - `slide.rs` lets Windows move the finished picture in and out over a full screen program; shared with the bar
 - `snap.rs` notices a coming screenshot, so that the glass island is in it; stands alone and can be included elsewhere
 - `config.rs` settings shared with the settings window
+- `privacy.rs` who uses the microphone (recording sessions of Windows and their level, nothing is recorded) and who shares the screen
 - `shots.rs` renders all states to files: `cargo run --features shots -- <folder>` (needs `dark.png`, `light.png`, `photo.png`)
 
 ## Settings
@@ -38,6 +39,8 @@ After a change, broadcast the registered window message `UltraAccessories.Settin
 | `lang` | `auto`, `sk`, `en` |
 | `music`, `volume`, `power` | `1`, `0` |
 | `headset` | `1`, `0` (battery of wireless headphones, in a small island beside the main one) |
+| `mic` | `1`, `0` (microphone in the small island while a program uses it) |
+| `sharing` | `1`, `0` (purple glass and a note while the screen is shared) |
 | `hover` | `1`, `0` (opens only on click); with `visibility=edge` it always opens only on click |
 | `fullscreen_hide` | `1`, `0` |
 | `shelf_hotkey` | `Win+Shift+Z`; empty turns it off |
@@ -83,3 +86,9 @@ Played when headphones or the computer start or stop charging, a battery falls t
 
 Settings, the drawer list and the log are in `%APPDATA%\Ultra Accessories`.
 The island is visible to others in shared screens and recordings. Only where the magnifier does not work, which `island.log` says, the glass style hides it from every capture and shows it for a moment for a screenshot.
+
+## Microphone and shared screen
+
+Sharing is read from two places. Older builds of Windows note every capture in the ConsentStore part of the registry. Newer ones (seen on 26H2, build 26300) stopped, so a known sharing program also counts when it has loaded `GraphicsCapture.dll` and the graphics card encodes its video. Not seen there: video encoded by the processor, which browsers often do. A camera turned on after sharing can be mistaken for it. Recorders such as Medal or OBS never count; `island.log` names who was seen.
+
+For the top bar, the window of class `UltraIslandInput` has the property `UltraAccessories.Mic`: 1 the island watches the microphone, 2 it is in use and shown, 0 or missing when it does not.
