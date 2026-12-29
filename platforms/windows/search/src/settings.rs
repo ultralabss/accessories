@@ -1,5 +1,6 @@
 //! Pages of Windows settings, found by their Slovak and English name and by what people call them.
-use crate::{icons::*, lucide::*};
+// Named one by one, so that new icons of the bar cannot clash.
+use crate::{icons::*, lucide::{BLUETOOTH, ETHERNET_PORT, LAYOUT_GRID, MAP_PIN, MIC, MOON, SUN, VOLUME_2, WIFI, WIFI_OFF}};
 
 pub struct Page {
     pub open: &'static str,

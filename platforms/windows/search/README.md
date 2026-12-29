@@ -45,4 +45,4 @@ The Windows key opens and closes it, Esc clears and then closes. Arrows, Tab, Pa
 
 ## Not yet tried on real Windows
 
-Tried under Wine: the Windows key, typing, selection, opening and closing. Start's list, icons, glass, starting programs, settings pages, power and taking the keyboard from other programs need a real Windows 11, and so do games with an anti-cheat.
+Tried under Wine: the Windows key, the search button of the bar, typing, selection, opening and closing. Start's list, icons, glass, starting programs, settings pages, power and taking the keyboard from other programs need a real Windows 11, and so do games with an anti-cheat.
