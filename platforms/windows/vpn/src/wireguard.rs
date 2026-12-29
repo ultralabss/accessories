@@ -43,9 +43,11 @@ pub struct Allowed {
     pub address: [u8; 16],
     pub family: u16,
     pub len: u8,
+    /// 1 would remove the network; new in version 0.11, so it must not be left to chance.
+    pub flags: u32,
 }
 // Checked against wireguard.h with the C compiler.
-const _: () = assert!(size_of::<Interface>() == 80 && size_of::<RawPeer>() == 136 && size_of::<Allowed>() == 24);
+const _: () = assert!(size_of::<Interface>() == 80 && size_of::<RawPeer>() == 136 && size_of::<Allowed>() == 24 && std::mem::offset_of!(Allowed, flags) == 20);
 
 pub fn sockaddr(a: SocketAddr) -> SOCKADDR_INET {
     let mut s = SOCKADDR_INET::default();
@@ -226,7 +228,7 @@ fn block(p: &Profile, ends: &[SocketAddr]) -> Res<Block> {
                     AF_INET6
                 }
             };
-            b.push(Allowed { address, family: family.0, len: n.len });
+            b.push(Allowed { address, family: family.0, len: n.len, flags: 0 });
         }
     }
     Ok(b)
