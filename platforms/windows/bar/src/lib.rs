@@ -20,6 +20,7 @@ mod fullscreen;
 mod gfx;
 mod icons;
 mod layouts;
+mod output;
 mod pop;
 #[cfg(feature = "shots")]
 mod shots;
@@ -31,6 +32,7 @@ mod status;
 mod surface;
 mod taskbar;
 mod tray;
+mod traymenu;
 mod weather;
 
 use apps::Apps;
@@ -39,7 +41,7 @@ use config::{Config, Edge, Place};
 use dock::{Cell, Kind, Lens, Stand};
 use draw::Spring;
 use fullscreen::State;
-use pop::{Act, Content, Dir, Pop};
+use pop::{Act, Content, Dir, Item, Pop};
 use std::{
     cell::RefCell,
     collections::{HashMap, VecDeque},
@@ -73,7 +75,8 @@ const WM_TRAYICONS: u32 = WM_APP + 4;
 const WM_ICON: u32 = WM_APP + 5;
 const WM_STATUS: u32 = WM_APP + 6;
 const WM_WEATHER: u32 = WM_APP + 7;
-const WM_APPBAR: u32 = WM_APP + 8;
+const WM_TRAYMENU: u32 = WM_APP + 8;
+const WM_APPBAR: u32 = WM_APP + 9;
 
 pub fn data_dir() -> PathBuf {
     let d = PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("Ultra Accessories");
@@ -123,7 +126,24 @@ enum Event {
 }
 thread_local! {
     static EVENTS: RefCell<VecDeque<Event>> = const { RefCell::new(VecDeque::new()) };
+    /// Window, x and y of its icon in the dock.
+    static ICONS: RefCell<Vec<(isize, i32, i32)>> = const { RefCell::new(vec![]) };
     static INPUTS: RefCell<Vec<(isize, Win)>> = const { RefCell::new(vec![]) };
+}
+/// Sent to the window of class `CLASS` with a window as WPARAM: the middle of its program's icon
+/// in the dock, x in bits 0 to 15 and y in 16 to 31, both signed, with bit 32 set; 0 without one.
+fn icon_message() -> u32 {
+    static ID: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *ID.get_or_init(|| unsafe { RegisterWindowMessageW(w!("UltraAccessories.DockIcon")) })
+}
+/// Left and right button and Esc, down now or pressed since the last call.
+fn pressed() -> [bool; 3] {
+    [VK_LBUTTON, VK_RBUTTON, VK_ESCAPE].map(|k| unsafe { GetAsyncKeyState(k.0 as i32) } != 0)
+}
+fn class(h: HWND) -> String {
+    let mut b = [0u16; 64];
+    let n = unsafe { GetClassNameW(h, &mut b) }.max(0) as usize;
+    String::from_utf16_lossy(&b[..n])
 }
 fn push(e: Event) {
     EVENTS.with_borrow_mut(|q| q.push_back(e));
@@ -153,6 +173,11 @@ extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                     taskbar::restore();
                 }
                 return LRESULT(0);
+            }
+            // Bit 32 tells an answer from none.
+            _ if win == Win::Bar && m == icon_message() => {
+                let p = ICONS.with_borrow(|i| i.iter().find(|i| i.0 == w.0 as isize).copied());
+                return LRESULT(p.map_or(0, |(_, x, y)| 1 << 32 | (y as u16 as isize) << 16 | x as u16 as isize));
             }
             _ if win == Win::Bar && (m == taskbar_created() || m == config::changed_message()) => push(Event::Input(win, m, w, l)),
             _ => {}
@@ -238,6 +263,39 @@ const TOP: f32 = 8.0;
 /// Where the part of the bar's window begins, right of the middle of the screen.
 const HALF: f32 = 40.0;
 
+/// Opens or closes our own search; without it, or with it switched off, Windows gets the keys.
+fn search_or(keys: &[VIRTUAL_KEY]) {
+    unsafe {
+        if let Ok(h) = FindWindowW(w!("UltraSearch"), None) {
+            let mut pid = 0;
+            GetWindowThreadProcessId(h, Some(&mut pid));
+            let _ = AllowSetForegroundWindow(pid);
+            let mut done = 0;
+            SendMessageTimeoutW(h, RegisterWindowMessageW(w!("UltraAccessories.Search")), WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 200, Some(&mut done));
+            if done == 1 {
+                return;
+            }
+        }
+    }
+    tray::keys(keys);
+}
+
+/// Whose menu is open.
+enum Menu {
+    Ours,
+    /// Key of an icon in the dock and the windows its program had.
+    App(String, Vec<isize>),
+    Tray(tray::Icon),
+}
+struct OpenMenu {
+    menu: Menu,
+    win: Win,
+    at: ((f32, f32), Dir),
+    items: Vec<Item>,
+    /// Submenus gone into.
+    path: Vec<usize>,
+}
+
 /// What the pointer holds.
 enum Hold {
     None,
@@ -271,7 +329,6 @@ struct App {
     dock_len: Spring,
     dock_mid: Spring,
     dock_show: Spring,
-    zoom: Spring,
     pointer: (f32, f32),
     over_dock: bool,
     over: Option<(String, Instant)>,
@@ -297,6 +354,17 @@ struct App {
     push_at: Option<(Instant, isize, bool)>,
     /// The display mode has changed; looked at once it has settled.
     screen_at: Option<Instant>,
+    /// Item of the bar the panel belongs to.
+    panel_at: Hit,
+    menu: Option<OpenMenu>,
+    /// Tray icon whose menu was asked for.
+    tray_icon: Option<tray::Icon>,
+    tray_tx: Sender<traymenu::Cmd>,
+    tray_slot: traymenu::Slot,
+    /// Icon the bubble beside the dock belongs to.
+    tip_of: Option<String>,
+    /// Quick settings of Windows came up: when to go on, and whether they were sent away.
+    quick: Option<(Instant, bool)>,
     layouts: layouts::Layouts,
     /// What a program in full screen means for the bar and for the dock.
     room: [State; 2],
@@ -330,6 +398,7 @@ impl App {
         let _ = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut anim as *mut _ as _), Default::default()) };
         let icon_slot = apps::IconSlot::default();
         let status_slot = status::Slot::default();
+        let tray_slot = traymenu::Slot::default();
         let weather_slot = weather::Slot::default();
         let mut a = App {
             screen: Screen::read(),
@@ -353,7 +422,6 @@ impl App {
             dock_len: Spring::at(0.0),
             dock_mid: Spring::at(0.0),
             dock_show: Spring::at(0.0),
-            zoom: Spring::at(0.0),
             pointer: (0.0, 0.0),
             over_dock: false,
             over: None,
@@ -377,6 +445,13 @@ impl App {
             refresh_at: None,
             push_at: None,
             screen_at: None,
+            panel_at: Hit::Control,
+            menu: None,
+            tray_icon: None,
+            tray_tx: traymenu::start(bar_in, WM_TRAYMENU, tray_slot.clone()),
+            tray_slot,
+            tip_of: None,
+            quick: None,
             layouts: layouts::Layouts::new(layouts),
             room: Default::default(),
             watch: Default::default(),
@@ -455,7 +530,7 @@ impl App {
         let sc = self.screen;
         self.fit();
         let depth = self.dock_depth();
-        let pop_room = 340.0 + Pop::margin();
+        let pop_room = 460.0 + Pop::margin();
         let (bar_area, panel_area) = if self.cfg.place == Place::Dock {
             (sc.along(self.cfg.edge, depth), sc.along(self.cfg.edge, depth + pop_room))
         } else {
@@ -928,6 +1003,7 @@ impl App {
     }
 
     fn launch(&mut self, i: usize) {
+        log(&format!("started from the dock: {}", self.apps.list[i].name));
         apps::open(&self.apps.list[i].open);
         if let Some(c) = self.cells.iter().find(|c| c.kind == Kind::App(i)) {
             self.started.insert(c.key.clone(), Instant::now());
@@ -938,7 +1014,7 @@ impl App {
         self.tip.close();
         self.over = None;
         match self.cells[i].kind {
-            Kind::Start => tray::keys(&[VK_LWIN]),
+            Kind::Start => search_or(&[VK_LWIN]),
             Kind::Bin => apps::open("shell:RecycleBinFolder"),
             Kind::Divider => {}
             Kind::App(n) => {
@@ -952,10 +1028,42 @@ impl App {
                     None => {
                         let last = self.recent.iter().find(|h| w.contains(h)).copied().unwrap_or(w[0]);
                         apps::activate(last);
+                        // The program comes as a whole, its other windows behind the last one used.
+                        self.raise(last, &w);
                     }
                 }
             }
         }
+    }
+
+    fn raise(&self, first: isize, all: &[isize]) {
+        let rank = |h: &isize| self.recent.iter().position(|r| r == h).unwrap_or(usize::MAX);
+        let mut rest: Vec<isize> = all.iter().copied().filter(|h| *h != first && !unsafe { IsIconic(HWND(*h as _)) }.as_bool()).collect();
+        rest.sort_by_key(rank);
+        let _ = unsafe { SetWindowPos(HWND(first as _), Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS) };
+        let mut above = HWND(first as _);
+        for h in rest {
+            let h = HWND(h as _);
+            if unsafe { SetWindowPos(h, Some(above), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS) }.is_ok() {
+                above = h;
+            }
+        }
+    }
+
+    /// Where the icon of every window is on screen, for others who ask, see `icon_message`.
+    fn note_icons(&self) {
+        let (l, st, a) = (self.lens(), self.stand(), self.dock.area);
+        let mut v = vec![];
+        if self.cfg.dock && self.dock_on() {
+            for (c, (at, k)) in self.cells.iter().zip(&l.cells) {
+                if let Kind::App(n) = c.kind {
+                    let r = st.rect(*at, *at, dock::GAP + dock::PAD, dock::GAP + dock::PAD + self.size * k);
+                    let p = (a.left + ((r[0] + r[2] / 2.0) * self.screen.s) as i32, a.top + ((r[1] + r[3] / 2.0) * self.screen.s) as i32);
+                    v.extend(self.apps.list.get(n).into_iter().flat_map(|p| &p.windows).map(|h| (*h, p.0, p.1)));
+                }
+            }
+        }
+        ICONS.set(v);
     }
 
     // --- pointer
@@ -970,15 +1078,38 @@ impl App {
         }
     }
     fn lens(&self) -> Lens {
-        dock::lens(&self.cells, self.size, self.dock_len.x, self.along().0, self.zoom.x.max(0.0))
+        dock::lens(&self.cells, self.size, self.dock_len.x)
     }
-    /// Magnified under the pointer, but not while something is dragged. A mere press changes nothing.
-    fn aim_zoom(&mut self) {
+    /// Enlarges the icon the pointer rests on, not every one it passes, and none while something
+    /// is dragged. Returns how long until the next one is due.
+    fn aim_zoom(&mut self) -> Option<Duration> {
+        /// From rest the pointer has to mean it; from icon to icon the dock follows at once.
+        const REST: Duration = Duration::from_millis(85);
+        const NEXT: Duration = Duration::from_millis(28);
         let drags = matches!(self.hold, Hold::Divider { .. } | Hold::Cell { moved: true, .. });
         // Drawing waits until the slide is over.
         let sliding = self.sliding();
         let on = self.cfg.zoom && !drags && !sliding && (self.over_dock || matches!(self.hold, Hold::Cell { .. }));
-        self.zoom.aim(on as u8 as f32, 0.0);
+        // On its preview or menu the pointer is still with the icon.
+        let from = self.tip_of.as_ref().filter(|_| self.tip.open() && !matches!(self.tip.content, Content::Label(_)));
+        let owner = from.and_then(|k| self.cells.iter().position(|c| c.key == *k && c.grow.to > 0.0));
+        let to = match owner {
+            Some(i) if self.cfg.zoom && !drags && !sliding && (!self.over_dock || self.tip.is_menu()) => Some(i),
+            _ if on => self.over_index(),
+            _ => None,
+        };
+        let warm = self.cells.iter().any(|c| c.mag.to > 0.0);
+        if let (Some(i), Some((_, since))) = (to, &self.over) {
+            let left = if warm { NEXT } else { REST }.saturating_sub(since.elapsed());
+            if owner != Some(i) && self.cells[i].mag.to == 0.0 && !left.is_zero() {
+                return Some(left);
+            }
+        }
+        for (i, c) in self.cells.iter_mut().enumerate() {
+            // Gives way a little before it grows.
+            c.mag.aim((to == Some(i)) as u8 as f32, if to == Some(i) { 3.5 } else { 0.0 });
+        }
+        None
     }
     fn cell_at(&self, l: &Lens) -> Option<usize> {
         let (p, far) = self.along();
@@ -1020,7 +1151,7 @@ impl App {
                 self.tip.close();
                 if self.away.active() { self.away.bring_back(None) } else { self.away.send(self.screen.m) }
             }
-            WM_RBUTTONUP => self.menu(),
+            WM_RBUTTONUP => self.menu(Win::Tip),
             _ => {}
         }
     }
@@ -1031,7 +1162,7 @@ impl App {
                 self.track(self.dock_in);
                 self.over_dock = true;
                 self.left_at = None;
-                self.aim_zoom();
+                let _ = self.aim_zoom();
                 let (p, far) = self.along();
                 match &mut self.hold {
                     Hold::Cell { i, from, moved } => {
@@ -1057,7 +1188,7 @@ impl App {
                 self.over_dock = false;
                 self.over = None;
                 self.left_at = Some(Instant::now());
-                self.aim_zoom();
+                let _ = self.aim_zoom();
                 self.dock.dirty = true;
             }
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK if self.away.active() => self.swallow = true,
@@ -1070,7 +1201,7 @@ impl App {
                     let far = self.along().1;
                     self.hold = if self.cells[i].kind == Kind::Divider { Hold::Divider { size: self.size, from: far } } else { Hold::Cell { i, from: self.pointer, moved: false } };
                     self.cells[i].press.aim(1.0, 0.0);
-                    self.aim_zoom();
+                    let _ = self.aim_zoom();
                     unsafe { SetCapture(self.dock_in) };
                     self.dock.dirty = true;
                 }
@@ -1091,7 +1222,7 @@ impl App {
                     Hold::Divider { .. } => config::set("dock_size", &format!("{}", self.size.round())),
                     Hold::None => {}
                 }
-                self.aim_zoom();
+                let _ = self.aim_zoom();
                 self.relayout();
             }
             WM_MBUTTONUP => {
@@ -1108,7 +1239,7 @@ impl App {
                 self.over = None;
                 match self.cell_at(&self.lens()) {
                     Some(i) if matches!(self.cells[i].kind, Kind::App(_)) => self.app_menu(i),
-                    _ => self.menu(),
+                    _ => self.menu(Win::Tip),
                 }
             }
             _ => {}
@@ -1157,11 +1288,14 @@ impl App {
     }
 
     fn hover_dock(&mut self) {
-        if self.sliding() {
+        if self.sliding() || self.tip.is_menu() {
             return;
         }
         let l = self.lens();
-        let at = self.cell_at(&l);
+        // Between two icons it stays with the last one.
+        let (p, _) = self.along();
+        let last = self.over_index().filter(|i| (p - l.cells[*i].0).abs() < self.size * l.cells[*i].1 / 2.0 + 9.0);
+        let at = self.cell_at(&l).or(last);
         let shape = if at.is_some_and(|i| self.cells[i].kind == Kind::Divider) { if self.vertical() { IDC_SIZEWE } else { IDC_SIZENS } } else { IDC_ARROW };
         unsafe { SetCursor(LoadCursorW(None, shape).ok()) };
         let key = at.filter(|i| self.cells[*i].kind != Kind::Divider).map(|i| self.cells[i].key.clone());
@@ -1182,12 +1316,14 @@ impl App {
     }
     /// Point just outside the dock beside an icon, in the window of the names.
     fn tip_at(&self, i: usize) -> ((f32, f32), Dir) {
-        let l = self.lens();
-        let (at, k) = l.cells[i];
+        // Where it will be once it has grown, so the bubble comes out at its final place.
+        self.beside_dock(self.dock_mid.x + self.cells[i].at.to, if self.cfg.zoom { 1.0 + dock::GROW } else { 1.0 })
+    }
+    /// The same for any place `p` along the dock, beside an icon of the given scale.
+    fn beside_dock(&self, p: f32, k: f32) -> ((f32, f32), Dir) {
         let far = dock::GAP + dock::PAD + self.size * k + 12.0;
         let depth = height(self.tip.surface.area) as f32 / self.screen.s;
         let wide = width(self.tip.surface.area) as f32 / self.screen.s;
-        let p = self.dock_mid.x + at;
         match self.cfg.edge {
             Edge::Bottom => ((p, depth - far), Dir::Up),
             Edge::Left => ((far, p), Dir::Right),
@@ -1206,6 +1342,7 @@ impl App {
         let Some(i) = self.over_index() else { return };
         let (at, dir) = self.tip_at(i);
         let name = self.name(i);
+        self.tip_of = Some(self.cells[i].key.clone());
         // Going from preview to preview needs no name in between.
         if self.cfg.preview && matches!(self.tip.content, Content::Preview(..)) && self.has_windows(i) {
             return self.show_preview();
@@ -1302,9 +1439,11 @@ impl App {
             WM_RBUTTONUP => match self.bar_hit() {
                 Some(Hit::Tray(i)) if self.d.tray.len() > i => {
                     self.panel.close();
-                    tray::click(&self.d.tray[i], true, false);
+                    let icon = self.d.tray[i].clone();
+                    self.tray_icon = Some(icon.clone());
+                    if self.cfg.tray_glass { drop(self.tray_tx.send(traymenu::Cmd::Open(icon))) } else { tray::click(&icon, true, false) }
                 }
-                _ => self.menu(),
+                _ => self.menu(Win::Panel),
             },
             WM_MOUSEWHEEL if self.bar_hit() == Some(Hit::Volume) => {
                 let step = ((w.0 >> 16) as i16) as f32 / 120.0 * 0.02;
@@ -1325,18 +1464,26 @@ impl App {
         self.capture_mask();
     }
 
+    fn open_panel(&mut self, h: Hit, c: Content) {
+        let _ = self.status_tx.send(status::Cmd::Look);
+        let (at, dir) = self.anchor(h);
+        self.panel_at = h;
+        // Forgets the click that opened it.
+        pressed();
+        self.panel.open_at(c, &self.d, at, dir, false);
+        self.capture_mask();
+    }
+
     fn bar_click(&mut self, h: Hit) {
         self.bar_since = None;
         let toggle = |a: &mut App, c: Content| {
-            if a.panel.open() && a.panel.content == c {
+            if a.panel.open() && a.panel.content.is_panel() && a.panel_at == h {
                 return a.panel.close();
             }
-            let _ = a.status_tx.send(status::Cmd::Look);
-            let (at, dir) = a.anchor(h);
-            a.panel.open_at(c, &a.d, at, dir, false);
-            a.capture_mask();
+            a.open_panel(h, c);
         };
         match h {
+            Hit::Net if self.cfg.own_panel => toggle(self, Content::Control),
             Hit::Control | Hit::Volume | Hit::Battery => toggle(self, Content::Control),
             Hit::Bluetooth => toggle(self, Content::Bluetooth),
             Hit::Weather => toggle(self, Content::Weather),
@@ -1350,8 +1497,8 @@ impl App {
                 }
             }
             Hit::Lang => tray::keys(&[VK_LWIN, VK_SPACE]),
-            Hit::Net => apps::open("ms-availablenetworks:"),
-            Hit::Search => tray::keys(&[VK_LWIN, VK_S]),
+            Hit::Net if !self.cfg.own_panel => apps::open("ms-availablenetworks:"),
+            Hit::Search => search_or(&[VK_LWIN, VK_S]),
             Hit::Clock => tray::keys(&[VK_LWIN, VK_N]),
             _ => {}
         }
@@ -1433,12 +1580,35 @@ impl App {
             }
             Act::Volume => {}
             Act::Settings => apps::open("ms-settings:"),
-            Act::Quick => tray::keys(&[VK_LWIN, VK_A]),
+            Act::NetSettings => apps::open(if st.wifi == Some(true) { "ms-settings:network-wifi" } else { "ms-settings:network" }),
+            Act::Devices => self.open_panel(self.panel_at, Content::Bluetooth),
+            Act::Outputs => self.open_panel(self.panel_at, Content::Outputs),
+            Act::Back => self.open_panel(self.panel_at, Content::Control),
+            Act::Vpn => apps::open("ms-settings:network-vpn"),
+            Act::Airplane => match st.airplane {
+                Some(off) => {
+                    self.d.status.airplane = Some(!off);
+                    order = Some(status::Cmd::Airplane(!off));
+                }
+                None => apps::open("ms-settings:network-airplanemode"),
+            },
+            Act::Night => apps::open("ms-settings:nightlight"),
+            Act::Access => apps::open("ms-settings:easeofaccess"),
+            Act::Share => apps::open("ms-settings:crossdevice"),
+            Act::Shot => apps::open("ms-screenclip:"),
+            Act::SoundSettings => apps::open("ms-settings:sound"),
+            Act::Output(i) => {
+                if let Some(o) = st.outputs.get(i) {
+                    self.d.status.outputs.iter_mut().enumerate().for_each(|(n, o)| o.on = n == i);
+                    order = Some(status::Cmd::Output(o.id.clone()));
+                }
+            }
             Act::Lock => {
                 let _ = unsafe { LockWorkStation() };
             }
             Act::BluetoothSettings => apps::open("ms-settings:bluetooth"),
             Act::LocationSettings => apps::open("ms-settings:privacy-location"),
+            Act::Item(i) => self.pick(i),
             Act::Window(i) => {
                 if let Some(h) = window(self, i) {
                     apps::activate(h);
@@ -1455,7 +1625,7 @@ impl App {
         if let Some(o) = order {
             let _ = self.status_tx.send(o);
         }
-        if matches!(a, Act::Settings | Act::Quick | Act::Lock | Act::BluetoothSettings | Act::LocationSettings) || (a == Act::Wifi && st.wifi.is_none()) {
+        if matches!(a, Act::Settings | Act::NetSettings | Act::Vpn | Act::Night | Act::Access | Act::Share | Act::Shot | Act::SoundSettings | Act::Lock | Act::BluetoothSettings | Act::LocationSettings) || (a == Act::Wifi && st.wifi.is_none()) || (a == Act::Airplane && st.airplane.is_none()) {
             self.panel.close();
         }
         self.panel.surface.dirty = true;
@@ -1464,19 +1634,51 @@ impl App {
 
     // --- menus
 
-    fn popup(&self, items: &[(u32, &str, bool)]) -> u32 {
-        unsafe {
-            let Ok(menu) = CreatePopupMenu() else { return 0 };
-            for (id, text, on) in items {
-                let _ = if text.is_empty() { AppendMenuW(menu, MF_SEPARATOR, 0, None) } else { AppendMenuW(menu, MF_STRING | if *on { MF_CHECKED } else { MF_UNCHECKED }, *id as usize, &HSTRING::from(*text)) };
+    /// Opens a menu of ours at a point of the bar's or dock's window.
+    fn popup(&mut self, win: Win, at: ((f32, f32), Dir), items: Vec<Item>, menu: Menu) {
+        let pop = if win == Win::Tip { &mut self.tip } else { &mut self.panel };
+        pop.open_at(Content::Menu(items.clone()), &self.d, at.0, at.1, true);
+        self.menu = Some(OpenMenu { menu, win, at, items, path: vec![] });
+        self.capture_mask();
+        pressed();
+    }
+    fn pick(&mut self, n: usize) {
+        let Some(mut m) = self.menu.take() else { return };
+        let back = !m.path.is_empty();
+        if back && n == 0 {
+            m.path.pop();
+        } else {
+            m.path.push(if back { n - 2 } else { n });
+        }
+        // The list the path leads to, or the item itself.
+        let mut list = &m.items;
+        let mut item = None;
+        for i in &m.path {
+            let Some(x) = list.get(*i) else { return };
+            (item, list) = (Some(x), &x.sub);
+        }
+        if m.path.is_empty() || !list.is_empty() {
+            let mut show = list.clone();
+            if let Some(x) = item {
+                show.splice(0..0, [Item::new(0, &format!("‹  {}", x.text), false), Item::default()]);
             }
-            let mut p = POINT::default();
-            let _ = GetCursorPos(&mut p);
-            // Without this the menu would not close on a click elsewhere.
-            let _ = SetForegroundWindow(self.dock_in);
-            let id = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, p.x, p.y, None, self.dock_in, None);
-            let _ = DestroyMenu(menu);
-            id.0 as u32
+            let pop = if m.win == Win::Tip { &mut self.tip } else { &mut self.panel };
+            pop.open_at(Content::Menu(show), &self.d, m.at.0, m.at.1, true);
+            self.menu = Some(m);
+            return;
+        }
+        let id = item.map_or(0, |i| i.id);
+        if m.win == Win::Tip { self.tip.close() } else { self.panel.close() }
+        match m.menu {
+            Menu::Tray(icon) => {
+                let _ = self.tray_tx.send(traymenu::Cmd::Choose(icon, m.items, m.path));
+            }
+            Menu::Ours => self.menu_choice(id),
+            Menu::App(key, windows) => {
+                if let Some(n) = self.cells.iter().find(|c| c.key == key).and_then(|c| if let Kind::App(n) = c.kind { Some(n) } else { None }) {
+                    self.app_choice(n, id, &windows);
+                }
+            }
         }
     }
 
@@ -1484,7 +1686,7 @@ impl App {
         let Kind::App(n) = self.cells[i].kind else { return };
         let a = self.apps.list[n].clone();
         let sk = self.d.sk;
-        let titles: Vec<String> = a.windows.iter().map(|h| apps::title(*h).chars().take(60).collect::<String>().replace('&', "&&")).collect();
+        let titles: Vec<String> = a.windows.iter().take(5).map(|h| apps::title(*h)).collect();
         let mut items: Vec<(u32, &str, bool)> = titles.iter().enumerate().map(|(k, t)| (100 + k as u32, if t.is_empty() { "–" } else { t.as_str() }, false)).collect();
         if !items.is_empty() {
             items.push((0, "", false));
@@ -1495,52 +1697,60 @@ impl App {
             items.push((0, "", false));
             items.push((3, if a.windows.len() > 1 { if sk { "Zavrieť všetky okná" } else { "Close all windows" } } else if sk { "Zavrieť" } else { "Close" }, false));
         }
-        match self.popup(&items) {
+        let items = items.iter().map(|i| Item::new(i.0, i.1, i.2)).collect();
+        let (key, at) = (self.cells[i].key.clone(), self.tip_at(i));
+        self.tip_of = Some(key.clone());
+        self.popup(Win::Tip, at, items, Menu::App(key, a.windows));
+    }
+    fn app_choice(&mut self, n: usize, id: u32, windows: &[isize]) {
+        match id {
             1 => self.launch(n),
             2 => {
-                self.apps.list[n].pinned = !a.pinned;
+                self.apps.list[n].pinned ^= true;
                 self.keep_order();
             }
-            3 => a.windows.iter().for_each(|h| apps::close(*h)),
-            k if k >= 100 => apps::activate(a.windows[k as usize - 100]),
+            3 => windows.iter().for_each(|h| apps::close(*h)),
+            k if k >= 100 => windows.get(k as usize - 100).into_iter().for_each(|h| apps::activate(*h)),
             _ => {}
         }
     }
 
-    fn menu(&mut self) {
-        let c = self.cfg.clone();
+    /// The menu of the dock and the bar. Everything else is in the settings window.
+    fn menu(&mut self, win: Win) {
+        let c = &self.cfg;
         let t = |s: &'static str, e: &'static str| if self.d.sk { s } else { e };
-        let settings = std::env::current_exe().ok();
         let items = [
-            (1, "Liquid Glass", c.glass),
-            (2, "Solid", !c.glass),
-            (0, "", false),
-            (10, t("Lišta vpravo hore", "Bar in the top right corner"), c.place == Place::Corner),
-            (11, t("Lišta pri Dynamic Islande", "Bar next to the Dynamic Island"), c.place == Place::Island),
-            (12, t("Lišta pri docku", "Bar beside the dock"), c.place == Place::Dock),
-            (0, "", false),
-            (20, t("Dock dole", "Dock at the bottom"), c.edge == Edge::Bottom),
-            (21, t("Dock vľavo", "Dock on the left"), c.edge == Edge::Left),
-            (22, t("Dock vpravo", "Dock on the right"), c.edge == Edge::Right),
-            (0, "", false),
             (3, t("Zväčšovať ikony pod myšou", "Magnify icons"), c.zoom),
             (4, t("Náhľady okien", "Window previews"), c.preview),
             (9, t("Klik vedľa docku ukáže plochu", "Click beside the dock shows the desktop"), c.desktop),
             (5, t("Nepúšťať okná na lištu a dock", "Keep windows off the bar and dock"), c.block),
-            (6, t("Skryť panel úloh Windowsu", "Hide the Windows taskbar"), c.hide_taskbar),
             (0, "", false),
             (7, t("Nastavenia…", "Settings…"), false),
             (8, t("Ukončiť dock a lištu", "Quit the dock and bar"), false),
         ];
+        let items = items.iter().map(|i| Item::new(i.0, i.1, i.2)).collect();
+        let (x, y) = self.pointer;
+        let at = if win == Win::Panel {
+            let at = self.anchor(Hit::Clock);
+            match at.1 {
+                Dir::Down | Dir::Up => ((x, at.0 .1), at.1),
+                _ => ((at.0 .0, y), at.1),
+            }
+        } else {
+            self.tip_of = None;
+            self.beside_dock(if self.vertical() { y } else { x }, 1.0)
+        };
+        self.popup(win, at, items, Menu::Ours);
+    }
+    fn menu_choice(&mut self, id: u32) {
+        let c = self.cfg.clone();
+        let settings = std::env::current_exe().ok();
         let flag = |k: &str, on: bool| config::set(k, if on { "0" } else { "1" });
-        match self.popup(&items) {
-            1 => config::set("style", "glass"),
-            2 => config::set("style", "solid"),
+        match id {
             3 => flag("dock_zoom", c.zoom),
             4 => flag("dock_preview", c.preview),
             9 => flag("dock_desktop", c.desktop),
             5 => flag("block", c.block),
-            6 => config::set("taskbar", if c.hide_taskbar { "keep" } else { "hide" }),
             7 => {
                 // The common program has the settings inside, the standalone one lies next to them.
                 let near = settings.as_ref().map(|p| p.with_file_name("UltraSettings.exe")).filter(|p| p.exists());
@@ -1554,12 +1764,6 @@ impl App {
                 }
             }
             8 => unsafe { PostQuitMessage(0) },
-            10 => config::set("bar_place", "corner"),
-            11 => config::set("bar_place", "island"),
-            12 => config::set("bar_place", "dock"),
-            20 => config::set("dock_pos", "bottom"),
-            21 => config::set("dock_pos", "left"),
-            22 => config::set("dock_pos", "right"),
             _ => {}
         }
     }
@@ -1626,6 +1830,16 @@ impl App {
             WM_TRAYICONS => {
                 self.d.tray = tray::icons();
                 self.relayout();
+            }
+            WM_TRAYMENU => {
+                let items = self.tray_slot.lock().unwrap().take();
+                if let (Some(items), Some(icon), true) = (items, self.tray_icon.clone(), self.bar_on()) {
+                    // The icon may have moved meanwhile, or gone.
+                    if let Some(i) = self.d.tray.iter().position(|t| (t.hwnd, t.uid) == (icon.hwnd, icon.uid)) {
+                        let at = self.anchor(Hit::Tray(i));
+                        self.popup(Win::Panel, at, items, Menu::Tray(icon));
+                    }
+                }
             }
             WM_ICON => {
                 self.icons.extend(self.icon_slot.lock().unwrap().drain(..));
@@ -1795,6 +2009,11 @@ impl App {
                 self.push_at = Some((now + Duration::from_millis(180), h, true));
                 return;
             }
+            // Win+A and whatever else opens them, except where our panel could not be seen.
+            EVENT_SYSTEM_FOREGROUND if self.cfg.own_panel && self.bar_on() && !self.full() && class(hwnd) == "ControlCenterWindow" => {
+                self.quick.get_or_insert((now, false));
+                return;
+            }
             EVENT_SYSTEM_FOREGROUND => {
                 self.recent.retain(|r| *r != h);
                 self.recent.insert(0, h);
@@ -1868,7 +2087,6 @@ impl App {
         }
         if self.full() || self.slide.iter().any(|s| s.active()) {
             self.step_slides(now)?;
-            self.aim_zoom();
             for w in self.slide.iter().filter_map(|s| s.wait(now)) {
                 wait = wait.min(w);
             }
@@ -1878,6 +2096,20 @@ impl App {
         }
         if self.screen_at.is_some_and(|t| t <= now) {
             self.new_screen(now)?;
+        }
+        if let Some((t, sent)) = self.quick.filter(|q| q.0 <= now) {
+            let held = unsafe { GetAsyncKeyState(VK_LWIN.0 as i32) < 0 || GetAsyncKeyState(VK_RWIN.0 as i32) < 0 };
+            self.quick = if sent {
+                if self.panel.open() && self.panel.content.is_panel() { self.panel.close() } else { self.open_panel(Hit::Control, Content::Control) }
+                None
+            } else if held && now - t < Duration::from_secs(2) {
+                // Esc together with the Windows key would mean something else.
+                wait = wait.min(Duration::from_millis(10));
+                Some((t, false))
+            } else {
+                tray::keys(&[VK_ESCAPE]);
+                Some((now + Duration::from_millis(90), true))
+            };
         }
         if let Some((_, h, bottom)) = self.push_at.filter(|p| p.0 <= now) {
             self.push_at = None;
@@ -1902,8 +2134,24 @@ impl App {
             wait = wait.min(Duration::from_millis(150));
         }
 
+        if let Some(w) = self.aim_zoom() {
+            wait = wait.min(w + Duration::from_millis(1));
+        }
         // The name comes after a moment, the preview after a longer rest.
-        if let (Some((_, since)), Some(i)) = (self.over.clone(), self.over_index()) {
+        if self.tip.open() && !matches!(self.tip.content, Content::Label(_)) {
+            // The live pictures are windows of their own, so leaving ours says nothing.
+            let mut p = POINT::default();
+            let _ = unsafe { GetCursorPos(&mut p) };
+            let inside = self.tip.holds(p, 3.0);
+            if self.tip.inside && !inside {
+                self.left_at = Some(now);
+            }
+            self.tip.inside = inside;
+            wait = wait.min(Duration::from_millis(40));
+        }
+        if self.tip.is_menu() {
+            // Stays until something is chosen or clicked elsewhere, see below.
+        } else if let (Some((_, since)), Some(i)) = (self.over.clone().filter(|_| !self.tip.inside), self.over_index()) {
             let t = (now - since).as_secs_f32();
             let preview = self.cfg.preview && self.has_windows(i);
             let shown = self.tip.open() && matches!(self.tip.content, Content::Preview(..));
@@ -1929,19 +2177,24 @@ impl App {
                 wait = wait.min(Duration::from_millis(30));
             }
         }
-        if self.panel.open() && self.panel.content.is_panel() {
+        if self.tip.is_menu() || self.panel.open() && self.panel.content.is_panel() {
             // Our windows never get the focus, so a click elsewhere has to be looked for.
-            let down = unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) < 0 || GetAsyncKeyState(VK_RBUTTON.0 as i32) < 0 || GetAsyncKeyState(VK_ESCAPE.0 as i32) < 0 };
+            let [left, right, escape] = pressed();
             let mut p = POINT::default();
             let _ = unsafe { GetCursorPos(&mut p) };
             let at = unsafe { WindowFromPoint(p) };
-            let escape = unsafe { GetAsyncKeyState(VK_ESCAPE.0 as i32) } < 0;
-            if down && (escape || (at != self.panel.input && at != self.bar_in)) {
+            if escape || (left || right) && ( at != self.panel.input && at != self.tip.input && at != self.bar_in) {
                 self.panel.close();
+                if self.tip.is_menu() {
+                    self.tip.close();
+                }
             }
             wait = wait.min(Duration::from_millis(50));
         }
 
+        if self.menu.as_ref().is_some_and(|m| !if m.win == Win::Tip { self.tip.is_menu() } else { self.panel.is_menu() }) {
+            self.menu = None;
+        }
         self.away.step(now);
         if let Some(w) = self.away.wait(now) {
             wait = wait.min(w);
@@ -1968,13 +2221,14 @@ impl App {
         moving[1] |= go(&mut self.dock_len, 300.0, 27.0, 0.05);
         moving[1] |= go(&mut self.dock_mid, 300.0, 27.0, 0.05);
         moving[1] |= go(&mut self.dock_show, 210.0, 21.0, 0.002);
-        moving[1] |= go(&mut self.zoom, 380.0, 34.0, 0.003);
         moving[1] |= go(&mut self.dock.light, 120.0, 22.0, 0.004);
         self.started.retain(|_, t| (now - *t).as_secs_f32() < 9.0);
         for c in &mut self.cells {
             moving[1] |= go(&mut c.grow, 280.0, 24.0, 0.003);
             moving[1] |= go(&mut c.at, 330.0, 29.0, 0.05);
             moving[1] |= go(&mut c.press, 700.0, 26.0, 0.004);
+            // Lands with a trace of a swing, goes back without one.
+            moving[1] |= if c.mag.to > 0.0 { go(&mut c.mag, 340.0, 27.0, 0.003) } else { go(&mut c.mag, 260.0, 31.0, 0.003) };
             if let Some(t) = self.started.get(&c.key).filter(|_| !r) {
                 c.hop = Spring::at(hop((now - *t).as_secs_f32()));
                 moving[1] = true;
@@ -2015,6 +2269,9 @@ impl App {
             draw.push(0);
         }
         self.place_inputs();
+        if moving[1] || self.dock.dirty {
+            self.note_icons();
+        }
         for (n, i) in draw.iter().enumerate() {
             // Only the last one waits for the display.
             if let Err(e) = self.draw(*i, n + 1 == draw.len()) {
@@ -2048,7 +2305,7 @@ impl App {
         if busy {
             return Ok(Duration::from_millis(4).saturating_sub(now.elapsed()));
         }
-        for t in [self.refresh_at, self.screen_at, self.push_at.map(|p| p.0)].into_iter().flatten() {
+        for t in [self.refresh_at, self.screen_at, self.quick.filter(|q| q.1).map(|q| q.0), self.push_at.map(|p| p.0)].into_iter().flatten() {
             wait = wait.min(due(t) + Duration::from_millis(1));
         }
         Ok(wait)

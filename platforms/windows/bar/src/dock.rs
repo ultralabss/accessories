@@ -9,8 +9,8 @@ const BETWEEN: f32 = 8.0;
 const DIVIDER: f32 = 15.0;
 /// How much an icon gives way to a click.
 const PRESS: f32 = 0.05;
-/// How much an icon grows right under the pointer.
-pub const GROW: f32 = 0.55;
+/// How much the icon under the pointer grows.
+pub const GROW: f32 = 0.36;
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum Kind {
@@ -36,10 +36,12 @@ pub struct Cell {
     /// Height of the jump while a program starts, in icon sizes.
     pub hop: Spring,
     pub press: Spring,
+    /// 0 at rest .. 1 enlarged under the pointer
+    pub mag: Spring,
 }
 impl Cell {
     pub fn new(kind: Kind, key: String, icon: String) -> Cell {
-        Cell { kind, key, icon, running: 0, active: false, grow: Spring::at(0.0), at: Spring::at(0.0), hop: Spring::at(0.0), press: Spring::at(0.0) }
+        Cell { kind, key, icon, running: 0, active: false, grow: Spring::at(0.0), at: Spring::at(0.0), hop: Spring::at(0.0), press: Spring::at(0.0), mag: Spring::at(0.0) }
     }
     fn width(&self, size: f32) -> f32 {
         if self.kind == Kind::Divider { DIVIDER } else { size + BETWEEN }
@@ -48,7 +50,8 @@ impl Cell {
 
 /// Room a dock needs beyond its resting length when it magnifies.
 pub fn swell(size: f32) -> f32 {
-    GROW * (size + BETWEEN) * 2.6
+    // Two of them for the moment in which one takes over from the other.
+    GROW * (size + BETWEEN) * 2.0
 }
 
 /// Icon size that fits `room`, at most `size`.
@@ -82,32 +85,23 @@ pub struct Lens {
     pub to: f32,
 }
 
-/// `p` is the pointer along the dock and `z` how far magnification has set in.
-/// What is under the pointer stays there, the rest makes room on both sides.
-pub fn lens(cells: &[Cell], size: f32, len: f32, p: f32, z: f32) -> Lens {
-    let reach = (size + BETWEEN) * 2.6;
-    let extra: Vec<f32> = cells
-        .iter()
-        .map(|c| {
-            if c.kind == Kind::Divider {
-                return 0.0;
-            }
-            let d = ((p - c.at.x).abs() / reach).min(1.0);
-            (std::f32::consts::FRAC_PI_2 * d).cos().powi(2) * GROW * z
-        })
-        .collect();
-    let wide = |i: usize| cells[i].width(size) * cells[i].grow.x.max(0.0);
-    let shift: f32 = (0..cells.len()).map(|i| extra[i] * wide(i) * ((p - cells[i].at.x) / wide(i).max(0.01) + 0.5).clamp(0.0, 1.0)).sum();
-    let mut before = -shift;
+/// Every enlarged icon grows around its own middle and pushes both sides away by the same
+/// amount, so the one under the pointer never moves, whatever the pointer does on it.
+pub fn lens(cells: &[Cell], size: f32, len: f32) -> Lens {
+    let extra: Vec<f32> = cells.iter().map(|c| if c.kind == Kind::Divider { 0.0 } else { c.mag.x * GROW }).collect();
+    let wide = |i: usize| extra[i] * cells[i].width(size) * cells[i].grow.x.max(0.0) / 2.0;
+    let all: f32 = (0..cells.len()).map(wide).sum();
+    let mut before = 0.0;
     let out = (0..cells.len())
         .map(|i| {
-            let e = extra[i] * wide(i);
-            let r = (cells[i].at.x + before + e / 2.0, 1.0 + extra[i]);
+            let e = wide(i);
+            // Half of what lies before pushes this way, half of what comes after the other.
+            let at = cells[i].at.x + before - (all - before - e);
             before += e;
-            r
+            (at, 1.0 + extra[i])
         })
         .collect();
-    Lens { cells: out, from: -len / 2.0 - shift, to: len / 2.0 + before }
+    Lens { cells: out, from: -len / 2.0 - all, to: len / 2.0 + all }
 }
 
 /// Place for a dragged icon among the programs: how many of them lie before `p`.
@@ -208,27 +202,25 @@ mod tests {
     }
 
     #[test]
-    fn magnifies_around_the_pointer() {
+    fn magnifies_only_the_one() {
         let mut d = dock(8);
         let len = arrange(&mut d, 48.0, true);
-        let rest = lens(&d, 48.0, len, 0.0, 0.0);
+        let rest = lens(&d, 48.0, len);
         assert!((rest.from + rest.to).abs() < 0.01 && rest.cells.iter().all(|c| c.1 == 1.0));
-        for p in [d[0].at.x, 13.0, -70.0, d[9].at.x] {
-            let l = lens(&d, 48.0, len, p, 1.0);
-            assert!(l.to - l.from > len);
-            // Neighbours never overlap.
-            for w in l.cells.windows(2) {
-                assert!(w[1].0 > w[0].0);
+        for n in [0, 3, 9] {
+            d.iter_mut().for_each(|c| c.mag = Spring::at(0.0));
+            d[n].mag = Spring::at(1.0);
+            let l = lens(&d, 48.0, len);
+            assert!((l.cells[n].0 - d[n].at.x).abs() < 0.01 && l.to - l.from > len);
+            assert!(l.cells.iter().enumerate().all(|(i, c)| (c.1 > 1.0) == (i == n)));
+            // Also halfway from one to the next, neighbours never overlap.
+            if n < 7 {
+                (d[n].mag, d[n + 1].mag) = (Spring::at(0.6), Spring::at(0.5));
+                let l = lens(&d, 48.0, len);
+                for w in l.cells[..8].windows(2) {
+                    assert!(w[1].0 - w[0].0 >= 24.0 * (w[0].1 + w[1].1));
+                }
             }
-            for i in 0..7 {
-                let (a, b) = (l.cells[i], l.cells[i + 1]);
-                assert!(b.0 - a.0 >= 24.0 * (a.1 + b.1));
-            }
-            // The icon under the pointer is still under it.
-            let near = |c: &[f32]| (0..c.len()).min_by(|a, b| (c[*a] - p).abs().total_cmp(&(c[*b] - p).abs())).unwrap();
-            let base: Vec<f32> = d.iter().map(|c| c.at.x).collect();
-            let big: Vec<f32> = l.cells.iter().map(|c| c.0).collect();
-            assert_eq!(near(&base), near(&big));
         }
     }
 

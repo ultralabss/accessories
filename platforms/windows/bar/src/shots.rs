@@ -67,7 +67,7 @@ pub fn run(dir: &str) -> Result<()> {
         tray,
         open: true,
         lang: Some("SLK".into()),
-        status: Status { net: Net::Cable, wifi: None, bluetooth: Some(true), devices: vec!["AirPods Pro".into(), "MX Master 3S".into()], mic_muted: Some(false), dark: true },
+        status: Status { net: Net::Cable, wifi: None, bluetooth: Some(true), devices: vec![("AirPods Pro".into(), true), ("MX Master 3S".into(), true), ("Xbox Wireless Controller".into(), false)], mic_muted: Some(false), dark: true, vpn: None, airplane: Some(false), outputs: ["Slúchadlá (Razer Barracuda X Chroma)", "LG ULTRAGEAR (NVIDIA High Definition Audio)", "Reproduktory (Realtek)"].iter().enumerate().map(|(i, n)| crate::output::Output { id: String::new(), name: n.to_string(), on: i == 0 }).collect() },
         volume: Some((0.62, false)),
         battery: None,
         weather: Some(Weather::Ready(vec![hour(0, -2.0, "partlycloudy_night"), hour(1, -2.4, "partlycloudy_night"), hour(2, -3.0, "clearsky_night"), hour(3, -3.0, "fog"), hour(4, -1.0, "cloudy"), hour(5, 0.4, "lightsnow"), hour(6, 1.0, "rain")])),
@@ -75,20 +75,22 @@ pub fn run(dir: &str) -> Result<()> {
         time: "00:52".into(),
     };
     let icons: HashMap<String, _> = (0..9).map(|i| (i.to_string(), app_icon(i))).collect();
+    let item = |t: &str, on, off, sub: bool| crate::pop::Item { id: 0, text: t.into(), on, off, sub: if sub { vec![Default::default()] } else { vec![] } };
+    let menu = vec![item("Razer Central", false, false, false), item("Razer Cortex", false, false, true), item("Razer Axon", true, false, false), item("", false, false, false), item("Check for Updates", false, true, false), item("Exit All Apps", false, false, false)];
     let cases: [(&str, Edge, bool, bool, bool, f32, Option<Content>); 9] = [
         ("corner", Edge::Bottom, false, false, true, 1.0, Some(Content::Control)),
         ("rest", Edge::Bottom, false, false, true, 0.0, Some(Content::Weather)),
         ("solid", Edge::Bottom, false, false, false, 1.0, Some(Content::Bluetooth)),
-        ("attached", Edge::Bottom, false, true, true, 0.0, Some(Content::Label("Discord".into()))),
+        ("attached", Edge::Bottom, false, true, true, 0.0, Some(Content::Outputs)),
         ("dock", Edge::Bottom, true, false, true, 1.0, Some(Content::Control)),
         ("left", Edge::Left, true, false, true, 1.0, Some(Content::Weather)),
-        ("right", Edge::Right, true, false, true, 0.0, None),
+        ("right", Edge::Right, true, false, true, 0.0, Some(Content::Menu(menu))),
         ("rightcorner", Edge::Right, false, false, true, 1.0, None),
         ("grow", Edge::Bottom, false, false, true, 0.5, None),
     ];
     // Every icon once, large enough to see a mistake.
     let sheet = Ink::new(Gfx::new(Target::Offscreen, 960, 400)?, 1.0);
-    let all = [crate::icons::WIFI, crate::icons::WIFI_OFF, crate::icons::ETHERNET_PORT, crate::icons::UNPLUG, crate::icons::VOLUME_2, crate::icons::VOLUME_1, crate::icons::VOLUME, crate::icons::VOLUME_X, crate::icons::BLUETOOTH, crate::icons::BLUETOOTH_OFF, crate::icons::BLUETOOTH_CONNECTED, crate::icons::SEARCH, crate::icons::SLIDERS_HORIZONTAL, crate::icons::CHEVRON_LEFT, crate::icons::CHEVRON_RIGHT, crate::icons::SUN, crate::icons::MOON, crate::icons::CLOUD, crate::icons::CLOUD_SUN, crate::icons::CLOUD_MOON, crate::icons::CLOUD_RAIN, crate::icons::CLOUD_DRIZZLE, crate::icons::CLOUD_SNOW, crate::icons::CLOUD_LIGHTNING, crate::icons::CLOUD_FOG, crate::icons::MAP_PIN, crate::icons::MIC, crate::icons::MIC_OFF, crate::icons::LAYOUT_GRID];
+    let all = [crate::icons::WIFI, crate::icons::WIFI_OFF, crate::icons::ETHERNET_PORT, crate::icons::UNPLUG, crate::icons::VOLUME_2, crate::icons::VOLUME_1, crate::icons::VOLUME, crate::icons::VOLUME_X, crate::icons::BLUETOOTH, crate::icons::BLUETOOTH_OFF, crate::icons::BLUETOOTH_CONNECTED, crate::icons::SEARCH, crate::icons::SLIDERS_HORIZONTAL, crate::icons::CHEVRON_LEFT, crate::icons::CHEVRON_RIGHT, crate::icons::SUN, crate::icons::MOON, crate::icons::CLOUD, crate::icons::CLOUD_SUN, crate::icons::CLOUD_MOON, crate::icons::CLOUD_RAIN, crate::icons::CLOUD_DRIZZLE, crate::icons::CLOUD_SNOW, crate::icons::CLOUD_LIGHTNING, crate::icons::CLOUD_FOG, crate::icons::MAP_PIN, crate::icons::MIC, crate::icons::MIC_OFF, crate::icons::LAYOUT_GRID, crate::icons::PLANE, crate::icons::SHIELD_CHECK, crate::icons::SUNSET, crate::icons::PERSON, crate::icons::SHARE, crate::icons::LOCK, crate::icons::SETTINGS, crate::icons::CHECK, crate::icons::SPEAKER, crate::icons::CAMERA];
     sheet.g.frame(consts(Shape { rect: [0.0, 0.0, 960.0, 400.0], r: 0.0, alpha: 1.0, ..Default::default() }, 1.0, 0.0, 0.0), true, |_| {
         for (n, p) in all.into_iter().enumerate() {
             sheet.icon(p, ((n % 10) as f32 * 96.0 + 48.0, (n / 10) as f32 * 96.0 + 48.0), 64.0, 4.0, WHITE, 1.0);
@@ -134,8 +136,8 @@ pub fn run(dir: &str) -> Result<()> {
             let len = arrange(&mut cells, size, true);
             let mid = long / 2.0 - if *beside { (bl + GAP) / 2.0 } else { 0.0 };
             let stand = Stand { edge: *edge, mid, depth, size };
-            let p = cells[4].at.x + 6.0;
-            let lens = lens(&cells, size, len, p, *z);
+            cells[4].mag = Spring::at(*z);
+            let lens = lens(&cells, size, len);
             let area = |dep: f32| match edge {
                 Edge::Bottom => [0.0, sh - dep, sw, dep],
                 Edge::Left => [0.0, 0.0, dep, sh],

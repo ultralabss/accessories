@@ -192,6 +192,8 @@ extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                     if let Some(p) = parse(b) {
                         let op = NOTIFY_ICON_MESSAGE(p.op);
                         let px = (p.flags & NIF_ICON.0 != 0 && p.icon != 0).then(|| icon_pixels(HICON(p.icon as i32 as isize as _)).map_err(|e| crate::log(&format!("tray icon {}: {e}", p.uid))).ok()).flatten();
+                        // Wine cannot read icons of other programs; a grey square stands in for tests.
+                        let px = px.or_else(|| cfg!(feature = "shots").then(|| (16, 16, vec![180; 16 * 16 * 4])));
                         if apply(&mut ICONS.lock().unwrap(), p, px) {
                             notify();
                         }
