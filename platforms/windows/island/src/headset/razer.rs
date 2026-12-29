@@ -3,7 +3,10 @@
 //! Only read commands are sent. The one exception is the temporary "remote
 //! mode", which makes some receivers pass them on to the headset.
 use super::{hid::Hid, Level};
-use std::time::Duration;
+use std::{
+    sync::atomic::{AtomicU8, Ordering},
+    time::{Duration, Instant},
+};
 use windows::{core::*, Win32::Foundation::*};
 
 pub const VENDOR: u16 = 0x1532;
@@ -125,6 +128,12 @@ fn value(frame: &[u8], register: u8) -> Option<u8> {
     }
 }
 
+/// Whether the link differs from the last full reading. A headset that is linked but gives no
+/// level is not asked again and again.
+fn changed(link: bool, on: bool, since: Duration) -> bool {
+    link != on && (on || since >= Duration::from_secs(2))
+}
+
 pub struct Receiver {
     hid: Hid,
     bridge: Bridge,
@@ -175,6 +184,33 @@ impl Receiver {
     fn chroma(&self, target: u8, register: u8) -> Result<Option<u8>> {
         self.hid.write(&chroma_request(target, register))?;
         self.hid.wait(700, |r| chroma_value(r, target, register))
+    }
+
+    /// Returns when the headset has gone or come back, or the time is up. Listens to whatever
+    /// the receiver sends by itself, and asks the receiver alone, not the headset, once a second.
+    pub fn watch(&self, on: bool, until: Instant) -> Result<()> {
+        const EVERY: Duration = Duration::from_secs(1);
+        /// So that the log shows what this receiver tells without being asked.
+        static NOTED: AtomicU8 = AtomicU8::new(0);
+        let (start, mut asked) = (Instant::now(), Instant::now());
+        while Instant::now() < until && super::ENABLED.load(Ordering::Relaxed) {
+            if let Some(news) = self.hid.read(until.min(asked + EVERY))? {
+                if NOTED.load(Ordering::Relaxed) < 12 {
+                    NOTED.fetch_add(1, Ordering::Relaxed);
+                    crate::log(&format!("receiver says {:02X?}", &news[..news.len().min(18)]));
+                }
+                // Some send many in a row.
+                if asked.elapsed() < Duration::from_millis(200) {
+                    continue;
+                }
+            }
+            asked = Instant::now();
+            if self.chroma(RECEIVER, LINK)?.is_some_and(|l| changed(l != 0, on, start.elapsed())) {
+                crate::log(if on { "receiver: headset gone" } else { "receiver: headset here" });
+                break;
+            }
+        }
+        Ok(())
     }
 
     pub fn battery(&mut self) -> Result<Option<Level>> {
@@ -245,6 +281,13 @@ mod tests {
         assert!(frames(&mut buf).is_empty());
         buf.extend(&reply[9..]);
         assert_eq!(frames(&mut buf), [reply.to_vec()]);
+    }
+
+    #[test]
+    fn link() {
+        let s = Duration::from_secs;
+        assert!(changed(false, true, s(0)) && changed(true, false, s(2)));
+        assert!(!changed(true, false, s(1)) && !changed(true, true, s(5)) && !changed(false, false, s(5)));
     }
 
     #[test]

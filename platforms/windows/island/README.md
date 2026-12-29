@@ -63,6 +63,7 @@ The wheel, a click on a dot, or holding the mouse on the dots changes the page. 
 ## Headphones
 
 Supported over a USB receiver: Razer Barracuda, Barracuda Pro, Barracuda X (2022), Barracuda X Chroma; SteelSeries Arctis 1, 7, 7+, Pro, Nova 3P, 5, 7 and Nova Pro Wireless; HyperX Cloud II and III S Wireless; Corsair Void and HS70; Logitech headsets with HID++. Over Bluetooth: any headset whose level Windows shows.
+Levels are read every ten seconds. The Barracuda X Chroma receiver is also listened to and asked for its link once a second, so a headset that is turned off disappears at once.
 Only the Barracuda X Chroma was checked on a real headset. Logitech levels read from voltage are estimates.
 
 The program sends only read commands and only to receivers it knows. It writes two files to `%APPDATA%\Ultra Accessories` when something changes:
