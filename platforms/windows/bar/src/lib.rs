@@ -26,6 +26,7 @@ mod icons;
 mod edges;
 mod snapbar;
 mod sound;
+mod keys;
 mod output;
 mod peek;
 mod pop;
@@ -43,6 +44,8 @@ mod traymenu;
 mod vpn;
 mod wants;
 mod watch;
+#[path = "../../ui/pointer.rs"]
+mod pointer;
 #[path = "../../ui/field.rs"]
 mod field;
 mod weather;
@@ -188,6 +191,7 @@ extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                 return LRESULT(0);
             }
             WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as _),
+            WM_SETCURSOR => return pointer::answer(),
             WM_INPUT => {
                 if snap::is_shot(l) {
                     push(Event::Shot);
@@ -224,6 +228,7 @@ extern "system" fn thumbproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             LRESULT(0)
         }
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as _),
+        WM_SETCURSOR => pointer::answer(),
         WM_CLOSE => LRESULT(0),
         _ => unsafe { DefWindowProcW(h, m, w, l) },
     }
@@ -336,6 +341,8 @@ enum Menu {
     App(String, Vec<isize>),
     /// The icon, and whether a left click brings its menu.
     Tray(tray::Icon, bool),
+    /// The keyboard layouts.
+    Keys(Vec<isize>),
     /// Stands in for a menu that cannot be read.
     Short(tray::Icon),
 }
@@ -406,6 +413,8 @@ struct App {
     sound_tx: Sender<sound::Cmd>,
     status_slot: status::Slot,
     status_tx: Sender<status::Cmd>,
+    /// Where the pointer has just moved.
+    moved: Option<Win>,
     /// Switches clicked and not yet carried out.
     wants: wants::Wants,
     /// Sound switched on or off by a click, and when.
@@ -526,6 +535,7 @@ impl App {
             icon_slot,
             asked: vec![],
             sound_tx: sound::start(bar_in, WM_VOLUME, WM_AUDIODEV),
+            moved: None,
             wants: Default::default(),
             muted: None,
             status_tx: status::start(bar_in, WM_STATUS, status_slot.clone()),
@@ -1476,6 +1486,34 @@ impl App {
         self.slide[1].active() && !self.slide[1].here()
     }
 
+    /// A hand over everything that can be clicked.
+    fn point(&self, win: Win) {
+        let pop = |p: &Pop| match p.hot(&self.d) {
+            Some((Act::InVpn(vpn::Act::Focus(_)), _)) => IDC_IBEAM,
+            Some(_) => IDC_HAND,
+            None => IDC_ARROW,
+        };
+        pointer::shape(match win {
+            Win::Bar if self.bar_hit().is_some() => IDC_HAND,
+            Win::Dock => match (&self.hold, self.cell_at(&self.lens()).map(|i| &self.cells[i].kind)) {
+                (Hold::Divider { .. }, _) | (Hold::None, Some(Kind::Divider)) => if self.vertical() { IDC_SIZEWE } else { IDC_SIZENS },
+                (Hold::Cell { .. }, _) | (_, Some(_)) => IDC_HAND,
+                _ => IDC_ARROW,
+            },
+            // Something held may be pulled past its edge.
+            Win::Tip | Win::Panel | Win::Side if self.pop_of(win).holding() => IDC_HAND,
+            Win::Tip | Win::Panel | Win::Side => pop(self.pop_of(win)),
+            Win::Bar | Win::Row => IDC_ARROW,
+        });
+    }
+    fn pop_of(&self, win: Win) -> &Pop {
+        match win {
+            Win::Tip => &self.tip,
+            Win::Side => &self.side,
+            _ => &self.panel,
+        }
+    }
+
     fn hover_dock(&mut self) {
         if self.sliding() || self.tip.is_menu() {
             return;
@@ -1485,8 +1523,6 @@ impl App {
         let (p, _) = self.along();
         let last = self.over_index().filter(|i| (p - l.cells[*i].0).abs() < self.size * l.cells[*i].1 / 2.0 + 9.0);
         let at = self.cell_at(&l).or(last);
-        let shape = if at.is_some_and(|i| self.cells[i].kind == Kind::Divider) { if self.vertical() { IDC_SIZEWE } else { IDC_SIZENS } } else { IDC_ARROW };
-        unsafe { SetCursor(LoadCursorW(None, shape).ok()) };
         let key = at.filter(|i| self.cells[*i].kind != Kind::Divider).map(|i| self.cells[i].key.clone());
         if self.over.as_ref().map(|o| &o.0) != key.as_ref() {
             self.over = key.map(|k| (k, Instant::now()));
@@ -1724,7 +1760,9 @@ impl App {
             }
             a.open_panel(h, c);
         };
+        let keys = self.panel.is_menu() && matches!(&self.menu, Some(OpenMenu { menu: Menu::Keys(_), .. }));
         match h {
+            Hit::Vpn => toggle(self, Content::Vpn),
             Hit::Net if self.cfg.own_panel => toggle(self, Content::Control),
             Hit::Control | Hit::Battery => toggle(self, Content::Control),
             Hit::Volume => toggle(self, Content::Outputs),
@@ -1749,7 +1787,15 @@ impl App {
                     tray::click(&icon, false, false);
                 }
             }
-            Hit::Lang => tray::keys(&[VK_LWIN, VK_SPACE]),
+            Hit::Lang if !keys => {
+                let (list, now) = (keys::all(), keys::current());
+                let mut items: Vec<Item> = keys::names(&list).iter().enumerate().map(|(n, s)| Item::new(10 + n as u32, s, list[n] == now)).collect();
+                items.push(Item::new(0, "", false));
+                items.push(Item::new(1, if self.d.sk { "Nastavenia klávesnice…" } else { "Keyboard settings…" }, false));
+                let at = self.anchor(h);
+                self.panel_at = h;
+                self.popup(Win::Panel, at, items, Menu::Keys(list));
+            }
             Hit::Net if !self.cfg.own_panel => apps::open("ms-availablenetworks:"),
             Hit::Search => search_or(&[VK_LWIN, VK_S]),
             Hit::Clock => tray::keys(&[VK_LWIN, VK_N]),
@@ -2095,6 +2141,13 @@ impl App {
             Menu::Short(icon) if id == 2 => tray::click(&icon, true, false),
             Menu::Short(icon) => tray::open(&icon),
             Menu::Ours => self.menu_choice(id),
+            Menu::Keys(_) if id == 1 => apps::open("ms-settings:regionlanguage"),
+            Menu::Keys(list) => {
+                if let Some(k) = (id as usize).checked_sub(10).and_then(|n| list.get(n)) {
+                    keys::choose(*k);
+                    self.set_lang(keys::short(*k));
+                }
+            }
             Menu::App(key, windows) => {
                 if let Some(n) = self.cells.iter().find(|c| c.key == key).and_then(|c| if let Kind::App(n) = c.kind { Some(n) } else { None }) {
                     self.app_choice(n, id, &windows);
@@ -2193,6 +2246,7 @@ impl App {
 
     fn input(&mut self, win: Win, m: u32, w: WPARAM, l: LPARAM) -> Result<()> {
         if matches!(m, WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP | WM_MOUSEWHEEL) {
+            self.moved = Some(win);
             // Input windows change their size all the time, so take the position on the screen.
             let mut p = POINT::default();
             let _ = unsafe { GetCursorPos(&mut p) };
@@ -2718,6 +2772,9 @@ impl App {
         }
         if let Some(w) = self.submenu(now) {
             wait = wait.min(w);
+        }
+        if let Some(w) = self.moved.take() {
+            self.point(w);
         }
         if let Some(c) = self.wants.step(now) {
             let _ = self.status_tx.send(c);
