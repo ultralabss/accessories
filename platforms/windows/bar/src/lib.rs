@@ -900,9 +900,9 @@ impl App {
         let _ = self.weather_tx.send(self.cfg.weather.then_some(self.cfg.weather_place));
     }
 
-    /// Follows the island only while the bar stands next to it.
+    /// Follows the island only while the bar shares the top of the screen with it.
     fn follow_island(&mut self) {
-        let want = (self.cfg.bar && self.cfg.place == Place::Island).then(|| unsafe { FindWindowW(w!("UltraIslandInput"), None) }.ok()).flatten().map(|h| h.0 as isize);
+        let want = (self.cfg.bar && self.cfg.place != Place::Dock).then(|| unsafe { FindWindowW(w!("UltraIslandInput"), None) }.ok()).flatten().map(|h| h.0 as isize);
         if self.island.map(|i| i.0) != want {
             unsafe {
                 if let Some((_, k)) = self.island.take() {
@@ -930,6 +930,13 @@ impl App {
     }
 
     /// Resting places of the dock and the bar.
+    /// How far the island reaches to the right of the middle of the screen.
+    fn island_reach(&self) -> Option<f32> {
+        let mut r = RECT::default();
+        unsafe { GetWindowRect(HWND(self.island?.0 as _), &mut r) }.ok()?;
+        Some((r.right - self.screen.m.left) as f32 / self.screen.s - self.screen.w() / 2.0)
+    }
+
     fn relayout(&mut self) {
         let size = self.size;
         self.relayout_once();
@@ -943,8 +950,8 @@ impl App {
         let form = self.form();
         let half = self.screen.w() / 2.0;
         let max = match form {
-            // The resting island with its side bubble stays free; an open one lies above.
-            Form::Line if self.cfg.place == Place::Corner => half - 150.0,
+            // The resting island stays free with all it has beside it; an open one lies above.
+            Form::Line if self.cfg.place == Place::Corner => half - self.island_reach().map_or(150.0, |r| (r + 12.0).clamp(150.0, 290.0)),
             Form::Line => half - HALF - 60.0,
             Form::Row(_) => half * 0.9,
             Form::Column(_) => self.screen.h() * 0.5,
@@ -979,12 +986,7 @@ impl App {
             Place::Dock => self.dock_mid.to + len / 2.0 + dock::GAP,
             Place::Corner => half - HALF - 8.0 - long,
             Place::Island => {
-                let right = self.island.and_then(|(h, _)| {
-                    let mut r = RECT::default();
-                    unsafe { GetWindowRect(HWND(h as _), &mut r) }.ok()?;
-                    Some((r.right - self.screen.m.left) as f32 / self.screen.s - half)
-                });
-                (right.unwrap_or(46.0) - HALF + 8.0).clamp(4.0, half - HALF - 8.0 - long)
+                (self.island_reach().unwrap_or(46.0) - HALF + 8.0).clamp(4.0, half - HALF - 8.0 - long)
             }
         };
         if first {
@@ -2841,7 +2843,9 @@ fn run(prefix: &[&str]) -> Result<()> {
         for (n, (win, name)) in [(Win::Bar, w!("Ultra Bar")), (Win::Dock, w!("Ultra Dock")), (Win::Tip, w!("Ultra Preview")), (Win::Panel, w!("Ultra Panel"))].into_iter().enumerate() {
             // Drawing happens in a click-through window, an invisible one of the exact size takes the mouse.
             let render = CreateWindowExW(style, class, name, WS_POPUP, 0, 0, 1, 1, None, None, Some(inst.into()), None)?;
-            let input = CreateWindowExW(base, if win == Win::Bar { CLASS } else { class }, name, WS_POPUP, 0, 0, 1, 1, None, None, Some(inst.into()), None)?;
+            // The island looks for the bar by this name.
+            let (class, name) = if win == Win::Bar { (CLASS, w!("Ultra Bar input")) } else { (class, name) };
+            let input = CreateWindowExW(base, class, name, WS_POPUP, 0, 0, 1, 1, None, None, Some(inst.into()), None)?;
             let _ = SetLayeredWindowAttributes(render, COLORREF(0), 255, LWA_ALPHA);
             SetLayeredWindowAttributes(input, COLORREF(0), 1, LWA_ALPHA)?;
             INPUTS.with_borrow_mut(|i| i.push((input.0 as isize, win)));
