@@ -1,0 +1,173 @@
+//! A click beside the dock clears the desktop. The next one there or on the dock, Esc, and going
+//! to any program bring every window back, that program on top. Windows itself minimizes and
+//! restores them, so none can get lost if we end meanwhile.
+use crate::apps;
+use std::time::{Duration, Instant};
+use windows::{
+    core::*,
+    Win32::{
+        Foundation::*,
+        Graphics::Gdi::*,
+        UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+    },
+};
+
+#[derive(Clone, Copy)]
+struct Gone {
+    h: isize,
+    rect: RECT,
+    zoomed: bool,
+}
+
+#[derive(Default)]
+pub struct Away {
+    /// Front window first.
+    gone: Vec<Gone>,
+    monitor: isize,
+    since: Option<Instant>,
+    /// Program to end up on top.
+    top: Option<isize>,
+    /// Places and order are checked once the windows are back, at most a few times.
+    back: Option<(Vec<Gone>, Instant, u32)>,
+}
+
+extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
+    let v = unsafe { &mut *(l.0 as *mut Vec<isize>) };
+    if apps::is_app(h) {
+        v.push(h.0 as isize);
+    }
+    true.into()
+}
+fn iconic(h: isize) -> bool {
+    unsafe { IsIconic(HWND(h as _)).as_bool() }
+}
+fn alive(h: isize) -> bool {
+    unsafe { IsWindow(Some(HWND(h as _))).as_bool() }
+}
+fn place(h: isize) -> RECT {
+    let mut r = RECT::default();
+    let _ = unsafe { GetWindowRect(HWND(h as _), &mut r) };
+    r
+}
+
+fn topmost(h: HWND) -> bool {
+    unsafe { GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0 }
+}
+
+/// Esc on the desktop, except where it only ends a menu or the renaming of an icon.
+fn escaped() -> bool {
+    unsafe {
+        if GetAsyncKeyState(VK_ESCAPE.0 as i32) == 0 {
+            return false;
+        }
+        let mut i = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+        if GetGUIThreadInfo(0, &mut i).is_err() {
+            return true;
+        }
+        let class = |h| {
+            let mut b = [0u16; 64];
+            let n = GetClassNameW(h, &mut b).max(0) as usize;
+            String::from_utf16_lossy(&b[..n])
+        };
+        let menu = i.flags.0 & (GUI_INMENUMODE | GUI_POPUPMENUMODE).0 != 0;
+        // Start and search close themselves with it.
+        !menu && class(i.hwndFocus) != "Edit" && class(i.hwndActive) != "Windows.UI.Core.CoreWindow"
+    }
+}
+
+impl Away {
+    pub fn active(&self) -> bool {
+        self.since.is_some()
+    }
+
+    /// Clears the monitor. The desktop gets the keyboard, so clicks there change nothing.
+    pub fn send(&mut self, monitor: RECT) {
+        let mut all: Vec<isize> = vec![];
+        unsafe {
+            let _ = EnumWindows(Some(each), LPARAM(&mut all as *mut _ as isize));
+            let here = MonitorFromRect(&monitor, MONITOR_DEFAULTTOPRIMARY);
+            all.retain(|h| !iconic(*h) && MonitorFromWindow(HWND(*h as _), MONITOR_DEFAULTTONEAREST) == here);
+            self.back = None;
+            self.monitor = here.0 as isize;
+            self.gone = all.iter().map(|h| Gone { h: *h, rect: place(*h), zoomed: IsZoomed(HWND(*h as _)).as_bool() }).collect();
+            if self.gone.is_empty() {
+                return;
+            }
+            if let Ok(d) = FindWindowW(w!("Progman"), None) {
+                let _ = SetForegroundWindow(d);
+            }
+            for g in self.gone.iter().rev() {
+                let _ = ShowWindowAsync(HWND(g.h as _), SW_SHOWMINNOACTIVE);
+            }
+        }
+        // Forgets an Esc from before.
+        let _ = unsafe { GetAsyncKeyState(VK_ESCAPE.0 as i32) };
+        self.since = Some(Instant::now());
+    }
+
+    pub fn bring_back(&mut self, top: Option<isize>) {
+        (self.since, self.top) = (None, top);
+        let list: Vec<Gone> = self.gone.drain(..).filter(|g| alive(g.h) && iconic(g.h)).collect();
+        for g in list.iter().rev() {
+            let _ = unsafe { ShowWindowAsync(HWND(g.h as _), if g.zoomed { SW_SHOWMAXIMIZED } else { SW_SHOWNOACTIVATE }) };
+        }
+        self.back = Some((list, Instant::now() + Duration::from_millis(300), 0));
+    }
+
+    /// Time until the next `step`, if something is under way.
+    pub fn wait(&self, now: Instant) -> Option<Duration> {
+        let key = self.since.map(|_| Duration::from_millis(50));
+        self.back.as_ref().map(|b| b.1.saturating_duration_since(now) + Duration::from_millis(1)).or(key)
+    }
+
+    pub fn step(&mut self, now: Instant) {
+        if let Some(t) = self.since {
+            self.gone.retain(|g| alive(g.h));
+            let front = unsafe { GetAncestor(GetForegroundWindow(), GA_ROOTOWNER) };
+            // Minimizing takes a moment, in which the old window may still be in front.
+            let settled = now - t > Duration::from_millis(700);
+            if self.gone.is_empty() {
+                self.since = None;
+            } else if settled && apps::is_app(front) && !iconic(front.0 as isize) && self.monitor == unsafe { MonitorFromWindow(front, MONITOR_DEFAULTTONEAREST) }.0 as isize {
+                self.bring_back(Some(front.0 as isize));
+            } else if escaped() {
+                self.bring_back(None);
+            }
+        }
+        let Some((list, at, tries)) = &mut self.back else { return };
+        if now < *at {
+            return;
+        }
+        list.retain(|g| alive(g.h));
+        if list.iter().any(|g| iconic(g.h)) && *tries < 4 {
+            (*at, *tries) = (now + Duration::from_millis(200), *tries + 1);
+            return;
+        }
+        list.retain(|g| !iconic(g.h));
+        // They come back in any order, each at its own pace.
+        let first = self.top.take().filter(|h| alive(*h)).or(list.first().map(|g| g.h));
+        let mut above = None;
+        if let Some(h) = first {
+            apps::activate(h);
+            above = Some(HWND(h as _)).filter(|h| !topmost(*h));
+        }
+        for g in list.iter() {
+            unsafe {
+                let h = HWND(g.h as _);
+                let r = g.rect;
+                if !g.zoomed && place(g.h) != r {
+                    let _ = SetWindowPos(h, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+                }
+                // One that always stays on top must not pull the others up with it.
+                if topmost(h) || first == Some(g.h) {
+                    continue;
+                }
+                if let Some(a) = above {
+                    let _ = SetWindowPos(h, Some(a), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+                }
+                above = Some(h);
+            }
+        }
+        self.back = None;
+    }
+}

@@ -124,6 +124,8 @@ pub struct Pop {
     pub show: Spring,
     /// Fades new content in after a change.
     fade: f32,
+    /// Fades the live pictures in, which come once the bubble rests.
+    live: f32,
     dir: Dir,
     thumbs: Vec<Thumb>,
     pub pointer: (f32, f32),
@@ -135,7 +137,7 @@ pub const THUMB_CLASS: PCWSTR = w!("UltraBarThumb");
 
 impl Pop {
     pub fn new(render: HWND, input: HWND) -> Pop {
-        Pop { surface: Surface::new(render), input, content: Content::Label(String::new()), rect: [Spring::at(0.0); 4], r: Spring::at(14.0), show: Spring::at(0.0), fade: 1.0, dir: Dir::Up, thumbs: vec![], pointer: (0.0, 0.0), inside: false, shown: false }
+        Pop { surface: Surface::new(render), input, content: Content::Label(String::new()), rect: [Spring::at(0.0); 4], r: Spring::at(14.0), show: Spring::at(0.0), fade: 1.0, live: 0.0, dir: Dir::Up, thumbs: vec![], pointer: (0.0, 0.0), inside: false, shown: false }
     }
     pub fn visible(&self) -> bool {
         self.show.x > 0.01 || self.show.to > 0.0
@@ -280,7 +282,7 @@ impl Pop {
                 moving |= s.x != s.to;
                 *s = Spring::at(s.to);
             }
-            self.fade = 1.0;
+            (self.fade, self.live) = (1.0, 1.0);
         } else {
             for s in self.rect.iter_mut().chain([&mut self.r]) {
                 moving |= s.step(dt, 420.0, 34.0, 0.05);
@@ -292,16 +294,20 @@ impl Pop {
                 self.fade = (self.fade + dt / 0.16).min(1.0);
                 moving = true;
             }
+            if self.live < 1.0 && !self.thumbs.is_empty() {
+                self.live = (self.live + dt / 0.16).min(1.0);
+                moving = true;
+            }
         }
         let still = self.rect.iter().all(|s| (s.x - s.to).abs() < 1.5) && self.show.x > 0.9;
         if self.open() && still && self.thumbs.is_empty() && matches!(self.content, Content::Preview(..)) {
             self.make_thumbs(glass);
-            self.fade = 0.0;
+            self.live = 0.0;
             moving = true;
         }
         if moving {
             for t in &self.thumbs {
-                let p = DWM_THUMBNAIL_PROPERTIES { dwFlags: DWM_TNP_OPACITY, opacity: (self.fade * 255.0) as u8, ..Default::default() };
+                let p = DWM_THUMBNAIL_PROPERTIES { dwFlags: DWM_TNP_OPACITY, opacity: (self.live * 255.0) as u8, ..Default::default() };
                 let _ = unsafe { DwmUpdateThumbnailProperties(t.id, &p) };
             }
         }

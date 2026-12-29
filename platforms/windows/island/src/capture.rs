@@ -90,7 +90,7 @@ fn run(hwnd: HWND, msg: u32, areas: &[(RECT, Slot)], alive: &dyn Fn() -> bool) -
     unsafe {
         let (adapter, output, screen) = find_output(areas[0].0)?;
         let (dev, ctx) = create_device(Some(&adapter.cast()?))?;
-        let mut dup = Some(output.DuplicateOutput(&dev)?);
+        let mut dup = None;
         crate::log("desktop capture: running");
         let mut regions = vec![];
         for (a, _) in areas {
@@ -103,15 +103,24 @@ fn run(hwnd: HWND, msg: u32, areas: &[(RECT, Slot)], alive: &dyn Fn() -> bool) -
         while alive() {
             let mask = ACTIVE.load(Ordering::Relaxed);
             if mask == 0 {
-                seen = 0;
+                // Nothing of ours may hold the screen while a game takes it over.
+                (seen, dup) = (0, None);
                 std::thread::sleep(Duration::from_millis(30));
                 continue;
             }
-            if mask & !seen != 0 {
+            if dup.is_none() {
                 // A still desktop sends no frames; a new duplication starts with a full one.
-                drop(dup.take());
                 dup = Some(output.DuplicateOutput(&dev)?);
                 first = true;
+            } else if !first {
+                // Every area is copied with every frame, so one that comes in later has its
+                // picture ready. A new duplication here would make the others flicker.
+                for (i, r) in regions.iter_mut().enumerate().filter(|r| (mask & !seen) >> r.0 & 1 != 0) {
+                    read_staging(&ctx, &r.st, r.w, r.h, &mut r.cur)?;
+                    *areas[i].1.lock().unwrap() = Some(r.cur.clone());
+                    std::mem::swap(&mut r.cur, &mut r.last);
+                    let _ = PostMessageW(Some(hwnd), msg, WPARAM(i), LPARAM(0));
+                }
             }
             seen = mask;
             let on = |i: usize| mask >> i & 1 != 0;
@@ -127,7 +136,7 @@ fn run(hwnd: HWND, msg: u32, areas: &[(RECT, Slot)], alive: &dyn Fn() -> bool) -
             let read = (|| -> Result<()> {
                 if fresh {
                     let tex: ID3D11Texture2D = res.as_ref().ok_or(Error::from(E_FAIL))?.cast()?;
-                    for (_, r) in regions.iter().enumerate().filter(|r| on(r.0)) {
+                    for r in &regions {
                         ctx.CopySubresourceRegion(&r.st, 0, 0, 0, 0, &tex, 0, Some(&r.src));
                     }
                     for (_, r) in regions.iter_mut().enumerate().filter(|r| on(r.0)) {

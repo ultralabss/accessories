@@ -2,6 +2,7 @@
 #![allow(clippy::too_many_arguments)]
 
 mod apps;
+mod away;
 #[allow(dead_code)]
 #[path = "../../island/src/audio.rs"]
 mod audio;
@@ -18,6 +19,7 @@ mod fullscreen;
 #[path = "../../island/src/gfx.rs"]
 mod gfx;
 mod icons;
+mod layouts;
 mod pop;
 #[cfg(feature = "shots")]
 mod shots;
@@ -109,6 +111,8 @@ enum Win {
     Dock,
     Tip,
     Panel,
+    /// The strip on both sides of the dock.
+    Row,
 }
 // Window procedures only queue; the main loop owns all state, so nested messages never re-enter it.
 enum Event {
@@ -291,6 +295,9 @@ struct App {
     real_taskbar: isize,
     refresh_at: Option<Instant>,
     push_at: Option<(Instant, isize, bool)>,
+    /// The display mode has changed; looked at once it has settled.
+    screen_at: Option<Instant>,
+    layouts: layouts::Layouts,
     /// What a program in full screen means for the bar and for the dock.
     room: [State; 2],
     watch: [fullscreen::Watch; 2],
@@ -298,6 +305,14 @@ struct App {
     pace: Pace,
     /// In charge of the bar and the dock while they are out over a program in full screen.
     slide: [slide::Slide; 2],
+    row: HWND,
+    row_down: bool,
+    away: away::Away,
+    /// This press only brings the windows back.
+    swallow: bool,
+    proof: [Proof; 2],
+    /// Windows has told us before which of our pictures reached the screen.
+    counts: bool,
     /// Whether the windows of the bar and the dock are on screen, also while they leave.
     up: [bool; 2],
     exposed: Option<Instant>,
@@ -307,8 +322,8 @@ struct App {
 }
 
 impl App {
-    fn new(w: [HWND; 8]) -> Result<App> {
-        let [bar, bar_in, dock, dock_in, tip, tip_in, panel, panel_in] = w;
+    fn new(w: [HWND; 9]) -> Result<App> {
+        let [bar, bar_in, dock, dock_in, tip, tip_in, panel, panel_in, layouts] = w;
         let cfg = Config::load();
         set_language(&cfg.lang);
         let mut anim = BOOL(1);
@@ -361,11 +376,19 @@ impl App {
             real_taskbar: 0,
             refresh_at: None,
             push_at: None,
+            screen_at: None,
+            layouts: layouts::Layouts::new(layouts),
             room: Default::default(),
             watch: Default::default(),
             watched: Instant::now(),
             pace: Pace::default(),
             slide: Default::default(),
+            row: HWND::default(),
+            row_down: false,
+            away: Default::default(),
+            swallow: false,
+            proof: Default::default(),
+            counts: false,
             up: [false; 2],
             exposed: None,
             reduced: !anim.as_bool(),
@@ -466,6 +489,7 @@ impl App {
         let side = self.cfg.dock.then(|| (edge, sc.along(self.cfg.edge, reach)));
         self.strips[0].set(top);
         self.strips[1].set(side);
+        self.place_row();
     }
 
     /// Screen without the strips.
@@ -487,6 +511,33 @@ impl App {
         let s = [&self.bar, &self.dock][n];
         // What is still leaving in the usual way does so to the end.
         self.full() && self.cfg.fullscreen_hide && !self.reduced && (self.slide[n].active() || !self.up[n]) && s.ink.as_ref().is_some_and(|i| i.g.slides())
+    }
+
+    /// The mouse belongs to the game until our picture has really reached the screen.
+    fn prove(&mut self, n: usize, now: Instant) {
+        let Proof::Open { before, since } = self.proof[n] else { return };
+        if !self.slide[n].here() {
+            return;
+        }
+        let s = [&self.bar, &self.dock][n];
+        let since = since.unwrap_or(now);
+        self.proof[n] = Proof::Open { before, since: Some(since) };
+        let seen = s.ink.as_ref().and_then(|i| i.g.shown()).is_some_and(|c| c.0 != before);
+        let late = now - since > Duration::from_millis(250);
+        if seen || late && !self.counts {
+            self.proof[n] = Proof::Done;
+            if [self.bar_on(), self.dock_on()][n] {
+                let input = [self.bar_in, self.dock_in][n];
+                let _ = unsafe { SetWindowPos(input, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW) };
+            }
+        } else if late {
+            self.proof[n] = Proof::Done;
+            log("our picture does not reach the screen, Alt does nothing until this program leaves it");
+            fullscreen::set_unseen(self.bar_in, self.watch[n].program());
+        } else {
+            // Something new to show, so that there is something to count.
+            [&mut self.bar, &mut self.dock][n].dirty = true;
+        }
     }
 
     /// Before the graphics are made anew: what was sliding goes and may be called again.
@@ -544,6 +595,7 @@ impl App {
                 }
                 slide::Act::Keep => {}
             }
+            self.prove(n, now);
         }
         Ok(())
     }
@@ -553,8 +605,14 @@ impl App {
         for (n, (h, input)) in [(self.bar.hwnd, self.bar_in), (self.dock.hwnd, self.dock_in)].into_iter().enumerate() {
             unsafe {
                 if on[n] && self.slides(n) {
-                    let _ = SetWindowPos(input, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                    // Takes the mouse only once it is seen, see `prove`.
+                    let s = [&self.bar, &self.dock][n];
+                    self.proof[n] = Proof::Open { before: s.ink.as_ref().and_then(|i| i.g.shown()).map_or(0, |c| c.0), since: None };
                 } else if on[n] {
+                    // One still under way is brought back by `step_slides`.
+                    if let Some(i) = [&self.bar, &self.dock][n].ink.as_ref().filter(|_| !self.slide[n].active()) {
+                        slide::home(&i.g);
+                    }
                     for h in [h, input] {
                         // A game may have put itself above everything else in the meantime.
                         let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
@@ -585,6 +643,7 @@ impl App {
         capture::stop();
         let mode = if self.cfg.glass { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE };
         let ok = self.affinity(mode);
+        self.layouts.exclude(self.cfg.glass);
         if !self.cfg.glass {
             for s in [&mut self.bar, &mut self.dock, &mut self.tip.surface, &mut self.panel.surface] {
                 s.light.to = 0.0;
@@ -930,6 +989,42 @@ impl App {
         })
     }
 
+    /// The strip of the dock beside it, below all windows and just above the desktop.
+    fn place_row(&self) {
+        unsafe {
+            if self.cfg.dock && self.cfg.desktop && !self.full() {
+                let r = self.screen.along(self.cfg.edge, self.dock_reach());
+                let _ = SetWindowPos(self.row, Some(HWND_BOTTOM), r.left, r.top, width(r), height(r), SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            } else {
+                let _ = ShowWindow(self.row, SW_HIDE);
+            }
+        }
+    }
+    /// A click on the dock while the windows are away: on a program it goes to that program,
+    /// anywhere else it does nothing more.
+    fn come_back(&mut self) {
+        let app = self.cell_at(&self.lens()).and_then(|i| if let Kind::App(n) = self.cells[i].kind { Some(n) } else { None });
+        let top = app.and_then(|n| {
+            let w = &self.apps.list[n].windows;
+            self.recent.iter().find(|h| w.contains(h)).or(w.first()).copied()
+        });
+        self.away.bring_back(top);
+        if let (Some(n), None) = (app, top) {
+            self.launch(n);
+        }
+    }
+    fn row_event(&mut self, m: u32) {
+        match m {
+            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => self.row_down = true,
+            WM_LBUTTONUP if std::mem::take(&mut self.row_down) => {
+                self.tip.close();
+                if self.away.active() { self.away.bring_back(None) } else { self.away.send(self.screen.m) }
+            }
+            WM_RBUTTONUP => self.menu(),
+            _ => {}
+        }
+    }
+
     fn dock_event(&mut self, m: u32, w: WPARAM) -> Result<()> {
         match m {
             WM_MOUSEMOVE => {
@@ -964,6 +1059,11 @@ impl App {
                 self.left_at = Some(Instant::now());
                 self.aim_zoom();
                 self.dock.dirty = true;
+            }
+            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK if self.away.active() => self.swallow = true,
+            WM_LBUTTONUP if std::mem::take(&mut self.swallow) => {
+                self.tip.close();
+                self.come_back();
             }
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
                 if let Some(i) = self.cell_at(&self.lens()) {
@@ -1425,6 +1525,7 @@ impl App {
             (0, "", false),
             (3, t("Zväčšovať ikony pod myšou", "Magnify icons"), c.zoom),
             (4, t("Náhľady okien", "Window previews"), c.preview),
+            (9, t("Klik vedľa docku ukáže plochu", "Click beside the dock shows the desktop"), c.desktop),
             (5, t("Nepúšťať okná na lištu a dock", "Keep windows off the bar and dock"), c.block),
             (6, t("Skryť panel úloh Windowsu", "Hide the Windows taskbar"), c.hide_taskbar),
             (0, "", false),
@@ -1437,6 +1538,7 @@ impl App {
             2 => config::set("style", "solid"),
             3 => flag("dock_zoom", c.zoom),
             4 => flag("dock_preview", c.preview),
+            9 => flag("dock_desktop", c.desktop),
             5 => flag("block", c.block),
             6 => config::set("taskbar", if c.hide_taskbar { "keep" } else { "hide" }),
             7 => {
@@ -1474,6 +1576,7 @@ impl App {
                 Win::Dock => self.dock.area,
                 Win::Tip => self.tip.surface.area,
                 Win::Panel => self.panel.surface.area,
+                Win::Row => RECT::default(),
             };
             let at = ((p.x - area.left) as f32 / self.screen.s, (p.y - area.top) as f32 / self.screen.s);
             match win {
@@ -1543,12 +1646,8 @@ impl App {
             WM_APPBAR if w.0 as u32 == ABN_FULLSCREENAPP => self.check_fullscreen(),
             WM_APPBAR => {}
             WM_DISPLAYCHANGE | WM_DPICHANGED if win == Win::Bar => {
-                self.end_slides();
-                self.screen = Screen::read();
-                self.bar_show = Spring::at(0.0);
-                self.dock_show = Spring::at(0.0);
-                self.arrange_all()?;
-                self.apply_style();
+                self.screen_at = Some(Instant::now() + Duration::from_millis(400));
+                self.check_fullscreen();
             }
             WM_DISPLAYCHANGE | WM_DPICHANGED => {}
             _ if m == config::changed_message() => self.reload()?,
@@ -1563,6 +1662,7 @@ impl App {
             _ => match win {
                 Win::Bar => self.bar_event(m, w),
                 Win::Dock => self.dock_event(m, w)?,
+                Win::Row => self.row_event(m),
                 _ => self.pop_event(win, m),
             },
         }
@@ -1585,7 +1685,8 @@ impl App {
         let panel = self.panel.open() && self.panel.content.is_panel();
         let tip = self.tip.open() || !matches!(self.hold, Hold::None);
         let hold = if self.cfg.place == Place::Dock { [panel || tip; 2] } else { [panel, tip] };
-        let m = self.screen.m;
+        // The game's own mode, while it has one.
+        let m = if self.screen_at.is_some() { Screen::read().m } else { self.screen.m };
         let room = [0, 1].map(|i| self.watch[i].check(m, zones[i], hold[i]));
         if self.cfg.fullscreen_hide {
             self.watch[0].leave(m);
@@ -1594,6 +1695,13 @@ impl App {
             let was = (self.hidden(), self.bar_on(), self.dock_on());
             let full = self.full();
             self.room = room;
+            if full != self.full() {
+                log(if full { "full screen ends" } else { "full screen begins" });
+                self.place_row();
+            }
+            if full && !self.full() {
+                fullscreen::set_unseen(self.bar_in, None);
+            }
             if was != (self.hidden(), self.bar_on(), self.dock_on()) {
                 self.show_windows();
                 self.dirty_all();
@@ -1607,6 +1715,51 @@ impl App {
         }
     }
 
+    /// Looks once a second whether what should be on the desktop really is.
+    fn keep_shown(&mut self) {
+        let on = [self.bar_on(), self.dock_on()];
+        let lost = (0..2).any(|n| {
+            let (h, show) = [(self.bar.hwnd, &self.bar_show), (self.dock.hwnd, &self.dock_show)][n];
+            on[n] && !self.slides(n) && !self.slide[n].active() && (!self.up[n] || show.to < 1.0 || !unsafe { IsWindowVisible(h) }.as_bool())
+        });
+        if lost {
+            log("a part was missing and is shown again");
+            self.show_windows();
+            self.dirty_all();
+        }
+    }
+
+    /// A game in full screen changes the display mode and changes it back. Rebuilding everything
+    /// for that would disturb both switches, so only a mode that stays counts.
+    fn new_screen(&mut self, now: Instant) -> Result<()> {
+        let new = Screen::read();
+        if new == self.screen {
+            self.screen_at = None;
+            if !self.strips_hold() {
+                self.strips.iter_mut().for_each(|s| s.again());
+            }
+        } else if self.full() {
+            self.screen_at = Some(now + Duration::from_millis(500));
+        } else {
+            self.screen_at = None;
+            log(&format!("screen {:?}, scale {}", new.m, new.s));
+            self.end_slides();
+            self.screen = new;
+            self.bar_show = Spring::at(0.0);
+            self.dock_show = Spring::at(0.0);
+            self.arrange_all()?;
+            self.apply_style();
+        }
+        Ok(())
+    }
+    /// Whether Windows still keeps other windows out of our strips.
+    fn strips_hold(&self) -> bool {
+        let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let _ = unsafe { GetMonitorInfoW(MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY), &mut mi) };
+        let mut r = RECT::default();
+        self.strips.iter().filter_map(|s| s.rect()).all(|s| !unsafe { IntersectRect(&mut r, &s, &mi.rcWork) }.as_bool())
+    }
+
     fn window_event(&mut self, e: u32, h: isize) {
         let now = Instant::now();
         let hwnd = HWND(h as _);
@@ -1617,9 +1770,27 @@ impl App {
                 }
                 return;
             }
-            EVENT_SYSTEM_MOVESIZESTART if self.cfg.block && !self.full() => return block::begin(hwnd, self.free(), self.screen.m),
+            EVENT_SYSTEM_MOVESIZESTART if self.cfg.block && !self.full() => {
+                let free = self.free();
+                block::begin(hwnd, free, self.screen.m);
+                // Without a strip at the top the choice Windows itself offers can be reached.
+                if free.top > self.screen.m.top && block::moving().is_some() {
+                    if let Err(e) = self.layouts.prepare(free, self.cfg.edge, self.screen.s) {
+                        log(&format!("layouts: {e}"));
+                    }
+                }
+                return;
+            }
             EVENT_SYSTEM_MOVESIZEEND => {
+                // Esc ends it as well, with the button still down and the window back in its place.
+                let to = self.layouts.drop().filter(|_| !block::dragging());
                 block::end();
+                if let Some(to) = to {
+                    self.recent.retain(|r| *r != h);
+                    self.recent.insert(0, h);
+                    layouts::put(hwnd, to, self.layouts.free());
+                    return;
+                }
                 // After Windows has finished snapping.
                 self.push_at = Some((now + Duration::from_millis(180), h, true));
                 return;
@@ -1682,6 +1853,7 @@ impl App {
                 taskbar::keep_hidden();
             }
             self.check_fullscreen();
+            self.keep_shown();
             self.follow_island();
         }
         if self.refresh_at.is_some_and(|t| t <= now) {
@@ -1700,16 +1872,26 @@ impl App {
             for w in self.slide.iter().filter_map(|s| s.wait(now)) {
                 wait = wait.min(w);
             }
+            if self.proof.iter().any(|p| matches!(p, Proof::Open { since: Some(_), .. })) {
+                wait = wait.min(Duration::from_millis(8));
+            }
         }
-        if let Some((t, h, bottom)) = self.push_at.filter(|p| p.0 <= now) {
-            let _ = t;
+        if self.screen_at.is_some_and(|t| t <= now) {
+            self.new_screen(now)?;
+        }
+        if let Some((_, h, bottom)) = self.push_at.filter(|p| p.0 <= now) {
             self.push_at = None;
-            if self.cfg.block && !self.full() {
+            if block::animated() {
+                self.push_at = Some((now + Duration::from_millis(100), h, bottom));
+            } else if self.cfg.block && !self.full() {
                 block::push_out(HWND(h as _), self.free(), self.screen.m, bottom);
             }
         }
         if block::check() {
             wait = wait.min(Duration::from_millis(40));
+            if self.layouts.follow(self.screen.s)? {
+                wait = wait.min(Duration::from_millis(12));
+            }
         }
         if let Some(t) = self.exposed {
             if snap::tool_in_front() {
@@ -1758,6 +1940,11 @@ impl App {
                 self.panel.close();
             }
             wait = wait.min(Duration::from_millis(50));
+        }
+
+        self.away.step(now);
+        if let Some(w) = self.away.wait(now) {
+            wait = wait.min(w);
         }
 
         let mut moving = [false; 4];
@@ -1849,7 +2036,11 @@ impl App {
                 _ => self.panel.surface.dirty = false,
             }
         }
-        let busy = (0..4).any(|i| on[i] && moving[i]);
+        if !self.counts && !self.full() {
+            self.counts = [&self.bar, &self.dock].iter().any(|s| s.ink.as_ref().and_then(|i| i.g.shown()).is_some_and(|c| c.0 > 0));
+        }
+        let mut busy = (0..4).any(|i| on[i] && moving[i]);
+        busy |= self.layouts.step(dt, r);
         if self.room.contains(&State::Called) {
             let shown = self.dock.ink.as_ref().and_then(|i| i.g.shown());
             self.pace.frame(moving[1], shown);
@@ -1857,7 +2048,7 @@ impl App {
         if busy {
             return Ok(Duration::from_millis(4).saturating_sub(now.elapsed()));
         }
-        for t in [self.refresh_at, self.push_at.map(|p| p.0)].into_iter().flatten() {
+        for t in [self.refresh_at, self.screen_at, self.push_at.map(|p| p.0)].into_iter().flatten() {
             wait = wait.min(due(t) + Duration::from_millis(1));
         }
         Ok(wait)
@@ -1956,6 +2147,15 @@ impl App {
     }
 }
 
+/// Whether a part that came out over a program in full screen can be seen there.
+#[derive(Clone, Copy, Default)]
+enum Proof {
+    #[default]
+    Done,
+    /// Count of pictures on screen before it came out, and since when it should be visible.
+    Open { before: u32, since: Option<Instant> },
+}
+
 /// How smoothly we move over a program in full screen, for the log.
 #[derive(Default)]
 struct Pace {
@@ -2035,9 +2235,12 @@ fn run(prefix: &[&str]) -> Result<()> {
         let mut style = base | WS_EX_TRANSPARENT | WS_EX_NOREDIRECTIONBITMAP;
         if cfg!(feature = "shots") {
             // Wine shows neither layered nor composed Direct3D windows.
-            style &= !(WS_EX_LAYERED | WS_EX_NOREDIRECTIONBITMAP);
+            style &= !WS_EX_NOREDIRECTIONBITMAP;
+            if std::env::var_os("ULTRA_TEST_CLICKS").is_none() {
+                style &= !WS_EX_LAYERED;
+            }
         }
-        let mut wins = [HWND::default(); 8];
+        let mut wins = [HWND::default(); 9];
         // The input window of the bar comes first in the search for the class, see `CLASS`.
         for (n, (win, name)) in [(Win::Bar, w!("Ultra Bar")), (Win::Dock, w!("Ultra Dock")), (Win::Tip, w!("Ultra Preview")), (Win::Panel, w!("Ultra Panel"))].into_iter().enumerate() {
             // Drawing happens in a click-through window, an invisible one of the exact size takes the mouse.
@@ -2048,11 +2251,19 @@ fn run(prefix: &[&str]) -> Result<()> {
             INPUTS.with_borrow_mut(|i| i.push((input.0 as isize, win)));
             (wins[n * 2], wins[n * 2 + 1]) = (render, input);
         }
+        wins[8] = CreateWindowExW(style, class, w!("Ultra Layouts"), WS_POPUP, 0, 0, 1, 1, None, None, Some(inst.into()), None)?;
+        let _ = SetLayeredWindowAttributes(wins[8], COLORREF(0), 255, LWA_ALPHA);
         if let Err(e) = snap::listen(wins[1]) {
             log(&format!("screenshot keys: {e}"));
         }
 
+        let row = CreateWindowExW(base & !WS_EX_TOPMOST, class, w!("Ultra Dock Row"), WS_POPUP, 0, 0, 1, 1, None, None, Some(inst.into()), None)?;
+        SetLayeredWindowAttributes(row, COLORREF(0), 1, LWA_ALPHA)?;
+        INPUTS.with_borrow_mut(|i| i.push((row.0 as isize, Win::Row)));
+
         let mut app = App::new(wins)?;
+        app.row = row;
+        app.place_row();
         // Only now, so that the taskbar and the strips were set up without a detour.
         tray::start(wins[1], WM_TRAYICONS);
         let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };

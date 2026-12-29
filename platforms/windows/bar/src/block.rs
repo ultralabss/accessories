@@ -14,6 +14,8 @@ struct Drag {
     screen: RECT,
     /// Where the pointer may go, top and bottom.
     limit: (i32, i32),
+    /// Moved, not resized.
+    moved: bool,
     hook: HWINEVENTHOOK,
 }
 thread_local!(static DRAG: RefCell<Option<Drag>> = const { RefCell::new(None) });
@@ -29,11 +31,14 @@ pub fn frame(h: HWND) -> RECT {
     r
 }
 
+fn resizing(win: RECT, p: POINT) -> bool {
+    let near = 9;
+    p.x < win.left + near || p.x >= win.right - near || p.y >= win.bottom - near || p.y < win.top + 4
+}
+
 /// Pointer limits for a window grabbed at `p`. Only the strips count, so a side without one stays open.
 fn limits(win: RECT, p: POINT, free: RECT, screen: RECT) -> (i32, i32) {
-    let near = 9;
-    let resizing = p.x < win.left + near || p.x >= win.right - near || p.y >= win.bottom - near || p.y < win.top + 4;
-    let (above, below) = if resizing { (0, 0) } else { (p.y - win.top, win.bottom - p.y) };
+    let (above, below) = if resizing(win, p) { (0, 0) } else { (p.y - win.top, win.bottom - p.y) };
     let top = if free.top > screen.top { free.top + above } else { screen.top };
     let bottom = if free.bottom < screen.bottom { free.bottom - below } else { screen.bottom - 1 };
     let bottom = bottom.min(screen.bottom - 1);
@@ -94,13 +99,13 @@ pub fn begin(h: HWND, free: RECT, screen: RECT) {
         // A maximized window shrinks under the pointer when it is pulled down, so only the pointer counts.
         let limit = if IsZoomed(h).as_bool() { (free.top.max(screen.top), screen.bottom - 1) } else { limits(win, p, free, screen) };
         let hook = SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, None, Some(moved), pid, tid, WINEVENT_OUTOFCONTEXT);
-        let d = Drag { hwnd: h, screen, limit, hook };
+        let d = Drag { hwnd: h, screen, limit, moved: IsZoomed(h).as_bool() || !resizing(win, p), hook };
         clip(&d);
         DRAG.set(Some(d));
     }
 }
 
-fn dragging() -> bool {
+pub fn dragging() -> bool {
     // Either button, because they may be swapped.
     unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) < 0 || GetAsyncKeyState(VK_RBUTTON.0 as i32) < 0 }
 }
@@ -114,6 +119,11 @@ pub fn end() -> Option<HWND> {
     })
 }
 
+/// The window that is being moved and the highest place the pointer can reach.
+pub fn moving() -> Option<(HWND, i32)> {
+    DRAG.with_borrow(|d| d.as_ref().filter(|d| d.moved && dragging()).map(|d| (d.hwnd, d.limit.0)))
+}
+
 /// Called often during a drag: the pointer must never stay held after the button is up.
 pub fn check() -> bool {
     let on = DRAG.with_borrow(|d| d.is_some());
@@ -122,6 +132,11 @@ pub fn check() -> bool {
         return false;
     }
     on
+}
+
+/// Whether the window look animates a window into its new place just now.
+pub fn animated() -> bool {
+    unsafe { FindWindowW(windows::core::w!("UltraFrameStage"), None).is_ok_and(|h| IsWindowVisible(h).as_bool()) }
 }
 
 /// Moves a window that lies in a strip out of it.

@@ -148,6 +148,9 @@ impl Strip {
         }
         self.rect = new;
     }
+    pub fn rect(&self) -> Option<RECT> {
+        self.rect
+    }
     /// Explorer has restarted and forgotten everything.
     pub fn again(&mut self) {
         if let Some(rc) = self.rect.take() {
