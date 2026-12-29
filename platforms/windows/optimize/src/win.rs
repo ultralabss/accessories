@@ -1,0 +1,421 @@
+//! Windows itself: registry, services, scheduled tasks, apps, restore point and the administrator process.
+use crate::{
+    engine::{run, Change, Part, Res, System},
+    tweaks::Root,
+    Load, Val,
+};
+use std::cell::OnceCell;
+use windows::{
+    core::{w, BSTR, HSTRING, PCWSTR, PWSTR},
+    Management::Deployment::{DeploymentOptions, PackageManager},
+    Win32::{
+        Foundation::*,
+        Security::{Authorization::*, *},
+        System::{Com::*, LibraryLoader::*, ProcessStatus::*, Registry::*, Restore::*, Services::*, TaskScheduler::*, Threading::*, Variant::VARIANT},
+        UI::{Shell::*, WindowsAndMessaging::*},
+    },
+};
+use windows_registry::{Key, Type, CURRENT_USER, LOCAL_MACHINE, USERS};
+
+const STORE: &str = r"Software\Ultra Accessories\Optimize";
+
+fn text(e: windows::core::Error) -> String {
+    let m = e.message();
+    if m.is_empty() { format!("0x{:08X}", e.code().0) } else { m }
+}
+fn missing(e: &windows::core::Error) -> bool {
+    e.code() == ERROR_FILE_NOT_FOUND.to_hresult() || e.code() == ERROR_PATH_NOT_FOUND.to_hresult()
+}
+
+pub struct Windows {
+    sid: String,
+    /// The process with administrator rights, which may belong to another account than the user.
+    elevated: bool,
+    tasks: OnceCell<Option<ITaskService>>,
+}
+
+pub fn system() -> Res<Windows> {
+    // Fails harmlessly when the thread already uses COM in another way.
+    let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+    Ok(Windows { sid: sid().map_err(text)?, elevated: false, tasks: OnceCell::new() })
+}
+
+/// The account this process runs as.
+fn sid() -> windows::core::Result<String> {
+    unsafe {
+        let mut token = HANDLE::default();
+        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token)?;
+        // Aligned for TOKEN_USER, with room for the longest SID.
+        let mut buf = [0u64; 32];
+        let mut len = 0;
+        let r = GetTokenInformation(token, TokenUser, Some(buf.as_mut_ptr().cast()), size_of_val(&buf) as u32, &mut len);
+        let _ = CloseHandle(token);
+        r?;
+        let mut s = PWSTR::null();
+        ConvertSidToStringSidW((*buf.as_ptr().cast::<TOKEN_USER>()).User.Sid, &mut s)?;
+        let out = s.to_string().unwrap_or_default();
+        LocalFree(Some(HLOCAL(s.0.cast())));
+        Ok(out)
+    }
+}
+
+impl Windows {
+    fn place(&self, root: Root, path: &str) -> (&'static Key, String) {
+        match root {
+            Root::Machine => (LOCAL_MACHINE, path.into()),
+            Root::UserPolicy if self.elevated => (USERS, format!(r"{}\{path}", self.sid)),
+            Root::User | Root::UserPolicy => (CURRENT_USER, path.into()),
+        }
+    }
+    /// Backups of admin changes lie below HKLM, so programs without rights cannot plant values there.
+    fn store(&self, part: Part, key: &str) -> (&'static Key, String) {
+        match part {
+            Part::User => (CURRENT_USER, STORE.into()),
+            Part::Admin if key.starts_with("policy") => (LOCAL_MACHINE, format!(r"{STORE}\{}", self.sid)),
+            Part::Admin => (LOCAL_MACHINE, STORE.into()),
+        }
+    }
+    fn scheduler(&self) -> Option<&ITaskService> {
+        self.tasks
+            .get_or_init(|| unsafe {
+                let s: ITaskService = CoCreateInstance(&TaskScheduler, None, CLSCTX_INPROC_SERVER).ok()?;
+                let none = VARIANT::default();
+                s.Connect(&none, &none, &none, &none).ok()?;
+                Some(s)
+            })
+            .as_ref()
+    }
+    fn find_task(&self, path: &str) -> Option<IRegisteredTask> {
+        unsafe { self.scheduler()?.GetFolder(&BSTR::from(r"\")).ok()?.GetTask(&BSTR::from(path)).ok() }
+    }
+}
+
+/// Deletes keys left without content, but never the first three levels.
+fn prune(root: &Key, path: &str) {
+    let mut path = path;
+    while path.matches('\\').count() >= 3 {
+        let empty = root.open(path).is_ok_and(|k| k.keys().is_ok_and(|mut i| i.next().is_none()) && k.values().is_ok_and(|mut i| i.next().is_none()));
+        if !empty || unsafe { RegDeleteKeyW(HKEY(root.as_raw()), &HSTRING::from(path)) }.is_err() {
+            return;
+        }
+        let Some((parent, _)) = path.rsplit_once('\\') else { return };
+        path = parent;
+    }
+}
+
+impl System for Windows {
+    fn get(&self, root: Root, path: &str, name: &str) -> Res<Val> {
+        let (root, path) = self.place(root, path);
+        match root.open(&path).and_then(|k| k.get_value(name)) {
+            Ok(v) => Ok(Val::Raw(v.ty().into(), v.to_vec())),
+            Err(e) if missing(&e) => Ok(Val::Absent),
+            Err(e) => Err(text(e)),
+        }
+    }
+    fn put(&self, root: Root, path: &str, name: &str, v: &Val) -> Res<()> {
+        let (root, path) = self.place(root, path);
+        match v {
+            Val::Raw(ty, bytes) => root.create(&path).and_then(|k| k.set_bytes(name, Type::from(*ty), bytes)).map_err(text),
+            Val::Absent => {
+                match root.options().read().write().open(&path).and_then(|k| k.remove_value(name)) {
+                    Err(e) if !missing(&e) => return Err(text(e)),
+                    _ => {}
+                }
+                prune(root, &path);
+                Ok(())
+            }
+        }
+    }
+    fn service(&self, name: &str) -> Res<Option<u32>> {
+        match LOCAL_MACHINE.open(format!(r"SYSTEM\CurrentControlSet\Services\{name}")).and_then(|k| k.get_u32("Start")) {
+            Ok(n) => Ok(Some(n)),
+            Err(e) if missing(&e) => Ok(None),
+            Err(e) => Err(text(e)),
+        }
+    }
+    fn set_service(&self, name: &str, start: u32) -> Res<()> {
+        let done = unsafe {
+            (|| {
+                let scm = OpenSCManagerW(None, None, SC_MANAGER_CONNECT)?;
+                let r = (|| {
+                    let s = OpenServiceW(scm, &HSTRING::from(name), SERVICE_CHANGE_CONFIG | SERVICE_START | SERVICE_STOP)?;
+                    let r = ChangeServiceConfigW(s, ENUM_SERVICE_TYPE(SERVICE_NO_CHANGE), SERVICE_START_TYPE(start), SERVICE_ERROR(SERVICE_NO_CHANGE), None, None, None, None, None, None, None);
+                    if r.is_ok() && start == 4 {
+                        // When it does not stop now, it will not come back after the restart.
+                        let _ = ControlService(s, SERVICE_CONTROL_STOP, &mut SERVICE_STATUS::default());
+                    }
+                    if r.is_ok() && start == 2 {
+                        let _ = StartServiceW(s, None);
+                    }
+                    let _ = CloseServiceHandle(s);
+                    r
+                })();
+                let _ = CloseServiceHandle(scm);
+                r
+            })()
+        };
+        // Some services refuse the manager but follow the registry after a restart.
+        done.or_else(|_: windows::core::Error| LOCAL_MACHINE.options().write().open(format!(r"SYSTEM\CurrentControlSet\Services\{name}"))?.set_u32("Start", start)).map_err(text)
+    }
+    fn task(&self, path: &str) -> Res<Option<bool>> {
+        Ok(self.find_task(path).and_then(|t| unsafe { t.Enabled() }.ok()).map(|b| b.as_bool()))
+    }
+    fn set_task(&self, path: &str, enabled: bool) -> Res<()> {
+        let t = self.find_task(path).ok_or("the task is gone")?;
+        unsafe { t.SetEnabled(VARIANT_BOOL::from(enabled)) }.map_err(text)
+    }
+    fn saved(&self, part: Part, key: &str) -> Option<String> {
+        let (root, path) = self.store(part, key);
+        root.open(path).and_then(|k| k.get_string(key)).ok()
+    }
+    fn save(&self, part: Part, key: &str, v: Option<&str>) -> Res<()> {
+        let (root, path) = self.store(part, key);
+        let k = root.create(path).map_err(text)?;
+        match v {
+            Some(v) => k.set_string(key, v).map_err(text),
+            None => k.remove_value(key).or_else(|e| if missing(&e) { Ok(()) } else { Err(text(e)) }),
+        }
+    }
+}
+
+pub fn build() -> u32 {
+    windows_version::OsVersion::current().build
+}
+
+// The administrator process
+
+/// Runs this program again with administrator rights and waits for it.
+pub fn ask_admin(change: Change, ids: &[&str]) -> Res<Vec<String>> {
+    let exe = HSTRING::from(std::env::current_exe().map_err(|e| e.to_string())?.as_path());
+    let verb = match change {
+        Change::On => "on",
+        Change::Off => "off",
+        Change::Undo => "undo",
+    };
+    let args = HSTRING::from(format!("--optimize {verb} {} {}", sid().map_err(text)?, ids.join(",")));
+    let code = unsafe {
+        let mut i = SHELLEXECUTEINFOW {
+            cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+            fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
+            // Windows shows the question in front only for the active window.
+            hwnd: GetForegroundWindow(),
+            lpVerb: w!("runas"),
+            lpFile: PCWSTR(exe.as_ptr()),
+            lpParameters: PCWSTR(args.as_ptr()),
+            nShow: SW_HIDE.0,
+            ..Default::default()
+        };
+        ShellExecuteExW(&mut i).map_err(|e| if e.code() == ERROR_CANCELLED.to_hresult() { "cancelled".into() } else { text(e) })?;
+        WaitForSingleObject(i.hProcess, INFINITE);
+        let mut code = 1;
+        let r = GetExitCodeProcess(i.hProcess, &mut code);
+        let _ = CloseHandle(i.hProcess);
+        r.map_err(text)?;
+        code
+    };
+    match code {
+        0 => Ok(vec![]),
+        3 => Ok(LOCAL_MACHINE.open(STORE).and_then(|k| k.get_multi_string("Errors")).unwrap_or_default()),
+        n => Err(format!("administrator process failed ({n})")),
+    }
+}
+
+/// Exit codes: 0 done, 3 done with errors listed in the registry, others: nothing was changed.
+pub fn elevated(change: Change, sid: &str, ids: &[&str]) -> i32 {
+    if !unsafe { IsUserAnAdmin() }.as_bool() {
+        return 5;
+    }
+    // The user is signed in, so their part of the registry is loaded.
+    if USERS.open(sid).is_err() {
+        return 6;
+    }
+    let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+    let Ok(store) = LOCAL_MACHINE.create(STORE) else { return 7 };
+    if change == Change::On && restore_point().is_none() {
+        let _ = store.set_u32("RestorePoint", create_restore_point().is_some() as u32);
+    }
+    let s = Windows { sid: sid.into(), elevated: true, tasks: OnceCell::new() };
+    let errors = run(ids, change, Part::Admin, &s);
+    if errors.is_empty() {
+        let _ = store.remove_value("Errors");
+        return 0;
+    }
+    let _ = store.set_multi_string("Errors", &errors.iter().map(String::as_str).collect::<Vec<_>>());
+    3
+}
+
+pub fn restore_point() -> Option<bool> {
+    LOCAL_MACHINE.open(STORE).and_then(|k| k.get_u32("RestorePoint")).ok().map(|n| n == 1)
+}
+
+/// `None` when system protection is off or fails. The library is loaded only here and only from System32:
+/// next to the program, in Downloads, anybody could put a file of that name.
+fn create_restore_point() -> Option<()> {
+    type Set = unsafe extern "system" fn(*const RESTOREPOINTINFOW, *mut STATEMGRSTATUS) -> windows::core::BOOL;
+    unsafe {
+        allow_restore_service().ok()?;
+        let dll = LoadLibraryExW(w!("srclient.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok()?;
+        let set: Set = std::mem::transmute(GetProcAddress(dll, windows::core::s!("SRSetRestorePointW"))?);
+        let mut info = RESTOREPOINTINFOW { dwEventType: BEGIN_SYSTEM_CHANGE, dwRestorePtType: MODIFY_SETTINGS, ..Default::default() };
+        let mut name = [0u16; 256];
+        for (to, c) in name.iter_mut().zip("Ultra Accessories".encode_utf16()) {
+            *to = c;
+        }
+        info.szDescription = name;
+        let mut st = STATEMGRSTATUS::default();
+        if !set(&info, &mut st).as_bool() {
+            return None;
+        }
+        info.dwEventType = END_SYSTEM_CHANGE;
+        info.llSequenceNumber = st.llSequenceNumber;
+        let _ = set(&info, &mut st);
+        Some(())
+    }
+}
+
+/// The restore service calls back into this process; COM refuses it without this.
+unsafe fn allow_restore_service() -> windows::core::Result<()> {
+    // Local execute for: local service, network service, this user, system, administrators.
+    let mut from = PSECURITY_DESCRIPTOR::default();
+    ConvertStringSecurityDescriptorToSecurityDescriptorW(w!("O:BAG:BAD:(A;;3;;;LS)(A;;3;;;NS)(A;;3;;;PS)(A;;3;;;SY)(A;;3;;;BA)"), SDDL_REVISION_1, &mut from, None)?;
+    // COM wants the form with pointers instead of offsets. `from` is never freed, because these point into it.
+    let (mut dacl, mut owner, mut group) = (std::ptr::null_mut(), PSID::default(), PSID::default());
+    let (mut present, mut default) = (false.into(), false.into());
+    GetSecurityDescriptorDacl(from, &mut present, &mut dacl, &mut default)?;
+    GetSecurityDescriptorOwner(from, &mut owner, &mut default)?;
+    GetSecurityDescriptorGroup(from, &mut group, &mut default)?;
+    let mut sd = SECURITY_DESCRIPTOR::default();
+    let p = PSECURITY_DESCRIPTOR((&raw mut sd).cast());
+    InitializeSecurityDescriptor(p, 1)?;
+    SetSecurityDescriptorDacl(p, true, Some(dacl), false)?;
+    SetSecurityDescriptorOwner(p, Some(owner), false)?;
+    SetSecurityDescriptorGroup(p, Some(group), false)?;
+    CoInitializeSecurity(Some(p), -1, None, None, RPC_C_AUTHN_LEVEL_PKT_PRIVACY, RPC_C_IMP_LEVEL_IDENTIFY, None, EOLE_AUTHENTICATION_CAPABILITIES(EOAC_DISABLE_AAA.0 | EOAC_NO_CUSTOM_MARSHAL.0), None)
+}
+
+/// Lets open programs notice what they can without a restart.
+pub fn tell_windows() {
+    unsafe {
+        for what in [w!("ImmersiveColorSet"), w!("Policy")] {
+            SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, WPARAM(0), LPARAM(what.as_ptr() as isize), SMTO_ABORTIFHUNG, 100, None);
+        }
+        SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None);
+    }
+}
+
+// Apps
+
+const REMOVED: &str = r"Software\Ultra Accessories\Optimize\Apps";
+
+const COPILOT: &str = "Microsoft.Copilot";
+/// Newer Copilot is an ordinary desktop program instead of a Store package.
+fn desktop_copilot() -> bool {
+    LOCAL_MACHINE.open(r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Microsoft Copilot").is_ok()
+}
+fn open(what: &str) -> Res<()> {
+    let r = unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(what), None, None, SW_SHOWNORMAL) };
+    if r.0 as isize > 32 { Ok(()) } else { Err(text(windows::core::Error::from_thread())) }
+}
+
+/// Names of the Store packages of this user.
+pub fn installed() -> Vec<String> {
+    let mut all: Vec<String> = (|| {
+        let all = PackageManager::new()?.FindPackagesByUserSecurityId(&HSTRING::new())?;
+        windows::core::Result::Ok(all.into_iter().filter_map(|p| Some(p.Id().ok()?.Name().ok()?.to_string())).collect())
+    })()
+    .unwrap_or_default();
+    if desktop_copilot() {
+        all.push(COPILOT.into());
+    }
+    all
+}
+pub fn removed() -> Vec<String> {
+    CURRENT_USER.open(REMOVED).and_then(|k| Ok(k.values()?.map(|v| v.0).collect())).unwrap_or_default()
+}
+pub fn remove_app(package: &str) -> Res<()> {
+    system()?;
+    (|| {
+        let m = PackageManager::new()?;
+        for p in m.FindPackagesByUserSecurityId(&HSTRING::new())? {
+            let id = p.Id()?;
+            if id.Name()? != package {
+                continue;
+            }
+            CURRENT_USER.create(REMOVED)?.set_string(package, id.FamilyName()?.to_string())?;
+            m.RemovePackageAsync(&id.FullName()?)?.join()?.ExtendedErrorCode()?.ok()?;
+        }
+        windows::core::Result::Ok(())
+    })()
+    .map_err(text)?;
+    if package == COPILOT && desktop_copilot() { open("ms-settings:appsfeatures") } else { Ok(()) }
+}
+pub fn restore_app(package: &str) -> Res<bool> {
+    system()?;
+    let k = CURRENT_USER.options().read().write().open(REMOVED).map_err(text)?;
+    let family = k.get_string(package).map_err(text)?;
+    // Windows often keeps the files, and then this works without internet.
+    let done = (|| {
+        let m = PackageManager::new()?;
+        m.RegisterPackageByFamilyNameAndOptionalPackagesAsync(&HSTRING::from(&family), None, DeploymentOptions::None, None, None)?.join()?.ExtendedErrorCode()?.ok()
+    })();
+    if done.is_ok() {
+        let _ = k.remove_value(package);
+        return Ok(false);
+    }
+    open(&format!("ms-windows-store://pdp/?PFN={family}")).map(|_| true)
+}
+
+// Load
+
+pub fn load() -> Load {
+    let mut p = PERFORMANCE_INFORMATION::default();
+    let _ = unsafe { K32GetPerformanceInfo(&mut p, size_of::<PERFORMANCE_INFORMATION>() as u32) };
+    let used = p.PhysicalTotal.saturating_sub(p.PhysicalAvailable) as u64 * p.PageSize as u64;
+    Load { processes: p.ProcessCount, memory_mb: (used >> 20) as u32 }
+}
+pub fn load_before() -> Option<Load> {
+    let k = CURRENT_USER.open(STORE).ok()?;
+    Some(Load { processes: k.get_u32("ProcessesBefore").ok()?, memory_mb: k.get_u32("MemoryBefore").ok()? })
+}
+pub fn remember_load(l: Option<Load>) {
+    let Ok(k) = CURRENT_USER.create(STORE) else { return };
+    let _ = match l {
+        Some(l) => k.set_u32("ProcessesBefore", l.processes).and(k.set_u32("MemoryBefore", l.memory_mb)),
+        None => k.remove_value("ProcessesBefore").and(k.remove_value("MemoryBefore")),
+    };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{engine::{status, Status}, tweaks::TWEAKS};
+
+    /// Changes the real registry of the account and machine, so only for a throwaway Windows or Wine:
+    /// `ULTRA_OPTIMIZE_REAL=1 cargo test`.
+    #[test]
+    fn real_registry() {
+        if std::env::var_os("ULTRA_OPTIMIZE_REAL").is_none() {
+            return;
+        }
+        let user = system().unwrap();
+        let admin = Windows { sid: sid().unwrap(), elevated: true, tasks: OnceCell::new() };
+        let ids: Vec<&str> = TWEAKS.iter().map(|t| t.id).collect();
+        let look = || TWEAKS.iter().flat_map(|t| t.actions).map(|a| match a {
+            crate::tweaks::Action::Reg { root, path, name, .. } => format!("{:?}", user.get(*root, path, name)),
+            crate::tweaks::Action::Service { name, .. } => format!("{:?}", user.service(name)),
+            crate::tweaks::Action::Task(p) => format!("{:?}", user.task(p)),
+        }).collect::<Vec<_>>();
+        let before = look();
+        assert_eq!(run(&ids, Change::On, Part::Admin, &admin), Vec::<String>::new());
+        assert_eq!(run(&ids, Change::On, Part::User, &user), Vec::<String>::new());
+        for t in TWEAKS {
+            assert!(matches!(status(t, &user).unwrap(), Status::On | Status::Missing), "{}", t.id);
+        }
+        assert_ne!(before, look());
+        assert!(run(&ids, Change::Undo, Part::Admin, &admin).is_empty());
+        assert!(run(&ids, Change::Undo, Part::User, &user).is_empty());
+        assert_eq!(before, look());
+        assert!(CURRENT_USER.open(r"Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}").is_err(), "empty keys are gone");
+        assert!(load().processes > 0 && load().memory_mb > 0);
+    }
+}

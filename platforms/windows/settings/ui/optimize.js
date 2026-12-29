@@ -1,0 +1,197 @@
+"use strict";
+// The page that turns off what Windows adds: Copilot, telemetry, ads, background work.
+// Loaded after app.js; it adds itself to PAGES and TEXT. The switches themselves are in platforms/windows/optimize.
+{
+  // [Slovak name, English name, Slovak note, English note]
+  const ITEMS = {
+    copilot: ["Vypnúť Copilot", "Turn off Copilot", "Zmizne z lišty a z ponuky pravého tlačidla. Samotnú appku odstrániš nižšie v zozname.", "Removes it from the taskbar and the context menu. The app itself can be removed in the list below."],
+    recall: ["Vypnúť Recall", "Turn off Recall", "Windows prestane ukladať snímky obrazovky. Doteraz uložené snímky sa zmažú natrvalo.", "Windows stops saving pictures of the screen. Those already saved are deleted for good."],
+    clicktodo: ["Vypnúť Click to Do", "Turn off Click to Do", "Ponuky AI nad textom a obrázkami na obrazovke.", "AI actions on text and pictures on the screen."],
+    aiservice: ["Nespúšťať službu AI", "Do not start the AI service", "Windows AI Fabric sa zapne, len keď ju niečo potrebuje.", "Windows AI Fabric starts only when something needs it."],
+    appai: ["Bez AI v Skicári a Poznámkovom bloku", "No AI in Paint and Notepad", "V Skicári vypne aj odstránenie pozadia.", "Also turns off background removal in Paint."],
+    browserai: ["Bez AI v Edgi a Chrome", "No AI in Edge and Chrome", "Prehliadač potom v nastaveniach píše, že ho spravuje organizácia. To je v poriadku.", "The browser then says it is managed by your organization. That is expected."],
+    telemetry: ["Obmedziť telemetriu", "Limit telemetry", "Vypne službu DiagTrack a úlohy, ktoré zbierajú údaje. Windows Home a Pro posielajú povinné minimum ďalej. Môžu prestať chodiť achievementy z Xboxu.", "Turns off the DiagTrack service and the tasks that collect data. Windows Home and Pro still send the required minimum. Xbox achievements may stop."],
+    activity: ["Vypnúť históriu aktivity", "Turn off activity history", "Štart potom neukáže najpoužívanejšie appky.", "Start then no longer shows the most used apps."],
+    adid: ["Vypnúť reklamný identifikátor", "Turn off the advertising ID"],
+    feedback: ["Nepýtať si spätnú väzbu", "Do not ask for feedback"],
+    typing: ["Neučiť sa z písania", "Do not learn from typing", "Windows si prestane dopĺňať vlastný slovník podľa toho, čo píšeš.", "Windows stops adding to its dictionary from what you type."],
+    speech: ["Vypnúť online rozpoznávanie reči", "Turn off online speech recognition", "Prestane fungovať diktovanie cez Win+H.", "Voice typing with Win+H stops working."],
+    errors: ["Neposielať hlásenia o chybách", "Do not send error reports"],
+    location: ["Vypnúť polohu", "Turn off location", "Pre všetky appky. Počasie a mapy potom nevedia, kde si, a stratený počítač sa nedá nájsť.", "For all apps. Weather and maps no longer know where you are, and a lost PC cannot be found."],
+    startads: ["Bez odporúčaní v Štarte", "No suggestions in Start"],
+    websearch: ["Hľadať bez webu a obchodu", "Search without web and Store", "Štart ukáže len appky, súbory a nastavenia z počítača.", "Start shows only apps, files and settings of this PC."],
+    tips: ["Bez tipov a ponúk v oznámeniach", "No tips and offers in notifications"],
+    settingsads: ["Bez reklám v Nastaveniach", "No ads in Settings"],
+    lockscreen: ["Bez tipov na zamknutej obrazovke", "No tips on the lock screen"],
+    autoapps: ["Neinštalovať odporúčané appky", "Do not install suggested apps"],
+    explorerads: ["Bez reklám v Prieskumníkovi", "No ads in File Explorer"],
+    edgeads: ["Bez správ a odmien v Edgi", "No news and rewards in Edge", "Edge potom v nastaveniach píše, že ho spravuje organizácia.", "Edge then says it is managed by your organization."],
+    widgets: ["Vypnúť widgety", "Turn off widgets"],
+    edgebackground: ["Edge len keď je otvorený", "Edge only while it is open", "Nespustí sa dopredu a po zavretí skončí. Píše potom, že ho spravuje organizácia.", "It does not start early and quits when closed. It then says it is managed by your organization."],
+    delivery: ["Neposielať aktualizácie iným počítačom", "Do not send updates to other PCs", "Aktualizácie sa sťahujú ďalej, len priamo od Microsoftu.", "Updates still arrive, only directly from Microsoft."],
+    maps: ["Nespúšťať službu máp", "Do not start the maps service"],
+    startupdelay: ["Spúšťať appky hneď po prihlásení", "Start apps right after sign-in", "Windows inak pred nimi chvíľu čaká.", "Windows otherwise waits a moment first."],
+    storeapps: ["Appky z obchodu nenechať na pozadí", "No Store apps in the background", "Neprídu ti oznámenia zo zavretých appiek, napríklad z WhatsAppu.", "Closed apps such as WhatsApp no longer notify you."],
+    gamedvr: ["Vypnúť nahrávanie hier", "Turn off game recording", "Vypne nahrávanie a klipy cez Xbox Game Bar.", "Turns off recording and clips with Xbox Game Bar."],
+    indexing: ["Vypnúť indexovanie súborov", "Turn off file indexing", "Menej práce pre disk, ale hľadanie súborov bude pomalé a v Outlooku neúplné.", "Less work for the disk, but searching files is slow and in Outlook incomplete."],
+    vendorapps: ["Bez appiek od výrobcov", "No apps from manufacturers", "Windows po pripojení myši či slúchadiel nestiahne ich appku. Ovládače to neovplyvní.", "Windows does not download the app of a mouse or headset you connect. Drivers are not affected."],
+    sleepnetwork: ["Bez siete počas spánku", "No network during sleep", "Šetrí batériu notebooku. Správy a hudba počas spánku nejdú.", "Saves laptop battery. No messages or music during sleep."],
+    transparency: ["Bez priehľadnosti", "No transparency", "Len okná a ponuky Windowsu. Island a dock ostanú sklenené.", "Only windows and menus of Windows. The island and dock stay glass."],
+    animations: ["Bez animácií okien", "No window animations"],
+    extensions: ["Zobraziť prípony súborov", "Show file extensions"],
+    classicmenu: ["Staré menu pravého tlačidla", "Classic context menu", "Hneď celé, bez Zobraziť ďalšie možnosti.", "Complete at once, without Show more options."],
+    endtask: ["Ukončiť úlohu z lišty", "End task from the taskbar", "Pribudne po kliknutí pravým tlačidlom na appku na lište Windowsu.", "Appears when you right-click an app on the Windows taskbar."],
+    stickykeys: ["Shift päťkrát nič nespustí", "Pressing Shift five times does nothing", "Vypne skratku, ktorá ponúka funkciu Sticky Keys.", "Turns off the shortcut for Sticky Keys."],
+    mouse: ["Vypnúť zrýchlenie myši", "Turn off mouse acceleration", "Kurzor prejde vždy rovnako, ako pohneš rukou. Hodí sa do hier.", "The pointer always moves as far as your hand. Good for games."],
+    faststartup: ["Vypínať počítač úplne", "Shut down completely", "Zapnutie trvá o niečo dlhšie, ale Windows začne načisto.", "Starting takes a little longer, but Windows starts clean."],
+    longpaths: ["Povoliť dlhé cesty k súborom", "Allow long file paths"],
+  };
+  const GROUPS = { ai: ["Umelá inteligencia", "Artificial intelligence"], privacy: ["Súkromie", "Privacy"], ads: ["Reklamy a odporúčania", "Ads and suggestions"], background: ["Na pozadí", "In the background"], comfort: ["Vzhľad a ovládanie", "Look and control"] };
+  const key = id => "opt_" + id;
+
+  Object.assign(TEXT, {
+    optimize: ["Optimalizácia", "Optimization"],
+    optBasic: ["Základná optimalizácia", "Basic optimization"],
+    optBasicNote: ["Vypne sledovanie, reklamy, Copilot a zbytočnosti na pozadí. Aktualizácií, Defendera ani ochrany pre anticheat sa nedotkne.", "Turns off tracking, ads, Copilot and needless background work. It does not touch updates, Defender or what anticheat needs."],
+    optRun: ["Zapnúť", "Turn on"],
+    optAllOn: ["Zapnutá", "On"],
+    optLeft: ["Zapne ešte", "Still to turn on:"],
+    optUndo: ["Vrátiť všetko späť", "Undo everything"],
+    optUndoNote: ["Vráti nastavenia do stavu pred prvou zmenou. Odstránené appky treba nainštalovať nižšie.", "Puts the settings back as they were before the first change. Removed apps have to be installed below."],
+    optBack: ["Vrátiť", "Undo"],
+    optSure: ["Naozaj?", "Sure?"],
+    optProcesses: ["Procesy", "Processes"],
+    optMemory: ["Obsadená pamäť", "Memory in use"],
+    optBefore: ["predtým", "before"],
+    optWait: ["Pracujem. Windows si môže vypýtať povolenie.", "Working. Windows may ask for permission."],
+    optCancelled: ["Bez povolenia sa nič nezmenilo.", "Nothing changed without permission."],
+    optRestart: ["Všetko sa prejaví po reštarte počítača.", "Everything takes effect after a restart."],
+    optNoPoint: ["Bod obnovenia sa nepodarilo vytvoriť, lebo Ochrana systému je asi vypnutá. Zmeny sa dajú vrátiť aj bez neho.", "No restore point could be made, probably because System Protection is off. The changes can be undone without it."],
+    optBroken: ["Windows to vrátil späť", "Windows changed it back"],
+    optTag: ["základ", "basic"],
+    optApps: ["Predinštalované appky", "Preinstalled apps"],
+    optAppsNote: ["Odstráni appku aj s jej údajmi. Nainštalovať sa dá znova, údaje sa už nevrátia.", "Removes the app and its data. It can be installed again, but the data is gone."],
+    optRemove: ["Odstrániť", "Remove"],
+    optInstall: ["Nainštalovať", "Install"],
+    optStore: ["Dokonči inštaláciu v Microsoft Store.", "Finish the installation in Microsoft Store."],
+    ...Object.fromEntries(Object.entries(ITEMS).map(([id, t]) => [key(id), t.slice(0, 2)])),
+    ...Object.fromEntries(Object.entries(ITEMS).filter(([, t]) => t[2]).map(([id, t]) => [key(id) + "Note", t.slice(2)])),
+    ...Object.fromEntries(Object.entries(GROUPS).map(([g, t]) => ["optGroup_" + g, t])),
+  });
+
+  // In a plain browser the page works on sample data, as in backend.js.
+  const call = window.__TAURI__ ? backend.call : (() => {
+    const group = { copilot: "ai", telemetry: "privacy", startads: "ads", widgets: "background", transparency: "comfort" };
+    const extra = ["appai", "browserai", "speech", "errors", "location", "edgeads", "storeapps", "gamedvr", "indexing", "vendorapps", "sleepnetwork"];
+    let g;
+    const items = Object.keys(ITEMS).map(id => ({ id, group: g = group[id] ?? g, on: id === "extensions", broken: false, basic: g !== "comfort" && !extra.includes(id), admin: true, restart: true }));
+    const apps = ["Copilot", "Clipchamp", "Solitaire & Casual Games", "Teams"].map(name => ({ name, package: name, installed: true }));
+    const s = { items, apps, changed: 0, restore_point: null, load: { processes: 212, memory_mb: 8120 }, load_before: null };
+    const put = (ids, on) => { for (const i of items) if (ids.includes(i.id)) i.on = on; s.changed = items.filter(i => i.on).length; };
+    const sample = {
+      optimize_state: () => structuredClone(s),
+      optimize_set: a => put(a.ids, a.on),
+      optimize_basic: () => { s.load_before = { ...s.load }; s.load = { processes: 168, memory_mb: 6340 }; put(items.filter(i => i.basic).map(i => i.id), true); },
+      optimize_undo: () => { s.load_before = null; put(items.map(i => i.id), false); },
+      optimize_remove_app: a => { apps.find(x => x.package === a.package).installed = false; },
+      optimize_restore_app: a => { apps.find(x => x.package === a.package).installed = true; return false; },
+    };
+    return async (n, a) => { await new Promise(r => setTimeout(r, 150)); return sample[n](a); };
+  })();
+
+  let data, error = "", busy = false, restart = false, sure = "", loading = false, loaded = 0;
+
+  async function load() {
+    if (loading) return;
+    loading = true;
+    try {
+      data = await call("optimize_state");
+      error = "";
+    } catch (e) {
+      error = String(e);
+    }
+    loading = false;
+    loaded = Date.now();
+    if (state) render();
+  }
+  /** One change at a time; afterwards the page shows what is really set. */
+  async function act(name, args, done) {
+    if (busy) return;
+    busy = true;
+    sure = "";
+    render();
+    let result, failed;
+    try {
+      result = await call(name, args);
+    } catch (e) {
+      failed = String(e);
+    }
+    busy = false;
+    await load();
+    if (failed) toast(failed === "cancelled" ? tr("optCancelled") : tr("failed") + failed);
+    else done?.(result);
+    render();
+  }
+  /** A button that must be pressed twice. */
+  const twice = (id, label, f, cls = "btn") => el("button", {
+    class: cls, disabled: busy, onblur: () => { if (sure === id) { sure = ""; render(); } },
+    onclick: () => { if (sure === id) f(); else { sure = id; render(); } },
+  }, tr(sure === id ? "optSure" : label));
+
+  function flip(i, on) {
+    i.on = on;
+    act("optimize_set", { ids: [i.id], on }, () => { restart ||= i.restart; });
+  }
+  const item = i => row(key(i.id), tr(key(i.id)), TEXT[key(i.id) + "Note"] && tr(key(i.id) + "Note"),
+    i.broken ? el("span", { class: "v" }, tr("optBroken")) : i.basic ? el("span", { class: "tag" }, tr("optTag")) : null,
+    toggle(tr(key(i.id)), i.on, on => flip(i, on), busy));
+
+  const gb = mb => (mb / 1024).toLocaleString(sk() ? "sk" : "en", { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + " GB";
+  const stat = (name, now, before) => el("div", { class: "stat" }, el("strong", {}, now), el("span", {}, tr(name)), before ? el("small", {}, `${tr("optBefore")} ${before}`) : null);
+
+  function body() {
+    if (!data) {
+      if (!error) load();
+      return [card(row("optLoading", error ? tr("failed") + error : "…", null, error ? el("button", { class: "btn", onclick: () => { error = ""; render(); } }, "↻") : null))];
+    }
+    // The switches can change outside this window, so look again when the page is opened later.
+    if (!busy && Date.now() - loaded > 30000) load();
+    const left = data.items.filter(i => i.basic && !i.on).length;
+    const b = data.load_before;
+    return [
+      card(
+        el("div", { class: "row stats", "data-id": "stats" }, stat("optProcesses", String(data.load.processes), b && String(b.processes)), stat("optMemory", gb(data.load.memory_mb), b && gb(b.memory_mb))),
+        row("optBasic", tr("optBasic"), tr("optBasicNote"), left ? el("span", { class: "v" }, `${tr("optLeft")} ${left}`) : null,
+          el("button", { class: "btn main", disabled: busy || !left, onclick: () => act("optimize_basic", {}, () => { restart = true; }) }, tr(left ? "optRun" : "optAllOn"))),
+        data.changed ? row("optUndo", tr("optUndo"), tr("optUndoNote"), twice("undo", "optBack", () => act("optimize_undo", {}, () => { restart = true; }))) : null,
+        busy ? row("optState", el("span", { class: "v", role: "status" }, tr("optWait"))) : restart ? row("optState", el("span", { class: "v", role: "status" }, tr("optRestart"))) : null,
+        data.restore_point === false && data.changed ? row("optNoPoint", el("span", { class: "v" }, tr("optNoPoint"))) : null,
+      ),
+      ...Object.keys(GROUPS).flatMap(g => {
+        const list = data.items.filter(i => i.group === g);
+        return list.length ? [head("optGroup_" + g), card(...list.map(item))] : [];
+      }),
+      ...(data.apps.length ? [head("optApps", "optAppsNote"), card(...data.apps.map(a => row("app_" + a.package, a.name, null, a.installed
+        ? twice(a.package, "optRemove", () => act("optimize_remove_app", { package: a.package }))
+        : el("button", { class: "btn", disabled: busy, onclick: () => act("optimize_restore_app", { package: a.package }, store => store && toast(tr("optStore"))) }, tr("optInstall")))))] : []),
+    ];
+  }
+
+  PAGES.optimize = {
+    color: "#34c759",
+    icon: '<path d="M3 11.6a5.6 5.6 0 1 1 10 0"/><path d="m8 9.2 2.6-3"/><circle class="f" cx="8" cy="9.4" r="1.1"/>',
+    finds: ["optBasic", ...Object.keys(ITEMS).map(key), "optApps"],
+    body,
+  };
+
+  // On sample data the first drawing comes before this file.
+  if (state) render();
+
+  document.head.append(el("style", {}, `
+    .stats { gap: 0; padding-block: 16px 14px; }
+    .stat { flex: 1; text-align: center; }
+    .stat strong { display: block; font-size: 25px; font-weight: 660; letter-spacing: -.025em; line-height: 1.2; font-variant-numeric: tabular-nums; }
+    .stat span { color: var(--dim); font-size: 12px; }
+    .stat small { display: block; color: var(--dim); font-size: 11.5px; }
+    .tag { color: var(--dim); font-size: 11.5px; }`));
+}
