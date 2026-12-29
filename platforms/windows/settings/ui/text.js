@@ -50,6 +50,8 @@ const TEXT = {
   search_keyNote: ["Otvorí sa namiesto ponuky Štart. Štart ostáva na Ctrl + Esc.", "Opens in place of Start. Start stays on Ctrl + Esc."],
   search_files: ["Hľadať súbory", "Find files"],
   search_filesNote: ["Hľadá len podľa názvov a nič neodosiela.", "Looks at names only and sends nothing."],
+  search_clip: ["História schránky", "Clipboard history"],
+  search_clipNote: ["Pamätá si skopírované veci, len v pamäti počítača. Heslá zo správcov hesiel vynecháva.", "Remembers what you copied, only in memory. Leaves out passwords from password managers."],
   search_web: ["Ponúknuť hľadanie na webe", "Offer web search"],
   search_webNote: ["Posledný riadok otvorí hľadanie v prehliadači.", "The last row opens the search in your browser."],
   frames: ["Okná", "Windows"],

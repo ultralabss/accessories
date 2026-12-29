@@ -68,6 +68,7 @@ message `UltraAccessories.SettingsChanged`; the others then reread the file.
 | `search` | `1`, `0`: the search box |
 | `search_key` | `1`, `0`: the Windows key opens it instead of Start |
 | `search_files` | `1`, `0` |
+| `search_clip` | `1`, `0`: clipboard history in the search |
 | `search_web` | `1`, `0`: a last row that opens the web search |
 | `settings_theme` | `auto`, `light`, `dark`: this window only |
 | `accent` | `windows` (the Windows accent color), `blue`, `purple`, `pink`, `red`, `orange`, `yellow`, `green`, `gray`: this window only |

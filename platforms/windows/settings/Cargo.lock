@@ -3475,6 +3475,7 @@ dependencies = [
 name = "ultra-search"
 version = "0.1.0"
 dependencies = [
+ "serde_json",
  "windows",
  "windows-core",
  "windows-numerics",

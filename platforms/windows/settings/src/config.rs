@@ -37,7 +37,7 @@ pub fn valid(key: &str, value: &str) -> bool {
         "visibility" => matches!(value, "always" | "edge"),
         "settings_theme" => matches!(value, "auto" | "light" | "dark"),
         "music" | "volume" | "power" | "headset" | "hover" | "fullscreen_hide" => matches!(value, "0" | "1"),
-        "dock" | "dock_zoom" | "dock_preview" | "dock_desktop" | "bar" | "weather" | "block" | "tray_menus" | "win_mac" | "win_round" | "win_grow" | "search" | "search_key" | "search_files" | "search_web" => matches!(value, "0" | "1"),
+        "dock" | "dock_zoom" | "dock_preview" | "dock_desktop" | "bar" | "weather" | "block" | "tray_menus" | "win_mac" | "win_round" | "win_grow" | "search" | "search_key" | "search_files" | "search_web" | "search_clip" => matches!(value, "0" | "1"),
         "dock_pos" => matches!(value, "bottom" | "left" | "right"),
         "dock_size" => value.parse::<u32>().is_ok_and(|n| (28..=80).contains(&n)),
         "bar_place" => matches!(value, "corner" | "island" | "dock"),
