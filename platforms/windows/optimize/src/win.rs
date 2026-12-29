@@ -14,7 +14,7 @@ use windows::{
         Security::{Authorization::*, *},
         Storage::FileSystem::{MoveFileExW, MOVEFILE_DELAY_UNTIL_REBOOT},
         System::{Com::*, LibraryLoader::*, ProcessStatus::*, Registry::*, Restore::*, Services::*, SystemInformation::GetSystemWindowsDirectoryW, TaskScheduler::*, Threading::*, Variant::VARIANT},
-        UI::{Shell::*, WindowsAndMessaging::*},
+        UI::{Input::KeyboardAndMouse::{SendInput, INPUT, INPUT_MOUSE}, Shell::*, WindowsAndMessaging::*},
     },
 };
 use windows_registry::{Key, Type, CURRENT_USER, LOCAL_MACHINE, USERS};
@@ -194,6 +194,29 @@ pub fn build() -> u32 {
 
 // The administrator process
 
+/// The window the user is in, when it is ours.
+fn own_window() -> Option<HWND> {
+    unsafe {
+        let w = GetForegroundWindow();
+        let mut process = 0;
+        GetWindowThreadProcessId(w, Some(&mut process));
+        (process == GetCurrentProcessId()).then_some(w)
+    }
+}
+/// After its question about administrator rights Windows often activates another window.
+fn to_front(w: HWND) {
+    for _ in 0..10 {
+        unsafe {
+            if GetForegroundWindow() != w {
+                // Only the program with the latest input may do this. An empty mouse event counts and does nothing else.
+                SendInput(&[INPUT { r#type: INPUT_MOUSE, ..Default::default() }], size_of::<INPUT>() as i32);
+                let _ = SetForegroundWindow(w);
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(40));
+    }
+}
+
 /// Runs this program again with administrator rights and waits for it.
 pub fn ask_admin(change: Change, ids: &[&str]) -> Res<Vec<String>> {
     let exe = HSTRING::from(std::env::current_exe().map_err(|e| e.to_string())?.as_path());
@@ -203,19 +226,25 @@ pub fn ask_admin(change: Change, ids: &[&str]) -> Res<Vec<String>> {
         Change::Undo => "undo",
     };
     let args = HSTRING::from(format!("--optimize {verb} {} {}", sid().map_err(text)?, ids.join(",")));
+    let window = own_window();
     let code = unsafe {
         let mut i = SHELLEXECUTEINFOW {
             cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
             fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
             // Windows shows the question in front only for the active window.
-            hwnd: GetForegroundWindow(),
+            hwnd: window.unwrap_or_default(),
             lpVerb: w!("runas"),
             lpFile: PCWSTR(exe.as_ptr()),
             lpParameters: PCWSTR(args.as_ptr()),
             nShow: SW_HIDE.0,
             ..Default::default()
         };
-        ShellExecuteExW(&mut i).map_err(|e| if e.code() == ERROR_CANCELLED.to_hresult() { "cancelled".into() } else { text(e) })?;
+        let started = ShellExecuteExW(&mut i);
+        // Now, not after the work: by then the user may be in another program.
+        if let Some(w) = window {
+            to_front(w);
+        }
+        started.map_err(|e| if e.code() == ERROR_CANCELLED.to_hresult() { "cancelled".into() } else { text(e) })?;
         WaitForSingleObject(i.hProcess, INFINITE);
         let mut code = 1;
         let r = GetExitCodeProcess(i.hProcess, &mut code);
