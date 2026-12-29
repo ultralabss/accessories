@@ -297,6 +297,8 @@ enum Menu {
     /// Key of an icon in the dock and the windows its program had.
     App(String, Vec<isize>),
     Tray(tray::Icon),
+    /// Stands in for a menu that cannot be read.
+    Short(tray::Icon),
 }
 struct OpenMenu {
     menu: Menu,
@@ -1788,6 +1790,8 @@ impl App {
             Menu::Tray(icon) => {
                 let _ = self.tray_tx.send(traymenu::Cmd::Choose(icon, m.items, m.path));
             }
+            Menu::Short(icon) if id == 2 => tray::click(&icon, true, false),
+            Menu::Short(icon) => tray::open(&icon),
             Menu::Ours => self.menu_choice(id),
             Menu::App(key, windows) => {
                 if let Some(n) = self.cells.iter().find(|c| c.key == key).and_then(|c| if let Kind::App(n) = c.kind { Some(n) } else { None }) {
@@ -1954,7 +1958,18 @@ impl App {
                     // The icon may have moved meanwhile, or gone.
                     if let Some(i) = self.d.tray.iter().position(|t| (t.hwnd, t.uid) == (icon.hwnd, icon.uid)) {
                         let at = self.anchor(Hit::Tray(i));
-                        self.popup(Win::Panel, at, items, Menu::Tray(icon));
+                        match items {
+                            Some(items) => self.popup(Win::Panel, at, items, Menu::Tray(icon)),
+                            None => {
+                                let sk = self.d.sk;
+                                let name = icon.tip.lines().next().unwrap_or("").trim().to_string();
+                                let mut items = vec![Item::new(1, if sk { "Otvoriť" } else { "Open" }, false), Item::new(2, if sk { "Pôvodné menu programu" } else { "The program's own menu" }, false)];
+                                if !name.is_empty() {
+                                    items.splice(0..0, [Item { off: true, ..Item::new(0, &name, false) }, Item::default()]);
+                                }
+                                self.popup(Win::Panel, at, items, Menu::Short(icon));
+                            }
+                        }
                     }
                 }
             }

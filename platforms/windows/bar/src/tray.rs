@@ -299,6 +299,12 @@ pub fn click(i: &Icon, right: bool, double: bool) {
     }
 }
 
+/// A whole double click: some programs open with one, some with two.
+pub fn open(i: &Icon) {
+    click(i, false, false);
+    click(i, false, true);
+}
+
 /// Presses a key combination, for the parts of Windows that open only that way.
 pub fn keys(combo: &[VIRTUAL_KEY]) {
     let key = |k: VIRTUAL_KEY, up: bool| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: k, dwFlags: if up { KEYEVENTF_KEYUP } else { Default::default() }, ..Default::default() } } };

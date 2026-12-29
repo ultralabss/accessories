@@ -3,11 +3,14 @@
 //! A program answers a right click with a menu of its own. It is read from outside, closed again
 //! at once and shown by us. A choice opens it once more, out of sight, and makes the same choice
 //! there: with the keyboard in ordinary Windows menus, through UI Automation, the interface
-//! screen readers use, in home-made ones. Nothing is loaded into the program. Whatever cannot be
-//! read completely, such as menus with pictures only, stays exactly as it was.
+//! screen readers use, in home-made ones. Nothing is loaded into the program.
+//!
+//! Some menus stay closed to us: Windows lets nobody look into a program that runs with
+//! administrator rights, and a few are only a picture. For those the bar shows a short menu of
+//! its own, which opens the program or its original menu.
 use crate::{pop::Item, tray};
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     sync::{
         mpsc::{channel, Receiver, Sender},
         Arc, Mutex,
@@ -18,7 +21,8 @@ use windows::{
     core::*,
     Win32::{
         Foundation::*,
-        System::{Com::*, Threading::*},
+        Security::*,
+        System::{Com::*, Diagnostics::ToolHelp::*, Threading::*},
         UI::{Accessibility::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
     },
 };
@@ -30,8 +34,8 @@ pub enum Cmd {
     /// lies in, outermost first.
     Choose(tray::Icon, Vec<Item>, Vec<usize>),
 }
-/// The menu that was read and the icon it belongs to.
-pub type Slot = Arc<Mutex<Option<(tray::Icon, Vec<Item>)>>>;
+/// The icon and its menu; none when it cannot be read and a short one has to do.
+pub type Slot = Arc<Mutex<Option<(tray::Icon, Option<Vec<Item>>)>>>;
 
 fn same(a: &tray::Icon, b: &tray::Icon) -> bool {
     (a.hwnd, a.uid) == (b.hwnd, b.uid)
@@ -47,6 +51,9 @@ struct Queue {
     late: Vec<(u32, Vec<isize>, Instant)>,
     /// A menu that stayed as the program made it.
     left: Option<Open>,
+    /// How often the menu of a program could not be read. After the second time nobody waits
+    /// for it any more.
+    failed: HashMap<String, u8>,
 }
 /// How long a program may take.
 const PATIENCE: Duration = Duration::from_millis(2500);
@@ -172,7 +179,12 @@ fn read(m: HMENU, deep: usize) -> Option<Vec<Item>> {
             }
             let text = clean(&String::from_utf16_lossy(&b[..(x.cch as usize).min(b.len())]));
             if text.is_empty() {
-                return None;
+                // A heading that is only a picture is a gap to us; anything to choose needs a name.
+                if x.fState.0 & MFS_DISABLED.0 == 0 {
+                    return None;
+                }
+                v.push(Item::default());
+                continue;
             }
             let sub = if x.hSubMenu.is_invalid() { vec![] } else { read(x.hSubMenu, deep + 1)? };
             v.push(Item { id: i, text, on: x.fState.0 & MFS_CHECKED.0 != 0, off: x.fState.0 & MFS_DISABLED.0 != 0, sub });
@@ -186,31 +198,81 @@ fn handle(h: HWND) -> Option<HMENU> {
     (r != 0).then_some(HMENU(r as _))
 }
 
+/// Rows below each other that fill the menu; loose buttons of a small window are something else.
+fn stacked(rows: &[RECT], menu: &RECT) -> bool {
+    let wide = (menu.right - menu.left) / 2;
+    rows.len() >= 2 && rows.iter().all(|r| r.right - r.left >= wide) && rows.windows(2).all(|w| w[1].top >= w[0].bottom - 2 && (w[1].left - w[0].left).abs() < 40)
+}
+
+/// Reads a home-made menu. Many are lists or buttons that only look like a menu.
 fn automation(h: HWND) -> Option<(Vec<Item>, Vec<IUIAutomationElement>)> {
     unsafe {
         let a: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
         let root = a.ElementFromHandle(h).ok()?;
         let all = root.FindAll(TreeScope_Descendants, &a.ControlViewCondition().ok()?).ok()?;
-        let (mut items, mut parts) = (vec![], vec![]);
-        for i in 0..all.Length().ok()?.min(120) {
-            let e = all.GetElement(i).ok()?;
-            let kind = e.CurrentControlType().ok()?;
-            if kind == UIA_SeparatorControlTypeId {
+        let all: Vec<IUIAutomationElement> = (0..all.Length().ok()?.min(160)).filter_map(|i| all.GetElement(i).ok()).collect();
+        let kind = |e: &IUIAutomationElement| e.CurrentControlType().unwrap_or_default();
+        let proper = all.iter().filter(|e| kind(e) == UIA_MenuItemControlTypeId).count() >= 2;
+        let (mut items, mut parts, mut places) = (vec![], vec![], vec![]);
+        for e in all {
+            let k = kind(&e);
+            if k == UIA_SeparatorControlTypeId {
                 items.push(Item::default());
                 parts.push(e);
-            } else if kind == UIA_MenuItemControlTypeId {
-                let text = clean(&e.CurrentName().ok()?.to_string());
-                // Its submenu would come out in the program's own look.
-                let sub = e.GetCurrentPatternAs::<IUIAutomationExpandCollapsePattern>(UIA_ExpandCollapsePatternId).and_then(|p| p.CurrentExpandCollapseState()).is_ok_and(|s| s != ExpandCollapseState_LeafNode);
-                if text.is_empty() || sub {
-                    return None;
-                }
-                let on = e.GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId).and_then(|p| p.CurrentToggleState()).is_ok_and(|s| s == ToggleState_On);
-                items.push(Item { id: i as u32, text, on, off: !e.CurrentIsEnabled().ok()?.as_bool(), sub: vec![] });
-                parts.push(e);
+                continue;
             }
+            let fits = if proper { k == UIA_MenuItemControlTypeId } else { [UIA_ButtonControlTypeId, UIA_ListItemControlTypeId, UIA_CheckBoxControlTypeId, UIA_HyperlinkControlTypeId, UIA_CustomControlTypeId, UIA_DataItemControlTypeId].contains(&k) && acts(&e) };
+            if !fits {
+                continue;
+            }
+            let text = clean(&e.CurrentName().unwrap_or_default().to_string());
+            let r = e.CurrentBoundingRectangle().unwrap_or_default();
+            // A button inside a line that is already there.
+            if !proper && places.last().is_some_and(|p: &RECT| r.top >= p.top && r.bottom <= p.bottom) {
+                continue;
+            }
+            if text.is_empty() {
+                return None;
+            }
+            // Its submenu comes in the program's own look, which the dots announce.
+            let sub = expands(&e).is_some();
+            let on = e.GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId).and_then(|p| p.CurrentToggleState()).is_ok_and(|s| s == ToggleState_On);
+            items.push(Item { id: items.len() as u32, text: if sub { format!("{text} \u{2026}") } else { text }, on, off: !e.CurrentIsEnabled().ok()?.as_bool(), sub: vec![] });
+            parts.push(e);
+            places.push(r);
         }
-        (items.iter().filter(|i| !i.text.is_empty()).count() >= 2).then_some((items, parts))
+        let mut at = RECT::default();
+        let _ = GetWindowRect(h, &mut at);
+        (places.len() >= 2 && (proper || stacked(&places, &at))).then_some((items, parts))
+    }
+}
+fn expands(e: &IUIAutomationElement) -> Option<IUIAutomationExpandCollapsePattern> {
+    unsafe {
+        let p = e.GetCurrentPatternAs::<IUIAutomationExpandCollapsePattern>(UIA_ExpandCollapsePatternId).ok()?;
+        (p.CurrentExpandCollapseState().ok()? != ExpandCollapseState_LeafNode).then_some(p)
+    }
+}
+/// Whether the element does something when it is chosen.
+fn acts(e: &IUIAutomationElement) -> bool {
+    unsafe {
+        e.GetCurrentPattern(UIA_InvokePatternId).is_ok()
+            || e.GetCurrentPattern(UIA_TogglePatternId).is_ok()
+            || e.GetCurrentPattern(UIA_SelectionItemPatternId).is_ok()
+            || e.GetCurrentPatternAs::<IUIAutomationLegacyIAccessiblePattern>(UIA_LegacyIAccessiblePatternId).and_then(|p| p.CurrentDefaultAction()).is_ok_and(|s| !s.is_empty())
+    }
+}
+fn act(e: &IUIAutomationElement) -> Result<()> {
+    unsafe {
+        if let Ok(p) = e.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId) {
+            return p.Invoke();
+        }
+        if let Ok(p) = e.GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId) {
+            return p.Toggle();
+        }
+        if let Ok(p) = e.GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId) {
+            return p.Select();
+        }
+        e.GetCurrentPatternAs::<IUIAutomationLegacyIAccessiblePattern>(UIA_LegacyIAccessiblePatternId)?.DoDefaultAction()
     }
 }
 
@@ -230,34 +292,108 @@ fn show(o: &Open) {
 /// Small and without a title bar, so not one of the program's real windows.
 fn like_menu(h: HWND) -> bool {
     let mut r = RECT::default();
-    unsafe { GetWindowRect(h, &mut r).is_ok() && GetWindowLongW(h, GWL_STYLE) as u32 & WS_CAPTION.0 != WS_CAPTION.0 && r.right - r.left < 700 && r.bottom - r.top < 1000 }
+    unsafe { GetWindowRect(h, &mut r).is_ok() && GetWindowLongW(h, GWL_STYLE) as u32 & WS_CAPTION.0 != WS_CAPTION.0 && (24..900).contains(&(r.right - r.left)) && (24..1300).contains(&(r.bottom - r.top)) }
 }
 fn native(h: HWND) -> bool {
     crate::class(h) == "#32768"
 }
 
-/// The anticheat's icon is left alone completely.
-fn untouchable(pid: u32) -> bool {
+/// How far we may go with a program.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Reach {
+    /// The anticheat's icon is left alone completely.
+    Never,
+    /// It has administrator rights and we have none, so Windows keeps us out.
+    Above,
+    /// A game: only the ordinary question for its menu, no accessibility interface.
+    Game,
+    Free,
+}
+
+/// Name of a program's file, also of those that may not be opened.
+fn name_of(pid: u32) -> String {
     unsafe {
-        let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return true };
-        let (mut b, mut n) = ([0u16; 1024], 1024);
-        let r = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(b.as_mut_ptr()), &mut n);
+        let Ok(s) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return String::new() };
+        let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut more = Process32FirstW(s, &mut e).is_ok();
+        while more && e.th32ProcessID != pid {
+            more = Process32NextW(s, &mut e).is_ok();
+        }
+        let _ = CloseHandle(s);
+        let n = e.szExeFile.iter().position(|c| *c == 0).unwrap_or(0);
+        if more { String::from_utf16_lossy(&e.szExeFile[..n]).to_lowercase() } else { String::new() }
+    }
+}
+fn path_of(p: HANDLE) -> String {
+    let (mut b, mut n) = ([0u16; 1024], 1024);
+    let r = unsafe { QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(b.as_mut_ptr()), &mut n) };
+    if r.is_ok() { String::from_utf16_lossy(&b[..n as usize]).to_lowercase() } else { String::new() }
+}
+/// Integrity level; programs of an administrator have a higher one than ours.
+fn level(p: HANDLE) -> Option<u32> {
+    unsafe {
+        let mut t = HANDLE::default();
+        OpenProcessToken(p, TOKEN_QUERY, &mut t).ok()?;
+        let mut b = [0u64; 16];
+        let mut n = 0;
+        let r = GetTokenInformation(t, TokenIntegrityLevel, Some(b.as_mut_ptr() as _), size_of_val(&b) as u32, &mut n);
+        let _ = CloseHandle(t);
+        r.ok()?;
+        let sid = (*(b.as_ptr() as *const TOKEN_MANDATORY_LABEL)).Label.Sid;
+        Some(*GetSidSubAuthority(sid, *GetSidSubAuthorityCount(sid) as u32 - 1))
+    }
+}
+fn sort(name: &str, path: &str, above: bool) -> Reach {
+    if crate::peek::hands_off(path) || ["vgtray", "vgc", "riot"].iter().any(|s| name.starts_with(s)) {
+        Reach::Never
+    } else if above {
+        Reach::Above
+    } else if name.starts_with("overwatch") || path.contains(r"\steamapps\common\") {
+        Reach::Game
+    } else {
+        Reach::Free
+    }
+}
+fn reach(pid: u32, name: &str) -> Reach {
+    unsafe {
+        let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return sort(name, "", true) };
+        let (path, level_) = (path_of(p), level(p));
         let _ = CloseHandle(p);
-        let path = String::from_utf16_lossy(&b[..n as usize]).to_lowercase();
-        r.is_err() || path.contains("vanguard") || path.ends_with("\\vgtray.exe")
+        // Its token is closed to us as well when it stands above.
+        let above = level(GetCurrentProcess()).is_some_and(|us| level_.is_none_or(|l| l > us));
+        sort(name, &path, above)
     }
 }
 
+enum Answer {
+    Menu(Vec<Item>, Open),
+    /// It cannot be read.
+    Closed,
+    /// No longer wanted, or the program showed no menu.
+    Nothing,
+}
+
 /// Clicks and waits for the menu; `dear` ones are waited for whatever else is clicked.
-fn open(icon: &tray::Icon, q: &mut Queue, dear: bool) -> Option<(Vec<Item>, Open)> {
+fn open(icon: &tray::Icon, q: &mut Queue, dear: bool) -> Answer {
     let mut pid = 0;
     unsafe { GetWindowThreadProcessId(HWND(icon.hwnd as _), Some(&mut pid)) };
     if let Some(o) = q.left.take().filter(|o| unsafe { IsWindowVisible(o.h) }.as_bool()) {
         cancel(&o);
     }
-    if untouchable(pid) {
-        tray::click(icon, true, false);
-        return None;
+    let name = name_of(pid);
+    let reach = reach(pid, &name);
+    match reach {
+        Reach::Never => {
+            tray::click(icon, true, false);
+            return Answer::Nothing;
+        }
+        // Its own menu could neither be hidden nor closed again, so it is not opened at all.
+        Reach::Above => {
+            crate::log(&format!("tray menu of {name}: it runs as administrator"));
+            return Answer::Closed;
+        }
+        _ if !dear && q.failed.get(&name).is_some_and(|n| *n > 1) => return Answer::Closed,
+        _ => {}
     }
     // Clicked again before its last menu came: that one would be taken for the new one.
     q.late.retain(|l| l.0 != pid);
@@ -266,47 +402,86 @@ fn open(icon: &tray::Icon, q: &mut Queue, dear: bool) -> Option<(Vec<Item>, Open
             dismiss(HWND(w as _));
         }
     }
+    let place = |h: isize| {
+        let mut r = RECT::default();
+        let _ = unsafe { GetWindowRect(HWND(h as _), &mut r) };
+        r
+    };
     let before = windows_of(pid);
+    let places: Vec<RECT> = before.iter().map(|w| place(*w)).collect();
+    // Some keep their menu open beyond the edge of the screen and only bring it in.
+    let same_as_before = |w: &isize| before.iter().position(|b| b == w).is_some_and(|i| places[i].left > -10000 || places[i] == place(*w));
     tray::click(icon, true, false);
     let start = Instant::now();
-    let mut tried: Vec<(isize, Instant)> = vec![];
-    while start.elapsed() < PATIENCE {
+    // Window, when it was first seen and where it was then.
+    let mut tried: Vec<(isize, Instant, RECT)> = vec![];
+    let mut lost: Option<Open> = None;
+    while start.elapsed() < PATIENCE && lost.is_none() {
         q.sweep();
         if q.overtaken(icon) && !dear {
+            tried.iter().filter(|t| !native(HWND(t.0 as _))).for_each(|t| show(&Open { h: HWND(t.0 as _), pid, at: t.2, kind: Kind::Native }));
             q.late.push((pid, before, Instant::now() + PATIENCE));
-            return None;
+            return Answer::Nothing;
         }
-        for w in windows_of(pid).into_iter().filter(|w| !before.contains(w)) {
+        for w in windows_of(pid).into_iter().filter(|w| !same_as_before(w)) {
             let h = HWND(w as _);
             let ours = native(h);
-            if !ours && !like_menu(h) {
+            let known = tried.iter().find(|t| t.0 == w).map(|t| (t.1, t.2));
+            if known.is_none() && !ours && (!like_menu(h) || reach == Reach::Game) {
                 continue;
             }
-            // Either kind may need a moment until it is filled. A window that is no menu is not touched.
-            let first = match tried.iter().find(|t| t.0 == w) {
-                Some(t) => t.1,
+            // Either kind may need a moment until it is filled; until then nobody has to see it.
+            let (first, at) = match known {
+                Some(k) => k,
                 None => {
-                    tried.push((w, Instant::now()));
-                    Instant::now()
+                    let at = if ours { place(w) } else { hide(h).unwrap_or_default() };
+                    tried.push((w, Instant::now(), at));
+                    (Instant::now(), at)
                 }
             };
             if ours {
                 if let Some(items) = handle(h).and_then(|m| read(m, 0)).filter(|i| i.len() <= MOST) {
-                    return Some((items, Open { h, pid, at: hide(h)?, kind: Kind::Native }));
+                    let Some(at) = hide(h) else { return Answer::Nothing };
+                    return Answer::Menu(items, Open { h, pid, at, kind: Kind::Native });
                 }
                 if first.elapsed() > Duration::from_millis(120) {
-                    q.left = Some(Open { h, pid, at: RECT::default(), kind: Kind::Native });
-                    return None;
+                    // Painted by the program; its names may still be there for screen readers.
+                    if let Some((items, parts)) = (reach == Reach::Free).then(|| automation(h)).flatten().filter(|a| a.0.len() <= MOST) {
+                        let Some(at) = hide(h) else { return Answer::Nothing };
+                        return Answer::Menu(items, Open { h, pid, at, kind: Kind::Automation(parts) });
+                    }
+                    lost = Some(Open { h, pid, at, kind: Kind::Native });
                 }
-            } else if first.elapsed() < Duration::from_millis(300) {
+            } else {
                 if let Some((items, parts)) = automation(h).filter(|a| a.0.len() <= MOST) {
-                    return Some((items, Open { h, pid, at: hide(h)?, kind: Kind::Automation(parts) }));
+                    return Answer::Menu(items, Open { h, pid, at, kind: Kind::Automation(parts) });
+                }
+                // Browsers build their interface for screen readers only when somebody asks.
+                if first.elapsed() > Duration::from_millis(1100) {
+                    lost = Some(Open { h, pid, at, kind: Kind::Automation(vec![]) });
                 }
             }
         }
         std::thread::sleep(Duration::from_millis(4));
     }
-    None
+    let Some(o) = lost else {
+        crate::log(&format!("tray menu of {name}: none came, new windows: {}", windows_of(pid).iter().filter(|w| !before.contains(w)).map(|w| format!("{} {:?}", crate::class(HWND(*w as _)), place(*w))).collect::<Vec<_>>().join(", ")));
+        // As the program made it, such as a small window of its own.
+        return if q.failed.contains_key(&name) { Answer::Closed } else { Answer::Nothing };
+    };
+    crate::log(&format!("tray menu of {name}: cannot be read, class {}", crate::class(o.h)));
+    *q.failed.entry(name).or_default() += 1;
+    if dear {
+        show(&o);
+        q.left = Some(o);
+        return Answer::Nothing;
+    }
+    if !cancel(&o) {
+        show(&o);
+        q.left = Some(o);
+        return Answer::Nothing;
+    }
+    Answer::Closed
 }
 
 fn press(h: HWND, k: VIRTUAL_KEY) -> Result<()> {
@@ -351,9 +526,12 @@ fn choose(o: &Open, items: &[Item], path: &[usize]) -> Result<()> {
     match &o.kind {
         Kind::Automation(parts) => unsafe {
             let e = path.last().and_then(|i| parts.get(*i)).ok_or(Error::from(E_INVALIDARG))?;
-            match e.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId) {
-                Ok(p) => p.Invoke(),
-                Err(_) => e.GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId)?.Toggle(),
+            match expands(e) {
+                Some(p) => {
+                    show(o);
+                    p.Expand()
+                }
+                None => act(e),
             }
         },
         // The keys go to the menu itself, so nothing else can get them.
@@ -386,26 +564,32 @@ pub fn start(owner: HWND, msg: u32, slot: Slot) -> Sender<Cmd> {
     let owner = owner.0 as isize;
     std::thread::spawn(move || {
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-        let mut q = Queue { rx, list: Default::default(), late: vec![], left: None };
+        let mut q = Queue { rx, list: Default::default(), late: vec![], left: None, failed: Default::default() };
         while let Some(c) = q.next() {
             match c {
                 Cmd::Open(icon) => {
-                    let Some((items, o)) = open(&icon, &mut q, false) else { continue };
-                    let closed = cancel(&o);
-                    if q.overtaken(&icon) {
-                        continue;
-                    }
-                    if !closed {
-                        show(&o);
-                        q.left = Some(o);
-                        continue;
-                    }
+                    let items = match open(&icon, &mut q, false) {
+                        Answer::Menu(items, o) => {
+                            let closed = cancel(&o);
+                            if q.overtaken(&icon) {
+                                continue;
+                            }
+                            if !closed {
+                                show(&o);
+                                q.left = Some(o);
+                                continue;
+                            }
+                            Some(items)
+                        }
+                        Answer::Closed => None,
+                        Answer::Nothing => continue,
+                    };
                     *slot.lock().unwrap() = Some((icon, items));
                     let _ = unsafe { PostMessageW(Some(HWND(owner as _)), msg, WPARAM(0), LPARAM(0)) };
                 }
                 Cmd::Choose(icon, shown, path) => {
                     // One that has changed or cannot be read again stays open for the user.
-                    let Some((items, o)) = open(&icon, &mut q, true) else { continue };
+                    let Answer::Menu(items, o) = open(&icon, &mut q, true) else { continue };
                     if items != shown {
                         show(&o);
                         q.left = Some(o);
@@ -439,11 +623,29 @@ mod tests {
         Queue::add(&mut l, Cmd::Open(icon(9)));
         assert_eq!(ids(&l), [-7, 9]);
         let (tx, rx) = channel();
-        let mut q = Queue { rx, list: Default::default(), late: vec![], left: None };
+        let mut q = Queue { rx, list: Default::default(), late: vec![], left: None, failed: Default::default() };
         tx.send(Cmd::Open(icon(1))).unwrap();
         assert!(!q.overtaken(&icon(1)), "the same icon again");
         tx.send(Cmd::Open(icon(2))).unwrap();
         assert!(q.overtaken(&icon(1)));
+    }
+
+    #[test]
+    fn knows_how_far_to_go() {
+        let of = |n: &str, p: &str, above| sort(n, p, above);
+        assert_eq!(of("vgtray.exe", "", true), Reach::Never);
+        assert_eq!(of("valorant.exe", r"c:\riot games\valorant\valorant.exe", false), Reach::Never);
+        assert_eq!(of("wireguard.exe", r"c:\program files\wireguard\wireguard.exe", true), Reach::Above);
+        assert_eq!(of("overwatch.exe", r"d:\overwatch\_retail_\overwatch.exe", false), Reach::Game);
+        assert_eq!(of("razerappengine.exe", r"c:\program files\razer\razerappengine.exe", false), Reach::Free);
+        let me = std::process::id();
+        assert!(name_of(me).ends_with(".exe"));
+        assert_eq!(reach(me, "test.exe"), Reach::Free);
+        let row = |l, t, r| RECT { left: l, top: t, right: r, bottom: t + 30 };
+        let menu = RECT { left: 0, top: 0, right: 200, bottom: 100 };
+        assert!(stacked(&[row(4, 4, 196), row(4, 34, 196)], &menu));
+        assert!(!stacked(&[row(4, 4, 90), row(100, 4, 196)], &menu), "side by side");
+        assert!(!stacked(&[row(4, 4, 196)], &menu));
     }
 
     #[test]
@@ -458,7 +660,10 @@ mod tests {
             AppendMenuW(m, MF_POPUP, s.0 as usize, w!("More")).unwrap();
             let v = read(m, 0).unwrap();
             assert_eq!(v.iter().map(|i| (i.text.as_str(), i.on, i.off, i.sub.len())).collect::<Vec<_>>(), [("One", true, false, 0), ("", false, false, 0), ("Two", false, true, 0), ("More", false, false, 1)]);
-            // One without text, such as an owner-drawn picture, and the original stays.
+            // A picture as a heading is left out.
+            AppendMenuW(m, MF_OWNERDRAW | MF_GRAYED, 9, None).unwrap();
+            assert_eq!(read(m, 0).unwrap().len(), 5);
+            // One to choose without text, and the menu is not read.
             AppendMenuW(m, MF_OWNERDRAW, 3, None).unwrap();
             assert!(read(m, 0).is_none());
         }
@@ -516,7 +721,7 @@ mod tests {
                 tx.send(Cmd::Open(icon.clone())).unwrap();
                 assert_eq!(result(), 0, "closed without a choice");
                 std::thread::sleep(Duration::from_millis(50));
-                let (_, items) = slot.lock().unwrap().take().unwrap();
+                let items = slot.lock().unwrap().take().unwrap().1.unwrap();
                 assert_eq!(items.len(), 5);
                 tx.send(Cmd::Choose(icon.clone(), items, path)).unwrap();
                 assert_eq!(result(), id);
