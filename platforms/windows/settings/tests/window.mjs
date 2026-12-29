@@ -1,5 +1,5 @@
 // Drives the real program through WebView2's debugging port. Windows only:
-//   npm install --no-save playwright-core && node tests/window.mjs <UltraSettings.exe> <screenshot folder>
+//   npm install --no-save playwright-core && node tests/window.mjs <UltraAccessories.exe> <screenshot folder>
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -14,7 +14,7 @@ const file = join(APPDATA, "Ultra Accessories", "island.cfg");
 mkdirSync(join(APPDATA, "Ultra Accessories"));
 writeFileSync(file, "from_newer_version=1\r\nstyle=glass\r\n");
 
-const app = spawn(exe, { env: { ...process.env, APPDATA, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9333" } });
+const app = spawn(exe, ["--settings"], { env: { ...process.env, APPDATA, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9333" } });
 const exited = new Promise(r => app.on("exit", r));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let browser;
@@ -55,7 +55,7 @@ assert.rejects(page.evaluate(() => backend.call("set", { key: "style", value: "x
 assert.equal(await page.evaluate(() => backend.call("hotkey_free", { keys: "Win+L" })), false);
 assert.equal(await page.evaluate(() => backend.call("hotkey_free", { keys: "Ctrl+Alt+Shift+F11" })), true);
 
-const second = spawn(exe, { env: { ...process.env, APPDATA } });
+const second = spawn(exe, ["--settings"], { env: { ...process.env, APPDATA } });
 await new Promise((r, j) => { second.on("exit", r); setTimeout(() => j(new Error("a second window opened")), 15000).unref(); });
 
 assert.deepEqual(errors, []);

@@ -1,8 +1,8 @@
 //! The island process, start with Windows, and messages between the two programs.
-use std::{path::Path, sync::OnceLock};
+use std::sync::OnceLock;
 use tauri::{Emitter, WebviewWindow};
 use windows::{
-    core::w,
+    core::{w, BOOL},
     Win32::{
         Foundation::*,
         UI::{Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
@@ -13,7 +13,9 @@ use windows_registry::CURRENT_USER;
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 /// Where Task Manager remembers that the user turned a start entry off.
 const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
-const NAME: &str = "Ultra Island";
+const NAME: &str = "Ultra Accessories";
+/// The entry of versions that were separate programs.
+const OLD_NAME: &str = "Ultra Island";
 
 fn changed() -> u32 {
     static ID: OnceLock<u32> = OnceLock::new();
@@ -54,16 +56,46 @@ pub fn autostart() -> bool {
     let off = CURRENT_USER.open(APPROVED).and_then(|k| k.get_value(NAME)).is_ok_and(|v| v.first().is_some_and(|b| b & 1 == 1));
     entry && !off
 }
-/// `None` removes the entry.
-pub fn set_autostart(exe: Option<&Path>) -> Result<(), String> {
+pub fn set_autostart(on: bool) -> Result<(), String> {
     let run = CURRENT_USER.create(RUN).map_err(|e| e.message())?;
     if let Ok(k) = CURRENT_USER.options().read().write().open(APPROVED) {
         let _ = k.remove_value(NAME);
     }
-    match exe {
-        Some(p) => run.set_string(NAME, format!("\"{}\"", p.display())).map_err(|e| e.message()),
-        None if run.get_string(NAME).is_ok() => run.remove_value(NAME).map_err(|e| e.message()),
-        None => Ok(()),
+    let _ = run.remove_value(OLD_NAME);
+    if on {
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        run.set_string(NAME, format!("\"{}\"", exe.display())).map_err(|e| e.message())
+    } else if run.get_string(NAME).is_ok() {
+        run.remove_value(NAME).map_err(|e| e.message())
+    } else {
+        Ok(())
+    }
+}
+/// Each version has its own folder, so the entry has to follow the one in use.
+pub fn refresh_autostart() {
+    let old = CURRENT_USER.open(RUN).and_then(|k| k.get_string(OLD_NAME)).is_ok();
+    if autostart() || old {
+        let _ = set_autostart(true);
+    }
+}
+
+unsafe extern "system" fn close_if_settings(h: HWND, _: LPARAM) -> BOOL {
+    unsafe {
+        let (mut title, mut class) = ([0; 64], [0; 64]);
+        let (t, c) = (GetWindowTextW(h, &mut title) as usize, GetClassNameW(h, &mut class) as usize);
+        if String::from_utf16_lossy(&title[..t]) == "Ultra Accessories" && String::from_utf16_lossy(&class[..c]) == "Tauri Window" {
+            let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
+        }
+    }
+    true.into()
+}
+pub fn close_settings() {
+    let _ = unsafe { EnumWindows(Some(close_if_settings), LPARAM(0)) };
+}
+#[cfg(feature = "bar")]
+pub fn close_bar() {
+    if let Ok(h) = unsafe { FindWindowW(w!("UltraBar"), None) } {
+        let _ = unsafe { PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)) };
     }
 }
 

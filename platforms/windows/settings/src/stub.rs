@@ -1,5 +1,4 @@
 //! Lets the shared code and its tests build outside Windows.
-use std::path::Path;
 use tauri::WebviewWindow;
 
 pub fn watch(_: &WebviewWindow) -> Result<(), Box<dyn std::error::Error>> {
@@ -15,7 +14,7 @@ pub fn stop() -> Result<(), String> {
 pub fn autostart() -> bool {
     false
 }
-pub fn set_autostart(_: Option<&Path>) -> Result<(), String> {
+pub fn set_autostart(_: bool) -> Result<(), String> {
     Ok(())
 }
 pub fn hotkey_free(_: u32, _: u32) -> bool {

@@ -1,6 +1,14 @@
-# Ultra Settings
+# Ultra Accessories for Windows
 
-The settings window of Ultra Accessories for Windows 11 (Rust, Tauri 2). It runs only while it is open.
+`UltraAccessories.exe`: the whole app in one file, and the settings window (Rust, Tauri 2). The island and the bar are
+libraries from the neighbouring folders. Each part runs as its own process of the same exe:
+
+| Argument | Runs |
+| --- | --- |
+| none | everything: the bar and the island |
+| `--island` | Dynamic Island |
+| `--bar` | dock and top bar (feature `bar`, off until that folder is in the repository) |
+| `--settings` | the settings window, only while it is open |
 
 ## Build
 
@@ -8,18 +16,18 @@ Windows: `cargo build --release`
 
 Linux: install `gcc-mingw-w64-x86-64`, then
 `rustup target add x86_64-pc-windows-gnu && cargo build --release --target x86_64-pc-windows-gnu`.
-This build also needs the `WebView2Loader.dll` that appears next to the exe.
+This build carries `WebView2Loader.dll` inside and unpacks it to `%LOCALAPPDATA%\Ultra Accessories` when settings open
+(`src/webview2.rs`), so no file is needed beside the exe.
 
-Put `UltraSettings.exe` in the same folder as `UltraIsland.exe`.
 To work on the page, open `ui/index.html` in a browser; it then runs on sample data.
 
 The font is Inter (`ui/font`, SIL Open Font License). Apple's San Francisco may not be shipped in Windows apps.
 
-## Settings shared with the island
+## Shared settings
 
-File: `%APPDATA%\Ultra Accessories\island.cfg`, UTF-8, one `key=value` per line. Each program changes only its own keys,
+File: `%APPDATA%\Ultra Accessories\island.cfg`, UTF-8, one `key=value` per line. Each part changes only its own keys,
 keeps lines it does not know, and replaces the file with a rename. After a write it broadcasts the registered window
-message `UltraAccessories.SettingsChanged`; the other one then rereads the file.
+message `UltraAccessories.SettingsChanged`; the others then reread the file.
 
 | Key | Values, default first |
 | --- | --- |
@@ -32,8 +40,18 @@ message `UltraAccessories.SettingsChanged`; the other one then rereads the file.
 | `hover` | `1`, `0` (opens only with a click); no effect with `visibility=edge` |
 | `fullscreen_hide` | `1`, `0` |
 | `shelf_hotkey` | `Win+Shift+Z`; `Win`, `Ctrl`, `Alt`, `Shift` plus a letter, digit or F1 to F24; empty is off |
-| `shelf_side` | `right`, `left` |
 | `alarms` | empty; up to four times such as `07:00,08:30` |
+| `dock`, `bar` | `1`, `0`: the dock and the top bar |
+| `dock_pos` | `bottom`, `left`, `right` |
+| `dock_size` | `48`; icon size, 28 to 80 |
+| `dock_zoom` | `1`, `0`: icons grow under the mouse |
+| `dock_preview` | `1`, `0`: window preview on a longer hover with the name below it; otherwise the name is a plain label |
+| `bar_place` | `corner` (top right), `island` (bubble next to the island), `dock` (bubble beside the dock) |
+| `bar_date` | `ddd dd MM`; Windows date format |
+| `weather` | `1`, `0` |
+| `weather_place` | empty (Windows location) or `latitude,longitude`; not in the window |
+| `taskbar` | `hide`, `keep`: the Windows taskbar while the app runs |
+| `block` | `1`, `0`: keep dragged windows out of the bar and the dock |
 | `settings_theme` | `auto`, `light`, `dark`: this window only |
 | `accent` | `blue`, `purple`, `pink`, `red`, `orange`, `yellow`, `green`, `gray`, `windows` (the Windows accent color): this window only |
 

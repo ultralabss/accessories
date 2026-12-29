@@ -1,5 +1,5 @@
 "use strict";
-const DEFAULTS = { style: "glass", lang: "auto", settings_theme: "auto", accent: "blue", music: "1", volume: "1", power: "1", headset: "1", sounds: "glass", hover: "1", fullscreen_hide: "1", placement: "floating", visibility: "always", shelf_hotkey: "Win+Shift+Z", shelf_side: "right", alarms: "" };
+const DEFAULTS = { style: "glass", lang: "auto", settings_theme: "auto", accent: "blue", music: "1", volume: "1", power: "1", headset: "1", sounds: "glass", dock: "1", dock_pos: "bottom", dock_size: "48", dock_zoom: "1", dock_preview: "1", bar: "1", bar_place: "corner", bar_date: "ddd dd MM", weather: "1", taskbar: "hide", block: "1", hover: "1", fullscreen_hide: "1", placement: "floating", visibility: "always", shelf_hotkey: "Win+Shift+Z", alarms: "" };
 const $ = id => document.getElementById(id);
 const systemDark = matchMedia("(prefers-color-scheme: dark)");
 let state, page = "general", recording = false;
@@ -32,7 +32,8 @@ function morph(a, b) {
     if (a.data !== b.data) a.data = b.data;
     return;
   }
-  if (a.classList.contains("thumb")) return;
+  // Placed by placeThumbs, and filled by the browser.
+  if (a.classList.contains("thumb") || a.localName === "selectedcontent") return;
   for (const { name } of [...a.attributes]) if (!b.hasAttribute(name)) a.removeAttribute(name);
   for (const { name, value } of b.attributes) if (a.getAttribute(name) !== value) a.setAttribute(name, value);
   a.on = b.on;
@@ -56,6 +57,11 @@ function morph(a, b) {
     const gone = at;
     at = at.nextSibling;
     gone.remove();
+  }
+  // Once used, a control no longer follows its attributes.
+  if (a.localName === "select" || a.type === "range") {
+    const value = a.localName === "select" ? b.querySelector("[selected]")?.value : b.getAttribute("value");
+    if (a.value !== value) a.value = value;
   }
 }
 const svg = (box, body) => {
@@ -212,6 +218,31 @@ function alarmRows() {
   ];
 }
 
+/** A pop-up menu; the browser opens, places and closes it. */
+const menu = (key, label, options) => el("select", { "aria-label": label, onchange: e => set(key, e.currentTarget.value) }, el("button", {}, document.createElement("selectedcontent")), ...options.map(([v, text]) => el("option", { value: v, selected: v === val(key) }, text)));
+function slider(key, label, min, max) {
+  const fill = v => `--fill:${(v - min) / (max - min) * 100}%`;
+  return el("input", { type: "range", min, max, step: 2, value: val(key), style: fill(val(key)), "aria-label": label, oninput: e => { e.currentTarget.style = fill(e.currentTarget.value); }, onchange: e => set(key, e.currentTarget.value) });
+}
+/** Today in a Windows date format. */
+function sampleDate(f) {
+  const d = new Date(), lang = sk() ? "sk" : "en";
+  const part = o => d.toLocaleDateString(lang, o);
+  const two = n => String(n).padStart(2, "0");
+  const map = { dddd: part({ weekday: "long" }), ddd: part({ weekday: "short" }), dd: two(d.getDate()), d: d.getDate(), MMMM: d.toLocaleDateString(lang, { day: "numeric", month: "long" }).replace(/[\d. ]/g, ""), MMM: part({ month: "short" }), MM: two(d.getMonth() + 1), M: d.getMonth() + 1, yyyy: d.getFullYear() };
+  return f.replace(/d+|M+|y+/g, m => map[m] ?? m);
+}
+/** A small screen that shows where the island, the dock and the icons are. */
+function screen() {
+  const dock = val("dock") === "1", bar = val("bar") === "1", pos = val("dock_pos");
+  // Without a dock the icons have nothing to stand beside.
+  const place = val("bar_place") === "dock" && !dock ? "corner" : val("bar_place");
+  return el("div", { class: `hero screen pos-${pos} tray-${place}${dock ? "" : " nodock"}${bar ? "" : " nobar"}`, style: `--size:${val("dock_size") / 48}`, "aria-hidden": "true" },
+    el("span", { class: "strip" }), el("span", { class: "sisl" }),
+    el("span", { class: "sdock" }, ...["#3478f6", "#34c759", "#ff9500", "#af52de", "#ff3b30"].map(c => el("i", { style: `background:${c}` }))),
+    el("span", { class: "stray" }, el("i"), el("i"), el("i"), el("b")));
+}
+
 /** Details for a support request while they are shown. */
 let report = "", reportFor;
 async function askSupport() {
@@ -277,7 +308,7 @@ const PAGES = {
     finds: ["autostart", "lang"],
     intro: true,
     body: () => [
-      card(row("autostart", tr("autostart"), tr("autostartNote"), toggle(tr("autostart"), state.autostart, on => change("set_autostart", { on }), !state.installed && !state.autostart))),
+      card(row("autostart", tr("autostart"), tr("autostartNote"), toggle(tr("autostart"), state.autostart, on => change("set_autostart", { on })))),
       card(row("lang", tr("lang"), null, segments("lang", tr("lang"), [["auto", tr("auto")], ["sk", "Slovenčina"], ["en", "English"]]))),
     ],
   },
@@ -302,13 +333,35 @@ const PAGES = {
     body: () => [
       card(
         el("div", { class: "hero" + (state.running ? "" : " off"), "aria-hidden": "true" }, islandPicture(val("style"), val("placement"))),
-        row("show", tr("show"), state.installed ? null : tr("missing"), toggle(tr("show"), state.running, running, !state.installed && !state.running)),
+        row("show", tr("show"), null, toggle(tr("show"), state.running, running)),
       ),
       card(pictures("placement", "placement", ["floating", "attached"].map(p => [p, el("span", { class: "pic" }, islandPicture(val("style"), p)), tr(p)])), row("visibility", tr("visibility"), tr("edgeNote"), segments("visibility", tr("visibility"), [["always", tr("always")], ["edge", tr("edge")]])), val("visibility") === "edge" ? null : flag("hover", "hover", "hoverNote"), flag("fullscreen_hide", "fullscreen")),
       head("contents"),
       card(flag("music", "music", "musicNote"), flag("volume", "volume", "volumeNote"), flag("power", "power", "powerNote"), flag("headset", "headset", "headsetNote"), ...headsetRows()),
       card(row("sounds", tr("sounds"), tr("soundsNote"), segments("sounds", tr("sounds"), [["glass", tr("soundGlass")], ["soft", tr("soundSoft")], ["off", tr("soundOff")]]))),
     ],
+  },
+  desk: {
+    color: "#34c759",
+    icon: '<rect x="2" y="2.8" width="12" height="10.4" rx="2.2"/><rect class="f" x="4.6" y="9.2" width="6.8" height="2.2" rx="1.1"/>',
+    finds: ["dock", "dock_pos", "dock_size", "dock_zoom", "dock_preview", "bar", "bar_place", "bar_date", "weather", "taskbar", "block"],
+    body: () => {
+      const dock = val("dock") === "1", bar = val("bar") === "1";
+      const dates = ["ddd dd MM", "ddd d MMM", "dddd d. MMMM", "d. M. yyyy"];
+      if (!dates.includes(val("bar_date"))) dates.push(val("bar_date"));
+      return [
+        card(screen(), flag("dock", "dock"), ...(dock ? [
+          row("dock_pos", tr("dock_pos"), null, menu("dock_pos", tr("dock_pos"), [["bottom", tr("bottom")], ["left", tr("left")], ["right", tr("right")]])),
+          row("dock_size", tr("dock_size"), null, slider("dock_size", tr("dock_size"), 28, 80)),
+          flag("dock_zoom", "dock_zoom"), flag("dock_preview", "dock_preview", "dock_previewNote")] : [])),
+        card(flag("bar", "bar", "barNote"), ...(bar ? [
+          row("bar_place", tr("bar_place"), null, menu("bar_place", tr("bar_place"), [["corner", tr("corner")], ["island", tr("nextIsland")], ["dock", tr("nextDock")]])),
+          row("bar_date", tr("bar_date"), null, menu("bar_date", tr("bar_date"), dates.map(f => [f, sampleDate(f)]))),
+          flag("weather", "weather")] : [])),
+        head("windowsBar"),
+        card(row("taskbar", tr("taskbar"), null, toggle(tr("taskbar"), val("taskbar") === "hide", on => set("taskbar", on ? "hide" : "keep"))), flag("block", "block")),
+      ];
+    },
   },
   alarms: {
     color: "#ff9500",
@@ -320,11 +373,10 @@ const PAGES = {
   shelf: {
     color: "#af52de",
     icon: '<rect x="2" y="3" width="12" height="10" rx="2.2"/><path d="M9.8 3v10"/>',
-    finds: ["hotkey", "side"],
+    finds: ["hotkey"],
     intro: true,
     body: () => [
       card(row("hotkey", tr("hotkey"), tr("hotkeyNote"), recorder(), val("shelf_hotkey") ? el("button", { class: "x", "aria-label": tr("remove"), title: tr("remove"), onclick: () => set("shelf_hotkey", "") }, svg(10, CROSS)) : null)),
-      card(row("side", tr("side"), null, segments("shelf_side", tr("side"), [["left", tr("left")], ["right", tr("right")]]))),
     ],
   },
   about: {
@@ -361,6 +413,7 @@ function renderNav() {
   const icon = pageIcon;
   const items = [];
   for (const p of Object.keys(PAGES)) {
+    if (p === "desk" && !state.bar) continue;
     if (!q) {
       if (PAGES[p].gap) items.push(el("div", { class: "gap" }));
       items.push(el("button", { "aria-current": p === page && "page", "data-id": p, onclick: () => go(p) }, icon(p), tr(p)));
@@ -475,5 +528,5 @@ addEventListener("keydown", e => {
   if (e.ctrlKey && e.key === "f") { e.preventDefault(); $("q").focus(); }
 });
 
-reload().catch(e => { state = { values: {}, version: "", installed: false, running: false, autostart: false, glass: false }; render(); toast(String(e)); })
+reload().catch(e => { state = { values: {}, version: "", running: false, autostart: false, glass: false }; render(); toast(String(e)); })
   .finally(() => { backend.onChange(() => reload().catch(e => toast(String(e)))); backend.show(); });
