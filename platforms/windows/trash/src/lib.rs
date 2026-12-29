@@ -34,7 +34,7 @@ use bins::Entry;
 use controls::Feels;
 use draw::{Spring, View};
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::VecDeque,
     io::Write,
     path::PathBuf,
@@ -82,12 +82,20 @@ struct Event {
 }
 thread_local! {
     static EVENTS: RefCell<VecDeque<Event>> = const { RefCell::new(VecDeque::new()) };
+    /// The pointer is on a button.
+    static HAND: Cell<bool> = const { Cell::new(false) };
 }
 extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match m {
         WM_KEYDOWN | WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_CLOSE | WM_DISPLAYCHANGE | WM_BACKGROUND | WM_FRONT => {
             EVENTS.with_borrow_mut(|q| q.push_back(Event { m, w, l }));
             LRESULT(0)
+        }
+        WM_SETCURSOR if l.0 as u32 & 0xffff == HTCLIENT => {
+            if let Ok(c) = unsafe { LoadCursorW(None, if HAND.get() { IDC_HAND } else { IDC_ARROW }) } {
+                unsafe { SetCursor(Some(c)) };
+            }
+            LRESULT(1)
         }
         _ => unsafe { DefWindowProcW(h, m, w, l) },
     }
@@ -350,6 +358,10 @@ impl App {
     }
     fn draw(&mut self, sync: bool) -> Result<()> {
         self.surf.dirty = false;
+        if HAND.replace(self.over.is_some()) != self.over.is_some() {
+            // Asks for the cursor again without waiting for the pointer to move.
+            let _ = unsafe { PostMessageW(Some(self.hwnd), WM_SETCURSOR, WPARAM(self.hwnd.0 as usize), LPARAM(HTCLIENT as isize)) };
+        }
         let far = if self.open { 0.90 } else { 0.95 };
         let (k, a) = (far + (1.0 - far) * self.show.x, (self.show.x * if self.open { 1.6 } else { 1.0 }).clamp(0.0, 1.0));
         let h = self.tall.x;
