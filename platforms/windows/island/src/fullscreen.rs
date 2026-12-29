@@ -260,7 +260,7 @@ fn shell(class: &str) -> bool {
 }
 
 /// Start, which in Windows 11 may hand the keyboard to search at once.
-fn start(h: HWND) -> bool {
+pub fn start(h: HWND) -> bool {
     path(h).is_some_and(|p| ["\\startmenuexperiencehost.exe", "\\searchhost.exe"].iter().any(|t| p.ends_with(t)))
 }
 /// The games of Riot come with an anticheat in the kernel; not even their windows are listened to.
