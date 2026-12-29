@@ -36,7 +36,7 @@ pub fn valid(key: &str, value: &str) -> bool {
         "placement" => matches!(value, "floating" | "attached"),
         "visibility" => matches!(value, "always" | "edge"),
         "settings_theme" => matches!(value, "auto" | "light" | "dark"),
-        "music" | "volume" | "power" | "headset" | "mic" | "sharing" | "hover" | "fullscreen_hide" => matches!(value, "0" | "1"),
+        "music" | "volume" | "power" | "headset" | "mic" | "sharing" | "vpn" | "hover" | "fullscreen_hide" => matches!(value, "0" | "1"),
         "desktop" | "dock" | "dock_zoom" | "dock_preview" | "dock_desktop" | "bar" | "weather" | "block" | "tray_menus" | "win_mac" | "win_round" | "win_grow" | "search" | "search_key" | "search_files" | "search_web" | "search_clip" => matches!(value, "0" | "1"),
         // Empty: the icons lie as Windows has them.
         "desktop_sort" => matches!(value, "" | "none" | "grid" | "name" | "kind" | "opened" | "added" | "modified" | "created" | "size" | "tags" | "az" | "za"),

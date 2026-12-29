@@ -1,5 +1,5 @@
 "use strict";
-const DEFAULTS = { style: "glass", lang: "auto", settings_theme: "auto", accent: "windows", music: "1", volume: "1", power: "1", headset: "1", mic: "1", sharing: "1", sounds: "glass", dock: "1", dock_pos: "bottom", dock_size: "48", dock_zoom: "1", dock_preview: "1", dock_desktop: "1", bar: "1", bar_place: "corner", bar_date: "ddd dd MM", weather: "1", taskbar: "hide", block: "1", control_center: "own", tray_menus: "1", win_mac: "1", win_round: "1", win_buttons: "left", win_grow: "1", desktop: "1", desktop_sort: "", search: "1", search_key: "1", search_files: "1", search_web: "1", search_clip: "1", hover: "1", fullscreen_hide: "1", placement: "floating", visibility: "always", shelf_hotkey: "Win+Shift+Z", alarms: "" };
+const DEFAULTS = { style: "glass", lang: "auto", settings_theme: "auto", accent: "windows", music: "1", volume: "1", power: "1", headset: "1", mic: "1", sharing: "1", vpn: "1", sounds: "glass", dock: "1", dock_pos: "bottom", dock_size: "48", dock_zoom: "1", dock_preview: "1", dock_desktop: "1", bar: "1", bar_place: "corner", bar_date: "ddd dd MM", weather: "1", taskbar: "hide", block: "1", control_center: "own", tray_menus: "1", win_mac: "1", win_round: "1", win_buttons: "left", win_grow: "1", desktop: "1", desktop_sort: "", search: "1", search_key: "1", search_files: "1", search_web: "1", search_clip: "1", hover: "1", fullscreen_hide: "1", placement: "floating", visibility: "always", shelf_hotkey: "Win+Shift+Z", alarms: "" };
 const $ = id => document.getElementById(id);
 const systemDark = matchMedia("(prefers-color-scheme: dark)");
 let state, page = "general", recording = false;
@@ -385,8 +385,8 @@ const PAGES = {
     parent: "island",
     color: "#ff375f",
     icon: '<path d="M6 11.6V4l6.4-1.4v7.6"/><circle class="f" cx="4.6" cy="11.6" r="1.6"/><circle class="f" cx="11" cy="10.2" r="1.6"/>',
-    finds: ["music", "volume", "power", "headset", "mic", "sharing"],
-    body: () => [card(flag("music", "music", "musicNote"), flag("volume", "volume", "volumeNote"), flag("power", "power", "powerNote"), flag("headset", "headset", "headsetNote"), ...headsetRows(), flag("mic", "mic", "micNote"), flag("sharing", "sharing", "sharingNote"))],
+    finds: ["music", "volume", "power", "headset", "mic", "sharing", "vpn"],
+    body: () => [card(flag("music", "music", "musicNote"), flag("volume", "volume", "volumeNote"), flag("power", "power", "powerNote"), flag("headset", "headset", "headsetNote"), ...headsetRows(), flag("mic", "mic", "micNote"), flag("sharing", "sharing", "sharingNote"), flag("vpn", "vpn", "vpnNote"))],
   },
   desk: {
     color: "#34c759",
@@ -597,6 +597,8 @@ function render() {
   if (old?.dataset.id !== page) {
     hideTip();
     slide(old, view);
+  } else if (old.querySelector(".loading") && !view.querySelector(".loading")) {
+    $("page").replaceChildren(view);
   } else {
     const heights = new Map([...old.children].map(c => [c, c.offsetHeight]));
     morph(old, view);
@@ -604,6 +606,50 @@ function render() {
   }
   placeThumbs();
 }
+
+/* The Ultra diamond: a low-poly stone that turns. Corners are [x, y, z], y goes down. */
+const GEM = (() => {
+  const ring = (r, y, off) => [...Array(6)].map((_, i) => { const a = (i + off) * Math.PI / 3; return [r * Math.cos(a), y, r * Math.sin(a)]; });
+  const top = ring(.56, -.62, .5), wide = ring(1, -.24, 0), tip = [0, .92, 0];
+  return [top, ...top.flatMap((t, i) => { const j = (i + 1) % 6; return [[t, wide[i], wide[j]], [t, wide[j], top[j]], [wide[i], wide[j], tip]]; })];
+})();
+/** The sides that face the viewer after a turn by `turn`, as SVG. */
+function gemSides(turn) {
+  const c = Math.cos(turn), s = Math.sin(turn), tc = Math.cos(.32), ts = Math.sin(.32);
+  return GEM.map(side => {
+    const p = side.map(([x, y, z]) => { const a = x * c - z * s, b = x * s + z * c; return [a, y * tc + b * ts, b * tc - y * ts]; });
+    const [u, v] = [1, 2].map(i => p[i].map((n, k) => n - p[0][k]));
+    let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    const long = Math.hypot(...n), mid = [0, 1, 2].map(k => p.reduce((m, q) => m + q[k], 0) / p.length);
+    // Outwards is away from the middle of the stone.
+    const out = n[0] * mid[0] + n[1] * mid[1] + n[2] * mid[2] < 0 ? -1 : 1;
+    n = n.map(k => k * out / long);
+    if (n[2] <= 0) return "";
+    const light = Math.max(0, .42 - .52 * n[0] - .36 * n[1] + .2 * n[2]);
+    const color = `hsl(${268 + light * 12} ${72 + light * 14}% ${30 + light * 46}%)`;
+    return `<polygon points="${p.map(q => q[0].toFixed(3) + "," + q[1].toFixed(3)).join(" ")}" fill="${color}" stroke="${color}"/>`;
+  }).join("");
+}
+function gem() {
+  const g = el("span", { class: "gem", "aria-hidden": "true" });
+  g.innerHTML = `<svg viewBox="-1.1 -1.1 2.2 2.2">${gemSides(performance.now() / 900)}</svg>`;
+  if (!gem.runs && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    gem.runs = true;
+    const step = now => {
+      const svg = document.querySelector(".gem svg");
+      gem.runs = !!svg;
+      if (!svg) return;
+      svg.innerHTML = gemSides(now / 900);
+      requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }
+  return g;
+}
+/** In the middle of a page until its data come: what is loading, or why it failed. The text is `load_<page>`. */
+const loading = (id, error = "", again) => el("div", { class: "loading", "data-id": error ? "loadFailed" : "loading", role: "status" },
+  error ? null : gem(), el("strong", {}, tr(error ? "loadFailed" : "loading")), el("p", {}, error || tr("load_" + id)),
+  error ? el("button", { class: "btn", onclick: again }, tr("again")) : null);
 
 /** A page below another comes from the right, the way back goes there; others just change. */
 function slide(old, view) {
@@ -618,9 +664,10 @@ function slide(old, view) {
   box.replaceChildren(view);
   gone.append(old);
   box.after(gone);
-  const time = { duration: 320, easing: "cubic-bezier(.32, .72, 0, 1)" };
-  view.animate([{ transform: `translateX(${way * 100}%)` }, { transform: "none" }], time);
-  old.animate([{ transform: "none" }, { transform: `translateX(${-way * 100}%)` }], { ...time, fill: "forwards" }).finished.finally(() => gone.remove());
+  // First the old page goes, then the new one comes, so the two are never seen together.
+  const shift = way * 12;
+  old.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: `translateX(${-shift}px)` }], { duration: 80, easing: "ease-in", fill: "forwards" }).finished.finally(() => gone.remove());
+  view.animate([{ opacity: 0, transform: `translateX(${shift}px)` }, { opacity: 1, transform: "none" }], { duration: 170, delay: 80, easing: "cubic-bezier(.2, .7, .2, 1)", fill: "backwards" });
 }
 
 /** Cards open and close over their height when rows come or go. */

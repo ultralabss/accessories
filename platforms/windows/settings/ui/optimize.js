@@ -132,18 +132,18 @@
     return async (n, a) => { await new Promise(r => setTimeout(r, 150)); return sample[n](a); };
   })();
 
-  let index = null, asked = 0, data, error = "", busy = false, restart = false, sure = "", loading = false, loaded = 0;
+  let index = null, asked = 0, data, error = "", busy = false, restart = false, sure = "", asking = false, loaded = 0;
 
   async function load() {
-    if (loading) return;
-    loading = true;
+    if (asking) return;
+    asking = true;
     try {
       data = await call("optimize_state");
       error = "";
     } catch (e) {
       error = String(e);
     }
-    loading = false;
+    asking = false;
     loaded = Date.now();
     if (state) render();
   }
@@ -185,7 +185,7 @@
     const wait = waiting();
     if (wait) return wait;
     if (!busy && Date.now() - startupAsked > 4000) askStartup();
-    if (!startup) return [card(row("optLoading", startupError ? tr("failed") + startupError : "…"))];
+    if (!startup) return [loading(page, startupError, () => { startupError = ""; startupAsked = 0; render(); })];
     const load = e => el("span", { class: "v" }, e.running ? `${percent(e.cpu)} · ${size(e.memory_mb)}` : tr("optNotRunning"));
     const list = startup.entries.filter(e => !e.locked), locked = startup.entries.filter(e => e.locked);
     return [
@@ -282,7 +282,7 @@
   function waiting() {
     if (!data) {
       if (!error) load();
-      return [card(row("optLoading", error ? tr("failed") + error : "…", null, error ? el("button", { class: "btn", onclick: () => { error = ""; render(); } }, "↻") : null))];
+      return [loading(page, error, () => { error = ""; render(); })];
     }
     // The switches can change outside this window, so look again when the page is opened later.
     if (!busy && Date.now() - loaded > 30000) load();
