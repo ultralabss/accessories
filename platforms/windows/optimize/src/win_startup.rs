@@ -19,6 +19,8 @@ struct Found {
     label: String,
     exe: String,
     on: bool,
+    group: Option<String>,
+    also: bool,
 }
 
 fn approved_key(place: Place) -> Option<(&'static Key, String)> {
@@ -55,7 +57,7 @@ fn run_entries(place: Place, out: &mut Vec<Found>) {
     let names: Vec<String> = k.values().map(|v| v.map(|v| v.0).collect()).unwrap_or_default();
     for key in names.into_iter().filter(|n| !n.is_empty()) {
         let Ok(command) = k.get_string(&key) else { continue };
-        out.push(Found { place, exe: program(&expand(&command)), on: is_on(place, &key), label: key.clone(), key });
+        out.push(Found { place, exe: program(&expand(&command)), on: is_on(place, &key), label: key.clone(), key, group: None, also: false });
     }
 }
 fn target(link: &std::path::Path) -> Option<String> {
@@ -82,7 +84,7 @@ fn folder_entries(place: Place, out: &mut Vec<Found>) {
         }
         let exe = if key.to_lowercase().ends_with(".lnk") { target(&path).unwrap_or_default() } else { path.to_string_lossy().into_owned() };
         let label = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        out.push(Found { place, on: is_on(place, &key), label, key, exe });
+        out.push(Found { place, on: is_on(place, &key), label, key, exe, group: None, also: false });
     }
 }
 /// Tasks of other companies that run a program at sign-in.
@@ -97,14 +99,17 @@ fn task_entries(s: &Windows, out: &mut Vec<Found>) {
                     let triggers = d.Triggers()?;
                     let (mut n, mut kind) = (0, TASK_TRIGGER_TYPE2::default());
                     triggers.Count(&mut n)?;
-                    let at_login = (1..=n).any(|i| triggers.get_Item(i).and_then(|t| t.Type(&mut kind)).is_ok() && kind == TASK_TRIGGER_LOGON);
-                    if !at_login {
+                    let logins = (1..=n).filter(|i| triggers.get_Item(*i).and_then(|t| t.Type(&mut kind)).is_ok() && kind == TASK_TRIGGER_LOGON).count() as i32;
+                    if logins == 0 {
                         return Ok(());
                     }
                     let action: IExecAction = windows::core::Interface::cast(&d.Actions()?.get_Item(1)?)?;
                     let mut path = BSTR::new();
                     action.Path(&mut path)?;
-                    out.push(Found { place: Place::Task, key: t.Path()?.to_string(), label: t.Name()?.to_string(), exe: program(&expand(&path.to_string())), on: t.Enabled()?.as_bool() });
+                    let key = t.Path()?.to_string();
+                    // Makers keep their tasks in a folder of their own.
+                    let group = key[1..].split_once('\\').and_then(|(f, _)| maker(f));
+                    out.push(Found { place: Place::Task, group, also: n > logins, key, label: t.Name()?.to_string(), exe: program(&expand(&path.to_string())), on: t.Enabled()?.as_bool() });
                     windows::core::Result::Ok(())
                 })();
             }
@@ -120,6 +125,26 @@ fn task_entries(s: &Windows, out: &mut Vec<Found>) {
     }
     if let Some(f) = s.scheduler().and_then(|t| unsafe { t.GetFolder(&BSTR::from(r"\")) }.ok()) {
         let _ = look(&f, 3, out);
+    }
+}
+struct Package {
+    family: String,
+    full: String,
+    id: String,
+    name: String,
+    dir: String,
+}
+impl Package {
+    /// The text itself, or the one the app keeps under a name for each language.
+    fn text(&self, s: &str) -> String {
+        let Some(name) = s.strip_prefix("ms-resource:") else { return s.into() };
+        let path = if name.contains('/') { name.trim_start_matches('/').to_string() } else { format!("Resources/{name}") };
+        let mut b = [0u16; 256];
+        let ask = HSTRING::from(format!("@{{{}?ms-resource://{}/{path}}}", self.full, self.id));
+        match unsafe { SHLoadIndirectString(&ask, &mut b, None) } {
+            Ok(()) => String::from_utf16_lossy(&b[..b.iter().position(|c| *c == 0).unwrap_or(b.len())]),
+            Err(_) => String::new(),
+        }
     }
 }
 fn store_entries(out: &mut Vec<Found>) {
@@ -141,15 +166,34 @@ fn store_entries(out: &mut Vec<Found>) {
         let all = PackageManager::new()?.FindPackagesByUserSecurityId(&HSTRING::new())?;
         windows::core::Result::Ok(
             all.into_iter()
-                .filter_map(|p| Some((p.Id().ok()?.FamilyName().ok()?.to_string(), p.DisplayName().ok()?.to_string(), p.InstalledPath().ok()?.to_string())))
+                .filter_map(|p| {
+                    let id = p.Id().ok()?;
+                    Some(Package {
+                        family: id.FamilyName().ok()?.to_string(),
+                        full: id.FullName().ok()?.to_string(),
+                        id: id.Name().ok()?.to_string(),
+                        name: p.DisplayName().ok()?.to_string(),
+                        dir: p.InstalledPath().ok()?.to_string(),
+                    })
+                })
                 .collect::<Vec<_>>(),
         )
     })()
     .unwrap_or_default();
     for (family, task, on) in found {
         // Keys of removed apps stay behind.
-        let Some((_, name, dir)) = packages.iter().find(|p| p.0 == family) else { continue };
-        out.push(Found { place: Place::Store, key: format!(r"{family}\{task}"), label: name.clone(), exe: format!(r"{dir}\*"), on });
+        let Some(p) = packages.iter().find(|p| p.family == family) else { continue };
+        let tasks = declared(&std::fs::read_to_string(format!(r"{}\AppxManifest.xml", p.dir)).unwrap_or_default());
+        let mine = tasks.iter().find(|t| t.task == task);
+        // Left over from an older version of the app. Windows does not start it.
+        if mine.is_none() && !tasks.is_empty() {
+            continue;
+        }
+        let own = mine.map(|t| p.text(&t.name)).filter(|n| !n.is_empty());
+        // With several tasks each has its own program; one alone stands for the whole app.
+        let exe = mine.filter(|t| tasks.len() > 1 && !t.exe.is_empty()).map_or("*", |t| &t.exe);
+        let name = if tasks.len() > 1 { own.unwrap_or(task.clone()) } else { p.name.clone() };
+        out.push(Found { place: Place::Store, key: format!(r"{family}\{task}"), label: name, exe: format!(r"{}\{exe}", p.dir), on, group: Some(p.name.clone()), also: false });
     }
 }
 fn entries(s: &Windows, only: Option<Place>) -> Vec<Found> {
@@ -177,8 +221,8 @@ fn entries(s: &Windows, only: Option<Place>) -> Vec<Found> {
     out
 }
 
-/// What the program calls itself.
-fn description(exe: &str) -> Option<String> {
+/// What the program says about itself, such as `FileDescription`.
+fn about(exe: &str, what: &str) -> Option<String> {
     unsafe {
         let file = HSTRING::from(exe);
         let len = GetFileVersionInfoSizeW(&file, None);
@@ -192,7 +236,7 @@ fn description(exe: &str) -> Option<String> {
             return None;
         }
         let lang = p.cast::<[u16; 2]>().read_unaligned();
-        let what = HSTRING::from(format!(r"\StringFileInfo\{:04x}{:04x}\FileDescription", lang[0], lang[1]));
+        let what = HSTRING::from(format!(r"\StringFileInfo\{:04x}{:04x}\{what}", lang[0], lang[1]));
         if !VerQueryValueW(data.as_ptr().cast(), &what, &mut p, &mut n).as_bool() || n < 2 {
             return None;
         }
@@ -243,15 +287,24 @@ pub fn startup() -> Res<Startup> {
         p.path = path_of(p.pid);
     }
     let windows = windows_dir();
+    let exes: Vec<&str> = found.iter().map(|f| f.exe.as_str()).collect();
+    let owners: Vec<_> = all.iter().map(|(p, _)| owner(&p.path, &exes)).collect();
     let mut out: Vec<Entry> = found
         .into_iter()
-        .map(|f| {
-            let mine: Vec<_> = all.iter().filter(|(p, _)| belongs(&p.path, &f.exe)).collect();
+        .enumerate()
+        .map(|(i, f)| {
+            let mine: Vec<_> = all.iter().zip(&owners).filter(|x| *x.1 == Some(i)).map(|x| x.0).collect();
+            let store = f.place == Place::Store;
             Entry {
                 id: id(f.place, &f.key),
-                name: if f.place == Place::Store { None } else { description(&f.exe) }.unwrap_or(f.label),
+                name: if store { f.label } else { title(&f.label, about(&f.exe, "FileDescription"), &f.exe) },
+                file: f.exe.rsplit('\\').next().unwrap_or_default().into(),
+                group: f.group.or_else(|| about(&f.exe, "CompanyName").and_then(|c| maker(&c))),
+                missing: !store && f.exe.contains('\\') && !std::path::Path::new(&f.exe).exists(),
+                also: f.also,
                 on: f.on,
-                locked: f.place != Place::Store && protected(&f.key, &f.exe, &windows),
+                locked: f.also || !store && protected(&f.key, &f.exe, &windows),
+                key: f.key,
                 admin: f.place.admin(),
                 running: !mine.is_empty(),
                 cpu: mine.iter().map(|x| x.1).sum(),
@@ -260,14 +313,17 @@ pub fn startup() -> Res<Startup> {
         })
         .collect();
     out.sort_by_key(|e| (e.locked, e.name.to_lowercase()));
-    Ok(Startup { busy: busiest(&all), cpu: all.iter().map(|x| x.1).sum::<f32>().min(100.), entries: out })
+    let mut m = PERFORMANCE_INFORMATION::default();
+    let _ = unsafe { K32GetPerformanceInfo(&mut m, size_of::<PERFORMANCE_INFORMATION>() as u32) };
+    let mb = |pages: usize| ((pages * m.PageSize) >> 20) as u32;
+    Ok(Startup { memory_mb: mb(m.PhysicalTotal), memory_free_mb: mb(m.PhysicalAvailable), busy: busiest(&all), cpu: all.iter().map(|x| x.1).sum::<f32>().min(100.), entries: out })
 }
 
 /// Changes only an entry that exists now and is not protected, whoever asks.
 fn change(s: &Windows, id: &str, on: bool) -> Res<()> {
     let (place, key) = parse_id(id).ok_or("unknown entry")?;
     let f = entries(s, Some(place)).into_iter().find(|f| f.key == key).ok_or("the entry is gone")?;
-    if place != Place::Store && protected(&f.key, &f.exe, &windows_dir()) {
+    if f.also || place != Place::Store && protected(&f.key, &f.exe, &windows_dir()) {
         return Err("Windows needs this one".into());
     }
     match place {
@@ -285,21 +341,27 @@ fn change(s: &Windows, id: &str, on: bool) -> Res<()> {
         }
     }
 }
-pub fn set_startup(id: &str, on: bool) -> Res<()> {
-    let (place, _) = parse_id(id).ok_or("unknown entry")?;
-    if !place.admin() {
-        return change(&system()?, id, on);
+/// Asks for administrator rights at most once, and first, so that saying no changes nothing.
+pub fn set_startup(ids: &[String], on: bool) -> Res<()> {
+    let (mut admin, mut own) = (vec![], vec![]);
+    for id in ids {
+        if parse_id(id).ok_or("unknown entry")?.0.admin() { admin.push(id.as_str()) } else { own.push(id) }
     }
-    let errors = run_admin(&format!("startup {} {id}", if on { "on" } else { "off" }))?;
+    let mut errors = vec![];
+    if !admin.is_empty() {
+        errors = run_admin(&format!("startup {} {}", if on { "on" } else { "off" }, admin.join(",")))?;
+    }
+    let s = system()?;
+    errors.extend(own.into_iter().filter_map(|id| change(&s, id, on).err()));
     if errors.is_empty() { Ok(()) } else { Err(errors.join("; ")) }
 }
 /// The same exit codes as `elevated`.
-pub fn elevated_startup(on: bool, id: &str) -> i32 {
+pub fn elevated_startup(on: bool, ids: &[&str]) -> i32 {
     if !unsafe { IsUserAnAdmin() }.as_bool() {
         return 5;
     }
     let (Ok(store), Ok(s)) = (LOCAL_MACHINE.create(super::STORE), system()) else { return 7 };
-    report(&store, change(&s, id, on).err().into_iter().collect())
+    report(&store, ids.iter().filter_map(|id| change(&s, id, on).err()).collect())
 }
 
 #[cfg(test)]
@@ -329,6 +391,7 @@ mod tests {
         let get = |n: &str| startup().unwrap().entries.into_iter().find(|e| e.name == n).unwrap();
         for (place, name) in [(Place::User, "Ultra Test U"), (Place::Machine, "Ultra Test M")] {
             let e = get(name);
+            assert!(e.missing && e.key == name && e.file == "a b.exe" && e.group.is_none());
             assert!(e.on && !e.locked && !e.running && e.admin == (place == Place::Machine) && e.id == id(place, name), "{e:?}");
             change(&s, &e.id, false).unwrap();
             assert!(!get(name).on);

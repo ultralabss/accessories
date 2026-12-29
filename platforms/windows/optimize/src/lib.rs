@@ -74,7 +74,7 @@ pub struct State {
 /// the exit code; in every other process it returns `None`.
 ///
 /// It accepts only `--optimize on|off|undo <SID> <known switch ids>` `--optimize rebuild-index` and
-/// `--optimize startup on|off <id of an entry that exists>`: never paths, values or commands.
+/// `--optimize startup on|off <ids of entries that exist>`: never paths, values or commands.
 pub fn elevated() -> Option<i32> {
     let args: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
     if args.first().map(String::as_str) != Some("--optimize") {
@@ -84,8 +84,8 @@ pub fn elevated() -> Option<i32> {
         return Some(os::elevated_rebuild());
     }
     if args[1..].first().is_some_and(|a| a == "startup") {
-        let Some((on, id)) = startup::parse(&args[2..]) else { return Some(2) };
-        return Some(os::elevated_startup(on, id));
+        let Some((on, ids)) = startup::parse(&args[2..]) else { return Some(2) };
+        return Some(os::elevated_startup(on, &ids));
     }
     let Some((change, sid, ids)) = parse(&args[1..]) else { return Some(2) };
     Some(os::elevated(change, sid, &ids))
@@ -202,9 +202,9 @@ pub fn rebuild_index() -> Result<(), String> {
 pub fn startup() -> Result<Startup, String> {
     os::startup()
 }
-/// Lets a program start with Windows or not, as Task Manager does. Asks for administrator rights when it is not the user's own.
-pub fn set_startup(id: &str, on: bool) -> Result<(), String> {
-    os::set_startup(id, on)
+/// Lets programs start with Windows or not, as Task Manager does. Asks for administrator rights when one is not the user's own.
+pub fn set_startup(ids: &[String], on: bool) -> Result<(), String> {
+    os::set_startup(ids, on)
 }
 
 fn known(package: &str) -> Result<&'static str, String> {
