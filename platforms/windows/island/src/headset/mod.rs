@@ -120,6 +120,12 @@ fn read(listener: &mut Option<airpods::Listener>, link: &mut Option<Link>) -> Re
     let mut devices = bluetooth(listener);
     // Headphones first; the order is stable otherwise.
     devices.sort_by_key(|d| (d.kind != Kind::Audio) as u8);
+    if let Some(level) = r.level {
+        // One headset can be connected both ways at once; the receiver knows more about it.
+        if let Some(i) = devices.iter().position(|d| d.kind == Kind::Audio && same(&d.name, d.level, &r.name, level)) {
+            devices.remove(i);
+        }
+    }
     match (r.level, devices.first().filter(|d| d.kind == Kind::Audio)) {
         (Some(level), _) => devices.insert(0, Device { name: r.name.clone(), level, kind: Kind::Audio }),
         (None, Some(d)) => r = Reading { level: Some(d.level), state: "ok", name: d.name.clone(), note: "Bluetooth headset".into(), ..Default::default() },
@@ -127,6 +133,18 @@ fn read(listener: &mut Option<airpods::Listener>, link: &mut Option<Link>) -> Re
     }
     r.devices = devices;
     r
+}
+
+/// Whether two connections lead to one headset: the same model with about the same battery.
+/// Two headsets of one model stay apart as long as their batteries differ.
+fn same(a: &str, x: Level, b: &str, y: Level) -> bool {
+    let plain = |s: &str| {
+        let s = s.to_lowercase().replace("2.4ghz", " ").replace("2.4 ghz", " ").replace("2.4", " ");
+        let words = s.split(|c: char| !c.is_alphanumeric()).filter(|w| !matches!(*w, "" | "razer" | "steelseries" | "logitech" | "hyperx" | "corsair" | "bt" | "bluetooth" | "ble" | "le" | "wireless" | "headset" | "headphones" | "stereo" | "dongle" | "usb"));
+        words.collect::<Vec<_>>().join(" ")
+    };
+    // Bluetooth often tells the level only in steps of ten.
+    !plain(a).is_empty() && plain(a) == plain(b) && x.0.abs_diff(y.0) <= 20
 }
 
 /// A receiver that knows by itself whether its headset is there: its path and the last answer.
@@ -338,6 +356,16 @@ fn text(id: &str, key: &DEVPROPKEY) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_headset_connected_twice() {
+        let at = |l| (l, false);
+        assert!(same("Razer Barracuda X Chroma (BT)", at(95), "Barracuda X Chroma", at(95)));
+        assert!(same("Barracuda X Chroma", at(90), "Razer Barracuda X Chroma 2.4GHz", (97, true)));
+        assert!(!same("Barracuda X Chroma", at(40), "Barracuda X Chroma", at(95)), "two of them");
+        assert!(!same("Arctis Nova 7", at(50), "Arctis Nova 5", at(50)));
+        assert!(!same("Bluetooth", at(50), "USB headset", at(50)));
+    }
 
     #[test]
     fn paths() {
