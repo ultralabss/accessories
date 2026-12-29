@@ -461,7 +461,7 @@ impl App {
     }
 
     fn show_windows(&mut self) {
-        let on = [(self.bar.hwnd, self.bar_on()), (self.bar_in, self.bar_on()), (self.dock.hwnd, self.dock_on()), (self.dock_in, self.dock_on()), (self.tip.surface.hwnd, self.dock_on()), (self.panel.surface.hwnd, self.bar_on())];
+        let on = [(self.bar.hwnd, self.bar_on()), (self.bar_in, self.bar_on()), (self.dock.hwnd, self.dock_on()), (self.dock_in, self.dock_on())];
         for (h, on) in on {
             let _ = unsafe { ShowWindow(h, if on { SW_SHOWNOACTIVATE } else { SW_HIDE }) };
         }
@@ -1630,6 +1630,9 @@ impl App {
         moving[2] = self.tip.step(dt, r, self.cfg.glass && self.exposed.is_none());
         moving[3] = self.panel.step(dt, r, self.cfg.glass);
         self.capture_mask();
+        for (p, on) in [(&mut self.tip, self.cfg.dock), (&mut self.panel, self.cfg.bar)] {
+            p.show_window(on && !(self.fullscreen && self.cfg.fullscreen_hide));
+        }
 
         let on = [self.bar_on(), self.dock_on(), self.dock_on() && (self.tip.visible() || moving[2]), self.bar_on() && (self.panel.visible() || moving[3])];
         let dirty = [self.bar.dirty, self.dock.dirty, self.tip.surface.dirty, self.panel.surface.dirty];
@@ -1670,7 +1673,12 @@ impl App {
 
     /// The invisible windows that take the mouse are exactly as large as what is drawn.
     fn place_inputs(&self) {
-        let (s, m) = (self.screen.s, self.screen.m);
+        #[cfg(feature = "shots")]
+        if std::env::var_os("ULTRA_NO_INPUT").is_some() {
+            // Without a compositor these windows are opaque and would hide the picture.
+            return;
+        }
+        let s = self.screen.s;
         let put = |h: HWND, a: RECT, r: [f32; 4]| unsafe {
             let new = RECT { left: a.left + (r[0] * s) as i32, top: a.top + (r[1] * s) as i32, right: a.left + ((r[0] + r[2]) * s) as i32, bottom: a.top + ((r[1] + r[3]) * s) as i32 };
             let mut old = RECT::default();
@@ -1693,7 +1701,6 @@ impl App {
             let far = if self.over_dock && self.cfg.zoom { dock::GAP + dock::PAD + self.size * (1.0 + dock::GROW) + 4.0 } else { dock::GAP + st.thick() };
             put(self.dock_in, self.dock.area, st.rect(l.from, l.to, 0.0, far));
         }
-        let _ = m;
     }
 
     /// Start of the bar, pushed along by a magnified dock.
@@ -1790,11 +1797,16 @@ fn run(prefix: &[&str]) -> Result<()> {
         }
         pop::register_class(Some(thumbproc))?;
         let base = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED;
+        let mut style = base | WS_EX_TRANSPARENT | WS_EX_NOREDIRECTIONBITMAP;
+        if cfg!(feature = "shots") {
+            // Wine shows neither layered nor composed Direct3D windows.
+            style &= !(WS_EX_LAYERED | WS_EX_NOREDIRECTIONBITMAP);
+        }
         let mut wins = [HWND::default(); 8];
         // The input window of the bar comes first in the search for the class, see `CLASS`.
         for (n, (win, name)) in [(Win::Bar, w!("Ultra Bar")), (Win::Dock, w!("Ultra Dock")), (Win::Tip, w!("Ultra Preview")), (Win::Panel, w!("Ultra Panel"))].into_iter().enumerate() {
             // Drawing happens in a click-through window, an invisible one of the exact size takes the mouse.
-            let render = CreateWindowExW(base | WS_EX_TRANSPARENT | WS_EX_NOREDIRECTIONBITMAP, class, name, WS_POPUP, 0, 0, 1, 1, None, None, Some(inst.into()), None)?;
+            let render = CreateWindowExW(style, class, name, WS_POPUP, 0, 0, 1, 1, None, None, Some(inst.into()), None)?;
             let input = CreateWindowExW(base, if win == Win::Bar { CLASS } else { class }, name, WS_POPUP, 0, 0, 1, 1, None, None, Some(inst.into()), None)?;
             let _ = SetLayeredWindowAttributes(render, COLORREF(0), 255, LWA_ALPHA);
             SetLayeredWindowAttributes(input, COLORREF(0), 1, LWA_ALPHA)?;

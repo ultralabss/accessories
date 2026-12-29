@@ -143,7 +143,8 @@ fn identify(h: HWND) -> Ident {
                 id.exe = String::from_utf16_lossy(&b[..n as usize]);
             }
             let mut n = 512;
-            if id.aumid.is_none() && GetApplicationUserModelId(p, &mut n, Some(PWSTR(b.as_mut_ptr()))) == ERROR_SUCCESS {
+            // Wine, where the test build runs, does not have this function.
+            if !cfg!(feature = "shots") && id.aumid.is_none() && GetApplicationUserModelId(p, &mut n, Some(PWSTR(b.as_mut_ptr()))) == ERROR_SUCCESS {
                 id.aumid = Some(String::from_utf16_lossy(&b[..n.saturating_sub(1) as usize]));
             }
             let _ = CloseHandle(p);
@@ -307,6 +308,10 @@ fn icon(what: &str) -> Result<Pixels> {
             src.GetSize(&mut w, &mut h)?;
             let mut px = vec![0; (w * h * 4) as usize];
             src.CopyPixels(std::ptr::null(), w * 4, &mut px)?;
+            if px.chunks(4).all(|p| p[3] == 0) {
+                // Without transparency data the plain tile is better than a hole in the dock.
+                return Err(E_NOTIMPL.into());
+            }
             Ok((w, h, px))
         };
         let r = read();

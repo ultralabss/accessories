@@ -25,6 +25,7 @@ pub struct View {
     pub y: f32,
 }
 impl View {
+    #[cfg(feature = "shots")]
     pub const NONE: View = View { k: 1.0, x: 0.0, y: 0.0 };
     /// Scaled by `k` around a point.
     pub fn around(k: f32, at: (f32, f32)) -> View {
@@ -307,6 +308,23 @@ mod tests {
         assert_eq!(parse("M1.5.5-1 2"), [Seg::Move(1.5, 0.5), Seg::Line(-1.0, 2.0)]);
         assert_eq!(parse("M1 1h2v2z"), [Seg::Move(1.0, 1.0), Seg::Line(3.0, 1.0), Seg::Line(3.0, 3.0), Seg::Close]);
         assert_eq!(parse("M0 0c1 0 2 1 2 2s1 2 2 2")[2], Seg::Cubic([2.0, 3.0, 3.0, 4.0, 4.0, 4.0]));
+    }
+
+    #[test]
+    fn icons_stay_on_their_grid() {
+        let mut n = 0;
+        for line in include_str!("icons.rs").lines().filter(|l| l.contains("&str")) {
+            let path = line.split('"').nth(1).unwrap();
+            for seg in parse(path) {
+                let (x, y) = match seg {
+                    Seg::Move(x, y) | Seg::Line(x, y) | Seg::Cubic([.., x, y]) => (x, y),
+                    Seg::Close => continue,
+                };
+                assert!((1.0..=23.0).contains(&x) && (1.0..=23.0).contains(&y), "{line} reaches {x}, {y}");
+            }
+            n += 1;
+        }
+        assert!(n > 20);
     }
 
     #[test]

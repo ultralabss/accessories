@@ -86,6 +86,18 @@ pub fn run(dir: &str) -> Result<()> {
         ("rightcorner", Edge::Right, false, false, true, 1.0, None),
         ("grow", Edge::Bottom, false, false, true, 0.5, None),
     ];
+    // Every icon once, large enough to see a mistake.
+    let sheet = Ink::new(Gfx::new(Target::Offscreen, 960, 400)?, 1.0);
+    let all = [crate::icons::WIFI, crate::icons::WIFI_OFF, crate::icons::ETHERNET_PORT, crate::icons::UNPLUG, crate::icons::VOLUME_2, crate::icons::VOLUME_1, crate::icons::VOLUME, crate::icons::VOLUME_X, crate::icons::BLUETOOTH, crate::icons::BLUETOOTH_OFF, crate::icons::BLUETOOTH_CONNECTED, crate::icons::SEARCH, crate::icons::SLIDERS_HORIZONTAL, crate::icons::CHEVRON_LEFT, crate::icons::CHEVRON_RIGHT, crate::icons::SUN, crate::icons::MOON, crate::icons::CLOUD, crate::icons::CLOUD_SUN, crate::icons::CLOUD_MOON, crate::icons::CLOUD_RAIN, crate::icons::CLOUD_DRIZZLE, crate::icons::CLOUD_SNOW, crate::icons::CLOUD_LIGHTNING, crate::icons::CLOUD_FOG, crate::icons::MAP_PIN, crate::icons::MIC, crate::icons::MIC_OFF, crate::icons::LAYOUT_GRID];
+    sheet.g.frame(consts(Shape { rect: [0.0, 0.0, 960.0, 400.0], r: 0.0, alpha: 1.0, ..Default::default() }, 1.0, 0.0, 0.0), true, |_| {
+        for (n, p) in all.into_iter().enumerate() {
+            sheet.icon(p, ((n % 10) as f32 * 96.0 + 48.0, (n / 10) as f32 * 96.0 + 48.0), 64.0, 4.0, WHITE, 1.0);
+        }
+    })?;
+    let mut f = b"P6 960 400 255\n".to_vec();
+    f.extend(sheet.g.read_back()?.chunks(4).flat_map(|p| [p[2], p[1], p[0]]));
+    std::fs::write(format!("{dir}/out-icons.ppm"), f).unwrap();
+
     for back in ["dark", "light"] {
         let (w, h, px) = decode_pixels(&std::fs::read(format!("{dir}/{back}.png")).expect("background"), None)?;
         let light = (back == "light") as u8 as f32;

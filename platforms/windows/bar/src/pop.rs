@@ -128,16 +128,26 @@ pub struct Pop {
     thumbs: Vec<Thumb>,
     pub pointer: (f32, f32),
     pub inside: bool,
+    shown: bool,
 }
 
 pub const THUMB_CLASS: PCWSTR = w!("UltraBarThumb");
 
 impl Pop {
     pub fn new(render: HWND, input: HWND) -> Pop {
-        Pop { surface: Surface::new(render), input, content: Content::Label(String::new()), rect: [Spring::at(0.0); 4], r: Spring::at(14.0), show: Spring::at(0.0), fade: 1.0, dir: Dir::Up, thumbs: vec![], pointer: (0.0, 0.0), inside: false }
+        Pop { surface: Surface::new(render), input, content: Content::Label(String::new()), rect: [Spring::at(0.0); 4], r: Spring::at(14.0), show: Spring::at(0.0), fade: 1.0, dir: Dir::Up, thumbs: vec![], pointer: (0.0, 0.0), inside: false, shown: false }
     }
     pub fn visible(&self) -> bool {
         self.show.x > 0.01 || self.show.to > 0.0
+    }
+    /// The large transparent window exists on screen only while there is something in it.
+    pub fn show_window(&mut self, allowed: bool) {
+        let want = allowed && self.visible();
+        if want != self.shown {
+            self.shown = want;
+            let _ = unsafe { ShowWindow(self.surface.hwnd, if want { SW_SHOWNOACTIVATE } else { SW_HIDE }) };
+            self.surface.dirty = true;
+        }
     }
     pub fn open(&self) -> bool {
         self.show.to > 0.0
