@@ -44,6 +44,12 @@ pub struct Consts {
     pub fade: f32,
     /// A colour poured into the first shape, and how much of it.
     pub pour: [f32; 4],
+    /// Another small shape, on the other side of the first.
+    pub c3: [f32; 2],
+    pub h3: [f32; 2],
+    pub r3: f32,
+    pub blend3: f32,
+    pub rest: [f32; 2],
 }
 
 /// Controls of glass, noted by `Gfx::piece` while the contents are drawn; the third buffer.
@@ -136,11 +142,19 @@ fn bytes(b: &ID3DBlob) -> &[u8] {
 
 pub fn create_device(adapter: Option<&IDXGIAdapter>) -> Result<(ID3D11Device, ID3D11DeviceContext)> {
     let mut last = Error::from(E_FAIL);
-    let kinds: &[D3D_DRIVER_TYPE] = if adapter.is_some() { &[D3D_DRIVER_TYPE_UNKNOWN] } else { &[D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP] };
-    for kind in kinds {
+    // Graphics drivers start a crowd of helper threads for every device, meant for games. A few
+    // triangles do not need them. Drawing by the processor (WARP) does, or it would hold us up.
+    let few = D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS;
+    let any = D3D11_CREATE_DEVICE_FLAG(0);
+    let kinds: &[_] = if adapter.is_some() {
+        &[(D3D_DRIVER_TYPE_UNKNOWN, few), (D3D_DRIVER_TYPE_UNKNOWN, any)]
+    } else {
+        &[(D3D_DRIVER_TYPE_HARDWARE, few), (D3D_DRIVER_TYPE_HARDWARE, any), (D3D_DRIVER_TYPE_WARP, any)]
+    };
+    for (kind, threads) in kinds {
         let (mut d, mut c) = (None, None);
         match unsafe {
-            D3D11CreateDevice(adapter, *kind, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT, Some(&[D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0]), D3D11_SDK_VERSION, Some(&mut d), None, Some(&mut c))
+            D3D11CreateDevice(adapter, *kind, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT | *threads, Some(&[D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0]), D3D11_SDK_VERSION, Some(&mut d), None, Some(&mut c))
         } {
             Ok(()) => {
                 if *kind == D3D_DRIVER_TYPE_WARP {

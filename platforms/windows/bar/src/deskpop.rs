@@ -211,7 +211,7 @@ impl DeskPop {
         }
         for p in [&mut self.menu, &mut self.side] {
             let r = p.target();
-            p.surface.take_background(r);
+            p.surface.take_near(r);
         }
     }
     pub fn plain(&mut self) {

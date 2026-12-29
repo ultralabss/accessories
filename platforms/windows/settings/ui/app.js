@@ -1,5 +1,5 @@
 "use strict";
-const DEFAULTS = { style: "glass", lang: "auto", settings_theme: "auto", accent: "windows", music: "1", volume: "1", power: "1", headset: "1", mic: "1", sharing: "1", sounds: "glass", dock: "1", dock_pos: "bottom", dock_size: "48", dock_zoom: "1", dock_preview: "1", dock_desktop: "1", bar: "1", bar_place: "corner", bar_date: "ddd dd MM", weather: "1", taskbar: "hide", block: "1", control_center: "own", tray_menus: "1", win_mac: "1", win_round: "1", win_buttons: "left", win_grow: "1", desktop: "1", desktop_menu: "1", desktop_sort: "", search: "1", search_key: "1", search_files: "1", search_web: "1", search_clip: "1", hover: "1", fullscreen_hide: "1", placement: "floating", visibility: "always", shelf_hotkey: "Win+Shift+Z", alarms: "" };
+const DEFAULTS = { style: "glass", lang: "auto", settings_theme: "auto", accent: "windows", music: "1", volume: "1", power: "1", headset: "1", mic: "1", sharing: "1", vpn: "1", sounds: "glass", dock: "1", dock_pos: "bottom", dock_size: "48", dock_zoom: "1", dock_preview: "1", dock_desktop: "1", desktop_menu: "1", bar: "1", bar_place: "corner", bar_date: "ddd dd MM", weather: "1", taskbar: "hide", block: "1", control_center: "own", tray_menus: "1", win_mac: "1", win_round: "1", win_buttons: "left", win_grow: "1", desktop: "1", desktop_menu: "1", desktop_sort: "", search: "1", search_key: "1", search_files: "1", search_web: "1", search_clip: "1", hover: "1", fullscreen_hide: "1", placement: "floating", visibility: "always", shelf_hotkey: "Win+Shift+Z", alarms: "" };
 const $ = id => document.getElementById(id);
 const systemDark = matchMedia("(prefers-color-scheme: dark)");
 let state, page = "general", recording = false;
@@ -312,7 +312,9 @@ function headsetRows() {
 // Pages
 
 const ACCENTS = { blue: "#3478f6", purple: "#9a55a3", pink: "#e55a9c", red: "#ec5f5d", orange: "#e8883a", yellow: "#f6c844", green: "#6fb24c", gray: "#8c8c8c" };
-const accent = a => ACCENTS[a] ?? state.windows_accent ?? ACCENTS.blue;
+/** With a grey Windows color, what is on would look off, so it is blue then, as in the dock. */
+const vivid = hex => { const c = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)); return Math.max(...c) - Math.min(...c) >= .14 * 255; };
+const accent = a => ACCENTS[a] ?? (state.windows_accent && vivid(state.windows_accent) ? state.windows_accent : ACCENTS.blue);
 /** Dark text on light accents such as yellow. */
 function inkOn(hex) {
   const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255);
@@ -385,8 +387,8 @@ const PAGES = {
     parent: "island",
     color: "#ff375f",
     icon: '<path d="M6 11.6V4l6.4-1.4v7.6"/><circle class="f" cx="4.6" cy="11.6" r="1.6"/><circle class="f" cx="11" cy="10.2" r="1.6"/>',
-    finds: ["music", "volume", "power", "headset", "mic", "sharing"],
-    body: () => [card(flag("music", "music", "musicNote"), flag("volume", "volume", "volumeNote"), flag("power", "power", "powerNote"), flag("headset", "headset", "headsetNote"), ...headsetRows(), flag("mic", "mic", "micNote"), flag("sharing", "sharing", "sharingNote"))],
+    finds: ["music", "volume", "power", "headset", "mic", "sharing", "vpn"],
+    body: () => [card(flag("music", "music", "musicNote"), flag("volume", "volume", "volumeNote"), flag("power", "power", "powerNote"), flag("headset", "headset", "headsetNote"), ...headsetRows(), flag("mic", "mic", "micNote"), flag("sharing", "sharing", "sharingNote"), flag("vpn", "vpn", "vpnNote"))],
   },
   desk: {
     color: "#34c759",
@@ -598,6 +600,8 @@ function render() {
   if (old?.dataset.id !== page) {
     hideTip();
     slide(old, view);
+  } else if (old.querySelector(".loading") && !view.querySelector(".loading")) {
+    $("page").replaceChildren(view);
   } else {
     const heights = new Map([...old.children].map(c => [c, c.offsetHeight]));
     morph(old, view);
@@ -605,6 +609,55 @@ function render() {
   }
   placeThumbs();
 }
+
+/* The logo as a stone with two equal sides: thick in the middle, thin along its outline. */
+const GEM = LOGO.flatMap(([color, ...n]) => {
+  const side = [];
+  for (let i = 0; i < n.length; i += 2) {
+    const [x, y] = [n[i], n[i + 1]];
+    const half = y < -.39 ? 1 + (y + .39) * .63 : (.82 - y) / 1.21;
+    side.push([x, y, .5 * half * Math.sqrt(Math.max(0, 1 - (x / Math.max(half, .01)) ** 2))]);
+  }
+  const rgb = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16));
+  return [[rgb, side], [rgb, side.map(([x, y, z]) => [x, y, -z])]];
+});
+/** The sides that face the viewer, as SVG. It turns slower while the logo can be read. */
+function gemSides(now) {
+  const t = now / 1100, turn = t - .32 * Math.sin(2 * t), c = Math.cos(turn), s = Math.sin(turn);
+  return GEM.map(([rgb, side]) => {
+    const p = side.map(([x, y, z]) => [x * c + z * s, y, z * c - x * s]);
+    const [u, v] = [1, 2].map(i => p[i].map((n, k) => n - p[0][k]));
+    let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    const mid = [0, 1, 2].map(k => p.reduce((m, q) => m + q[k], 0) / p.length);
+    // Outwards is away from the middle of the stone.
+    const long = Math.hypot(...n) * (n[0] * mid[0] + n[1] * mid[1] + n[2] * mid[2] < 0 ? -1 : 1);
+    n = n.map(k => k / long);
+    if (n[2] <= 0) return null;
+    const light = 1.12 - .5 * n[0] - .3 * n[1];
+    const color = `rgb(${rgb.map(k => Math.min(255, Math.round(k * light + 14))).join(" ")})`;
+    return [mid[2], `<polygon points="${p.map(q => q[0].toFixed(3) + "," + q[1].toFixed(3)).join(" ")}" fill="${color}" stroke="${color}"/>`];
+  }).filter(Boolean).sort((a, b) => a[0] - b[0]).map(f => f[1]).join("");
+}
+function gem() {
+  const g = el("span", { class: "gem", "aria-hidden": "true" });
+  g.innerHTML = `<svg viewBox="-1.02 -1.02 2.04 2.04">${gemSides(performance.now())}</svg>`;
+  if (!gem.runs && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    gem.runs = true;
+    const step = now => {
+      const svg = document.querySelector(".gem svg");
+      gem.runs = !!svg;
+      if (!svg) return;
+      svg.innerHTML = gemSides(now);
+      requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }
+  return g;
+}
+/** In the middle of a page until its data come: what is loading, or why it failed. The text is `load_<page>`. */
+const loading = (id, error = "", again) => el("div", { class: "loading", "data-id": error ? "loadFailed" : "loading", role: "status" },
+  error ? null : gem(), el("strong", {}, tr(error ? "loadFailed" : "loading")), el("p", {}, error || tr("load_" + id)),
+  error ? el("button", { class: "btn", onclick: again }, tr("again")) : null);
 
 /** A page below another comes from the right, the way back goes there; others just change. */
 function slide(old, view) {
@@ -619,9 +672,10 @@ function slide(old, view) {
   box.replaceChildren(view);
   gone.append(old);
   box.after(gone);
-  const time = { duration: 320, easing: "cubic-bezier(.32, .72, 0, 1)" };
-  view.animate([{ transform: `translateX(${way * 100}%)` }, { transform: "none" }], time);
-  old.animate([{ transform: "none" }, { transform: `translateX(${-way * 100}%)` }], { ...time, fill: "forwards" }).finished.finally(() => gone.remove());
+  // First the old page goes, then the new one comes, so the two are never seen together.
+  const shift = way * 12;
+  old.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: `translateX(${-shift}px)` }], { duration: 80, easing: "ease-in", fill: "forwards" }).finished.finally(() => gone.remove());
+  view.animate([{ opacity: 0, transform: `translateX(${shift}px)` }, { opacity: 1, transform: "none" }], { duration: 170, delay: 80, easing: "cubic-bezier(.2, .7, .2, 1)", fill: "backwards" });
 }
 
 /** Cards open and close over their height when rows come or go. */

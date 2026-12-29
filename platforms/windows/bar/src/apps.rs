@@ -158,6 +158,23 @@ pub fn title(h: isize) -> String {
     String::from_utf16_lossy(&b[..n.max(0) as usize])
 }
 
+/// File name of the program behind a window, for the log.
+pub fn program(h: isize) -> String {
+    let (mut pid, mut b, mut n) = (0, [0u16; 1024], 1024);
+    unsafe {
+        GetWindowThreadProcessId(HWND(h as _), Some(&mut pid));
+        if let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
+            if QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(b.as_mut_ptr()), &mut n).is_err() {
+                n = 0;
+            }
+            let _ = CloseHandle(p);
+        } else {
+            n = 0;
+        }
+    }
+    String::from_utf16_lossy(&b[..n as usize]).rsplit('\\').next().unwrap_or_default().to_string()
+}
+
 fn identify(h: HWND) -> Ident {
     unsafe {
         let mut pid = 0;
@@ -286,6 +303,23 @@ pub fn open(what: &str) {
     });
 }
 
+/// `ShowWindowAsync`, also for windows of programs with administrator rights, such as Task
+/// Manager. Windows refuses it there, but lets the command of the window's own menu through.
+pub fn show(h: HWND, cmd: SHOW_WINDOW_CMD) {
+    if !unsafe { ShowWindowAsync(h, cmd) }.as_bool() {
+        ask(h, cmd);
+    }
+}
+pub fn ask(h: HWND, cmd: SHOW_WINDOW_CMD) {
+    let what = match cmd {
+        SW_MINIMIZE | SW_SHOWMINNOACTIVE => SC_MINIMIZE,
+        SW_MAXIMIZE if !unsafe { IsIconic(h) }.as_bool() => SC_MAXIMIZE,
+        // One that was maximized before comes back maximized.
+        _ => SC_RESTORE,
+    };
+    let _ = unsafe { PostMessageW(Some(h), WM_SYSCOMMAND, WPARAM(what as usize), LPARAM(0)) };
+}
+
 /// Without the movement of Windows, which goes to the button of its hidden taskbar.
 fn at_once(h: HWND, cmd: SHOW_WINDOW_CMD) {
     let quiet = move |h: isize, on: bool| {
@@ -294,7 +328,7 @@ fn at_once(h: HWND, cmd: SHOW_WINDOW_CMD) {
     };
     let id = h.0 as isize;
     quiet(id, true);
-    let _ = unsafe { ShowWindowAsync(h, cmd) };
+    show(h, cmd);
     // Only this once; the window's own movements come back when the program has had time to obey.
     std::thread::spawn(move || {
         let start = std::time::Instant::now();
@@ -323,7 +357,12 @@ pub fn minimize(h: isize) {
     at_once(HWND(h as _), SW_MINIMIZE);
 }
 pub fn close(h: isize) {
-    let _ = unsafe { PostMessageW(Some(HWND(h as _)), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+    let h = Some(HWND(h as _));
+    unsafe {
+        if PostMessageW(h, WM_CLOSE, WPARAM(0), LPARAM(0)).is_err() {
+            let _ = PostMessageW(h, WM_SYSCOMMAND, WPARAM(SC_CLOSE as usize), LPARAM(0));
+        }
+    }
 }
 
 pub type Pixels = (u32, u32, Vec<u8>);
@@ -448,6 +487,25 @@ mod tests {
         merge(&mut list, vec![(4, id("", "C:\\notepad.exe"))]);
         assert_eq!(list.iter().map(|a| a.windows.clone()).collect::<Vec<_>>(), [vec![], vec![4]]);
         assert_eq!(read_pins(&write_pins(&list)).len(), 2);
+    }
+
+    #[test]
+    fn the_windows_own_menu_moves_it() {
+        unsafe {
+            let h = CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), w!("menu"), WS_OVERLAPPEDWINDOW | WS_VISIBLE, 50, 50, 300, 200, None, None, None, None).unwrap();
+            let run = || {
+                let mut m = MSG::default();
+                while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+                    DispatchMessageW(&m);
+                }
+            };
+            for (cmd, iconic, zoomed) in [(SW_SHOWMINNOACTIVE, true, false), (SW_SHOWNOACTIVATE, false, false), (SW_MAXIMIZE, false, true), (SW_MINIMIZE, true, false), (SW_SHOWMAXIMIZED, false, true)] {
+                ask(h, cmd);
+                run();
+                assert_eq!((IsIconic(h).as_bool(), IsZoomed(h).as_bool()), (iconic, zoomed), "{cmd:?}");
+            }
+            let _ = DestroyWindow(h);
+        }
     }
 
     #[test]

@@ -29,7 +29,25 @@ pub fn set_accent(rgb: [u8; 3]) {
 /// White or black, whichever can be read on the accent colour.
 #[allow(dead_code)]
 pub fn on_accent() -> [f32; 3] {
-    let c = accent();
+    reads_on(accent())
+}
+
+/// The accent colour for what is switched on. Windows may be set to a grey, which would look just
+/// like switched off, so then it is blue.
+#[allow(dead_code)]
+pub fn active() -> [f32; 3] {
+    told_from_off(accent())
+}
+fn told_from_off(c: [f32; 3]) -> [f32; 3] {
+    let (most, least) = (c[0].max(c[1]).max(c[2]), c[0].min(c[1]).min(c[2]));
+    if most - least < 0.14 { BLUE } else { c }
+}
+/// White or black, whichever can be read on `active`.
+#[allow(dead_code)]
+pub fn on_active() -> [f32; 3] {
+    reads_on(active())
+}
+fn reads_on(c: [f32; 3]) -> [f32; 3] {
     if 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2] > 0.62 { [0.0; 3] } else { WHITE }
 }
 

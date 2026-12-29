@@ -51,6 +51,8 @@ pub struct Status {
     pub networks: Vec<Network>,
     /// The accent colour of Windows.
     pub accent: Option<[u8; 3]>,
+    /// How many switches have been carried out, see `wants.rs`.
+    pub done: u32,
 }
 
 pub enum Cmd {
@@ -203,6 +205,8 @@ pub fn start(owner: HWND, msg: u32, slot: Slot) -> Sender<Cmd> {
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
         let (mut s, mut round, mut were) = (Status::default(), 0u32, vec![]);
         let mut look: Option<Instant> = None;
+        // Windows may report the old state right after a change, so it is read once more.
+        let mut again = false;
         loop {
             // The network often, the rest rarely; opening a panel asks for all of it.
             (s.net, s.vpn) = net();
@@ -225,12 +229,27 @@ pub fn start(owner: HWND, msg: u32, slot: Slot) -> Sender<Cmd> {
             if changed {
                 let _ = unsafe { PostMessageW(Some(HWND(owner as _)), msg, WPARAM(0), LPARAM(0)) };
             }
-            let r = match rx.recv_timeout(Duration::from_secs(5)) {
+            let r = match rx.recv_timeout(Duration::from_millis(if again { 1500 } else { 5000 })) {
                 Err(RecvTimeoutError::Timeout) => {
-                    round += 1;
+                    round = if std::mem::take(&mut again) { 0 } else { round + 1 };
                     continue;
                 }
                 Err(_) => return,
+                Ok(c) if matches!(c, Cmd::Wifi(_) | Cmd::Bluetooth(_) | Cmd::MicMute(_) | Cmd::Airplane(_) | Cmd::Dark(_)) => {
+                    again = true;
+                    s.done = s.done.wrapping_add(1);
+                    match c {
+                        Cmd::Wifi(on) => switch(RadioKind::WiFi, on),
+                        Cmd::Bluetooth(on) => switch(RadioKind::Bluetooth, on),
+                        Cmd::MicMute(on) => mic().and_then(|m| unsafe { m.SetMute(on, std::ptr::null()) }),
+                        Cmd::Airplane(off) => airplane(off, &mut were),
+                        Cmd::Dark(on) => {
+                            set_dark(on);
+                            Ok(())
+                        }
+                        _ => Ok(()),
+                    }
+                }
                 Ok(Cmd::Look) => Ok(()),
                 Ok(Cmd::Networks) => {
                     look = Some(Instant::now());
@@ -243,15 +262,8 @@ pub fn start(owner: HWND, msg: u32, slot: Slot) -> Sender<Cmd> {
                     }
                     Ok(())
                 }
-                Ok(Cmd::Wifi(on)) => switch(RadioKind::WiFi, on),
-                Ok(Cmd::Bluetooth(on)) => switch(RadioKind::Bluetooth, on),
-                Ok(Cmd::MicMute(on)) => mic().and_then(|m| unsafe { m.SetMute(on, std::ptr::null()) }),
-                Ok(Cmd::Airplane(off)) => airplane(off, &mut were),
                 Ok(Cmd::Output(id)) => output::choose(&id).inspect_err(|_| crate::apps::open("ms-settings:sound")),
-                Ok(Cmd::Dark(on)) => {
-                    set_dark(on);
-                    Ok(())
-                }
+                Ok(_) => Ok(()),
             };
             if let Err(e) = r {
                 crate::log(&format!("switch: {e}"));

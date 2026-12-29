@@ -76,7 +76,8 @@ pub fn hides() -> bool {
 fn hide(why: &str) {
     crate::log(&format!("magnifier: {why}, windows are hidden from capture"));
     HIDE.store(true, Ordering::SeqCst);
-    for h in ours().into_iter().filter(|h| unsafe {
+    // Also those not on the screen yet, or their glass would later see itself.
+    for h in ours(false).into_iter().filter(|h| unsafe {
         let mut pid = 0;
         GetWindowThreadProcessId(*h, Some(&mut pid));
         pid == std::process::id()
@@ -375,18 +376,21 @@ unsafe extern "system" fn seen(_: HWND, data: *mut u8, h: Header, _: *mut u8, _:
     true.into()
 }
 
-/// Our windows on the screen, of all parts of the app; the buttons of other windows stay.
-fn ours() -> Vec<HWND> {
+/// Our windows, of all parts of the app; the buttons of other windows stay.
+fn ours(visible: bool) -> Vec<HWND> {
     unsafe extern "system" fn each(h: HWND, list: LPARAM) -> BOOL {
         let mut b = [0u16; 32];
         let n = unsafe { GetClassNameW(h, &mut b) }.max(0) as usize;
-        if mine(&String::from_utf16_lossy(&b[..n])) && unsafe { IsWindowVisible(h) }.as_bool() {
+        if mine(&String::from_utf16_lossy(&b[..n])) {
             unsafe { (*(list.0 as *mut Vec<HWND>)).push(h) };
         }
         true.into()
     }
     let mut list = vec![];
     let _ = unsafe { EnumWindows(Some(each), LPARAM(&mut list as *mut _ as _)) };
+    if visible {
+        list.retain(|h: &HWND| unsafe { IsWindowVisible(*h) }.as_bool());
+    }
     list
 }
 fn mine(class: &str) -> bool {
@@ -493,7 +497,7 @@ impl Eye {
 
     /// Takes the picture of one area without our windows.
     fn look(&mut self, i: usize, into: &mut Vec<u8>) -> Result<()> {
-        let now = ours();
+        let now = ours(true);
         if now != self.out || self.next.is_none() {
             self.out = now;
             let mut list = self.out.clone();
@@ -571,6 +575,19 @@ mod tests {
     fn one_bad_end_is_no_proof() {
         let v = env!("CARGO_PKG_VERSION");
         assert_eq!([tries(v), tries(&format!("{v} 1")), tries(&format!("{v} 2")), tries("0.0.1 2")], [None, Some(1), Some(2), None]);
+    }
+
+    #[test]
+    fn hides_windows_that_are_not_shown_yet() {
+        extern "system" fn plain(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+            unsafe { DefWindowProcW(h, m, w, l) }
+        }
+        unsafe {
+            RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(plain), lpszClassName: w!("UltraBarTest"), ..Default::default() });
+            let h = CreateWindowExW(WS_EX_TOOLWINDOW, w!("UltraBarTest"), None, WS_POPUP, 0, 0, 9, 9, None, None, None, None).unwrap();
+            assert!(ours(false).contains(&h) && !ours(true).contains(&h));
+            let _ = DestroyWindow(h);
+        }
     }
 
     #[test]
