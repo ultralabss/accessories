@@ -141,6 +141,29 @@ pub fn corner(n: i32, r: f32, right: bool, bottom: bool, desk: &[Rgb]) -> Pic {
     p
 }
 
+/// Light on the edge of glass, for one strip (`x`, `y`, width, height) of a window of `size`:
+/// a thin bright line, strongest where the light comes from at the upper left, and a soft glow inside.
+pub fn rim(part: (i32, i32, i32, i32), size: (i32, i32), r: f32, s: f32) -> Pic {
+    let mut p = Pic::new(part.2, part.3);
+    let (w, h) = (size.0 as f32, size.1 as f32);
+    for y in 0..p.h {
+        for x in 0..p.w {
+            let (px, py) = ((part.0 + x) as f32 + 0.5, (part.1 + y) as f32 + 0.5);
+            // How deep inside the rounded rectangle.
+            let (qx, qy) = ((px - w / 2.0).abs() - w / 2.0 + r, (py - h / 2.0).abs() - h / 2.0 + r);
+            let d = r - qx.max(0.0).hypot(qy.max(0.0)) - qx.max(qy).min(0.0);
+            if d <= 0.0 {
+                continue;
+            }
+            let d = d / s;
+            let light = 0.55 + 0.45 * (1.0 - px / w - py / h).clamp(-1.0, 1.0).abs();
+            let a = (0.42 * (1.0 - (d - 0.9).max(0.0)).clamp(0.0, 1.0) * d.min(1.0) + 0.07 * (-d / 3.5).exp()) * light;
+            p.px[(y * p.w + x) as usize] = pack([255; 3], a);
+        }
+    }
+    p
+}
+
 /// A top-down 32 bit picture GDI can draw into.
 pub fn dib(w: i32, h: i32) -> Option<(HBITMAP, *mut u32)> {
     let info = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, ..Default::default() }, ..Default::default() };

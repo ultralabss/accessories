@@ -1,9 +1,10 @@
 //! Undoes what was changed on other programs' windows, also after a crash.
 //!
-//! What we draw belongs to our process and vanishes with it. Only two attributes live on in the
-//! other windows, the corner preference and a switched off transition. Their handles are noted in
+//! What we draw belongs to our process and vanishes with it. In the other windows live on the corner
+//! preference, a switched off transition, the transparency for glass and the folder tree's style. Their handles are noted in
 //! `frames.restore`; a second small process waits for this one to end and resets them.
-use std::{collections::BTreeSet, path::PathBuf, time::Duration};
+use crate::{glass, tree};
+use std::{collections::{BTreeMap, BTreeSet}, path::PathBuf, time::Duration};
 use windows::{
     core::BOOL,
     Win32::{Foundation::*, Graphics::Dwm::*, System::Threading::*, UI::WindowsAndMessaging::*},
@@ -14,7 +15,12 @@ fn marker() -> PathBuf {
 }
 
 #[derive(Default)]
-pub struct Rounded(BTreeSet<isize>);
+pub struct Kept {
+    windows: BTreeSet<isize>,
+    glass: BTreeSet<isize>,
+    /// Folder trees, and whether they moved sideways by themselves.
+    trees: BTreeMap<isize, bool>,
+}
 
 fn prefer(h: HWND, p: DWM_WINDOW_CORNER_PREFERENCE) -> windows::core::Result<()> {
     unsafe { DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, &p as *const _ as _, 4) }
@@ -24,36 +30,63 @@ pub fn transitions(h: HWND, on: bool) -> bool {
     unsafe { DwmSetWindowAttribute(h, DWMWA_TRANSITIONS_FORCEDISABLED, &off as *const _ as _, 4) }.is_ok()
 }
 
-impl Rounded {
-    fn note(&self) -> bool {
-        std::fs::write(marker(), self.0.iter().map(|h| format!("{h}\n")).collect::<String>()).map_err(|e| crate::log(&format!("no note, corners stay: {e}"))).is_ok()
+fn there(h: &isize) -> bool {
+    unsafe { IsWindow(Some(HWND(*h as _))) }.as_bool()
+}
+
+impl Kept {
+    /// Written before anything is changed. Without it nothing may be changed.
+    fn note(&mut self) -> bool {
+        self.windows.retain(there);
+        self.glass.retain(there);
+        self.trees.retain(|h, _| there(h));
+        let mut s: String = self.windows.iter().map(|h| format!("{h}\n")).collect();
+        s.extend(self.glass.iter().map(|h| format!("glass {h}\n")));
+        s.extend(self.trees.iter().map(|(h, a)| format!("{} {h}\n", if *a { "tree-auto" } else { "tree" })));
+        std::fs::write(marker(), s).map_err(|e| crate::log(&format!("no note, windows stay as they are: {e}"))).is_ok()
     }
-    /// Asks Windows to round windows it would leave square. Noted first, so it can always be undone.
-    /// Without `round` they are only noted, for the animation.
+    /// Asks Windows to round windows it would leave square. Without `round` they are only noted, for the animation.
     pub fn add(&mut self, windows: &[HWND], round: bool) {
-        let new: Vec<_> = windows.iter().filter(|h| !self.0.contains(&(h.0 as isize))).collect();
+        let new: Vec<_> = windows.iter().filter(|h| !self.windows.contains(&(h.0 as isize))).collect();
         if new.is_empty() {
             return;
         }
-        self.0.retain(|h| unsafe { IsWindow(Some(HWND(*h as _))) }.as_bool());
-        self.0.extend(new.iter().map(|h| h.0 as isize));
+        self.windows.extend(new.iter().map(|h| h.0 as isize));
         if self.note() && round {
             for h in new {
                 let _ = prefer(*h, DWMWCP_ROUND);
             }
         }
     }
+    pub fn glass(&mut self, h: HWND) -> bool {
+        !self.glass.insert(h.0 as isize) || self.note()
+    }
+    pub fn trees(&mut self, new: &[(HWND, bool)]) {
+        self.trees.extend(new.iter().map(|(h, a)| (h.0 as isize, *a)));
+        if self.note() {
+            new.iter().for_each(|(h, a)| tree::sideways(*h, true, *a));
+        }
+    }
     pub fn undo(&mut self) {
-        self.0.clear();
+        *self = Kept::default();
         restore();
     }
 }
 
 pub fn restore() {
     let Ok(s) = std::fs::read_to_string(marker()) else { return };
-    for h in s.lines().filter_map(|l| l.parse::<isize>().ok()).map(|h| HWND(h as _)) {
-        let _ = prefer(h, DWMWCP_DEFAULT);
-        transitions(h, true);
+    for l in s.lines() {
+        let (kind, h) = l.split_once(' ').unwrap_or(("", l));
+        let Some(h) = h.parse::<isize>().ok().filter(there).map(|h| HWND(h as _)) else { continue };
+        match kind {
+            "glass" if glass::layered(h) => glass::undo(h),
+            "tree" | "tree-auto" => tree::sideways(h, false, kind == "tree-auto"),
+            "" => {
+                let _ = prefer(h, DWMWCP_DEFAULT);
+                transitions(h, true);
+            }
+            _ => {}
+        }
     }
     let _ = std::fs::remove_file(marker());
 }
