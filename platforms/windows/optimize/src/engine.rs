@@ -41,6 +41,10 @@ pub trait System {
     /// Whether the task is enabled, or `None` when it does not exist or may not be read.
     fn task(&self, path: &str) -> Res<Option<bool>>;
     fn set_task(&self, path: &str, enabled: bool) -> Res<()>;
+    /// Whether every face of the system font is ours.
+    fn font(&self) -> Res<bool>;
+    /// Keeps its own list of what was there; `false` gives back every face that is still ours.
+    fn set_font(&self, ours: bool) -> Res<()>;
     /// What was there before the first change. The admin part lies where only administrators can write.
     fn saved(&self, part: Part, key: &str) -> Option<String>;
     fn save(&self, part: Part, key: &str, v: Option<&str>) -> Res<()>;
@@ -72,6 +76,7 @@ impl Action {
             }
             Action::Service { name, .. } => format!("service:{name}"),
             Action::Task(path) => format!("task:{path}"),
+            Action::Font => "font".into(),
         }
     }
     /// The value with the switch on, and the one Windows ships with.
@@ -81,6 +86,7 @@ impl Action {
             Action::Reg { on, default, .. } => (on.val(), default.val()),
             Action::Service { on, default, .. } => (num(*on), num(*default)),
             Action::Task(_) => (num(0), num(1)),
+            Action::Font => (num(1), num(0)),
         }
     }
     /// `None` when this PC does not have the thing.
@@ -90,6 +96,7 @@ impl Action {
             Action::Reg { root, path, name, .. } => s.get(*root, path, name).map(Some),
             Action::Service { name, .. } => Ok(s.service(name)?.map(num)),
             Action::Task(path) => Ok(s.task(path)?.map(|on| num(on as u32))),
+            Action::Font => s.font().map(|ours| Some(num(ours as u32))),
         }
     }
     fn write(&self, s: &dyn System, v: &Val) -> Res<()> {
@@ -104,6 +111,7 @@ impl Action {
                 _ => Err("damaged backup".into()),
             },
             Action::Task(path) => s.set_task(path, num()? != 0),
+            Action::Font => s.set_font(num()? != 0),
         }
     }
     fn on(&self, s: &dyn System) -> Res<()> {
@@ -121,7 +129,10 @@ impl Action {
         if undo && saved.is_none() {
             return Ok(());
         }
-        if self.now(s)?.as_ref() == Some(&goal) {
+        if matches!(self, Action::Font) {
+            // After Windows took back some faces, the others still have to go.
+            s.set_font(false)?;
+        } else if self.now(s)?.as_ref() == Some(&goal) {
             let mut back = saved.as_deref().and_then(Val::read).unwrap_or(default.clone());
             // It was on before us: turning the switch off then means the Windows default, undoing means leaving it.
             if back == goal && !undo {
@@ -206,6 +217,7 @@ pub mod memory {
         pub values: RefCell<BTreeMap<String, Val>>,
         pub services: RefCell<BTreeMap<String, u32>>,
         pub tasks: RefCell<BTreeMap<String, bool>>,
+        pub font: std::cell::Cell<bool>,
         pub backup: RefCell<BTreeMap<String, String>>,
         /// Writing this key fails.
         pub locked: RefCell<Option<String>>,
@@ -237,6 +249,13 @@ pub mod memory {
         }
         fn set_task(&self, path: &str, enabled: bool) -> Res<()> {
             self.tasks.borrow_mut().insert(path.into(), enabled);
+            Ok(())
+        }
+        fn font(&self) -> Res<bool> {
+            Ok(self.font.get())
+        }
+        fn set_font(&self, ours: bool) -> Res<()> {
+            self.font.set(ours);
             Ok(())
         }
         fn saved(&self, part: Part, key: &str) -> Option<String> {
@@ -271,6 +290,7 @@ mod tests {
         for (i, a) in TWEAKS.iter().flat_map(|t| t.actions).enumerate() {
             match a {
                 Action::Service { name, default, .. } => drop(m.services.borrow_mut().insert(name.to_string(), *default)),
+                Action::Font => {}
                 Action::Task(p) => drop(m.tasks.borrow_mut().insert(p.to_string(), i % 2 == 0)),
                 Action::Reg { root, path, name, on, default } => {
                     let v = [on.val(), default.val(), Val::Absent, Val::Raw(3, vec![1, 2, 255]), Val::Raw(4, vec![7, 0, 0, 0])][i % 5].clone();
@@ -323,7 +343,7 @@ mod tests {
         assert_eq!(changed(&m).len(), TWEAKS.len());
         assert!(both(&all(), Change::Undo, &m).is_empty());
         assert_eq!(before, (m.values.borrow().clone(), m.services.borrow().clone(), m.tasks.borrow().clone()));
-        assert!(m.backup.borrow().is_empty() && changed(&m).is_empty());
+        assert!(m.backup.borrow().is_empty() && changed(&m).is_empty() && !m.font.get());
     }
 
     #[test]

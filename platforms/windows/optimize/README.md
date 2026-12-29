@@ -17,6 +17,18 @@ A library without a window; the page is `../settings/ui/optimize.js`.
   exactly what was there. A value changed by somebody else in the meantime stays.
 - Never remove an action or change its key in a later version, or people who use it cannot turn it off.
 
+## Font
+
+The switch `font` gives Windows Inter instead of Segoe UI. `FontSubstitutes` reaches only old programs, so `src/font.rs`
+writes 32 files into the Fonts folder that call themselves Segoe UI and Segoe UI Variable, and points the entries in
+`HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts` at them. Microsoft's files, icon fonts and emoji are not touched.
+
+- `font/build.py` makes `font/faces.xz`: Inter with the line height and about the width of Segoe UI, digits of one width,
+  and Arabic, Hebrew, Armenian and Georgian from Noto Sans, because Segoe UI has them and Inter does not.
+- We ship the faces as "Ultra UI" (`font/LICENSE.txt`, SIL OFL); the names are written only on the user's PC.
+- When Windows cannot be used with it: safe mode, then `C:\Program Files\Ultra Accessories\original-font.reg`.
+- A feature update of Windows brings Segoe UI back; the switch then shows that.
+
 ## Administrator rights
 
 The window has none. For changes that need them the crate starts the same program again as

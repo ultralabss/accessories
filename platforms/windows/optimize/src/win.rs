@@ -1,17 +1,19 @@
 //! Windows itself: registry, services, scheduled tasks, apps, restore point and the administrator process.
 use crate::{
+    font,
     engine::{run, Change, Part, Res, System},
     tweaks::Root,
     Load, Val,
 };
-use std::cell::OnceCell;
+use std::{cell::OnceCell, path::PathBuf};
 use windows::{
     core::{w, BSTR, HSTRING, PCWSTR, PWSTR},
     Management::Deployment::{DeploymentOptions, PackageManager},
     Win32::{
         Foundation::*,
         Security::{Authorization::*, *},
-        System::{Com::*, LibraryLoader::*, ProcessStatus::*, Registry::*, Restore::*, Services::*, TaskScheduler::*, Threading::*, Variant::VARIANT},
+        Storage::FileSystem::{MoveFileExW, MOVEFILE_DELAY_UNTIL_REBOOT},
+        System::{Com::*, LibraryLoader::*, ProcessStatus::*, Registry::*, Restore::*, Services::*, SystemInformation::GetSystemWindowsDirectoryW, TaskScheduler::*, Threading::*, Variant::VARIANT},
         UI::{Shell::*, WindowsAndMessaging::*},
     },
 };
@@ -164,6 +166,14 @@ impl System for Windows {
         let t = self.find_task(path).ok_or("the task is gone")?;
         unsafe { t.SetEnabled(VARIANT_BOOL::from(enabled)) }.map_err(text)
     }
+    fn font(&self) -> Res<bool> {
+        let Ok(k) = LOCAL_MACHINE.open(FONTS) else { return Ok(false) };
+        let dir = fonts_dir();
+        Ok(font::targets().iter().all(|t| k.get_string(&t.value).is_ok_and(|f| f.starts_with(font::PREFIX) && dir.join(f).is_file())))
+    }
+    fn set_font(&self, ours: bool) -> Res<()> {
+        if ours { font_on() } else { font_off() }
+    }
     fn saved(&self, part: Part, key: &str) -> Option<String> {
         let (root, path) = self.store(part, key);
         root.open(path).and_then(|k| k.get_string(key)).ok()
@@ -231,7 +241,8 @@ pub fn elevated(change: Change, sid: &str, ids: &[&str]) -> i32 {
     }
     let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
     let Ok(store) = LOCAL_MACHINE.create(STORE) else { return 7 };
-    if change == Change::On && restore_point().is_none() {
+    // Before the first change, and always before the font, which every program depends on.
+    if change == Change::On && (restore_point().is_none() || ids.contains(&"font")) {
         let _ = store.set_u32("RestorePoint", create_restore_point().is_some() as u32);
     }
     let s = Windows { sid: sid.into(), elevated: true, tasks: OnceCell::new() };
@@ -301,6 +312,107 @@ pub fn tell_windows() {
         }
         SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None);
     }
+}
+
+// The system font
+
+const FONTS: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts";
+const FONT_STORE: &str = r"Software\Ultra Accessories\Optimize\Font";
+
+fn fonts_dir() -> PathBuf {
+    let mut b = [0u16; 260];
+    let n = unsafe { GetSystemWindowsDirectoryW(Some(&mut b)) } as usize;
+    PathBuf::from(String::from_utf16_lossy(&b[..n])).join("Fonts")
+}
+/// For the case that Windows cannot be used with the new font: a double click on this file in safe mode brings the old one back.
+fn rescue_file() -> Option<PathBuf> {
+    unsafe {
+        let p = SHGetKnownFolderPath(&FOLDERID_ProgramFiles, KF_FLAG_DEFAULT, None).ok()?;
+        let s = p.to_string().ok();
+        CoTaskMemFree(Some(p.0.cast()));
+        Some(PathBuf::from(s?).join("Ultra Accessories").join("original-font.reg"))
+    }
+}
+/// Files in use go at the next start of Windows.
+fn delete_font_files(keep: Option<&str>) {
+    for f in std::fs::read_dir(fonts_dir()).into_iter().flatten().flatten() {
+        let name = f.file_name().to_string_lossy().into_owned();
+        if name.starts_with(font::PREFIX) && !keep.is_some_and(|k| name.starts_with(k)) && std::fs::remove_file(f.path()).is_err() {
+            let _ = unsafe { MoveFileExW(&HSTRING::from(f.path().as_path()), None, MOVEFILE_DELAY_UNTIL_REBOOT) };
+        }
+    }
+}
+
+fn font_on() -> Res<()> {
+    let k = LOCAL_MACHINE.options().read().write().open(FONTS).map_err(text)?;
+    let store = LOCAL_MACHINE.create(FONT_STORE).map_err(text)?;
+    let all = font::targets();
+    // A new name each time: older files may be in use, or waiting to be deleted at the next start.
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+    let prefix = format!("{}{now:x}-", font::PREFIX);
+    // All files first. The registry changes only when every one of them is in place.
+    let write = || {
+        let faces = font::Faces::open().ok_or("the font is damaged")?;
+        for t in &all {
+            let data = faces.build(t).ok_or("the font is damaged")?;
+            std::fs::write(fonts_dir().join(format!("{prefix}{}", t.file)), data).map_err(|e| e.to_string())?;
+        }
+        Res::Ok(())
+    };
+    if let Err(e) = write() {
+        for t in &all {
+            let _ = std::fs::remove_file(fonts_dir().join(format!("{prefix}{}", t.file)));
+        }
+        return Err(e);
+    }
+    let point = || {
+        for t in &all {
+            let old = k.get_string(&t.value).ok().filter(|f| !f.starts_with(font::PREFIX));
+            if store.get_string(&t.value).is_err() {
+                // Empty: there was no such entry.
+                store.set_string(&t.value, old.as_deref().unwrap_or_default()).map_err(text)?;
+            }
+        }
+        if let Some(p) = rescue_file() {
+            let mut reg = format!("\u{feff}Windows Registry Editor Version 5.00\r\n\r\n[HKEY_LOCAL_MACHINE\\{FONTS}]\r\n");
+            for t in &all {
+                let old = store.get_string(&t.value).unwrap_or_default().replace('\\', r"\\");
+                reg += &if old.is_empty() { format!("\"{}\"=-\r\n", t.value) } else { format!("\"{}\"=\"{old}\"\r\n", t.value) };
+            }
+            let _ = p.parent().map(std::fs::create_dir_all);
+            let _ = std::fs::write(p, reg.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<_>>());
+        }
+        for t in &all {
+            k.set_string(&t.value, format!("{prefix}{}", t.file)).map_err(text)?;
+        }
+        Res::Ok(())
+    };
+    point().inspect_err(|_| {
+        let _ = font_off();
+    })?;
+    delete_font_files(Some(&prefix));
+    Ok(())
+}
+
+fn font_off() -> Res<()> {
+    let k = LOCAL_MACHINE.options().read().write().open(FONTS).map_err(text)?;
+    let store = LOCAL_MACHINE.options().read().write().open(FONT_STORE).ok();
+    for t in font::targets() {
+        if !k.get_string(&t.value).is_ok_and(|f| f.starts_with(font::PREFIX)) {
+            continue;
+        }
+        let old = store.as_ref().and_then(|s| s.get_string(&t.value).ok()).unwrap_or_else(|| t.default.unwrap_or_default().into());
+        if old.is_empty() { k.remove_value(&t.value) } else { k.set_string(&t.value, old) }.map_err(text)?;
+    }
+    // Only now is nothing left that needs these.
+    delete_font_files(None);
+    let _ = LOCAL_MACHINE.remove_tree(FONT_STORE);
+    if let Some(p) = rescue_file() {
+        let _ = std::fs::remove_file(&p);
+        // Stays when something else is in it.
+        let _ = p.parent().map(std::fs::remove_dir);
+    }
+    Ok(())
 }
 
 // Apps
@@ -404,7 +516,11 @@ mod tests {
             crate::tweaks::Action::Reg { root, path, name, .. } => format!("{:?}", user.get(*root, path, name)),
             crate::tweaks::Action::Service { name, .. } => format!("{:?}", user.service(name)),
             crate::tweaks::Action::Task(p) => format!("{:?}", user.task(p)),
+            crate::tweaks::Action::Font => format!("{:?}", LOCAL_MACHINE.open(FONTS).unwrap().values().unwrap().filter(|v| v.0.contains("Segoe UI")).collect::<Vec<_>>()),
         }).collect::<Vec<_>>();
+        // As on real Windows; Wine has no Segoe UI.
+        LOCAL_MACHINE.create(FONTS).unwrap().set_string("Segoe UI Bold (TrueType)", "segoeuib.ttf").unwrap();
+        LOCAL_MACHINE.create(FONTS).unwrap().set_string("Segoe UI (TrueType)", "segoeui.ttf").unwrap();
         let before = look();
         assert_eq!(run(&ids, Change::On, Part::Admin, &admin), Vec::<String>::new());
         assert_eq!(run(&ids, Change::On, Part::User, &user), Vec::<String>::new());
@@ -412,10 +528,23 @@ mod tests {
             assert!(matches!(status(t, &user).unwrap(), Status::On | Status::Missing), "{}", t.id);
         }
         assert_ne!(before, look());
+        // Windows takes one face back: the switch is broken, and turning it on again or undoing repairs it.
+        let k = LOCAL_MACHINE.create(FONTS).unwrap();
+        k.set_string("Segoe UI Bold (TrueType)", "segoeuib.ttf").unwrap();
+        let f = crate::tweaks::find("font").unwrap();
+        assert_eq!(status(f, &user).unwrap(), Status::Broken);
+        assert!(run(&["font"], Change::On, Part::Admin, &admin).is_empty());
+        assert_eq!(status(f, &user).unwrap(), Status::On);
+        assert!(rescue_file().unwrap().is_file());
+        let ours = || std::fs::read_dir(fonts_dir()).unwrap().flatten().filter(|f| f.file_name().to_string_lossy().starts_with(font::PREFIX)).count();
+        assert_eq!(ours(), 32);
+        k.set_string("Segoe UI Bold (TrueType)", "segoeuib.ttf").unwrap();
         assert!(run(&ids, Change::Undo, Part::Admin, &admin).is_empty());
         assert!(run(&ids, Change::Undo, Part::User, &user).is_empty());
         assert_eq!(before, look());
         assert!(CURRENT_USER.open(r"Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}").is_err(), "empty keys are gone");
+        assert_eq!(ours(), 0);
+        assert!(!rescue_file().unwrap().exists());
         assert!(load().processes > 0 && load().memory_mb > 0);
     }
 }

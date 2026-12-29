@@ -36,6 +36,7 @@
     indexing: ["Vypnúť indexovanie súborov", "Turn off file indexing", "Menej práce pre disk, ale hľadanie súborov bude pomalé a v Outlooku neúplné.", "Less work for the disk, but searching files is slow and in Outlook incomplete."],
     vendorapps: ["Bez appiek od výrobcov", "No apps from manufacturers", "Windows po pripojení myši či slúchadiel nestiahne ich appku. Ovládače to neovplyvní.", "Windows does not download the app of a mouse or headset you connect. Drivers are not affected."],
     sleepnetwork: ["Bez siete počas spánku", "No network during sleep", "Šetrí batériu notebooku. Správy a hudba počas spánku nejdú.", "Saves laptop battery. No messages or music during sleep."],
+    font: ["Písmo ako na Macu", "Font like on a Mac", "Celý Windows dostane písmo Inter, podobné tomu z Macu. Programy a weby s vlastným písmom ostanú, ako sú. Vypnutie vráti pôvodné.", "All of Windows gets Inter, which is close to the font of the Mac. Programs and websites with their own font stay as they are. Turning it off brings the old one back."],
     transparency: ["Bez priehľadnosti", "No transparency", "Len okná a ponuky Windowsu. Island a dock ostanú sklenené.", "Only windows and menus of Windows. The island and dock stay glass."],
     animations: ["Bez animácií okien", "No window animations"],
     extensions: ["Zobraziť prípony súborov", "Show file extensions"],
@@ -81,7 +82,7 @@
 
   // In a plain browser the page works on sample data, as in backend.js.
   const call = window.__TAURI__ ? backend.call : (() => {
-    const group = { copilot: "ai", telemetry: "privacy", startads: "ads", widgets: "background", transparency: "comfort" };
+    const group = { copilot: "ai", telemetry: "privacy", startads: "ads", widgets: "background", font: "comfort" };
     const extra = ["appai", "browserai", "speech", "errors", "location", "edgeads", "storeapps", "gamedvr", "indexing", "vendorapps", "sleepnetwork"];
     let g;
     const items = Object.keys(ITEMS).map(id => ({ id, group: g = group[id] ?? g, on: id === "extensions", broken: false, basic: g !== "comfort" && !extra.includes(id), admin: true, restart: true }));

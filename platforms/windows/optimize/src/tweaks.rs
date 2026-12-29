@@ -45,6 +45,8 @@ pub enum Action {
     Service { name: &'static str, on: u32, default: u32 },
     /// A scheduled task to disable.
     Task(&'static str),
+    /// Inter in place of Segoe UI, see font.rs.
+    Font,
 }
 
 /// When the change is visible.
@@ -66,7 +68,7 @@ pub struct Tweak {
     pub actions: &'static [Action],
 }
 
-use Action::{Service, Task};
+use Action::{Font, Service, Task};
 use After::{Now, Restart};
 use Data::{None as Unset, Num, Text};
 
@@ -273,6 +275,7 @@ pub const TWEAKS: &[Tweak] = &[
         machine(r"SOFTWARE\Policies\Microsoft\Power\PowerSettings\f15576e8-98b7-4186-b944-eafa664402d9", "DCSettingIndex", 0),
     ]),
     // Look and control
+    tweak("comfort", "font", false, Restart, 0, &[Font]),
     tweak("comfort", "transparency", false, Now, 0, &[user(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "EnableTransparency", 0, Num(1))]),
     tweak("comfort", "animations", false, Restart, 0, &[
         text(Root::User, r"Control Panel\Desktop\WindowMetrics", "MinAnimate", "0", Text("1")),

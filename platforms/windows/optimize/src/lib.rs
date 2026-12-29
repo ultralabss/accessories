@@ -1,6 +1,9 @@
 //! Reversible clean-up of Windows: Copilot, telemetry, ads and background work.
 //! README.md says how the settings window uses this.
 mod engine;
+#[cfg(any(test, windows))]
+#[cfg_attr(not(windows), allow(dead_code))]
+mod font;
 #[cfg(not(windows))]
 mod sample;
 mod tweaks;
