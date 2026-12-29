@@ -5,6 +5,7 @@
 //! - `--island`: Dynamic Island alone
 //! - `--bar`: dock and top bar
 //! - `--frames`: corners and buttons of other programs' windows
+//! - `--search`: search box for the Windows key
 //! - `--settings`: settings window
 #![windows_subsystem = "windows"]
 
@@ -36,6 +37,8 @@ fn main() {
         #[cfg(windows)]
         Some("--frames") => ultra_frames::main(&["--frames"], &std::env::args().skip(2).collect::<Vec<_>>()),
         #[cfg(windows)]
+        Some("--search") => ultra_search::main(&std::env::args().skip(2).collect::<Vec<_>>()),
+        #[cfg(windows)]
         Some("--island") => island(),
         #[cfg(windows)]
         _ => {
@@ -44,6 +47,7 @@ fn main() {
             os::refresh_autostart();
             let _ = start("--bar");
             let _ = start("--frames");
+            let _ = start("--search");
             island();
         }
         #[cfg(not(windows))]

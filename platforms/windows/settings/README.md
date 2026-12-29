@@ -8,6 +8,7 @@ libraries from the neighbouring folders. Each part runs as its own process of th
 | none | everything: the bar and the island |
 | `--island` | Dynamic Island |
 | `--bar` | dock and top bar; `--bar --restore` brings the Windows taskbar back by hand |
+| `--search` | the search box that opens with the Windows key |
 | `--frames` | corners and buttons of other programs' windows; `--frames --restore` resets them by hand |
 | `--settings` | the settings window, only while it is open |
 | `--optimize …` | started by the settings window with administrator rights for one change, see `../optimize` |
@@ -57,13 +58,17 @@ message `UltraAccessories.SettingsChanged`; the others then reread the file.
 | `weather` | `1`, `0` |
 | `weather_place` | empty (Windows location) or `latitude,longitude`; not in the window |
 | `taskbar` | `hide`, `keep`: the Windows taskbar while the app runs |
-| `block` | `1`, `0`: keep dragged windows out of the bar and the dock |
+| `block` | `1`, `0`: keep dragged windows off the top bar; one held at the top is maximized, without the layout bar of Windows |
 | `control_center` | `own`, `windows`: what opens for quick settings, also on Win+A |
 | `tray_menus` | `1`, `0`: menus of tray icons in our glass |
 | `win_mac` | `1`, `0`: switches the next three on or off together, they keep their values |
 | `win_round` | `1`, `0`: rounded corners, also when maximized |
 | `win_buttons` | `left`, `right`, `off`: Mac-style buttons |
 | `win_grow` | `1`, `0`: own animation of the yellow and green buttons |
+| `search` | `1`, `0`: the search box |
+| `search_key` | `1`, `0`: the Windows key opens it instead of Start |
+| `search_files` | `1`, `0` |
+| `search_web` | `1`, `0`: a last row that opens the web search |
 | `settings_theme` | `auto`, `light`, `dark`: this window only |
 | `accent` | `windows` (the Windows accent color), `blue`, `purple`, `pink`, `red`, `orange`, `yellow`, `green`, `gray`: this window only |
 
