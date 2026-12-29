@@ -100,6 +100,10 @@ extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                     push(Event::Shot);
                 }
             }
+            WM_SETCURSOR if l.0 as u32 & 0xffff == HTCLIENT => {
+                point();
+                return LRESULT(1);
+            }
             WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as _),
             WM_CLOSE | WM_ENDSESSION => {
                 unsafe { PostQuitMessage(0) };
@@ -110,6 +114,13 @@ extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
         }
     }
     unsafe { DefWindowProcW(h, m, w, l) }
+}
+/// Whether a click where the pointer is does something.
+static HAND: AtomicBool = AtomicBool::new(false);
+fn point() {
+    unsafe {
+        let _ = SetCursor(LoadCursorW(None, if HAND.load(Ordering::Relaxed) { IDC_HAND } else { IDC_ARROW }).ok());
+    }
 }
 extern "system" fn on_capture(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
     CAPTURED.store(true, Ordering::Relaxed);
@@ -264,6 +275,10 @@ struct App {
     voice: Spring,
     /// Their processes, and what the top bar was told about them.
     pids: Vec<u32>,
+    /// Connected VPNs and since when.
+    vpn: Vec<(String, Option<u64>)>,
+    /// When they began to take turns.
+    turns: Option<Instant>,
     told: isize,
     /// 1 while the screen is shared
     pour: Spring,
@@ -325,7 +340,7 @@ impl App {
             render,
             input,
             gfx,
-            d: Model { sk: slovak(), time, date, battery: battery(), headset: None, mic: vec![], voice: 0.0, tip: false, tip_w: 0.0, roll: 0.0, sharing: false, vpn: vec![], vpn_tip: false, vpn_tip_w: 0.0, devices: vec![], shelf, volume, muted, media: None, art: None, bars: [0.0; 5], timer: None, glass, stopwatch: None, load: Default::default(), alarms: cfg.alarms.clone(), setting: (7, 0), ring: String::new() },
+            d: Model { sk: slovak(), time, date, battery: battery(), headset: None, mic: vec![], voice: 0.0, tip: false, tip_w: 0.0, roll: 0.0, sharing: false, vpn: vec![], vpn_time: vec![], vpn_turn: 0.0, vpn_tip: false, vpn_tip_w: 0.0, devices: vec![], shelf, volume, muted, media: None, art: None, bars: [0.0; 5], timer: None, glass, stopwatch: None, load: Default::default(), alarms: cfg.alarms.clone(), setting: (7, 0), ring: String::new() },
             cfg,
             clipboard: None,
             stopwatch: None,
@@ -374,6 +389,8 @@ impl App {
             voice: Spring::at(0.0),
             pour: Spring::at(0.0),
             pids: vec![],
+            vpn: vec![],
+            turns: None,
             told: 0,
             spread: Spring::at(0.0),
             lit: [Spring::at(0.0); 3],
@@ -891,14 +908,25 @@ config::set("style", if glass { "glass" } else { "solid" });
         self.d.sharing = sharing;
         self.d.mic = if self.cfg.mic { new.mic } else { vec![] };
         self.d.tip_w = view::tip_width(&self.gfx, &self.d);
-        self.d.vpn = if self.cfg.vpn { new.vpn } else { vec![] };
-        self.d.vpn_tip_w = view::vpn_tip_width(&self.gfx, &self.d);
+        self.vpn = if self.cfg.vpn { new.vpn } else { vec![] };
+        self.d.vpn = self.vpn.iter().map(|v| v.0.clone()).collect();
+        self.time_vpn();
         self.pids = new.pids;
         self.retarget();
         if started && self.cfg.edge {
             // One that waits behind the edge comes to say it.
             self.flash(Mode::Compact, 3.0);
         }
+    }
+
+    /// Writes how long the VPNs are connected; true when that changed.
+    fn time_vpn(&mut self) -> bool {
+        let now = vpn::now();
+        let new: Vec<String> = self.vpn.iter().map(|v| vpn::length(v.1, now)).collect();
+        let changed = new != self.d.vpn_time;
+        self.d.vpn_time = new;
+        self.d.vpn_tip_w = view::vpn_tip_width(&self.gfx, &self.d);
+        changed
     }
 
     /// Tells the top bar which of its icons the island shows instead: 1 the microphone of Windows,
@@ -949,11 +977,23 @@ config::set("style", if glass { "glass" } else { "solid" });
         view::buttons(self.mode, &self.d).into_iter().find(|(_, r)| self.pointer.0 >= r[0] && self.pointer.0 < r[0] + r[2] && self.pointer.1 >= r[1] && self.pointer.1 < r[1] + r[3]).map(|b| b.0)
     }
 
+    /// Shows the hand over what can be clicked.
+    fn show_hand(&self) {
+        // The resting island opens wherever it is clicked.
+        let hand = self.hover && (self.expanded.is_none() || self.pick.is_some() || self.dots.is_some() || view::on_dots(self.mode, &self.d, self.pointer) || self.hot().is_some());
+        if HAND.swap(hand, Ordering::Relaxed) != hand && self.hover {
+            point();
+        }
+    }
+
     fn expand(&mut self) {
         self.transient = None;
         self.hover_since = None;
         self.expanded = Some(Mode::Main);
+        let from = view::size(self.mode, &self.d).0;
         self.retarget();
+        // The pointer keeps its place although the island is sized anew.
+        self.pointer.0 += (view::size(self.mode, &self.d).0 - from) / 2.0;
     }
 
     /// Splits the island into its pages, to let go of the mouse over one of them.
@@ -1407,6 +1447,7 @@ config::set("style", if glass { "glass" } else { "solid" });
 
     /// Advances everything and draws if needed. Returns how long the loop may sleep.
     fn tick(&mut self) -> Result<Duration> {
+        self.show_hand();
         let now = Instant::now();
         let dt = (now - self.last).as_secs_f32().min(0.05);
 
@@ -1419,6 +1460,9 @@ config::set("style", if glass { "glass" } else { "solid" });
         let minute = (t.wHour as u8, t.wMinute as u8);
         if minute != self.minute {
             self.minute = minute;
+            if self.time_vpn() {
+                self.retarget();
+            }
             if let Some(i) = self.d.alarms.iter().position(|a| *a == minute) {
                 self.d.alarms.remove(i);
                 self.save_alarms();
@@ -1544,6 +1588,20 @@ config::set("style", if glass { "glass" } else { "solid" });
 
         (self.d.voice, self.d.roll) = (self.voice.x, self.roll.x);
         self.last = now;
+        // Several VPNs take turns on their line.
+        let mut turn_in = None;
+        if self.mode == Mode::Main && self.d.vpn.len() > 1 {
+            let since = self.turns.get_or_insert(now).elapsed().as_secs_f32();
+            let (n, left) = ((since / TURN).floor(), TURN - since % TURN);
+            let change = if left < TURNING && !self.reduced { 1.0 - left / TURNING } else { 0.0 };
+            let turn = n % self.d.vpn.len() as f32 + change * change * (3.0 - 2.0 * change);
+            self.dirty |= turn != self.d.vpn_turn;
+            self.d.vpn_turn = turn;
+            moving |= change > 0.0;
+            turn_in = Some(Duration::from_secs_f32((left - if self.reduced { 0.0 } else { TURNING }).max(0.004)));
+        } else if self.turns.take().is_some() || self.d.vpn_turn != 0.0 {
+            self.d.vpn_turn = 0.0;
+        }
         let away = self.away.x >= 1.0 && self.away.to >= 1.0;
         capture::set_active(!away as u32);
         if away && self.screen == State::Hidden && !self.off && !self.slide.active() {
@@ -1589,6 +1647,9 @@ config::set("style", if glass { "glass" } else { "solid" });
         if let Some((end, _)) = self.timer {
             let left = end.saturating_duration_since(now);
             wait = wait.min(Duration::from_millis(left.subsec_millis() as u64 + 5));
+        }
+        if let Some(t) = turn_in.filter(|_| !hidden) {
+            wait = wait.min(t);
         }
         if self.drag.is_some() {
             wait = wait.min(Duration::from_millis(30));
@@ -1637,6 +1698,9 @@ config::set("style", if glass { "glass" } else { "solid" });
 
 /// Holding the mouse this long on the dots splits the island; anything shorter is a click.
 const HOLD: Duration = Duration::from_millis(180);
+/// Seconds for which each of several VPNs is shown, and of them the change to the next.
+const TURN: f32 = 3.0;
+const TURNING: f32 = 0.35;
 
 pub struct Look {
     scale: f32,
