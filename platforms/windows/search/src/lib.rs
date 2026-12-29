@@ -3,6 +3,7 @@
 #![allow(clippy::too_many_arguments)]
 
 mod calc;
+mod clips;
 #[path = "../../island/src/capture.rs"]
 mod capture;
 mod config;
@@ -20,6 +21,7 @@ mod key;
 #[allow(dead_code)]
 #[path = "../../bar/src/icons.rs"]
 mod lucide;
+mod pages;
 mod programs;
 mod settings;
 #[cfg(feature = "shots")]
@@ -38,6 +40,7 @@ mod draw;
 #[allow(dead_code)]
 #[path = "../../bar/src/surface.rs"]
 mod surface;
+mod tools;
 mod view;
 
 use config::Config;
@@ -49,7 +52,7 @@ use std::{
     cell::RefCell,
     collections::{HashMap, HashSet, VecDeque},
     io::Write,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc::{channel, Receiver, Sender},
@@ -58,14 +61,15 @@ use std::{
     time::{Duration, Instant},
 };
 use surface::{height, width, Surface};
-use view::{Do, Item, Layout, Look, Pic, Power, MARGIN, W};
+use pages::{Mode, Places, Thing};
+use view::{Do, Item, Layout, Look, Morph, Pic, Power, MARGIN, W};
 use windows::{
     core::*,
     Win32::{
         Foundation::*,
         Globalization::GetUserDefaultLocaleName,
         Graphics::Gdi::*,
-        System::{Com::*, DataExchange::*, LibraryLoader::GetModuleHandleW, Memory::*, Ole::CF_UNICODETEXT, Power::SetSuspendState, Shutdown::LockWorkStation, Threading::*},
+        System::{Com::*, LibraryLoader::GetModuleHandleW, Power::SetSuspendState, Shutdown::LockWorkStation, Threading::*},
         UI::{HiDpi::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
     },
 };
@@ -75,6 +79,7 @@ pub const CLASS: PCWSTR = w!("UltraSearch");
 const WM_BACKGROUND: u32 = WM_APP + 1;
 const WM_ICON: u32 = WM_APP + 2;
 const WM_NEWS: u32 = WM_APP + 3;
+const WM_CLIPS: u32 = WM_APP + 5;
 const HOTKEY: i32 = 1;
 /// How long to wait for the first picture of the desktop.
 const PATIENCE: Duration = Duration::from_millis(90);
@@ -128,7 +133,7 @@ extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
         EVENTS.with_borrow_mut(|q| q.push_back(Event { m, w, l, ctrl: down(VK_CONTROL), shift: down(VK_SHIFT) }));
     };
     match m {
-        WM_CHAR | WM_KEYDOWN | WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_RBUTTONUP | WM_MOUSEWHEEL | WM_ACTIVATE | WM_HOTKEY | WM_BACKGROUND | WM_ICON | WM_NEWS | key::WM_SHOT => {
+        WM_CHAR | WM_KEYDOWN | WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_RBUTTONUP | WM_MOUSEWHEEL | WM_ACTIVATE | WM_HOTKEY | WM_BACKGROUND | WM_ICON | WM_NEWS | WM_CLIPS | key::WM_SHOT => {
             push();
             // Windows gives the keyboard to the window on activation.
             if m == WM_ACTIVATE { unsafe { DefWindowProcW(h, m, w, l) } } else { LRESULT(0) }
@@ -168,32 +173,52 @@ extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
 struct News {
     programs: Option<(Vec<Program>, HashMap<String, u32>)>,
     recent: Option<Vec<PathBuf>>,
-    /// The query and its files.
+    /// The question and its files.
     files: Option<(String, Vec<Found>)>,
+    places: Option<Places>,
+    extras: Option<(Vec<(String, String)>, Vec<String>)>,
+    folder: Option<(PathBuf, Vec<Thing>)>,
+    services: Option<Vec<tools::Service>>,
+    store: Option<(String, Option<Vec<tools::Package>>)>,
 }
 type Board = Arc<Mutex<News>>;
 
 enum Ask {
     /// Programs and files opened lately.
     Lists,
-    Find(String),
+    /// What the answer is marked with, the query, and the folder to stay in.
+    Find(String, String, Option<PathBuf>),
+    Folder(PathBuf),
+    Services,
 }
 /// Answers questions one after another; of several searches only the last one counts.
 fn librarian(owner: isize, rx: Receiver<Ask>, board: Board, shelf: Arc<Mutex<Vec<Arc<Index>>>>) {
     let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
     let tell = || drop(unsafe { PostMessageW(Some(HWND(owner as _)), WM_NEWS, WPARAM(0), LPARAM(0)) });
     while let Ok(first) = rx.recv() {
-        let (mut lists, mut find) = (false, None);
+        let (mut lists, mut find, mut folder, mut services) = (false, None, None, false);
         for a in std::iter::once(first).chain(rx.try_iter()) {
             match a {
                 Ask::Lists => lists = true,
-                Ask::Find(q) => find = Some(q),
+                Ask::Find(k, q, u) => find = Some((k, q, u)),
+                Ask::Folder(p) => folder = Some(p),
+                Ask::Services => services = true,
             }
         }
-        if let Some(q) = find {
+        if let Some(p) = folder {
+            let l = pages::folder(&p);
+            board.lock().unwrap().folder = Some((p, l));
+            tell();
+        }
+        if services {
+            let l = tools::services();
+            board.lock().unwrap().services = Some(l);
+            tell();
+        }
+        if let Some((k, q, under)) = find {
             let all = shelf.lock().unwrap().clone();
-            let f = files::search(&all, &q, 12);
-            board.lock().unwrap().files = Some((q, f));
+            let f = files::search(&all, &q, under.as_deref(), 30);
+            board.lock().unwrap().files = Some((k, f));
             tell();
         }
         if lists {
@@ -202,6 +227,11 @@ fn librarian(owner: isize, rx: Receiver<Ask>, board: Board, shelf: Arc<Mutex<Vec
             tell();
             let p = programs::list();
             board.lock().unwrap().programs = Some((p, programs::windows_counts()));
+            tell();
+            let (p, e) = (pages::places(), (tools::terminals(), tools::remotes()));
+            let mut b = board.lock().unwrap();
+            (b.places, b.extras) = (Some(p), Some(e));
+            drop(b);
             tell();
         }
     }
@@ -222,49 +252,73 @@ fn roots() -> Vec<Root> {
     }
     r
 }
-/// Keeps the index: a quick look where new files appear on every message, everything when it is old.
+/// Keeps the index. On every message that finds it older than a moment, it looks which folders
+/// have changed and reads only those.
 fn collector(rx: Receiver<()>, shelf: Arc<Mutex<Vec<Arc<Index>>>>) {
-    const OLD: Duration = Duration::from_secs(300);
+    const OLD: Duration = Duration::from_secs(20);
     unsafe {
         let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
     }
-    let mut full: Option<Instant> = None;
     // Something to search in while the disks are read.
-    let near = Arc::new(Index::read(&[Root { path: home(), system: false }], 3));
-    *shelf.lock().unwrap() = vec![near];
+    *shelf.lock().unwrap() = vec![Arc::new(Index::read(&[Root { path: home(), system: false }], 3))];
+    let mut x = Arc::new(Index::default());
+    let mut turn = 0;
     loop {
-        if full.is_none_or(|t| t.elapsed() > OLD) {
-            let start = Instant::now();
-            // Also gives way to other programs at the disk.
-            let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN) };
-            let x = Index::read(&roots(), 30);
+        let start = Instant::now();
+        // The first time gives way to other programs at the disk too.
+        let _ = unsafe { SetThreadPriority(GetCurrentThread(), if turn == 0 { THREAD_MODE_BACKGROUND_BEGIN } else { THREAD_PRIORITY_LOWEST }) };
+        let (new, read) = Index::update(&x, &roots(), 30);
+        if turn == 0 {
             let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_END) };
-            if full.is_none() {
-                log(&format!("files: {} in {} ms", x.len(), start.elapsed().as_millis()));
-            }
-            full = Some(Instant::now());
-            // Switched off meanwhile.
-            if rx.try_recv() == Err(std::sync::mpsc::TryRecvError::Disconnected) {
-                return;
-            }
-            *shelf.lock().unwrap() = vec![Arc::new(x)];
         }
-        if rx.recv().is_err() {
+        x = Arc::new(new);
+        if turn < 5 {
+            log(&format!("files: {}, {read} folders read, {} ms", x.len(), start.elapsed().as_millis()));
+        }
+        turn += 1;
+        // Switched off meanwhile.
+        if rx.try_recv() == Err(std::sync::mpsc::TryRecvError::Disconnected) {
             return;
         }
-        while rx.try_recv().is_ok() {}
-        let fresh = Arc::new(Index::read(&files::fresh(&home()), 1));
-        let mut s = shelf.lock().unwrap();
-        s.truncate(1);
-        s.push(fresh);
+        *shelf.lock().unwrap() = vec![x.clone()];
+        let done = Instant::now();
+        loop {
+            if rx.recv().is_err() {
+                return;
+            }
+            if done.elapsed() > OLD {
+                break;
+            }
+        }
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Page {
+#[derive(Clone, PartialEq, Debug)]
+pub enum Page {
     Home,
     All,
     Results,
+    Store,
+    /// Quick places, or a folder.
+    Files(Option<PathBuf>),
+    Clip,
+    Services,
+    Load,
+}
+impl Page {
+    /// Its button beside the field.
+    fn tool(&self) -> Option<usize> {
+        match self {
+            Page::Store => Some(0),
+            Page::Files(_) => Some(1),
+            Page::Clip => Some(3),
+            _ => None,
+        }
+    }
+    /// Typing on these stays there.
+    fn own(&self) -> bool {
+        !matches!(self, Page::Home | Page::All | Page::Results)
+    }
 }
 
 struct App {
@@ -281,7 +335,14 @@ struct App {
     mark: [Spring; 4],
     marked: Spring,
     scroll: Spring,
+    /// The way to the present content from the one before.
     fresh: Spring,
+    morph: Morph,
+    /// From which side the next content comes.
+    dir: f32,
+    /// The disc behind the chosen button: which one, and how visible.
+    tool: [Spring; 2],
+    over: Option<usize>,
     field: Field,
     page: Page,
     l: Layout,
@@ -298,6 +359,18 @@ struct App {
     counts: HashMap<String, u32>,
     recent: Vec<PathBuf>,
     found: (String, Vec<Found>),
+    windows: Vec<(isize, String, String)>,
+    places: Places,
+    terminals: Vec<(String, String)>,
+    remotes: Vec<String>,
+    folder: (PathBuf, Vec<Thing>),
+    services: Vec<tools::Service>,
+    store: (String, Option<Vec<tools::Package>>),
+    shop: Sender<String>,
+    clips: clips::Shelf,
+    meter: tools::Meter,
+    load: tools::Load,
+    measured: Instant,
     usage: Usage,
     board: Board,
     ask: Sender<Ask>,
@@ -344,13 +417,15 @@ fn encode(s: &str) -> String {
     s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
 }
 
-fn power_items() -> [(Power, &'static str, &'static str, &'static str, &'static str); 5] {
+fn power_items() -> [(Power, &'static str, &'static str, &'static str, &'static str); 7] {
     [
         (Power::Lock, icons::LOCK, "Zamknúť", "Lock", "lock"),
         (Power::Sleep, lucide::MOON, "Uspať", "Sleep", "spanok"),
         (Power::Restart, icons::RESTART, "Reštartovať", "Restart", "reboot"),
         (Power::Off, icons::POWER, "Vypnúť", "Shut down", "vypnut pocitac turn off"),
         (Power::Leave, icons::LOG_OUT, "Odhlásiť sa", "Sign out", "log out"),
+        (Power::Hibernate, lucide::MOON, "Hibernovať", "Hibernate", "hibernacia"),
+        (Power::Firmware, icons::CPU, "Reštartovať do BIOSu (UEFI)", "Restart to UEFI firmware", "bios uefi firmware"),
     ]
 }
 fn power_item(p: &(Power, &'static str, &'static str, &'static str, &'static str)) -> Item {
@@ -396,7 +471,23 @@ impl App {
     /// Everything that is known at once; files come a moment later.
     fn results(&mut self) -> Layout {
         let typed = self.field.string();
-        let q = find::fold(typed.trim());
+        let (mode, rest) = pages::mode(&typed);
+        let by_web = self.cfg.web;
+        let web = |s: &str| if by_web && !s.is_empty() { vec![Item { name: s.into(), detail: t("Hľadať na webe", "Search the web").into(), pic: Pic::Line(icons::GLOBE), act: Do::Web(s.into()) }] } else { vec![] };
+        let sum = |s: &str| calc::eval(s).map(|r| Item { name: r.clone(), detail: t("Enter skopíruje výsledok", "Enter copies the result").into(), pic: Pic::Line(icons::CALCULATOR), act: Do::Copy(r) });
+        let q = find::fold(rest.trim());
+        match mode {
+            Mode::All | Mode::Settings => {}
+            Mode::Run => return Layout::list(vec![("", self.run_items(rest))]),
+            Mode::Web => return Layout::list(vec![("", web(rest))]),
+            Mode::Sum => return Layout::list(vec![("", sum(rest).into_iter().collect())]),
+            Mode::Registry => return self.registry_layout(rest),
+            Mode::Windows => {
+                let mut l = self.window_items(&q);
+                l.sort_by_key(|i| -i.0);
+                return Layout::list(vec![(t("Okná", "Windows"), l.into_iter().map(|i| i.1).collect())]);
+            }
+        }
         let mut top: Vec<(i32, Item)> = vec![];
         let mut list: Vec<(i32, Item)> = self
             .programs
@@ -416,11 +507,25 @@ impl App {
             })
             .chain(power_items().iter().filter_map(|p| Some((by_name(&q, p.2, p.3).max(find::score(&q, p.4))? - 60, power_item(p)))))
             .collect();
+        if mode == Mode::Settings {
+            if q.is_empty() {
+                pages = settings::PAGES.iter().map(|p| (0, Item { name: t(p.sk, p.en).into(), detail: t("Nastavenia", "Settings").into(), pic: Pic::Line(p.icon), act: Do::Page(p.open.into()) })).collect();
+            }
+            pages.sort_by_key(|i| -i.0);
+            return Layout::list(vec![(t("Nastavenia", "Settings"), pages.into_iter().map(|i| i.1).collect())]);
+        }
+        pages.extend(self.doors(&q));
         pages.sort_by_key(|i| -i.0);
-        pages.truncate(4);
+        pages.truncate(5);
+        let mut wins = self.window_items(&q);
+        wins.sort_by_key(|i| -i.0);
+        wins.truncate(4);
+        let mut others = self.place_items(&q);
+        others.sort_by_key(|i| -i.0);
+        others.truncate(4);
         // The last answer stays until the new one is here, without what no longer fits.
         let found: Vec<Found> = if self.cfg.files { self.found.1.clone() } else { vec![] };
-        let same = self.found.0 == q;
+        let same = self.found.0 == self.question();
         let mut docs: Vec<(i32, Item)> = vec![];
         for f in found {
             let name = find::fold(&f.path.file_name().unwrap_or_default().to_string_lossy());
@@ -433,20 +538,22 @@ impl App {
         docs.truncate(8);
 
         // The best of all goes first, on its own.
-        if let Some(best) = [&mut list, &mut pages, &mut docs].into_iter().filter(|l| !l.is_empty()).max_by_key(|l| l[0].0) {
+        if let Some(best) = [&mut list, &mut wins, &mut pages, &mut others, &mut docs].into_iter().filter(|l| !l.is_empty()).max_by_key(|l| l[0].0) {
             top.push(best.remove(0));
         }
         let mut first: Vec<Item> = vec![];
-        if let Some(r) = calc::eval(&typed) {
-            first.push(Item { name: r.clone(), detail: t("Enter skopíruje výsledok", "Enter copies the result").into(), pic: Pic::Line(icons::CALCULATOR), act: Do::Copy(r) });
+        first.extend(sum(&typed));
+        first.extend(self.time_items(&q));
+        if let Some(a) = pages::address(typed.trim()) {
+            first.push(Item { name: typed.trim().into(), detail: t("Otvoriť stránku", "Open the page").into(), pic: Pic::Line(icons::GLOBE), act: Do::Link(a) });
         }
         if let Some(i) = self.command(typed.trim()) {
             first.push(i);
         }
         let items = |l: Vec<(i32, Item)>| l.into_iter().map(|i| i.1).collect::<Vec<_>>();
         first.extend(items(top));
-        let web = if self.cfg.web && !typed.trim().is_empty() { vec![Item { name: typed.trim().into(), detail: t("Hľadať na webe", "Search the web").into(), pic: Pic::Line(icons::GLOBE), act: Do::Web(typed.trim().into()) }] } else { vec![] };
-        Layout::list(vec![("", first), (t("Aplikácie", "Apps"), items(list)), (t("Nastavenia", "Settings"), items(pages)), (t("Súbory", "Files"), items(docs)), ("Web", web)])
+        let web = web(typed.trim());
+        Layout::list(vec![("", first), (t("Aplikácie", "Apps"), items(list)), (t("Okná", "Windows"), items(wins)), (t("Nastavenia a nástroje", "Settings and tools"), items(pages)), (t("Pripojenia", "Connections"), items(others)), (t("Súbory", "Files"), items(docs)), ("Web", web)])
     }
     /// A path, or a Windows tool typed by its file name that Start's list does not have.
     fn command(&mut self, s: &str) -> Option<Item> {
@@ -477,8 +584,9 @@ impl App {
 
     /// Lays the page out again. `keep` leaves the selection where it is.
     fn fill(&mut self, keep: bool) {
-        let old = self.sel.and_then(|s| self.l.cells.get(s)).map(|c| c.item.act.clone());
-        self.l = match self.page {
+        let act = self.sel.and_then(|s| self.l.cells.get(s)).map(|c| c.item.act.clone());
+        let (from, dir) = (self.scroll.x, std::mem::take(&mut self.dir));
+        let mut new = match self.page.clone() {
             Page::Home => {
                 let recent: Vec<Item> = self.recent.clone().into_iter().map(|p| self.file_item(p, false)).collect();
                 let all = Item { name: t("Všetky aplikácie", "All apps").into(), detail: String::new(), pic: Pic::Line(lucide::LAYOUT_GRID), act: Do::All };
@@ -489,8 +597,18 @@ impl App {
             }
             Page::All => Layout::list(vec![(t("Všetky aplikácie", "All apps"), self.programs.iter().map(|p| self.program_item(p)).collect())]),
             Page::Results => self.results(),
+            Page::Store => self.store_page(),
+            Page::Files(p) => self.files_page(p),
+            Page::Clip => self.clip_page(),
+            Page::Services => self.services_page(),
+            Page::Load => self.load_page(),
         };
-        self.sel = match (keep, old) {
+        // Room for the words that tell why there is nothing.
+        if new.cells.is_empty() {
+            new.body = 74.0;
+        }
+        let old = std::mem::replace(&mut self.l, new);
+        self.sel = match (keep, act) {
             (true, Some(o)) => self.l.cells.iter().position(|c| c.item.act == o),
             _ => None,
         };
@@ -503,12 +621,100 @@ impl App {
         }
         self.scroll.to = self.scroll.to.clamp(0.0, self.deepest());
         self.aim(!keep);
-        let h = self.l.height(self.most()).max(if self.empty().is_some() { view::FIELD + 74.0 } else { 0.0 });
+        // Numbers alone may change where they are.
+        let moved = old.cells.len() != self.l.cells.len() || old.cells.iter().zip(&self.l.cells).any(|(a, b)| a.item.act != b.item.act || a.rect != b.rect);
+        if !self.open || self.show.x <= 0.0 {
+            (self.morph, self.fresh) = (Morph::default(), Spring::at(1.0));
+        } else if moved || from != self.scroll.x || dir != 0.0 {
+            self.morph = Morph::new(&self.morph, self.fresh.x.clamp(0.0, 1.0), &old, from, &self.l, self.scroll.x, dir);
+            self.fresh = Spring { x: 0.0, v: 0.0, to: 1.0 };
+        }
+        let h = self.l.height(self.most());
         if self.open && self.show.x > 0.0 { self.tall.aim(h, 1.5) } else { self.tall = Spring::at(h) }
         self.surf.dirty = true;
     }
     fn empty(&self) -> Option<&'static str> {
-        (self.page == Page::Results && self.l.cells.is_empty()).then(|| t("Nič sa nenašlo", "Nothing found"))
+        if !self.l.cells.is_empty() {
+            return None;
+        }
+        let typed = !self.field.text.is_empty();
+        Some(match &self.page {
+            Page::Clip if !self.cfg.clip => t("História schránky je vypnutá v nastaveniach", "Clipboard history is off in settings"),
+            Page::Clip if !typed => t("Čo skopírujete, objaví sa tu", "What you copy appears here"),
+            Page::Services if self.services.is_empty() => t("Načítavam…", "Loading…"),
+            Page::Results if pages::mode(&self.field.string()).1.is_empty() => t("Píšte ďalej", "Keep typing"),
+            _ => t("Nič sa nenašlo", "Nothing found"),
+        })
+    }
+    /// What the index is asked for now. Its answer carries the same words.
+    fn question(&self) -> String {
+        let q = find::fold(self.field.string().trim());
+        match &self.page {
+            Page::Files(Some(p)) => format!("{}|{q}", p.display()),
+            _ => q,
+        }
+    }
+    /// Sends out for what the page needs.
+    fn inquire(&mut self) {
+        let typed = self.field.string();
+        let q = find::fold(typed.trim());
+        match &self.page {
+            Page::Results if self.cfg.files && pages::mode(&typed).0 == Mode::All => drop(self.ask.send(Ask::Find(self.question(), q, None))),
+            Page::Files(p) if !q.is_empty() => drop(self.ask.send(Ask::Find(self.question(), q, p.clone()))),
+            Page::Store if !typed.trim().is_empty() => drop(self.shop.send(typed.trim().into())),
+            _ => {}
+        }
+    }
+    /// Goes to another content. `clear` drops what was typed.
+    fn turn(&mut self, page: Page, clear: bool) {
+        // From the side on which its button is; back from the left.
+        let place = |p: &Page| match p {
+            Page::Home | Page::Results => 0,
+            Page::Files(f) => 20 + f.as_ref().map_or(0, |f| f.components().count()),
+            p => 10 * (p.tool().unwrap_or(4) + 1),
+        };
+        self.dir = if place(&page) < place(&self.page) { -1.0 } else { 1.0 };
+        if clear {
+            self.field.clear();
+        }
+        self.page = if page == Page::Home && !self.field.string().trim().is_empty() { Page::Results } else { page };
+        match self.page.tool() {
+            Some(n) if self.tool[1].to == 0.0 => self.tool = [Spring::at(n as f32), Spring { to: 1.0, ..self.tool[1] }],
+            Some(n) => self.tool[0].to = n as f32,
+            None => self.tool[1].to = 0.0,
+        }
+        self.over = None;
+        self.inquire();
+        match &self.page {
+            Page::Files(Some(p)) if self.folder.0 != *p => {
+                // Shown once it is read, which is at once unless the disk sleeps.
+                let _ = self.ask.send(Ask::Folder(p.clone()));
+                return;
+            }
+            // Again, because it may have changed.
+            Page::Files(Some(p)) => drop(self.ask.send(Ask::Folder(p.clone()))),
+            Page::Services => drop(self.ask.send(Ask::Services)),
+            Page::Load => self.measure(),
+            _ => {}
+        }
+        self.fill(false);
+    }
+    /// A quick place leads back to the list of them, not to the folder it lies in.
+    fn places_hold(&self, p: &Path) -> bool {
+        self.places.has(p)
+    }
+    fn measure(&mut self) {
+        (self.load, self.measured) = (self.meter.read(), Instant::now());
+    }
+    /// One step back. False on the first page.
+    fn back(&mut self) -> bool {
+        match self.page.clone() {
+            Page::Home => return false,
+            Page::Files(Some(p)) if self.places_hold(&p) => self.turn(Page::Files(None), true),
+            Page::Files(Some(p)) => self.turn(Page::Files(p.parent().map(Path::to_path_buf)), true),
+            _ => self.turn(Page::Home, true),
+        }
+        true
     }
     /// What the height of the screen leaves for the body.
     fn most(&self) -> f32 {
@@ -567,6 +773,9 @@ impl App {
         (self.open, self.page, self.waiting, self.side, self.armed) = (true, Page::Home, Some(Instant::now()), false, None);
         self.field.clear();
         self.typed = Instant::now();
+        self.windows = tools::windows();
+        self.tool = [Spring::at(0.0); 2];
+        self.over = None;
         // The pointer selects something only once it moves.
         self.pointer = None;
         self.selecting = false;
@@ -627,32 +836,22 @@ impl App {
 
     fn typing(&mut self) {
         self.typed = Instant::now();
-        let q = find::fold(self.field.string().trim());
-        let page = if q.is_empty() { Page::Home } else { Page::Results };
-        if page != self.page {
-            self.fresh = Spring { x: 0.0, v: 0.0, to: 1.0 };
-        }
+        let page = match &self.page {
+            p if p.own() => p.clone(),
+            _ if self.field.string().trim().is_empty() => Page::Home,
+            _ => Page::Results,
+        };
         self.page = page;
-        if page == Page::Results && self.cfg.files {
-            let _ = self.ask.send(Ask::Find(q));
-        }
+        self.inquire();
         self.fill(false);
     }
 
     /// Does what the selected cell stands for. `side` is its second button.
     fn go(&mut self, i: usize, side: bool) {
         let Some(item) = self.l.cells.get(i).map(|c| c.item.clone()) else { return };
-        if let Do::Power(p) = item.act {
-            if p.risky() && self.armed.is_none() {
-                self.armed = Some(Instant::now());
-                self.surf.dirty = true;
-                return;
-            }
-        }
-        if item.act == Do::All {
-            self.page = Page::All;
-            self.fresh = Spring { x: 0.0, v: 0.0, to: 1.0 };
-            self.fill(false);
+        if item.act.risky() && self.armed.is_none() {
+            self.armed = Some(Instant::now());
+            self.surf.dirty = true;
             return;
         }
         if let Some(id) = item.id() {
@@ -664,15 +863,95 @@ impl App {
             Do::File(p) => run_shell("open", p.to_string_lossy().into(), None),
             Do::Page(p) => run_shell("open", p, None),
             Do::Web(q) => run_shell("open", format!("https://www.google.com/search?q={}", encode(&q)), None),
+            Do::Link(a) => run_shell("open", a, None),
             Do::Copy(s) => {
-                copy(self.hwnd, &s);
+                clips::copy(self.hwnd, &s);
+                return self.close(true);
+            }
+            Do::Run(p, a) => run_shell(if side { "runas" } else { "open" }, p, (!a.is_empty()).then_some(a)),
+            Do::Dir(p) if side => run_shell("open", p.to_string_lossy().into(), None),
+            Do::Install(id) => run_shell("open", "cmd.exe".into(), Some(format!("/k winget install --id {id} -e --source winget"))),
+            Do::Registry(p) => {
+                // The editor opens where it was closed last.
+                if let Ok(k) = windows_registry::CURRENT_USER.create(r"Software\Microsoft\Windows\CurrentVersion\Applets\Regedit") {
+                    let _ = k.set_string("LastKey", &p);
+                }
+                run_shell("open", "regedit.exe".into(), None);
+            }
+            Do::Service(n, running) => {
+                let does = match (running, side) {
+                    (true, true) => format!("/c net stop \"{n}\" /y & net start \"{n}\""),
+                    (true, false) => format!("/c net stop \"{n}\" /y"),
+                    _ => format!("/c net start \"{n}\""),
+                };
+                run_hidden("runas", "cmd.exe".into(), does);
+            }
+            Do::EmptyBin => drop(std::thread::spawn(|| {
+                if let Err(e) = unsafe { SHEmptyRecycleBinW(None, None, SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI) } {
+                    log(&format!("recycle bin: {e}"));
+                }
+            })),
+            Do::Window(h) if side => {
+                apps::close(h);
+                self.windows.retain(|w| w.0 != h);
+                return self.fill(true);
+            }
+            Do::Window(h) => apps::activate(h),
+            Do::Clip(id) if side => return self.forget(id),
+            Do::Clip(id) => {
+                let c = self.clips.lock().unwrap().list.iter().find(|c| c.id == id).cloned();
+                let to = Some(self.before).filter(|b| !b.is_invalid());
                 self.close(true);
+                if let Some(c) = c {
+                    clips::restore(self.hwnd, &c, to);
+                }
                 return;
             }
+            Do::ClearClips => {
+                self.clips.lock().unwrap().list.clear();
+                return self.clipped();
+            }
+            // These stay in the box.
+            Do::All => return self.turn(Page::All, false),
+            Do::Go(p) => return self.turn(p, true),
+            Do::Up => {
+                self.back();
+                return;
+            }
+            Do::Dir(p) => return self.turn(Page::Files(Some(p)), true),
+            Do::Type(s) => {
+                self.field.clear();
+                self.field.insert(&s);
+                return self.typing();
+            }
             Do::Power(p) => power(p),
-            Do::All => {}
         }
         self.close(false);
+    }
+
+    /// Takes one thing out of the clipboard's history.
+    fn forget(&mut self, id: u32) {
+        self.clips.lock().unwrap().list.retain(|c| c.id != id);
+        self.clipped();
+    }
+    /// The history has changed.
+    fn clipped(&mut self) {
+        let shelf = self.clips.lock().unwrap();
+        let gone = |k: &String| k.strip_prefix("clip:").is_some_and(|n| !shelf.list.iter().any(|c| c.id.to_string() == n));
+        self.pics.retain(|k, _| !gone(k));
+        self.wanted.borrow_mut().retain(|k| !gone(k));
+        drop(shelf);
+        if self.page == Page::Clip {
+            let at = self.sel;
+            let scroll = self.scroll;
+            self.fill(true);
+            self.scroll = scroll;
+            self.scroll.to = self.scroll.to.clamp(0.0, self.deepest());
+            // What was under the pointer or the keys is gone: the next one takes its place.
+            if let Some(n) = at.filter(|_| self.sel == Some(0) && !self.l.cells.is_empty()) {
+                self.select(n.min(self.l.cells.len() - 1), false);
+            }
+        }
     }
 
     fn key(&mut self, k: VIRTUAL_KEY, ctrl: bool, shift: bool) {
@@ -681,9 +960,20 @@ impl App {
         let seen = self.l.seen(self.most());
         match k {
             VK_ESCAPE if self.page == Page::Home => self.close(true),
+            // First what was typed, then the page, then the box.
+            VK_ESCAPE if self.field.text.is_empty() => self.turn(Page::Home, true),
             VK_ESCAPE => {
                 self.field.clear();
                 self.typing();
+            }
+            VK_1 | VK_2 | VK_4 if ctrl => self.tap((k.0 - VK_1.0) as usize),
+            VK_BACK if self.field.text.is_empty() => {
+                self.back();
+            }
+            VK_DELETE if self.page == Page::Clip && self.field.text.is_empty() => {
+                if let Some(Do::Clip(id)) = self.sel.and_then(|s| self.l.cells.get(s)).map(|c| c.item.act.clone()) {
+                    self.forget(id);
+                }
             }
             VK_RETURN => {
                 if let Some(s) = self.sel {
@@ -731,7 +1021,7 @@ impl App {
             VK_BACK | VK_DELETE => {
                 let had = self.field.text.len();
                 self.field.delete(k == VK_BACK, ctrl);
-                if had != self.field.text.len() || self.page == Page::All {
+                if had != self.field.text.len() {
                     self.typing();
                 }
             }
@@ -742,7 +1032,7 @@ impl App {
             VK_C | VK_X if ctrl => {
                 let s = self.field.selected();
                 if !s.is_empty() {
-                    copy(self.hwnd, &s);
+                    clips::copy(self.hwnd, &s);
                     if k == VK_X {
                         self.field.insert("");
                         self.typing();
@@ -750,11 +1040,24 @@ impl App {
                 }
             }
             VK_V if ctrl => {
-                if let Some(s) = paste(self.hwnd) {
+                if let Some(s) = clips::paste(self.hwnd) {
                     self.field.insert(s.trim_end_matches(['\r', '\n']));
                     self.typing();
                 }
             }
+            _ => {}
+        }
+    }
+
+    /// A button beside the field: to its page, or from it back.
+    fn tap(&mut self, n: usize) {
+        if self.page.tool() == Some(n) {
+            return self.turn(Page::Home, false);
+        }
+        match n {
+            0 => self.turn(Page::Store, false),
+            1 => self.turn(Page::Files(None), false),
+            3 => self.turn(Page::Clip, false),
             _ => {}
         }
     }
@@ -774,6 +1077,10 @@ impl App {
                 self.surf.dirty = true;
             }
             return;
+        }
+        let over = view::tool_at(p);
+        if over != self.over {
+            (self.over, self.surf.dirty) = (over, true);
         }
         if let Some((i, side)) = self.l.at(p, self.scroll.x, self.most()) {
             self.select(i, false);
@@ -798,11 +1105,13 @@ impl App {
             WM_ICON => {
                 let side = (44.0 * self.surf.s).ceil() as u32;
                 for (what, px) in self.icon_slot.lock().unwrap().drain(..) {
+                    let side = if what.starts_with("clip:") { side * 5 / 2 } else { side };
                     self.pics.insert(what, shrink(px, side));
                 }
                 self.surf.dirty = true;
             }
             WM_NEWS => self.news(),
+            WM_CLIPS => self.clipped(),
             key::WM_SHOT => {
                 self.exposed = Some(Instant::now() + Duration::from_secs_f32(snap::SECONDS));
                 let _ = unsafe { SetWindowDisplayAffinity(self.hwnd, WDA_NONE) };
@@ -843,6 +1152,7 @@ impl App {
                 let k = self.tall.x;
                 if p.0 < 0.0 || p.1 < 0.0 || p.0 > W || p.1 > k {
                     self.close(true);
+                } else if view::tool_at(p).is_some() {
                 } else if p.1 < view::FIELD {
                     if e.m == WM_LBUTTONDBLCLK {
                         self.field.go(0, false);
@@ -859,6 +1169,10 @@ impl App {
             WM_LBUTTONUP | WM_RBUTTONUP => {
                 if std::mem::take(&mut self.selecting) {
                     let _ = unsafe { ReleaseCapture() };
+                } else if let Some(n) = view::tool_at(self.point(e.l)) {
+                    if e.m == WM_LBUTTONUP {
+                        self.tap(n);
+                    }
                 } else if let Some((i, side)) = self.l.at(self.point(e.l), self.scroll.x, self.most()) {
                     self.select(i, false);
                     // The right button does the second thing there is.
@@ -889,12 +1203,38 @@ impl App {
             self.recent = r;
         }
         if let Some(f) = n.files {
-            again |= self.page == Page::Results && f.0 == find::fold(self.field.string().trim());
+            again |= matches!(self.page, Page::Results | Page::Files(_)) && f.0 == self.question();
             self.found = f;
+        }
+        if let Some(p) = n.places {
+            again |= self.page == Page::Files(None) && p != self.places;
+            self.places = p;
+        }
+        if let Some(e) = n.extras {
+            (self.terminals, self.remotes) = e;
+        }
+        if let Some(l) = n.services {
+            again |= self.page == Page::Services;
+            self.services = l;
+        }
+        if let Some(s) = n.store {
+            again |= self.page == Page::Store;
+            self.store = s;
+        }
+        if let Some(f) = n.folder {
+            if self.page == Page::Files(Some(f.0.clone())) && f != self.folder {
+                let other = f.0 != self.folder.0;
+                self.folder = f;
+                if other {
+                    self.fill(false);
+                } else {
+                    again = true;
+                }
+            }
         }
         if again {
             // Whoever has not chosen anything yet gets the best answer, not the first that came.
-            let chosen = self.page != Page::Results || self.sel.is_some_and(|s| s > 0);
+            let chosen = matches!(self.page, Page::Home | Page::All) || self.sel.is_some_and(|s| s > 0);
             let (scroll, armed) = (self.scroll, self.armed);
             self.fill(chosen);
             if chosen {
@@ -912,6 +1252,19 @@ impl App {
     fn want(&self, p: &Pic) {
         if let Pic::Shell(p) = p {
             if !self.pics.contains_key(p) && self.wanted.borrow_mut().insert(p.clone()) {
+                if let Some(id) = p.strip_prefix("clip:") {
+                    let c = self.clips.lock().unwrap().list.iter().find(|c| c.id.to_string() == id).cloned();
+                    let (slot, owner, p) = (self.icon_slot.clone(), self.hwnd.0 as isize, p.clone());
+                    std::thread::spawn(move || unsafe {
+                        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+                        if let Some(px) = c.and_then(|c| gfx::decode_pixels(&c.bmp()?, Some(240)).ok()) {
+                            slot.lock().unwrap().push((p, px));
+                            let _ = PostMessageW(Some(HWND(owner as _)), WM_ICON, WPARAM(0), LPARAM(0));
+                        }
+                        CoUninitialize();
+                    });
+                    return;
+                }
                 let _ = self.icons.send(p.clone());
             }
         }
@@ -931,6 +1284,7 @@ impl App {
         set_language(&self.cfg.lang);
         ON.store(self.cfg.on, Ordering::Relaxed);
         key::enable(self.cfg.on && self.cfg.key);
+        clips::enable(self.cfg.on && self.cfg.clip, &self.clips);
         if !self.cfg.on {
             self.close(true);
         }
@@ -968,7 +1322,13 @@ impl App {
         }
         busy |= self.marked.step(dt, 500.0, 45.0, 0.01);
         busy |= self.scroll.step(dt, 320.0, 36.0, 0.2);
-        busy |= self.fresh.step(dt, 260.0, 32.0, 0.01);
+        busy |= self.fresh.step(dt, 240.0, 31.0, 0.004);
+        busy |= self.tool[0].step(dt, 420.0, 33.0, 0.005);
+        busy |= self.tool[1].step(dt, 400.0, 40.0, 0.01);
+        if self.open && self.page == Page::Load && self.measured.elapsed() >= Duration::from_secs(1) {
+            self.measure();
+            self.fill(true);
+        }
         busy |= self.surf.light.step(dt, 120.0, 22.0, 0.01);
         if busy && self.scroll.v != 0.0 {
             // What passes under a resting pointer gets selected, as in every list.
@@ -1005,6 +1365,9 @@ impl App {
         if self.open {
             d = 530 - (self.typed.elapsed().as_millis() % 530) as u32;
         }
+        if self.open && self.page == Page::Load {
+            d = d.min(1001 - self.measured.elapsed().as_millis().min(1000) as u32);
+        }
         if self.waiting.is_some() {
             d = d.min(8);
         }
@@ -1019,9 +1382,11 @@ impl App {
         for c in self.l.cells.iter().filter(|c| c.fixed() || c.rect[1] + c.rect[3] > self.scroll.x - 60.0 && c.rect[1] < self.scroll.x + view::BODY + 60.0) {
             self.want(&c.item.pic);
         }
+        let hint = self.hint();
         let look = Look {
             sk: slovak(),
             field: &self.field,
+            hint: &hint,
             caret: self.caret,
             l: &self.l,
             scroll: self.scroll.x,
@@ -1031,7 +1396,10 @@ impl App {
             armed: self.armed.is_some(),
             h: self.tall.x,
             most: self.most(),
+            morph: &self.morph,
             fresh: self.fresh.x.clamp(0.0, 1.0),
+            tool: (self.tool[0].x, self.tool[1].x.clamp(0.0, 1.0)),
+            over: self.over,
             empty: self.empty(),
         };
         let (k, a) = pose(self.show.x, self.open);
@@ -1053,13 +1421,20 @@ fn pose(x: f32, open: bool) -> (f32, f32) {
 
 /// Starts something without holding up the animation.
 fn run_shell(verb: &'static str, what: String, args: Option<String>) {
+    shell(verb, what, args, SW_SHOWNORMAL)
+}
+/// The same without its window.
+fn run_hidden(verb: &'static str, what: String, args: String) {
+    shell(verb, what, Some(args), SW_HIDE)
+}
+fn shell(verb: &'static str, what: String, args: Option<String>, show: SHOW_WINDOW_CMD) {
     std::thread::spawn(move || unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         // What starts may come to the front.
         let _ = AllowSetForegroundWindow(u32::MAX);
         let (v, w, a) = (HSTRING::from(verb), HSTRING::from(&what), args.map(HSTRING::from));
         let dir = std::path::Path::new(&what).parent().filter(|p| p.is_dir()).map(|p| HSTRING::from(p.as_os_str()));
-        let r = ShellExecuteW(None, &v, &w, a.as_ref().map_or(PCWSTR::null(), |a| PCWSTR(a.as_ptr())), dir.as_ref().map_or(PCWSTR::null(), |d| PCWSTR(d.as_ptr())), SW_SHOWNORMAL);
+        let r = ShellExecuteW(None, &v, &w, a.as_ref().map_or(PCWSTR::null(), |a| PCWSTR(a.as_ptr())), dir.as_ref().map_or(PCWSTR::null(), |d| PCWSTR(d.as_ptr())), show);
         if r.0 as isize <= 32 {
             // Without the name, which may be private.
             log(&format!("{verb}: {}", r.0 as isize));
@@ -1086,44 +1461,9 @@ fn power(p: Power) {
         Power::Restart => shutdown(&["/r", "/t", "0"]),
         Power::Off => shutdown(&["/s", "/t", "0"]),
         Power::Leave => shutdown(&["/l"]),
-    }
-}
-
-fn copy(h: HWND, s: &str) {
-    let u: Vec<u16> = s.encode_utf16().chain([0]).collect();
-    unsafe {
-        if OpenClipboard(Some(h)).is_err() {
-            return;
-        }
-        let _ = EmptyClipboard();
-        if let Ok(m) = GlobalAlloc(GMEM_MOVEABLE, u.len() * 2) {
-            let p = GlobalLock(m) as *mut u16;
-            if !p.is_null() {
-                std::ptr::copy_nonoverlapping(u.as_ptr(), p, u.len());
-                let _ = GlobalUnlock(m);
-                // Windows owns the memory from here on.
-                let _ = SetClipboardData(CF_UNICODETEXT.0 as u32, Some(HANDLE(m.0)));
-            }
-        }
-        let _ = CloseClipboard();
-    }
-}
-fn paste(h: HWND) -> Option<String> {
-    unsafe {
-        OpenClipboard(Some(h)).ok()?;
-        let s = (|| {
-            let m = HGLOBAL(GetClipboardData(CF_UNICODETEXT.0 as u32).ok()?.0);
-            let p = GlobalLock(m) as *const u16;
-            if p.is_null() {
-                return None;
-            }
-            let all = std::slice::from_raw_parts(p, (GlobalSize(m) / 2).min(600));
-            let s = String::from_utf16_lossy(&all[..all.iter().position(|c| *c == 0).unwrap_or(all.len())]);
-            let _ = GlobalUnlock(m);
-            Some(s)
-        })();
-        let _ = CloseClipboard();
-        s
+        Power::Hibernate => shutdown(&["/h"]),
+        // Windows wants an administrator for this one.
+        Power::Firmware => run_hidden("runas", "shutdown.exe".into(), "/r /fw /t 0".into()),
     }
 }
 
@@ -1148,6 +1488,9 @@ fn run() -> Result<()> {
         let (ask, rx) = channel();
         let (o, b, s) = (hwnd.0 as isize, board.clone(), shelf.clone());
         std::thread::spawn(move || librarian(o, rx, b, s));
+        let (shop, rx) = channel();
+        let (o, b) = (hwnd.0 as isize, board.clone());
+        std::thread::spawn(move || pages::shopper(o, rx, b));
         let icon_slot = apps::IconSlot::default();
         let icons = apps::icon_loader(hwnd, WM_ICON, icon_slot.clone());
         let zero = Spring::at(0.0);
@@ -1165,6 +1508,10 @@ fn run() -> Result<()> {
             marked: zero,
             scroll: zero,
             fresh: Spring::at(1.0),
+            morph: Morph::default(),
+            dir: 0.0,
+            tool: [zero; 2],
+            over: None,
             field: Field::default(),
             page: Page::Home,
             l: Layout::default(),
@@ -1180,6 +1527,18 @@ fn run() -> Result<()> {
             counts: HashMap::new(),
             recent: vec![],
             found: Default::default(),
+            windows: vec![],
+            places: Places::default(),
+            terminals: vec![],
+            remotes: vec![],
+            folder: Default::default(),
+            services: vec![],
+            store: Default::default(),
+            shop,
+            clips: Default::default(),
+            meter: Default::default(),
+            load: Default::default(),
+            measured: Instant::now(),
             usage: Usage::load(),
             board,
             ask,
@@ -1198,6 +1557,7 @@ fn run() -> Result<()> {
         a.apply();
         a.fill(false);
         key::start(hwnd);
+        clips::start(hwnd, WM_CLIPS, a.clips.clone());
 
         let mut last = Instant::now();
         let (mut visible, mut wide) = (false, None);

@@ -48,11 +48,46 @@ impl P<'_> {
         self.deep -= 1;
         r
     }
+    /// A function or a constant. The inner `None` is a word that means nothing here.
+    fn word(&mut self) -> Option<Option<f64>> {
+        self.eat(b"");
+        let from = self.i;
+        while self.b.get(self.i).is_some_and(|c| c.is_ascii_alphabetic()) {
+            self.i += 1;
+        }
+        let w = self.b[from..self.i].to_ascii_lowercase();
+        let f: fn(f64) -> f64 = match &w[..] {
+            b"" => return None,
+            b"pi" => return Some(Some(std::f64::consts::PI)),
+            b"e" => return Some(Some(std::f64::consts::E)),
+            b"sqrt" => f64::sqrt,
+            b"abs" => f64::abs,
+            b"sin" => f64::sin,
+            b"cos" => f64::cos,
+            b"tan" => f64::tan,
+            b"ln" => f64::ln,
+            b"log" => f64::log10,
+            b"round" => f64::round,
+            b"floor" => f64::floor,
+            b"ceil" => f64::ceil,
+            _ => return Some(None),
+        };
+        let mut value = || {
+            self.eat(b"(")?;
+            let v = self.sum()?;
+            self.eat(b")")?;
+            self.ops += 1;
+            Some(f(v))
+        };
+        Some(value())
+    }
     fn power(&mut self) -> Option<f64> {
         let mut v = if self.eat(b"(").is_some() {
             let v = self.sum()?;
             self.eat(b")")?;
             v
+        } else if let Some(v) = self.word() {
+            v?
         } else {
             self.eat(b"");
             let from = self.i;
@@ -100,10 +135,10 @@ mod tests {
 
     #[test]
     fn sums() {
-        for (q, a) in [("2+2*3", "8"), ("(1+2)*3 =", "9"), ("0.1+0.2", "0.3"), ("1,5*2,1", "3,15"), ("-2^2", "-4"), ("2^-1", "0.5"), ("200*21%", "42"), ("10 : 4", "2.5"), ("3 x 4", "12"), ("1-1", "0")] {
+        for (q, a) in [("2+2*3", "8"), ("(1+2)*3 =", "9"), ("0.1+0.2", "0.3"), ("1,5*2,1", "3,15"), ("-2^2", "-4"), ("2^-1", "0.5"), ("200*21%", "42"), ("10 : 4", "2.5"), ("3 x 4", "12"), ("1-1", "0"), ("sqrt(256)", "16"), ("2*PI", "6.2831853072"), ("round(ln(e^3)) + 1", "4")] {
             assert_eq!(eval(q).as_deref(), Some(a), "{q}");
         }
-        for q in ["", "42", "word", "1/0", "2+", "(2+3", "c++", "-", "1.2.3+1"] {
+        for q in ["", "42", "word", "1/0", "2+", "(2+3", "c++", "-", "1.2.3+1", "pi", "word+1", "sqrt 4", "log("] {
             assert_eq!(eval(q), None, "{q}");
         }
         assert_eq!(eval(&"(".repeat(100_000)), None);

@@ -10,6 +10,8 @@ pub struct Config {
     pub key: bool,
     pub files: bool,
     pub web: bool,
+    /// Remembers what was copied, in memory only.
+    pub clip: bool,
 }
 
 /// Broadcast by whoever changed the file.
@@ -25,7 +27,7 @@ impl Config {
     pub fn parse(s: &str) -> Config {
         let get = |k: &str| s.trim_start_matches('\u{feff}').lines().filter_map(|l| l.split_once('=')).filter(|(n, _)| n.trim() == k).map(|(_, v)| v.trim()).last();
         let on = |k: &str| get(k) != Some("0");
-        Config { glass: get("style") != Some("solid"), lang: get("lang").unwrap_or("auto").into(), on: on("search"), key: on("search_key"), files: on("search_files"), web: on("search_web") }
+        Config { glass: get("style") != Some("solid"), lang: get("lang").unwrap_or("auto").into(), on: on("search"), key: on("search_key"), files: on("search_files"), web: on("search_web"), clip: on("search_clip") }
     }
 }
 
