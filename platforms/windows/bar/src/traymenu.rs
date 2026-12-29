@@ -51,6 +51,8 @@ struct Queue {
     late: Vec<(u32, Vec<isize>, Instant)>,
     /// A menu that stayed as the program made it.
     left: Option<Open>,
+    /// A menu that was read but would not close. It waits out of sight for the choice.
+    kept: Option<(tray::Icon, Vec<Item>, Open)>,
     /// How often the menu of a program could not be read. After the second time nobody waits
     /// for it any more.
     failed: HashMap<String, u8>,
@@ -206,6 +208,11 @@ fn stacked(rows: &[RECT], menu: &RECT) -> bool {
 
 /// Reads a home-made menu. Many are lists or buttons that only look like a menu.
 fn automation(h: HWND) -> Option<(Vec<Item>, Vec<IUIAutomationElement>)> {
+    // Wine has no accessibility interface to read.
+    #[cfg(test)]
+    if crate::class(h) == "StubbornMenu" {
+        return Some((vec![Item::new(0, "One", false), Item::new(1, "Two", false)], vec![]));
+    }
     unsafe {
         let a: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
         let root = a.ElementFromHandle(h).ok()?;
@@ -377,6 +384,15 @@ enum Answer {
 fn open(icon: &tray::Icon, q: &mut Queue, dear: bool) -> Answer {
     let mut pid = 0;
     unsafe { GetWindowThreadProcessId(HWND(icon.hwnd as _), Some(&mut pid)) };
+    if let Some((i, _, o)) = q.kept.take().filter(|k| unsafe { IsWindowVisible(k.2.h) }.as_bool()) {
+        // Still there: nothing to click, only to look at again.
+        if same(&i, icon) {
+            if let Some((items, parts)) = automation(o.h).filter(|a| a.0.len() <= MOST) {
+                return Answer::Menu(items, Open { kind: Kind::Automation(parts), ..o });
+            }
+        }
+        cancel(&o);
+    }
     if let Some(o) = q.left.take().filter(|o| unsafe { IsWindowVisible(o.h) }.as_bool()) {
         cancel(&o);
     }
@@ -550,9 +566,15 @@ fn cancel(o: &Open) -> bool {
     } else {
         let _ = press(o.h, VK_ESCAPE);
     }
+    let mut asked = false;
     while unsafe { IsWindowVisible(o.h) }.as_bool() {
         if start.elapsed() > Duration::from_millis(400) {
             return false;
+        }
+        // Without the keyboard, one that holds the mouse goes when it has to let go of it.
+        if !asked && start.elapsed() > Duration::from_millis(150) && matches!(o.kind, Kind::Automation(_)) {
+            asked = true;
+            unsafe { SendMessageTimeoutW(o.h, WM_CANCELMODE, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 100, None) };
         }
         std::thread::sleep(Duration::from_millis(4));
     }
@@ -564,7 +586,7 @@ pub fn start(owner: HWND, msg: u32, slot: Slot) -> Sender<Cmd> {
     let owner = owner.0 as isize;
     std::thread::spawn(move || {
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-        let mut q = Queue { rx, list: Default::default(), late: vec![], left: None, failed: Default::default() };
+        let mut q = Queue { rx, list: Default::default(), late: vec![], left: None, kept: None, failed: Default::default() };
         while let Some(c) = q.next() {
             match c {
                 Cmd::Open(icon) => {
@@ -575,9 +597,14 @@ pub fn start(owner: HWND, msg: u32, slot: Slot) -> Sender<Cmd> {
                                 continue;
                             }
                             if !closed {
-                                show(&o);
-                                q.left = Some(o);
-                                continue;
+                                crate::log(&format!("tray menu of {}: read, but it does not close, class {}", name_of(o.pid), crate::class(o.h)));
+                                if let Kind::Native = o.kind {
+                                    show(&o);
+                                    q.left = Some(o);
+                                    continue;
+                                }
+                                // Nobody sees it, so ours takes its place all the same.
+                                q.kept = Some((icon.clone(), items.clone(), o));
                             }
                             Some(items)
                         }
@@ -588,6 +615,16 @@ pub fn start(owner: HWND, msg: u32, slot: Slot) -> Sender<Cmd> {
                     let _ = unsafe { PostMessageW(Some(HWND(owner as _)), msg, WPARAM(0), LPARAM(0)) };
                 }
                 Cmd::Choose(icon, shown, path) => {
+                    // The menu may still be waiting.
+                    if let Some((_, items, o)) = q.kept.take_if(|k| same(&k.0, &icon) && k.1 == shown && unsafe { IsWindowVisible(k.2.h) }.as_bool()) {
+                        match choose(&o, &items, &path) {
+                            Ok(()) => continue,
+                            Err(e) => {
+                                crate::log(&format!("tray menu: {e}"));
+                                cancel(&o);
+                            }
+                        }
+                    }
                     // One that has changed or cannot be read again stays open for the user.
                     let Answer::Menu(items, o) = open(&icon, &mut q, true) else { continue };
                     if items != shown {
@@ -623,7 +660,7 @@ mod tests {
         Queue::add(&mut l, Cmd::Open(icon(9)));
         assert_eq!(ids(&l), [-7, 9]);
         let (tx, rx) = channel();
-        let mut q = Queue { rx, list: Default::default(), late: vec![], left: None, failed: Default::default() };
+        let mut q = Queue { rx, list: Default::default(), late: vec![], left: None, kept: None, failed: Default::default() };
         tx.send(Cmd::Open(icon(1))).unwrap();
         assert!(!q.overtaken(&icon(1)), "the same icon again");
         tx.send(Cmd::Open(icon(2))).unwrap();
@@ -697,10 +734,17 @@ mod tests {
                     let _ = TrackPopupMenu(m, TPM_RETURNCMD, 50, 50, None, h, None);
                     return LRESULT(0);
                 }
+                // One of its own making that takes no notice of any key.
+                if m == WM_APP + 2 && l.0 as u32 & 0xffff == WM_RBUTTONUP {
+                    let at = FindWindowW(w!("StubbornMenu"), None).unwrap_or_else(|_| CreateWindowExW(WS_EX_TOPMOST, w!("StubbornMenu"), None, WS_POPUP | WS_VISIBLE, 60, 60, 200, 90, None, None, None, None).unwrap());
+                    let _ = SetWindowPos(at, None, 60, 60, 200, 90, SWP_NOACTIVATE);
+                    return LRESULT(0);
+                }
                 DefWindowProcW(h, m, w, l)
             }
         }
         unsafe {
+            RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(proc), lpszClassName: w!("StubbornMenu"), ..Default::default() });
             let (tx, rx) = channel();
             std::thread::spawn(move || {
                 RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(proc), lpszClassName: w!("TrayTest"), ..Default::default() });
@@ -744,6 +788,23 @@ mod tests {
             std::thread::sleep(Duration::from_millis(700));
             assert_eq!(GetWindowLongPtrW(HWND(hwnd as _), GWLP_USERDATA), 0, "opened again later");
             assert!(!windows_of(std::process::id()).into_iter().any(|h| native(HWND(h as _))));
+            // Read, but it does not close: out of sight it is good enough, also the next time.
+            for _ in 0..2 {
+                tx.send(Cmd::Open(tray::Icon { callback: WM_APP + 2, uid: 2, ..icon.clone() })).unwrap();
+                let start = Instant::now();
+                let read = loop {
+                    if let Some(r) = slot.lock().unwrap().take() {
+                        break r.1;
+                    }
+                    assert!(start.elapsed() < Duration::from_secs(4));
+                    std::thread::sleep(Duration::from_millis(5));
+                };
+                println!("took {:?}", start.elapsed());
+                assert_eq!(read.unwrap().len(), 2);
+                let mut r = RECT::default();
+                GetWindowRect(FindWindowW(w!("StubbornMenu"), None).unwrap(), &mut r).unwrap();
+                assert!(r.left < -10000);
+            }
             // Cannot be read: closed again, and the short menu is asked for.
             for _ in 0..3 {
                 tx.send(Cmd::Open(tray::Icon { callback: WM_APP + 1, ..icon.clone() })).unwrap();

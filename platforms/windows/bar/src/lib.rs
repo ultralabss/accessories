@@ -284,8 +284,25 @@ impl Screen {
 
 /// Space between the upper edge and a floating bubble; the island uses the same.
 const TOP: f32 = 8.0;
-/// Where the part of the bar's window begins, right of the middle of the screen.
+/// Where the bar's window begins, right of the middle of the screen, unless it also has something
+/// to show on the other side of the island.
 const HALF: f32 = 40.0;
+/// Between the bar and the island.
+const GAP: f32 = 8.0;
+
+/// The piece of the bar on the other side of the island.
+struct Tail {
+    layout: Layout,
+    /// Its right end in the bar's window.
+    end: Spring,
+    len: Spring,
+    show: Spring,
+}
+impl Tail {
+    fn rect(&self, top: f32) -> [f32; 4] {
+        [self.end.x - self.len.x, top, self.len.x, bar::LINE]
+    }
+}
 
 /// Opens or closes our own search; without it, or with it switched off, Windows gets the keys.
 fn search_or(keys: &[VIRTUAL_KEY]) {
@@ -342,6 +359,13 @@ struct App {
     panel: Pop,
     d: bar::Model,
     layout: Layout,
+    tail: Option<Tail>,
+    /// Where the island was when the bar was laid out.
+    beside: Option<(f32, f32)>,
+    /// The bar's window reaches across the island, and whether it should.
+    wide: (bool, bool),
+    /// What `place_inputs` last cut the bar's input window to.
+    cut: std::cell::Cell<Option<[i32; 6]>>,
     /// The bar without and with its tray icons, while they go in or come out.
     fold: Option<(Layout, Layout)>,
     bar_x: Spring,
@@ -452,6 +476,10 @@ impl App {
             panel: Pop::new(panel, panel_in),
             d: bar::Model { sk: slovak(), vpn: vpn::Menu::new(slovak()), open: cfg.tray_open, battery: status::battery(), lang: status::language(), ..Default::default() },
             layout: Layout { size: (0.0, bar::LINE), items: vec![] },
+            tail: None,
+            beside: None,
+            wide: (false, false),
+            cut: Default::default(),
             fold: None,
             bar_x: Spring::at(0.0),
             bar_len: Spring::at(0.0),
@@ -585,11 +613,22 @@ impl App {
         let (bar_area, panel_area) = if self.cfg.place == Place::Dock {
             (sc.along(self.cfg.edge, depth), sc.along(self.cfg.edge, depth + pop_room))
         } else {
-            (sc.top(sc.w() / 2.0 + HALF, TOP + bar::LINE + 24.0), sc.top(sc.w() / 2.0 + HALF, TOP + bar::LINE + pop_room))
+            let was = self.bar_left();
+            // Wine cannot rebuild a window, so tests may start with the wide one.
+            self.wide.0 = self.wide.1 || cfg!(feature = "shots") && std::env::var_os("ULTRA_WIDE").is_some();
+            let from = self.bar_left();
+            // Everything stays where it is on the screen.
+            for x in [Some(&mut self.bar_x), self.tail.as_mut().map(|t| &mut t.end)].into_iter().flatten() {
+                (x.x, x.to) = (x.x + was - from, x.to + was - from);
+            }
+            (sc.top(from, TOP + bar::LINE + 24.0), sc.top(from, TOP + bar::LINE + pop_room))
         };
         if self.cfg.bar {
             self.bar.place(bar_area, sc.s)?;
             self.panel.surface.place(panel_area, sc.s)?;
+            if let Some(i) = self.bar.ink.as_ref().filter(|_| self.wide.0) {
+                i.g.prepare_tiles()?;
+            }
             if let Some(i) = &self.panel.surface.ink {
                 i.g.prepare_tiles()?;
             }
@@ -929,14 +968,20 @@ impl App {
         self.size = dock::fit(want, icons, dividers, self.edge_len() - bar - corner - 24.0 - if self.cfg.zoom { dock::swell(want) } else { 0.0 });
     }
 
-    /// Resting places of the dock and the bar.
-    /// How far the island reaches to the right of the middle of the screen.
-    fn island_reach(&self) -> Option<f32> {
+    /// Left and right end of the island and its bubbles on the screen. What is still moving there
+    /// moves to this place, which the island knows first.
+    fn island_ends(&self) -> Option<(f32, f32)> {
         let mut r = RECT::default();
         unsafe { GetWindowRect(HWND(self.island?.0 as _), &mut r) }.ok()?;
-        Some((r.right - self.screen.m.left) as f32 / self.screen.s - self.screen.w() / 2.0)
+        let at = |x: i32| (x - self.screen.m.left) as f32 / self.screen.s;
+        (r.right > r.left).then(|| (at(r.left), at(r.right)))
+    }
+    /// Left edge of the bar's window at the top of the screen.
+    fn bar_left(&self) -> f32 {
+        if self.wide.0 { 0.0 } else { self.screen.w() / 2.0 + HALF }
     }
 
+    /// Resting places of the dock and the bar.
     fn relayout(&mut self) {
         let size = self.size;
         self.relayout_once();
@@ -949,21 +994,49 @@ impl App {
     fn relayout_once(&mut self) {
         let form = self.form();
         let half = self.screen.w() / 2.0;
+        // Without an island its usual place stays free.
+        self.beside = self.island_ends();
+        let island = self.beside.unwrap_or(if self.cfg.place == Place::Corner { (half - 142.0, half + 142.0) } else { (half - 46.0, half + 46.0) });
+        let from = self.bar_left();
         let max = match form {
-            // The resting island stays free with all it has beside it; an open one lies above.
-            Form::Line if self.cfg.place == Place::Corner => half - self.island_reach().map_or(150.0, |r| (r + 12.0).clamp(150.0, 290.0)),
-            Form::Line => half - HALF - 60.0,
+            Form::Line => 2.0 * half - 8.0 - (island.1 + GAP).max(half + HALF),
             Form::Row(_) => half * 0.9,
             Form::Column(_) => self.screen.h() * 0.5,
         };
         if let Some(ink) = &self.bar.ink {
             let measure = |s: &str, z: f32, b| ink.g.text_width(s, z, b);
-            self.layout = bar::layout(&self.d, form, max, measure);
+            let mut over = None;
+            if form == Form::Line {
+                // An open island with something beside it, and all icons out.
+                let was = std::mem::replace(&mut self.d.open, true);
+                self.wide.1 = !self.d.tray.is_empty() && bar::layout(&self.d, form, f32::MAX, measure).size.0 > half - 300.0;
+                self.d.open = was;
+                (self.layout, over) = if self.wide.0 { bar::split(&self.d, max, island.0 - GAP - 8.0, measure) } else { (bar::layout(&self.d, form, max, measure), None) };
+            } else {
+                self.wide.1 = false;
+                self.layout = bar::layout(&self.d, form, max, measure);
+            }
+            let end = island.0 - GAP - from;
+            match (over, &mut self.tail) {
+                (Some(l), Some(t)) if t.show.x > 0.0 => {
+                    t.end.to = end;
+                    t.len.to = l.size.0;
+                    t.show.to = 1.0;
+                    t.layout = l;
+                }
+                (Some(l), _) => self.tail = Some(Tail { end: Spring::at(end), len: Spring::at(l.size.0), show: Spring { to: 1.0, ..Spring::at(0.0) }, layout: l }),
+                (None, Some(t)) => {
+                    t.end.to = end;
+                    t.show.to = 0.0;
+                }
+                _ => {}
+            }
             if self.fold.is_some() {
                 let was = std::mem::replace(&mut self.d.open, false);
                 let closed = bar::layout(&self.d, form, max, measure);
                 self.d.open = true;
-                self.fold = Some((closed, bar::layout(&self.d, form, max, measure)));
+                let open = if self.wide.0 && form == Form::Line { bar::split(&self.d, max, island.0 - GAP - 8.0, measure).0 } else { bar::layout(&self.d, form, max, measure) };
+                self.fold = Some((closed, open));
                 self.d.open = was;
             }
         }
@@ -984,9 +1057,9 @@ impl App {
         // Along the edge at the dock, else from the left side of the bar's window.
         self.bar_x.to = match self.cfg.place {
             Place::Dock => self.dock_mid.to + len / 2.0 + dock::GAP,
-            Place::Corner => half - HALF - 8.0 - long,
+            Place::Corner => 2.0 * half - from - 8.0 - long,
             Place::Island => {
-                (self.island_reach().unwrap_or(46.0) - HALF + 8.0).clamp(4.0, half - HALF - 8.0 - long)
+                (island.1 + GAP - from).min(2.0 * half - from - 8.0 - long).max(half + HALF + 4.0 - from)
             }
         };
         if first {
@@ -1493,11 +1566,16 @@ impl App {
         let (x, y) = (self.pointer.0 - r[0], self.pointer.1 - r[1]);
         let line = self.form() == Form::Line;
         // The whole height of a line counts, up to the edge of the screen.
-        self.layout.items.iter().find(|(_, r)| x >= r[0] && x < r[0] + r[2] && (line || (y >= r[1] && y < r[1] + r[3]))).map(|i| i.0)
+        let over = |l: &Layout, x: f32| l.items.iter().find(|(_, r)| x >= r[0] && x < r[0] + r[2] && (line || (y >= r[1] && y < r[1] + r[3]))).map(|i| i.0);
+        over(&self.layout, x).or_else(|| {
+            let t = self.tail.as_ref().filter(|t| t.show.to > 0.0)?;
+            over(&t.layout, self.pointer.0 - t.rect(0.0)[0])
+        })
     }
     fn anchor(&self, h: Hit) -> ((f32, f32), Dir) {
-        let r = self.bar_rect(self.bar_x.to, self.bar_len.to);
-        let i = self.layout.items.iter().find(|i| i.0 == h).map_or([0.0; 4], |i| i.1);
+        let find = |l: &Layout| l.items.iter().find(|i| i.0 == h).map(|i| i.1);
+        let tail = self.tail.as_ref().filter(|t| t.show.to > 0.0).and_then(|t| Some((find(&t.layout)?, [t.end.to - t.len.to, self.top(), t.len.to, bar::LINE])));
+        let (i, r) = tail.unwrap_or_else(|| (find(&self.layout).unwrap_or_default(), self.bar_rect(self.bar_x.to, self.bar_len.to)));
         let mid = (r[0] + i[0] + i[2] / 2.0, r[1] + i[1] + i[3] / 2.0);
         let a = self.panel.surface.area;
         let (w, h) = (width(a) as f32 / self.screen.s, height(a) as f32 / self.screen.s);
@@ -2380,11 +2458,19 @@ impl App {
             }
             self.check_fullscreen();
             self.keep_shown();
+            if self.wide.0 != self.wide.1 && !(cfg!(feature = "shots") && std::env::var_os("ULTRA_WIDE").is_some()) {
+                self.arrange_all()?;
+                self.apply_style();
+            }
             if tray::look_elsewhere() {
                 self.d.tray = tray::icons();
                 self.relayout();
             }
             self.follow_island();
+            // Should a movement have gone unnoticed.
+            if self.cfg.bar && self.cfg.place != Place::Dock && self.island_ends() != self.beside {
+                self.relayout();
+            }
         }
         if self.refresh_at.is_some_and(|t| t <= now) {
             self.refresh_at = None;
@@ -2536,11 +2622,22 @@ impl App {
             }
         };
         // Slower with tray icons on their way, so they can be seen to go one by one.
-        let (k, damp) = if self.fold.is_some() { (150.0, 23.0) } else { (300.0, 28.0) };
+        // Out of the island's way at once, back at leisure.
+        let line = self.cfg.place != Place::Dock;
+        let (k, damp) = if self.fold.is_some() { (150.0, 23.0) } else if line && self.bar_x.to > self.bar_x.x { (1100.0, 66.0) } else { (300.0, 28.0) };
         moving[0] |= go(&mut self.bar_x, k, damp, 0.05);
         moving[0] |= go(&mut self.bar_len, k, damp, 0.05);
         if self.bar_len.x == self.bar_len.to {
             self.fold = None;
+        }
+        if let Some(t) = &mut self.tail {
+            let (k, damp) = if t.end.to < t.end.x { (1100.0, 66.0) } else { (300.0, 28.0) };
+            moving[0] |= go(&mut t.end, k, damp, 0.05);
+            moving[0] |= go(&mut t.len, k, damp, 0.05);
+            moving[0] |= go(&mut t.show, 330.0, 30.0, 0.003);
+            if t.show.x == 0.0 && t.show.to == 0.0 {
+                self.tail = None;
+            }
         }
         moving[0] |= go(&mut self.bar_show, 210.0, 21.0, 0.002);
         moving[0] |= go(&mut self.bar.light, 120.0, 22.0, 0.004);
@@ -2662,7 +2759,28 @@ impl App {
                 // Up to the edge of the screen, so the pointer need not be aimed.
                 r = [r[0], 0.0, r[2], r[1] + r[3]];
             }
+            let tail = self.tail.as_ref().filter(|t| t.show.to > 0.0).map(|t| t.rect(0.0));
+            let mut cut = None;
+            if let Some(t) = tail {
+                // One window for both pieces, with a hole for the island.
+                let px = |d: f32| (d * s) as i32;
+                cut = Some([0, px(t[2]), px(r[0] - t[0]), px(r[0] + r[2] - t[0]), px(r[3]), 0]);
+                r = [t[0], 0.0, r[0] + r[2] - t[0], r[3]];
+            }
             put(self.bar_in, self.bar.area, r);
+            if cut != self.cut.get() {
+                self.cut.set(cut);
+                unsafe {
+                    let hole = cut.map(|c| {
+                        let (a, b) = (CreateRectRgn(c[0], 0, c[1], c[4]), CreateRectRgn(c[2], 0, c[3], c[4]));
+                        CombineRgn(Some(a), Some(a), Some(b), RGN_OR);
+                        let _ = DeleteObject(b.into());
+                        a
+                    });
+                    // Windows owns the region from now on.
+                    SetWindowRgn(self.bar_in, hole, false);
+                }
+            }
         }
         if self.cfg.dock {
             let l = self.lens();
@@ -2713,10 +2831,26 @@ impl App {
                     None => (None, vec![]),
                 };
                 let at = if self.fold.is_some() { (r[0], r[1]) } else { at };
-                self.bar.frame(shape, glass, sync, |ink, light| {
+                let hot = self.hot.map(|h| (h.0, h.1.x));
+                let main = |ink: &draw::Ink, light: f32| {
                     ink.view(v);
                     let (l, out) = &folding;
-                    bar::draw(&self.bar, ink, &self.d, l.as_ref().unwrap_or(&self.layout), out, form, at, self.hot.map(|h| (h.0, h.1.x)), light, 1.0);
+                    bar::draw(&self.bar, ink, &self.d, l.as_ref().unwrap_or(&self.layout), out, form, at, hot, light, 1.0);
+                };
+                let Some(t) = &self.tail else { return self.bar.frame(shape, glass, sync, main) };
+                // Two pieces, with the island between them.
+                let show = t.show.x.max(0.0);
+                let tr = t.rect(self.top());
+                let tv = draw::View::around((0.7 + 0.3 * t.show.x) * k, (tr[0] + tr[2], tr[1] + tr[3] / 2.0));
+                let up = if self.cfg.attached { 40.0 } else { 0.0 };
+                let tile = |r: [f32; 4], alpha: f32| surface::Tile { rect: [r[0], r[1] - up, r[2], r[3] + up], r: bar::LINE / 2.0, fill: 0.0, alpha, glow: 0.0 };
+                let list = [tile(shape.rect, self.bar_show.x), tile([tv.x + tr[0] * tv.k, tv.y + tr[1] * tv.k, tr[2] * tv.k, tr[3] * tv.k], show * self.bar_show.x)];
+                // No blur around them.
+                let none = Shape { rect: [-900.0, -900.0, 2.0, 2.0], alpha: 1.0, ..shape };
+                self.bar.frame_tiles(none, glass, 0.0, &list, sync, |ink, light| {
+                    main(ink, light);
+                    ink.view(tv);
+                    bar::draw(&self.bar, ink, &self.d, &t.layout, &[], form, (tr[0] + t.len.x - t.len.to, tr[1]), hot, light, show.min(1.0));
                 })
             }
             1 => {
