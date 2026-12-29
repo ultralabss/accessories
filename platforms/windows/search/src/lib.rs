@@ -905,7 +905,9 @@ impl App {
         }
         match item.act {
             Do::Program(p) => run_shell(if side { "runas" } else { "open" }, p, None),
+            Do::File(p) if side && self.cfg.own_files => show_here(p),
             Do::File(p) if side => run_shell("open", "explorer.exe".into(), Some(format!("/select,\"{}\"", p.display()))),
+            Do::File(p) if self.cfg.own_files => open_here(p),
             Do::File(p) => run_shell("open", p.to_string_lossy().into(), None),
             Do::Page(p) => run_shell("open", p, None),
             Do::Web(q) => run_shell("open", format!("https://www.google.com/search?q={}", encode(&q)), None),
@@ -914,7 +916,9 @@ impl App {
                 clips::copy(self.hwnd, &s);
                 return self.close(true);
             }
+            Do::Run(p, a) if self.cfg.own_files && !side && a.is_empty() && p == "explorer.exe" => open_here(PathBuf::new()),
             Do::Run(p, a) => run_shell(if side { "runas" } else { "open" }, p, (!a.is_empty()).then_some(a)),
+            Do::Dir(p) if side && self.cfg.own_files => open_here(p),
             Do::Dir(p) if side => run_shell("open", p.to_string_lossy().into(), None),
             Do::Install(id) => run_shell("open", "cmd.exe".into(), Some(format!("/k winget install --id {id} -e --source winget"))),
             Do::Registry(p) => {
@@ -1541,6 +1545,32 @@ fn pose(x: f32, open: bool) -> (f32, f32) {
     (far + (1.0 - far) * x, (x * if open { 1.6 } else { 1.0 }).clamp(0.0, 1.0))
 }
 
+/// Opens a folder in our own file manager, which nothing stands for as its first page, and a file
+/// as the shell would.
+fn open_here(p: PathBuf) {
+    std::thread::spawn(move || {
+        let whole = p.to_string_lossy().to_string();
+        if !whole.is_empty() && !p.is_dir() {
+            return run_shell("open", whole, None);
+        }
+        if !own_files(&[if whole.is_empty() { "home" } else { &whole }]) {
+            run_shell("open", if whole.is_empty() { "explorer.exe".into() } else { whole }, None);
+        }
+    });
+}
+/// Shows a thing selected in its folder there.
+fn show_here(p: PathBuf) {
+    std::thread::spawn(move || {
+        if !own_files(&["--select", &p.to_string_lossy()]) {
+            run_shell("open", "explorer.exe".into(), Some(format!("/select,\"{}\"", p.display())));
+        }
+    });
+}
+fn own_files(args: &[&str]) -> bool {
+    // Its window may come to the front.
+    let _ = unsafe { AllowSetForegroundWindow(u32::MAX) };
+    std::env::current_exe().and_then(|e| std::process::Command::new(e).arg("--files").args(args).spawn()).inspect_err(|e| log(&format!("files: {e}"))).is_ok()
+}
 /// Starts something without holding up the animation.
 fn run_shell(verb: &'static str, what: String, args: Option<String>) {
     shell(verb, what, args, SW_SHOWNORMAL)

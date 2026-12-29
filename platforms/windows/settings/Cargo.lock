@@ -3474,7 +3474,7 @@ dependencies = [
 
 [[package]]
 name = "ultra-accessories"
-version = "22.0.0"
+version = "24.0.0"
 dependencies = [
  "serde",
  "tauri",
@@ -3482,6 +3482,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "ultra-bar",
  "ultra-desktop",
+ "ultra-files",
  "ultra-frames",
  "ultra-island",
  "ultra-optimize",
@@ -3513,6 +3514,20 @@ dependencies = [
  "windows",
  "windows-registry",
  "winresource",
+]
+
+[[package]]
+name = "ultra-files"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-plugin-single-instance",
+ "windows",
+ "windows-core",
+ "windows-registry",
+ "windows-version",
 ]
 
 [[package]]

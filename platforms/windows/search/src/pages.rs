@@ -288,7 +288,7 @@ impl App {
             });
             let fits = |i: &Item| q.is_empty() || find::score(&q, &find::fold(&i.name)).is_some();
             let l = Layout::default().tiles(t("Miesta", "Places"), folders.into_iter().filter(fits).collect()).rows(t("Disky", "Disks"), disks.filter(fits).collect()).rows(t("Všade", "Everywhere"), hits).end();
-            return self.foot(l, line(t("Otvoriť Prieskumníka", "Open Explorer"), "", icons::FOLDER, Do::Run("explorer.exe".into(), String::new())), vec![]);
+            return self.foot(l, line(if self.cfg.own_files { t("Otvoriť správcu súborov", "Open the file manager") } else { t("Otvoriť Prieskumníka", "Open Explorer") }, "", icons::FOLDER, Do::Run("explorer.exe".into(), String::new())), vec![]);
         };
         let things = if self.folder.0 == at { self.folder.1.clone() } else { vec![] };
         let mut own: Vec<(i32, Item)> = vec![];
@@ -304,7 +304,7 @@ impl App {
         own.sort_by_key(|i| -i.0);
         let title = title(&at);
         let l = Layout::list(vec![(&title, own.into_iter().map(|i| i.1).collect()), (t("Hlbšie v priečinku", "Deeper inside"), hits)]);
-        self.foot(l, line(t("Späť", "Back"), "", icons::BACK, Do::Up), vec![line(t("Otvoriť v Prieskumníkovi", "Open in Explorer"), "", icons::FOLDER, Do::File(at))])
+        self.foot(l, line(t("Späť", "Back"), "", icons::BACK, Do::Up), vec![line(if self.cfg.own_files { t("Otvoriť v správcovi súborov", "Open in the file manager") } else { t("Otvoriť v Prieskumníkovi", "Open in Explorer") }, "", icons::FOLDER, Do::File(at))])
     }
 
     pub fn store_page(&self) -> Layout {

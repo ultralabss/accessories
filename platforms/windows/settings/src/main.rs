@@ -7,6 +7,7 @@
 //! - `--frames`: corners and buttons of other programs' windows
 //! - `--desktop`: positions and order of the icons on the desktop
 //! - `--search`: search box for the Windows key
+//! - `--files [place or folder]`, `--files --select <path>`: file manager, only while a window of it is open
 //! - `--empty-bin`: asks and empties the Recycle Bin, then ends
 //! - `--settings`: settings window
 #![windows_subsystem = "windows"]
@@ -46,6 +47,8 @@ fn main() {
         Some("--desktop") => ultra_desktop::main(&["--desktop"], &std::env::args().skip(2).collect::<Vec<_>>()),
         #[cfg(windows)]
         Some("--search") => ultra_search::main(&std::env::args().skip(2).collect::<Vec<_>>()),
+        #[cfg(windows)]
+        Some("--files") => ultra_files::main(tauri::generate_context!("../files/tauri.conf.json"), &std::env::args().skip(2).collect::<Vec<_>>()),
         #[cfg(windows)]
         Some("--empty-bin") => ultra_trash::main(&std::env::args().skip(2).collect::<Vec<_>>()),
         #[cfg(windows)]

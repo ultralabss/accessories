@@ -11,6 +11,7 @@ libraries from the neighbouring folders. Each part runs as its own process of th
 | `--search` | the search box that opens with the Windows key |
 | `--desktop` | positions and order of the desktop icons; `--desktop --restore` puts back the layout of Windows by hand |
 | `--frames` | corners and buttons of other programs' windows; `--frames --restore` resets them by hand |
+| `--files [where]` | the file manager, only while a window of it is open, see `../files` |
 | `--empty-bin` | asks, then empties the Recycle Bin of the user and shows the progress, see `../trash` |
 | `--settings` | the settings window, only while it is open |
 | `--optimize …` | started by the settings window with administrator rights for one change, see `../optimize` |
@@ -68,6 +69,7 @@ message `UltraAccessories.SettingsChanged`; the others then reread the file.
 | `win_buttons` | `left`, `right`, `off`: Mac-style buttons |
 | `win_grow` | `1`, `0`: own animation of the yellow and green buttons |
 | `search` | `1`, `0`: the search box |
+| `files` | `1`, `0`: the dock, bar and search open folders in our file manager (`--files <folder>`), or in Explorer |
 | `search_look` | `mac`, `windows` |
 | `dock_look` | `floating`, `full`: full width at the edge |
 | `dock_bin`, `dock_downloads` | `1`, `0`: the bin and the newest download in the dock |
