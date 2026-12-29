@@ -68,7 +68,7 @@ impl Model {
     }
     pub fn bluetooth_icon(&self) -> &'static str {
         match self.status.bluetooth {
-            Some(true) if !self.status.devices.is_empty() => icons::BLUETOOTH_CONNECTED,
+            Some(true) if self.status.devices.iter().any(|d| d.1) => icons::BLUETOOTH_CONNECTED,
             Some(true) => icons::BLUETOOTH,
             _ => icons::BLUETOOTH_OFF,
         }

@@ -26,14 +26,30 @@ const PKEY_DESCRIPTION: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0x0ce
 pub struct Ident {
     pub aumid: Option<String>,
     pub exe: String,
+    /// What the exe says it is, for windows only.
+    pub about: String,
 }
 impl Ident {
     /// Two different application ids are two programs even when they share an exe, such as web apps in a browser.
     pub fn same(&self, o: &Ident) -> bool {
+        if self.version_of(&o.exe) || o.version_of(&self.exe) {
+            return true;
+        }
         match (&self.aumid, &o.aumid) {
             (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
             _ => !self.exe.is_empty() && self.exe.to_lowercase() == o.exe.to_lowercase(),
         }
+    }
+    /// Programs such as Discord start through a small exe, or Update.exe, and run from a folder
+    /// beside it that changes with every version: `Discord\\app-1.0.9\\Discord.exe`.
+    fn version_of(&self, start: &str) -> bool {
+        let (run, start) = (self.exe.to_lowercase(), start.to_lowercase());
+        let (Some((dir, name)), Some((home, first))) = (run.rsplit_once('\\'), start.rsplit_once('\\')) else { return false };
+        let below = dir.strip_prefix(home).and_then(|r| r.strip_prefix('\\'));
+        below.is_some_and(|v| {
+            let v = v.strip_prefix("app-").unwrap_or(v);
+            v.starts_with(|c: char| c.is_ascii_digit()) && !v.contains('\\') && (name == first || first == "update.exe")
+        })
     }
     /// What the shell can open and draw an icon for.
     fn source(&self) -> String {
@@ -54,6 +70,16 @@ pub struct App {
     pub windows: Vec<isize>,
 }
 
+impl App {
+    /// A pinned launcher whose program runs from a folder below its own under the same name.
+    fn starts(&self, o: &Ident) -> bool {
+        let (run, start) = (o.exe.to_lowercase(), self.id.exe.to_lowercase());
+        let Some((home, _)) = start.rsplit_once('\\') else { return false };
+        // Not from a folder many programs share, such as C:\Program Files.
+        self.pinned && home.matches('\\').count() >= 2 && run != start && run.strip_prefix(home).is_some_and(|r| r.starts_with('\\')) && !o.about.is_empty() && o.about.eq_ignore_ascii_case(&self.name)
+    }
+}
+
 fn pins_path() -> PathBuf {
     crate::data_dir().join("dock.txt")
 }
@@ -65,7 +91,7 @@ fn read_pins(s: &str) -> Vec<App> {
         .filter_map(|l| {
             let mut p = l.split('\t');
             let (name, open, aumid, exe) = (p.next()?, p.next()?, p.next()?, p.next()?);
-            (!open.is_empty()).then(|| App { id: Ident { aumid: Some(aumid.to_string()).filter(|a| !a.is_empty()), exe: exe.into() }, open: open.into(), name: name.into(), pinned: true, windows: vec![] })
+            (!open.is_empty()).then(|| App { id: Ident { aumid: Some(aumid.to_string()).filter(|a| !a.is_empty()), exe: exe.into(), ..Default::default() }, open: open.into(), name: name.into(), pinned: true, windows: vec![] })
         })
         .collect()
 }
@@ -93,10 +119,10 @@ fn windows_pins() -> Vec<App> {
             let _ = link.GetPath(&mut b, std::ptr::null_mut(), 0);
             let exe = String::from_utf16_lossy(&b[..b.iter().position(|c| *c == 0).unwrap_or(0)]);
             let aumid = link.cast::<IPropertyStore>().ok().and_then(|s| property(&s, &PKEY_AUMID));
-            Ok(App { id: Ident { aumid, exe }, open: p.to_string_lossy().into(), name: p.file_stem().unwrap_or_default().to_string_lossy().into(), pinned: true, windows: vec![] })
+            Ok(App { id: Ident { aumid, exe, ..Default::default() }, open: p.to_string_lossy().into(), name: p.file_stem().unwrap_or_default().to_string_lossy().into(), pinned: true, windows: vec![] })
         }
     };
-    let mut list = vec![App { id: Ident { aumid: Some("Microsoft.Windows.Explorer".into()), exe: format!("{}\\explorer.exe", std::env::var("WINDIR").unwrap_or(r"C:\Windows".into())) }, ..Default::default() }];
+    let mut list = vec![App { id: Ident { aumid: Some("Microsoft.Windows.Explorer".into()), exe: format!("{}\\explorer.exe", std::env::var("WINDIR").unwrap_or(r"C:\Windows".into())), ..Default::default() }, ..Default::default() }];
     list[0].open = list[0].id.exe.clone();
     list[0].name = if crate::slovak() { "Prieskumník" } else { "File Explorer" }.into();
     list[0].pinned = true;
@@ -152,6 +178,8 @@ fn identify(h: HWND) -> Ident {
         // Store apps share one host process, which says nothing about them.
         if id.aumid.is_some() && id.exe.to_lowercase().ends_with("\\applicationframehost.exe") {
             id.exe.clear();
+        } else if !id.exe.is_empty() {
+            id.about = describe(&id.exe, true).unwrap_or_default();
         }
         id
     }
@@ -236,7 +264,8 @@ fn merge(list: &mut Vec<App>, found: Vec<(isize, Ident)>) {
         if list.iter().any(|a| a.windows.contains(&h)) {
             continue;
         }
-        match list.iter_mut().find(|a| a.id.same(&id)) {
+        let n = list.iter().position(|a| a.id.same(&id)).or_else(|| list.iter().position(|a| a.starts(&id)));
+        match n.map(|n| &mut list[n]) {
             Some(a) => a.windows.push(h),
             None => list.push(App { open: id.source(), id, windows: vec![h], ..Default::default() }),
         }
@@ -374,7 +403,16 @@ fn trim((w, h, px): Pixels) -> Pixels {
 mod tests {
     use super::*;
     fn id(aumid: &str, exe: &str) -> Ident {
-        Ident { aumid: Some(aumid.to_string()).filter(|a| !a.is_empty()), exe: exe.into() }
+        Ident { aumid: Some(aumid.to_string()).filter(|a| !a.is_empty()), exe: exe.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn launchers_are_their_program() {
+        let pins = "Discord\tC:\\Discord.lnk\tcom.squirrel.Discord.Discord\tC:\\U\\Local\\Discord\\Discord.exe\nSlack\tC:\\s.lnk\t\tC:\\U\\Local\\slack\\Update.exe\nRiot Client\tC:\\r.lnk\t\tC:\\Riot Games\\Riot Client\\Start.exe\n";
+        let mut list = read_pins(pins);
+        let riot = Ident { about: "Riot Client".into(), ..id("", "C:\\Riot Games\\Riot Client\\UX\\RiotClientUx.exe") };
+        merge(&mut list, vec![(1, id("", "C:\\U\\Local\\Discord\\app-1.0.9200\\Discord.exe")), (2, id("com.other", "C:\\U\\Local\\slack\\app-4.1\\slack.exe")), (3, riot), (4, id("", "C:\\U\\Local\\Discord\\Tools\\Discord.exe"))]);
+        assert_eq!(list.iter().map(|a| a.windows.clone()).collect::<Vec<_>>(), [vec![1], vec![2], vec![3], vec![4]]);
     }
 
     #[test]

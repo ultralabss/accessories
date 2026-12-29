@@ -1,4 +1,6 @@
-//! Network, keyboard layout, Bluetooth, microphone and dark mode, read on a background thread.
+//! Network, keyboard layout, Bluetooth, microphone, dark mode and sound outputs, read on a
+//! background thread.
+use crate::output::{self, Output};
 use std::{
     sync::{
         mpsc::{channel, RecvTimeoutError, Sender},
@@ -13,7 +15,7 @@ use windows::{
         Foundation::*,
         Globalization::*,
         Media::Audio::{Endpoints::*, *},
-        NetworkManagement::{IpHelper::*, Ndis::IfOperStatusUp},
+        NetworkManagement::{IpHelper::*, Ndis::IfOperStatusUp, Rras::*},
         System::{Com::*, Power::*, Registry::*},
         UI::{Input::KeyboardAndMouse::GetKeyboardLayout, WindowsAndMessaging::*},
     },
@@ -32,10 +34,16 @@ pub struct Status {
     /// `None` without such a radio.
     pub wifi: Option<bool>,
     pub bluetooth: Option<bool>,
-    pub devices: Vec<String>,
+    /// Paired Bluetooth devices and whether they are connected, those first.
+    pub devices: Vec<(String, bool)>,
     /// Microphone switched off; `None` without a microphone.
     pub mic_muted: Option<bool>,
     pub dark: bool,
+    /// Name of the connected VPN.
+    pub vpn: Option<String>,
+    /// Every radio is off; `None` without any radio.
+    pub airplane: Option<bool>,
+    pub outputs: Vec<Output>,
 }
 
 pub enum Cmd {
@@ -43,23 +51,42 @@ pub enum Cmd {
     Bluetooth(bool),
     MicMute(bool),
     Dark(bool),
+    /// All radios off, or those back on that were.
+    Airplane(bool),
+    /// Id of the device sound should go to.
+    Output(String),
     /// A panel opened: read everything now.
     Look,
 }
 
 pub type Slot = Arc<Mutex<Status>>;
 
-fn net() -> Net {
+/// The way to the internet and, when that leads through a VPN, its name.
+fn net() -> (Net, Option<String>) {
     // The interface a packet to the internet would take, so virtual adapters do not count.
     let mut best = 0;
     if unsafe { GetBestInterface(0x0808_0808, &mut best) } != 0 {
-        return Net::None;
+        return (Net::None, None);
     }
     let mut row = MIB_IF_ROW2 { InterfaceIndex: best, ..Default::default() };
     if unsafe { GetIfEntry2(&mut row) }.is_err() || row.OperStatus != IfOperStatusUp {
-        return Net::None;
+        return (Net::None, None);
     }
-    if row.Type == IF_TYPE_IEEE80211 { Net::Wifi } else { Net::Cable }
+    // Programs such as WireGuard bring their own kind of adapter.
+    let own = matches!(row.Type, IF_TYPE_PPP | IF_TYPE_PROP_VIRTUAL | IF_TYPE_TUNNEL).then(|| wide(&row.Alias));
+    (if row.Type == IF_TYPE_IEEE80211 { Net::Wifi } else { Net::Cable }, own.or_else(vpn))
+}
+fn wide(s: &[u16]) -> String {
+    String::from_utf16_lossy(&s[..s.iter().position(|c| *c == 0).unwrap_or(s.len())])
+}
+/// A connection set up in Windows itself, which need not carry everything.
+fn vpn() -> Option<String> {
+    let mut c = [RASCONNW { dwSize: size_of::<RASCONNW>() as u32, ..Default::default() }; 4];
+    let (mut size, mut n) = (size_of_val(&c) as u32, 0);
+    let r = unsafe { RasEnumConnectionsW(Some(c.as_mut_ptr()), &mut size, &mut n) };
+    // The structure is packed.
+    let name = c[0].szEntryName;
+    (r == 0 && n > 0).then(|| wide(&name))
 }
 
 fn radios() -> Result<Vec<Radio>> {
@@ -79,13 +106,33 @@ fn switch(kind: RadioKind, on: bool) -> Result<()> {
     }
     Ok(())
 }
-fn devices() -> Result<Vec<String>> {
-    let mut names = vec![];
-    for sel in [BluetoothDevice::GetDeviceSelectorFromConnectionStatus(BluetoothConnectionStatus::Connected)?, BluetoothLEDevice::GetDeviceSelectorFromConnectionStatus(BluetoothConnectionStatus::Connected)?] {
+/// Switches all radios off and notes which were on, or switches those on again.
+fn airplane(off: bool, were: &mut Vec<RadioKind>) -> Result<()> {
+    if off {
+        *were = radios()?.iter().filter(|r| r.State() == Ok(RadioState::On)).filter_map(|r| r.Kind().ok()).collect();
+    } else if were.is_empty() {
+        // Not switched off by us, so there is nothing to remember.
+        *were = radios()?.iter().filter_map(|r| r.Kind().ok()).collect();
+    }
+    let list = were.clone();
+    if !off {
+        were.clear();
+    }
+    list.into_iter().try_for_each(|k| switch(k, !off))
+}
+fn devices() -> Result<Vec<(String, bool)>> {
+    let mut names: Vec<(String, bool)> = vec![];
+    let on = BluetoothConnectionStatus::Connected;
+    for (on, sel) in [
+        (true, BluetoothDevice::GetDeviceSelectorFromConnectionStatus(on)?),
+        (true, BluetoothLEDevice::GetDeviceSelectorFromConnectionStatus(on)?),
+        (false, BluetoothDevice::GetDeviceSelectorFromPairingState(true)?),
+        (false, BluetoothLEDevice::GetDeviceSelectorFromPairingState(true)?),
+    ] {
         for d in DeviceInformation::FindAllAsyncAqsFilter(&sel)?.join()? {
             let n = d.Name()?.to_string();
-            if !n.is_empty() && !names.contains(&n) {
-                names.push(n);
+            if !n.is_empty() && !names.iter().any(|x| x.0 == n) {
+                names.push((n, on));
             }
         }
     }
@@ -121,16 +168,18 @@ pub fn start(owner: HWND, msg: u32, slot: Slot) -> Sender<Cmd> {
     let owner = owner.0 as isize;
     std::thread::spawn(move || {
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-        let (mut s, mut round) = (Status::default(), 0u32);
+        let (mut s, mut round, mut were) = (Status::default(), 0u32, vec![]);
         loop {
             // The network often, the rest rarely; opening a panel asks for all of it.
-            s.net = net();
+            (s.net, s.vpn) = net();
             if round % 6 == 0 {
                 let list = radios().unwrap_or_default();
                 (s.wifi, s.bluetooth) = (radio(&list, RadioKind::WiFi), radio(&list, RadioKind::Bluetooth));
                 s.devices = if s.bluetooth == Some(true) { devices().unwrap_or_default() } else { vec![] };
                 s.mic_muted = mic().and_then(|m| unsafe { m.GetMute() }).ok().map(|m| m.as_bool());
                 s.dark = dark();
+                s.airplane = (!list.is_empty()).then(|| list.iter().all(|r| r.State() != Ok(RadioState::On)));
+                s.outputs = output::list().unwrap_or_default();
             }
             let changed = std::mem::replace(&mut *slot.lock().unwrap(), s.clone()) != s;
             if changed {
@@ -146,6 +195,8 @@ pub fn start(owner: HWND, msg: u32, slot: Slot) -> Sender<Cmd> {
                 Ok(Cmd::Wifi(on)) => switch(RadioKind::WiFi, on),
                 Ok(Cmd::Bluetooth(on)) => switch(RadioKind::Bluetooth, on),
                 Ok(Cmd::MicMute(on)) => mic().and_then(|m| unsafe { m.SetMute(on, std::ptr::null()) }),
+                Ok(Cmd::Airplane(off)) => airplane(off, &mut were),
+                Ok(Cmd::Output(id)) => output::choose(&id).inspect_err(|_| crate::apps::open("ms-settings:sound")),
                 Ok(Cmd::Dark(on)) => {
                     set_dark(on);
                     Ok(())

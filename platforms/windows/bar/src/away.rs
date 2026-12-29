@@ -27,6 +27,8 @@ pub struct Away {
     since: Option<Instant>,
     /// Program to end up on top.
     top: Option<isize>,
+    /// Start or our search was open just now, so an Esc was meant for it.
+    other: Option<Instant>,
     /// Places and order are checked once the windows are back, at most a few times.
     back: Option<(Vec<Gone>, Instant, u32)>,
 }
@@ -54,15 +56,14 @@ fn topmost(h: HWND) -> bool {
     unsafe { GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0 }
 }
 
-/// Esc on the desktop, except where it only ends a menu or the renaming of an icon.
-fn escaped() -> bool {
+/// Whether Esc was pressed, and whether it only ended a menu or the renaming of an icon, or
+/// belongs to Start or search, which close themselves with it.
+fn escaped() -> (bool, bool) {
     unsafe {
-        if GetAsyncKeyState(VK_ESCAPE.0 as i32) == 0 {
-            return false;
-        }
+        let esc = GetAsyncKeyState(VK_ESCAPE.0 as i32) != 0;
         let mut i = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
         if GetGUIThreadInfo(0, &mut i).is_err() {
-            return true;
+            return (esc, false);
         }
         let class = |h| {
             let mut b = [0u16; 64];
@@ -70,8 +71,7 @@ fn escaped() -> bool {
             String::from_utf16_lossy(&b[..n])
         };
         let menu = i.flags.0 & (GUI_INMENUMODE | GUI_POPUPMENUMODE).0 != 0;
-        // Start and search close themselves with it.
-        !menu && class(i.hwndFocus) != "Edit" && class(i.hwndActive) != "Windows.UI.Core.CoreWindow"
+        (esc, menu || class(i.hwndFocus) == "Edit" || ["Windows.UI.Core.CoreWindow", "UltraSearch"].contains(&class(i.hwndActive).as_str()))
     }
 }
 
@@ -125,12 +125,18 @@ impl Away {
             self.gone.retain(|g| alive(g.h));
             let front = unsafe { GetAncestor(GetForegroundWindow(), GA_ROOTOWNER) };
             // Minimizing takes a moment, in which the old window may still be in front.
+            // They may close before we look, so what was open at the last look counts as well.
+            let (esc, theirs) = escaped();
+            if theirs {
+                self.other = Some(now);
+            }
+            let theirs = self.other.is_some_and(|t| now - t < Duration::from_millis(250));
             let settled = now - t > Duration::from_millis(700);
             if self.gone.is_empty() {
                 self.since = None;
             } else if settled && apps::is_app(front) && !iconic(front.0 as isize) && self.monitor == unsafe { MonitorFromWindow(front, MONITOR_DEFAULTTONEAREST) }.0 as isize {
                 self.bring_back(Some(front.0 as isize));
-            } else if escaped() {
+            } else if esc && !theirs {
                 self.bring_back(None);
             }
         }
