@@ -29,9 +29,10 @@ In `%APPDATA%\Ultra Accessories\island.cfg`, default first. After a change, broa
 
 | Key | Values |
 | --- | --- |
+| `win_mac` | `1`, `0`; `0` turns off everything below without changing it |
 | `win_round` | `1`, `0` |
 | `win_buttons` | `left`, `right`, `off`; `left` applies to title bars drawn by Windows, others get them on the right |
-| `win_grow` | `1`, `0` (own movement when the green button is clicked) |
+| `win_grow` | `1`, `0` (own movement for the green and the yellow button) |
 
 ## How it works
 
@@ -44,6 +45,12 @@ directly above the window they belong to, so whatever covers the window covers t
 - **Buttons** (`probe.rs`): `WM_NCHITTEST` tells where a window's own buttons are. Over a title bar drawn by Windows we draw
   a new one with the title in the middle; clicks beside the buttons go through to the real one. Programs with their own title
   bar get the buttons in place of the old ones, with close still in the corner. The colour is read from the screen.
+- **Drawn buttons**: Discord, Razer Synapse, Medal and others draw their buttons as part of a web page and answer nothing.
+  In windows of the Chromium class a flat line, a square and a cross with even distances are looked for in the picture at
+  the upper right. Found once, they are remembered for the window. `frames.log` notes for every window what was found.
+- **Yellow button**: the window shrinks into its icon. The dock is asked for the place: registered message
+  `UltraAccessories.DockIcon` to the window `UltraBarInput`, `wParam` the window, the answer the middle of the icon as
+  `x | y << 16`, or 0. Without an answer Windows minimizes as usual.
 - **Green button** (`grow.rs`): DWM thumbnails of the old and the new state are scaled and mixed for 0.3 s above the
   window (class `UltraFrameStage`). If anything fails, Windows' own transition runs.
 - **Games**: nothing is asked or drawn while a program fills the screen. Windows of game engines and everything in the
@@ -54,15 +61,16 @@ directly above the window they belong to, so whatever covers the window covers t
 
 ## Limits
 
-- Programs that do not answer `WM_NCHITTEST` for their buttons, and programs running as administrator, keep their buttons.
+- Programs that neither answer `WM_NCHITTEST` for their buttons nor draw the usual symbols, and programs running as administrator, keep their buttons.
 - The snap menu does not open over the green button; Win+Z does. Our movement runs for the green button only, not for a
   double click, Win+Up or F11, which can be noticed only once they have happened.
 - During a fast drag the buttons can trail the window by a frame.
 
 ## Trying it
 
-`cargo run --example window` is a program with its own title bar, with `silent` one that does not tell where its buttons are.
+`cargo run --example window` is a program with its own title bar, with `page` one that only draws its buttons, with `silent` one without a hint.
 Wine delivers no window events between programs, so build with the feature `poll` there.
 
-Not yet tried on real Windows: the movement of the green button, snapped windows, the wallpaper file, the corner
-preference, window events, and what common programs answer.
+Measured on Windows 11 (2026-12-29): Discord, Razer Synapse and Medal answer nothing; Opera, Spotify, Terminal, Claude and
+Notepad answer themselves, File Explorer through a child window. Another process may set the corner preference and the
+transitions. Not yet tried there: the movements, snapped windows, drawn buttons.

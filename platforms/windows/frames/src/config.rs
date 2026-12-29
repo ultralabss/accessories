@@ -14,7 +14,7 @@ pub enum Buttons {
 pub struct Config {
     pub round: bool,
     pub buttons: Buttons,
-    /// Our own movement when the green button is clicked.
+    /// Our own movement for the green and the yellow button.
     pub grow: bool,
 }
 
@@ -30,6 +30,9 @@ impl Config {
     }
     pub fn parse(s: &str) -> Config {
         let get = |k: &str| s.trim_start_matches('\u{feff}').lines().filter_map(|l| l.split_once('=')).filter(|(n, _)| n.trim() == k).map(|(_, v)| v.trim()).last();
+        if get("win_mac") == Some("0") {
+            return Config { round: false, grow: false, buttons: Buttons::Off };
+        }
         Config {
             round: get("win_round") != Some("0"),
             grow: get("win_grow") != Some("0"),
@@ -53,5 +56,7 @@ mod tests {
     fn values() {
         assert_eq!(Config::parse("dock=1\n"), Config { round: true, buttons: Buttons::Left, grow: true });
         assert!(Config::parse("\u{feff}win_round = 0\nwin_buttons=right\nwin_buttons=off").off());
+        // One switch for everything keeps the choices below it.
+        assert!(Config::parse("win_mac=0\nwin_round=1\n").off());
     }
 }

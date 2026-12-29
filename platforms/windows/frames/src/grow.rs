@@ -48,15 +48,24 @@ impl Drop for Stage {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Way {
+    Bigger,
+    Smaller,
+    /// Into the program's icon in the dock.
+    Away,
+}
+
 pub struct Grow {
     pub target: HWND,
+    way: Way,
     from: RECT,
     to: RECT,
     /// Upper left corner of the monitor; stages use its coordinates.
     base: (i32, i32),
     still: Layer,
     was: Stage,
-    now: Stage,
+    now: Option<Stage>,
     start: Instant,
     /// When the program has taken its new size.
     settled: Option<Instant>,
@@ -74,69 +83,130 @@ fn between(a: RECT, b: RECT, t: f32) -> RECT {
     RECT { left: f(a.left, b.left), top: f(a.top, b.top), right: f(a.right, b.right), bottom: f(a.bottom, b.bottom) }
 }
 
+fn failed(why: &str) -> Error {
+    crate::log(why);
+    E_FAIL.into()
+}
+fn common(a: RECT, b: RECT) -> RECT {
+    RECT { left: a.left.max(b.left), top: a.top.max(b.top), right: a.right.min(b.right), bottom: a.bottom.min(b.bottom) }
+}
+
+/// The middle of the program's icon, asked from the dock.
+fn icon(h: HWND) -> Option<RECT> {
+    unsafe {
+        let dock = FindWindowW(w!("UltraBarInput"), None).ok()?;
+        let mut r = 0usize;
+        let ok = SendMessageTimeoutW(dock, RegisterWindowMessageW(w!("UltraAccessories.DockIcon")), WPARAM(h.0 as usize), LPARAM(0), SMTO_ABORTIFHUNG, 50, Some(&mut r));
+        let (x, y) = ((r & 0xffff) as i16 as i32, (r >> 16 & 0xffff) as i16 as i32);
+        (ok.0 != 0 && r != 0).then_some(RECT { left: x, top: y, right: x, bottom: y })
+    }
+}
+
 impl Grow {
     /// Maximizes or restores the window. With an error the caller leaves the change to Windows.
-    pub fn start(target: HWND) -> Result<Grow> {
+    pub fn size(target: HWND) -> Result<Grow> {
+        let info = probe::monitor(target);
+        if unsafe { IsZoomed(target) }.as_bool() { Self::start(target, Way::Smaller, common(restored(target)?, info.rcMonitor)) } else { Self::start(target, Way::Bigger, info.rcWork) }
+    }
+    /// Minimizes it into the dock, if there is one that knows its icon.
+    pub fn away(target: HWND) -> Result<Grow> {
+        let i = icon(target).ok_or(Error::from(E_NOTIMPL))?;
+        let (f, half) = (probe::frame(target), (22.0 * probe::scale(target)) as i32);
+        // As wide as the icon and in the shape of the window.
+        let high = half * (f.bottom - f.top) / (f.right - f.left).max(1);
+        Self::start(target, Way::Away, RECT { left: i.left - half, top: i.top - high, right: i.left + half, bottom: i.top + high })
+    }
+
+    fn start(target: HWND, way: Way, to: RECT) -> Result<Grow> {
         unsafe {
-            let bigger = !IsZoomed(target).as_bool();
-            let (from, info) = (probe::frame(target), probe::monitor(target));
-            let m = info.rcMonitor;
-            let to = if bigger { info.rcWork } else { restored(target)? };
-            // Where the window lies outside the monitor there would be nothing to show.
-            let inside = |r: RECT| r.left >= m.left && r.top >= m.top && r.right <= m.right && r.bottom <= m.bottom && r.right - r.left > 40 && r.bottom - r.top > 40;
-            if !inside(from) || !inside(to) {
-                return Err(E_FAIL.into());
+            let m = probe::monitor(target).rcMonitor;
+            // A window may hang over the side; only what is on the screen has a picture.
+            let from = common(probe::frame(target), m);
+            let large = |r: RECT| r.right - r.left > 40 && r.bottom - r.top > 40;
+            if !large(from) || way != Way::Away && !large(to) {
+                return Err(failed(&format!("no place for an animation: {from:?} {to:?}")));
             }
             let (w, h) = (m.right - m.left, m.bottom - m.top);
-            let shot = paint::screen_picture(m.left, m.top, w, h).ok_or(E_FAIL)?;
+            let shot = paint::screen_picture(m.left, m.top, w, h).ok_or_else(|| failed("no picture of the screen"))?;
             let mut still = Layer::new(false)?;
             still.draw(m.left, m.top, shot, 255);
-            if !bigger {
+            if way != Way::Bigger {
                 // Only needed as the source of the old picture.
                 let on = BOOL::from(true);
                 DwmSetWindowAttribute(still.hwnd, DWMWA_CLOAK, &on as *const _ as _, 4)?;
             }
             let base = (m.left, m.top);
-            let (was, now) = (Stage::new(m, still.hwnd)?, Stage::new(m, target)?);
+            let was = Stage::new(m, still.hwnd)?;
             was.set(shift(from, base), Some(shift(from, base)), 1.0)?;
-            now.set(shift(from, base), None, 0.0)?;
+            let now = if way == Way::Away { None } else { Some(Stage::new(m, target)?) };
+            if let Some(n) = &now {
+                n.set(shift(from, base), None, 0.0)?;
+            }
             still.show(true);
-            for s in [&was, &now] {
+            for s in [Some(&was), now.as_ref()].into_iter().flatten() {
                 let _ = ShowWindow(s.hwnd, SW_SHOWNOACTIVATE);
             }
-            stack(target, &[still.hwnd, was.hwnd, now.hwnd]);
+            let mut g = Grow { target, way, from, to, base, still, was, now, start: Instant::now(), settled: None };
+            stack(target, &g.layers());
             // The pictures have to be on the screen before the window under them changes.
             DwmFlush()?;
-            if !keep::transitions(target, false) {
-                return Err(E_FAIL.into());
-            }
-            let cmd = if bigger { SC_MAXIMIZE } else { SC_RESTORE };
-            if let Err(e) = PostMessageW(Some(target), WM_SYSCOMMAND, WPARAM(cmd as usize), LPARAM(0)) {
-                keep::transitions(target, true);
-                return Err(e);
-            }
-            Ok(Grow { target, from, to, base, still, was, now, start: Instant::now(), settled: None })
+            keep::transitions(target, false);
+            let cmd = match way {
+                Way::Bigger => SW_MAXIMIZE,
+                Way::Smaller => SW_RESTORE,
+                Way::Away => SW_MINIMIZE,
+            };
+            crate::command(target, cmd);
+            g.start = Instant::now();
+            Ok(g)
         }
     }
 
-    /// One frame; false once it is over.
-    pub fn step(&mut self) -> bool {
+    pub fn layers(&self) -> Vec<HWND> {
+        [Some(self.still.hwnd), Some(self.was.hwnd), self.now.as_ref().map(|n| n.hwnd)].into_iter().flatten().collect()
+    }
+    /// Our buttons ride along while the window changes its size.
+    pub fn carries(&self) -> bool {
+        self.way != Way::Away
+    }
+
+    /// One frame: where the window seems to be now; `None` once it is over.
+    pub fn step(&mut self) -> Option<RECT> {
         let t = self.start.elapsed().as_secs_f32();
-        if !unsafe { IsWindow(Some(self.target)) }.as_bool() || unsafe { IsIconic(self.target) }.as_bool() {
-            return false;
+        if !unsafe { IsWindow(Some(self.target)) }.as_bool() || t > 1.0 {
+            return None;
         }
-        if self.settled.is_none() && probe::frame(self.target) != self.from {
+        let gone = unsafe { IsIconic(self.target) }.as_bool();
+        if self.way == Way::Away {
+            if !gone && self.settled.is_none() {
+                // A program that asks first, or does not want to.
+                return (t < 0.4).then_some(self.from);
+            }
+            let s = self.settled.get_or_insert_with(Instant::now).elapsed().as_secs_f32() / TIME;
+            // Slowly off, quickly in, and gone just before it arrives.
+            let k = s.min(1.0).powi(2) * (3.0 - 2.0 * s.min(1.0));
+            let r = between(self.from, self.to, k);
+            let _ = self.was.set(shift(r, self.base), Some(shift(self.from, self.base)), 1.0 - ((k - 0.55) / 0.45).max(0.0));
+            return (s < 1.0).then_some(r);
+        }
+        if gone {
+            return None;
+        }
+        let now = common(probe::frame(self.target), probe::monitor(self.target).rcMonitor);
+        if self.settled.is_none() && now != self.from {
             self.settled = Some(Instant::now());
             // The program may end up elsewhere than expected, for instance with a largest size.
-            self.to = probe::frame(self.target);
+            self.to = now;
         }
         // A program that does not follow must not leave a picture standing.
-        let Some(s) = self.settled else { return t < 0.6 };
-        stack(self.target, &[self.still.hwnd, self.was.hwnd, self.now.hwnd]);
-        let r = shift(between(self.from, self.to, ease(t / TIME)), self.base);
+        let Some(s) = self.settled else { return (t < 0.6).then_some(self.from) };
+        let r = between(self.from, self.to, ease(t / TIME));
         // It needs a moment to draw itself in the new size.
         let mixed = ((s.elapsed().as_secs_f32() - 0.03) / 0.13).clamp(0.0, 1.0);
-        self.was.set(r, Some(shift(self.from, self.base)), 1.0).and_then(|_| self.now.set(r, None, mixed)).is_ok() && (t < TIME || mixed < 1.0) && t < 1.0
+        let at = shift(r, self.base);
+        self.was.set(at, Some(shift(self.from, self.base)), 1.0).ok()?;
+        self.now.as_ref()?.set(at, None, mixed).ok()?;
+        (t < TIME || mixed < 1.0).then_some(r)
     }
 }
 impl Drop for Grow {
@@ -153,7 +223,9 @@ fn restored(h: HWND) -> Result<RECT> {
         let (r, i) = (p.rcNormalPosition, probe::monitor(h));
         // Kept in coordinates of the work area.
         let (dx, dy) = (i.rcWork.left - i.rcMonitor.left, i.rcWork.top - i.rcMonitor.top);
-        let r = RECT { left: r.left + dx, top: r.top + dy, right: r.right + dx, bottom: r.bottom + dy };
+        // Without the invisible borders; the true place follows as soon as the window is there.
+        let b = (8.0 * probe::scale(h)) as i32;
+        let r = RECT { left: r.left + dx + b, top: r.top + dy, right: r.right + dx - b, bottom: r.bottom + dy - b };
         Ok(r)
     }
 }

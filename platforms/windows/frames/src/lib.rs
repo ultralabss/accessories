@@ -20,7 +20,7 @@ mod wall;
 #[cfg(windows)]
 pub use app::main;
 #[cfg(windows)]
-use app::{data_dir, log, INPUT};
+use app::{command, data_dir, log, INPUT};
 
 #[cfg(windows)]
 mod app {
@@ -63,6 +63,25 @@ mod app {
         use std::io::Write;
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(data_dir().join("frames.log")) {
             let _ = writeln!(f, "{s}");
+        }
+    }
+
+    /// Minimizes, maximizes or restores as the program's own button would.
+    pub fn command(h: HWND, cmd: SHOW_WINDOW_CMD) {
+        unsafe {
+            // Web pages that look like programs may have no system commands.
+            if probe::style(h) & WS_SYSMENU.0 == 0 {
+                let _ = ShowWindowAsync(h, cmd);
+                return;
+            }
+            let sc = match cmd {
+                SW_MAXIMIZE => SC_MAXIMIZE,
+                SW_MINIMIZE => SC_MINIMIZE,
+                _ => SC_RESTORE,
+            };
+            if let Err(e) = PostMessageW(Some(h), WM_SYSCOMMAND, WPARAM(sc as usize), LPARAM(0)) {
+                log(&format!("button: {e}"));
+            }
         }
     }
 
@@ -121,7 +140,7 @@ mod app {
     }
 
     /// Asks for the buttons again when a program was busy or still starting.
-    const RETRY: [u64; 3] = [700, 3000, 12000];
+    const RETRY: [u64; 5] = [150, 500, 1500, 4000, 12000];
 
     struct Frame {
         h: HWND,
@@ -249,6 +268,29 @@ mod app {
             self.show_at = Some(Instant::now() + SETTLE);
             self.dirty = true;
             self.desk_dirty = true;
+        }
+        fn ask(&mut self, cfg: &Config, now: Instant) {
+            let old = self.look;
+            let found = if cfg.buttons == Buttons::Off { Ok(None) } else { probe::look(self.h, self.s) };
+            let wait = RETRY.get(self.tries).map(|t| now + Duration::from_millis(*t));
+            self.tries += 1;
+            self.ask_at = None;
+            match found {
+                Ok(Some(l)) => self.look = Some(l),
+                // Drawn buttons cannot be seen under ours; the place from the right side is the same.
+                Ok(None) if old.is_some_and(|l| l.drawn) && cfg.buttons != Buttons::Off => {}
+                Ok(None) => (self.look, self.ask_at) = (None, wait),
+                // What was known a moment ago is better than the old buttons.
+                Err(probe::Busy) => self.ask_at = wait,
+            }
+            if self.look != old || old.is_none() && self.tries == 1 {
+                log(&format!("{} {}: {:?}{}", probe::class(self.h), probe::program(self.h), self.look, if self.zoomed { ", maximized" } else { "" }));
+            }
+            if self.look.is_none() {
+                (self.cover, self.guard, self.lights) = (None, None, None);
+            }
+            self.sample_at.push(now);
+            self.dirty = true;
         }
         fn left(&self, cfg: &Config) -> bool {
             cfg.buttons == Buttons::Left && self.look.is_some_and(|l| l.plain)
@@ -476,9 +518,13 @@ mod app {
             (f.rect, f.s, f.zoomed, f.square) = (r, s, zoomed, square);
             if other {
                 // The buttons may have another size now.
-                (f.tries, f.ask_at) = (0, Some(Instant::now() + Duration::from_millis(60)));
+                (f.tries, f.ask_at) = (0, Some(Instant::now() + Duration::from_millis(200)));
             }
-            if other || !same && self.dragged != Some(id) {
+            if other && f.look.is_some() && f.show_at.is_none() {
+                // At once at the new place: while ours are gone, the old buttons would be seen.
+                (f.dirty, f.desk_dirty) = (true, true);
+                (f.hover, f.inside) = (None, false);
+            } else if other || !same && self.dragged != Some(id) {
                 f.settle();
             } else if same && !f.dirty && !square {
                 let (dx, dy) = (r.left - was.left, r.top - was.top);
@@ -564,31 +610,69 @@ mod app {
                     let _ = SetForegroundWindow(GetLastActivePopup(h));
                     return;
                 }
+                if b == CLOSE {
+                    let (m, w) = if probe::style(h) & WS_SYSMENU.0 == 0 { (WM_CLOSE, 0) } else { (WM_SYSCOMMAND, SC_CLOSE as usize) };
+                    if let Err(e) = PostMessageW(Some(h), m, WPARAM(w), LPARAM(0)) {
+                        log(&format!("button: {e}"));
+                    }
+                    return;
+                }
                 if b == MAX {
                     let _ = SetForegroundWindow(h);
-                    if self.cfg.grow && self.grow.is_none() {
-                        match Grow::start(h) {
-                            Ok(g) => {
-                                self.grow = Some(g);
-                                if let Some(f) = self.frames.get_mut(&(h.0 as isize)) {
-                                    f.hide();
-                                }
-                                return;
+                }
+                if self.cfg.grow && self.grow.is_none() {
+                    // For the rest of its movement the front window is a picture.
+                    match if b == MAX { Grow::size(h) } else { Grow::away(h) } {
+                        Ok(g) => {
+                            if let Some(f) = self.frames.get_mut(&(h.0 as isize)) {
+                                f.each(|l| l.show(false));
+                                (f.show_at, f.fade, f.hover, f.inside) = (None, None, None, false);
                             }
-                            Err(e) => log(&format!("no animation: {e}")),
+                            self.grow = Some(g);
+                            return;
                         }
+                        Err(e) if e.code() == E_NOTIMPL => {}
+                        Err(e) => log(&format!("no animation: {e}")),
                     }
                 }
-                let cmd = match b {
-                    CLOSE => SC_CLOSE,
-                    MIN => SC_MINIMIZE,
-                    _ if IsZoomed(h).as_bool() => SC_RESTORE,
-                    _ => SC_MAXIMIZE,
-                };
-                if let Err(e) = PostMessageW(Some(h), WM_SYSCOMMAND, WPARAM(cmd as usize), LPARAM(0)) {
-                    log(&format!("button: {e}"));
-                }
+                command(h, match b {
+                    MIN => SW_MINIMIZE,
+                    _ if IsZoomed(h).as_bool() => SW_RESTORE,
+                    _ => SW_MAXIMIZE,
+                });
             }
+        }
+
+        /// One frame of our movement, with the buttons on top of the pictures.
+        fn grow_step(&mut self, now: Instant) {
+            let Some(g) = &mut self.grow else { return };
+            let id = g.target.0 as isize;
+            let at = g.step();
+            let f = self.frames.get_mut(&id);
+            if let Some(r) = at {
+                let mut all = g.layers();
+                if let Some(f) = f.filter(|_| g.carries()) {
+                    (f.rect, f.zoomed, f.square) = (r, false, false);
+                    let _ = f.draw_buttons(&self.cfg);
+                    [&mut f.cover, &mut f.lights].into_iter().flatten().for_each(|l| {
+                        l.show(true);
+                        all.push(l.hwnd);
+                    });
+                }
+                layer::stack(g.target, &all);
+                return;
+            }
+            if let Some(f) = f {
+                // It is where it belongs, so everything can appear at once.
+                (f.rect, f.s, f.zoomed) = (probe::frame(f.h), probe::scale(f.h), unsafe { IsZoomed(f.h) }.as_bool());
+                f.square = f.zoomed || probe::arranged(f.h);
+                (f.dirty, f.desk_dirty, f.show_at) = (true, true, None);
+                (f.tries, f.ask_at) = (0, Some(now + Duration::from_millis(200)));
+            }
+            // The pictures go only after the real buttons are up.
+            let old = self.grow.take();
+            self.draw_all(now, false);
+            drop(old);
         }
 
         fn update(&mut self, now: Instant) {
@@ -604,31 +688,23 @@ mod app {
             if self.rest {
                 return;
             }
-            if self.grow.as_mut().is_some_and(|g| !g.step()) {
-                let id = self.grow.take().map_or(0, |g| g.target.0 as isize);
-                self.follow(id);
-                if let Some(f) = self.frames.get_mut(&id) {
-                    // Nothing moves any more.
-                    f.show_at = Some(now + Duration::from_millis(40));
-                }
-            }
+            self.grow_step(now);
             if slow {
                 // Some programs move without telling.
                 for id in self.frames.keys().copied().collect::<Vec<_>>() {
                     self.follow(id);
                 }
             }
+            self.draw_all(now, slow);
+        }
+
+        fn draw_all(&mut self, now: Instant, slow: bool) {
             let growing = self.grow.as_ref().map(|g| g.target);
             for f in self.frames.values_mut().filter(|f| Some(f.h) != growing) {
-                if f.ask_at.is_some_and(|t| t <= now) {
-                    f.look = if self.cfg.buttons == Buttons::Off { None } else { probe::look(f.h, f.s) };
-                    f.ask_at = if f.look.is_none() && self.cfg.buttons != Buttons::Off { RETRY.get(f.tries).map(|t| now + Duration::from_millis(*t)) } else { None };
-                    f.tries += 1;
-                    if f.look.is_none() {
-                        (f.cover, f.guard, f.lights) = (None, None, None);
-                    }
-                    f.sample_at = vec![now];
-                    f.dirty = true;
+                // Buttons that are only drawn may appear at any time, such as after signing in.
+                let again = slow && f.active && f.look.is_none() && f.ask_at.is_none() && self.cfg.buttons != Buttons::Off;
+                if again || f.ask_at.is_some_and(|t| t <= now) {
+                    f.ask(&self.cfg, now);
                 }
                 if f.show_at.is_some_and(|t| t > now) {
                     continue;
@@ -829,7 +905,7 @@ mod app {
         #[test]
         fn buttons_in_the_corner() {
             let f = RECT { left: 100, top: 50, right: 1100, bottom: 800 };
-            let l = Look { plain: true, left: 138, right: 0, height: 30, has: [true; 3] };
+            let l = Look { plain: true, left: 138, right: 0, height: 30, has: [true; 3], drawn: false };
             let r = row(f, 1.0, &l, true);
             assert_eq!((r.at(0, 1.0), r.at(39, 1.0), r.at(59, 1.0), r.at(73, 1.0)), (Some(CLOSE), Some(MIN), Some(MAX), None));
             let r = row(f, 1.0, &l, false);
