@@ -10,6 +10,8 @@ mod media;
 #[cfg(feature = "shots")]
 mod shots;
 mod shelf;
+#[allow(dead_code)]
+mod slide;
 mod snap;
 mod sound;
 mod system;
