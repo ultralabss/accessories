@@ -470,7 +470,7 @@ const PAGES = {
       card(flag("win_round", "win_round", "win_roundNote"))] : []),
       card(
         row("win_open", tr("win_open"), tr("win_openNote"), toggle(tr("win_open"), val("win_open") === "normal", on => set("win_open", on ? "normal" : "any"))),
-        flag("win_glass", "win_glass", "win_glassNote"), flag("tree_scroll", "tree_scroll")),
+        flag("win_glass", "win_glass", "win_glassNote"), flag("tree_scroll", "tree_scroll", "tree_scrollNote")),
     ],
   },
   find: {
