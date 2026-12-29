@@ -106,11 +106,42 @@ impl Surface {
         Some(b)
     }
 
+    /// Frees the pictures whose key does not pass.
+    pub fn keep(&self, f: impl Fn(&str) -> bool) {
+        self.bitmaps.borrow_mut().retain(|k, _| f(k));
+    }
+
     pub fn frame(&self, p: Shape, glass: f32, sync: bool, draw: impl FnOnce(&Ink, f32)) -> Result<()> {
         let Some(ink) = &self.ink else { return Ok(()) };
         let light = self.light.x * glass;
         ink.g.frame(consts(p, self.s, glass, light), sync, |_| draw(ink, light))
     }
+
+    /// Loose pieces of glass over a blur; with `boxed` 1 the box `p` like in `frame`.
+    #[allow(dead_code)]
+    pub fn frame_tiles(&self, p: Shape, glass: f32, boxed: f32, list: &[Tile], sync: bool, draw: impl FnOnce(&Ink, f32)) -> Result<()> {
+        let Some(ink) = &self.ink else { return Ok(()) };
+        let light = self.light.x * glass;
+        let mut t = Tiles { accent: accent(), boxed, count: list.len().min(32) as f32, ..Default::default() };
+        for (n, x) in list.iter().take(32).enumerate() {
+            let ([l, u, w, h], s) = (x.rect, self.s);
+            t.at[n] = [(l + w / 2.0) * s, (u + h / 2.0) * s, w / 2.0 * s, h / 2.0 * s];
+            t.look[n] = [x.r.min(w / 2.0).min(h / 2.0) * s, x.fill.clamp(0.0, 1.0), x.alpha.clamp(0.0, 1.0), x.glow];
+        }
+        ink.g.frame_tiles(consts(p, self.s, glass, light), &t, sync, |_| draw(ink, light))
+    }
+}
+
+/// One loose piece of glass, in dips.
+#[derive(Clone, Copy, Debug)]
+pub struct Tile {
+    pub rect: [f32; 4],
+    pub r: f32,
+    /// Share of the accent colour.
+    pub fill: f32,
+    pub alpha: f32,
+    /// 1 under the pointer.
+    pub glow: f32,
 }
 
 pub fn consts(p: Shape, s: f32, glass: f32, light: f32) -> Consts {

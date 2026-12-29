@@ -43,6 +43,8 @@ pub struct Model {
     pub status: Status,
     pub volume: Option<(f32, bool)>,
     pub battery: Option<(u8, bool)>,
+    /// `None` for a screen that cannot be set.
+    pub bright: Option<f32>,
     /// `None` when turned off.
     pub weather: Option<Weather>,
     pub date: String,

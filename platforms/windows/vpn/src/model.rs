@@ -315,6 +315,46 @@ pub enum Trouble {
     Tunnel(String),
     Storage(String),
     Missing,
+    /// A VPN of another program did not come up; its name.
+    Other(String),
+}
+
+/// Programs whose VPNs we show too.
+#[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Debug)]
+pub enum App {
+    WireGuard,
+    OpenVpn,
+    OpenVpnConnect,
+}
+impl App {
+    pub fn name(self) -> &'static str {
+        match self {
+            App::WireGuard => "WireGuard",
+            App::OpenVpn => "OpenVPN",
+            App::OpenVpnConnect => "OpenVPN Connect",
+        }
+    }
+}
+/// What a program lets us do.
+#[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Debug)]
+pub enum Reach {
+    /// Switch its VPN on and off.
+    Full,
+    /// Nothing before an administrator has agreed.
+    Ask,
+    /// Only open it.
+    Open,
+}
+/// A VPN of another program, or with an empty `id` the program itself.
+#[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
+pub struct Other {
+    pub app: App,
+    pub id: String,
+    pub name: String,
+    pub reach: Reach,
+    pub phase: Option<Phase>,
+    /// Since it was switched on, if the program lets us know.
+    pub seconds: Option<u64>,
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Debug)]
@@ -341,6 +381,8 @@ pub enum Request {
     Disconnect,
     Save(Draft),
     Remove(String),
+    /// Switches a VPN of the WireGuard program.
+    WireGuard(String, bool),
 }
 #[derive(Clone, Serialize, Deserialize, PartialEq, Debug, Default)]
 pub struct State {
@@ -351,6 +393,8 @@ pub struct State {
     pub active: Option<Active>,
     /// Why the last attempt to connect ended; told once.
     pub ended: Option<Trouble>,
+    /// VPNs of the WireGuard program.
+    pub others: Vec<Other>,
 }
 #[derive(Serialize, Deserialize)]
 pub struct Reply {

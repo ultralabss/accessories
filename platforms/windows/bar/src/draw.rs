@@ -1,6 +1,10 @@
 //! Drawing helpers on top of the island's renderer: outline icons and pictures.
 use crate::gfx::Gfx;
-use std::{cell::RefCell, collections::HashMap};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    sync::atomic::{AtomicU32, Ordering},
+};
 use windows::{
     core::*,
     Win32::Graphics::Direct2D::{Common::*, *},
@@ -8,7 +12,26 @@ use windows::{
 use windows_numerics::{Matrix3x2, Vector2};
 
 pub const WHITE: [f32; 3] = [1.0; 3];
+/// Kept for the search, which shares this file; new code takes `accent()`.
+#[allow(dead_code)]
 pub const BLUE: [f32; 3] = [0.04, 0.52, 1.0];
+/// The colour Windows is set to, the same everywhere; blue until `set_accent` is called.
+static ACCENT: AtomicU32 = AtomicU32::new(0x0a85ff);
+#[allow(dead_code)]
+pub fn accent() -> [f32; 3] {
+    let v = ACCENT.load(Ordering::Relaxed);
+    [v >> 16, v >> 8, v].map(|b| (b & 255) as f32 / 255.0)
+}
+#[allow(dead_code)]
+pub fn set_accent(rgb: [u8; 3]) {
+    ACCENT.store(u32::from_be_bytes([0, rgb[0], rgb[1], rgb[2]]), Ordering::Relaxed);
+}
+/// White or black, whichever can be read on the accent colour.
+#[allow(dead_code)]
+pub fn on_accent() -> [f32; 3] {
+    let c = accent();
+    if 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2] > 0.62 { [0.0; 3] } else { WHITE }
+}
 
 /// One monitor-independent canvas: the renderer, its scale and cached icon outlines.
 pub struct Ink {
@@ -30,6 +53,11 @@ impl View {
     /// Scaled by `k` around a point.
     pub fn around(k: f32, at: (f32, f32)) -> View {
         View { k, x: at.0 * (1.0 - k), y: at.1 * (1.0 - k) }
+    }
+    /// This one inside another.
+    #[allow(dead_code)]
+    pub fn within(self, outer: View) -> View {
+        View { k: self.k * outer.k, x: self.x * outer.k + outer.x, y: self.y * outer.k + outer.y }
     }
 }
 
@@ -70,6 +98,21 @@ impl Ink {
                 self.g.d2d.DrawGeometry(&map[&key], self.g.paint(rgb, a), weight / k, &style);
             }
             self.g.d2d.SetTransform(&old);
+        }
+    }
+
+    /// A picture that fills a rectangle with round corners, cut where it does not fit.
+    #[allow(dead_code)]
+    pub fn cover(&self, b: &ID2D1Bitmap1, r: [f32; 4], rad: f32, a: f32) {
+        unsafe {
+            let z = b.GetSize();
+            let k = (r[2] / z.width.max(1.0)).max(r[3] / z.height.max(1.0));
+            let m = Matrix3x2 { M11: k, M12: 0.0, M21: 0.0, M22: k, M31: r[0] - (z.width * k - r[2]) / 2.0, M32: r[1] - (z.height * k - r[3]) / 2.0 };
+            let bp = D2D1_BITMAP_BRUSH_PROPERTIES1 { extendModeX: D2D1_EXTEND_MODE_CLAMP, extendModeY: D2D1_EXTEND_MODE_CLAMP, interpolationMode: D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC };
+            if let Ok(b) = self.g.d2d.CreateBitmapBrush(b, Some(&bp), Some(&D2D1_BRUSH_PROPERTIES { opacity: a.clamp(0.0, 1.0), transform: m })) {
+                let rect = D2D_RECT_F { left: r[0], top: r[1], right: r[0] + r[2], bottom: r[1] + r[3] };
+                self.g.d2d.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect, radiusX: rad, radiusY: rad }, &b);
+            }
         }
     }
 

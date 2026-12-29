@@ -44,6 +44,21 @@ pub struct Consts {
     pub fade: f32,
 }
 
+/// Pieces of glass drawn by `frame_tiles`; the layout of the shader's second buffer.
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Default)]
+pub struct Tiles {
+    /// Centre and half size in px.
+    pub at: [[f32; 4]; 32],
+    /// Corner radius in px, share of the accent colour, visibility, brightness.
+    pub look: [[f32; 4]; 32],
+    pub accent: [f32; 3],
+    pub count: f32,
+    /// 0 loose pieces over a blur .. 1 one box of glass.
+    pub boxed: f32,
+    pub rest: [f32; 3],
+}
+
 struct Tex {
     tex: ID3D11Texture2D,
     srv: ID3D11ShaderResourceView,
@@ -67,6 +82,8 @@ pub struct Gfx {
     vs: ID3D11VertexShader,
     ps: ID3D11PixelShader,
     ps_blur: ID3D11PixelShader,
+    /// Only made where it is used.
+    tiles: std::cell::OnceCell<(ID3D11PixelShader, ID3D11Buffer)>,
     cb: ID3D11Buffer,
     smp: ID3D11SamplerState,
     bg: Tex,
@@ -256,6 +273,7 @@ impl Gfx {
                 vs: vs.unwrap(),
                 ps: ps.unwrap(),
                 ps_blur: ps_blur.unwrap(),
+                tiles: Default::default(),
                 cb: cb.unwrap(),
                 smp: smp.unwrap(),
                 dev,
@@ -370,7 +388,41 @@ impl Gfx {
 
     /// Draws the content layer, composes the island and presents it.
     /// `sync` waits for the display; only one window per loop turn should.
-    pub fn frame(&self, mut c: Consts, sync: bool, draw: impl FnOnce(&Gfx)) -> Result<()> {
+    pub fn frame(&self, c: Consts, sync: bool, draw: impl FnOnce(&Gfx)) -> Result<()> {
+        self.compose(&self.ps, c, sync, draw)
+    }
+
+    /// The same with many small pieces of glass.
+    #[allow(dead_code)] // the island has none
+    pub fn frame_tiles(&self, c: Consts, t: &Tiles, sync: bool, draw: impl FnOnce(&Gfx)) -> Result<()> {
+        self.prepare_tiles()?;
+        let (ps, cb) = self.tiles.get().unwrap();
+        unsafe {
+            self.ctx.UpdateSubresource(cb, 0, None, t as *const _ as _, 0, 0);
+            self.ctx.PSSetConstantBuffers(1, Some(&[Some(cb.clone())]));
+        }
+        self.compose(ps, c, sync, draw)
+    }
+    /// Takes a moment, so it is better done before the first picture is needed.
+    #[allow(dead_code)]
+    pub fn prepare_tiles(&self) -> Result<()> {
+        if self.tiles.get().is_some() {
+            return Ok(());
+        }
+        static CODE: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+        if CODE.get().is_none() {
+            let _ = CODE.set(bytes(&compile(s!("tiles"), s!("ps_4_0"))?).to_vec());
+        }
+        let (mut ps, mut cb) = (None, None);
+        unsafe {
+            self.dev.CreatePixelShader(CODE.get().unwrap(), None, Some(&mut ps))?;
+            self.dev.CreateBuffer(&D3D11_BUFFER_DESC { ByteWidth: size_of::<Tiles>() as u32, Usage: D3D11_USAGE_DEFAULT, BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32, ..Default::default() }, None, Some(&mut cb))?;
+        }
+        let _ = self.tiles.set((ps.unwrap(), cb.unwrap()));
+        Ok(())
+    }
+
+    fn compose(&self, ps: &ID3D11PixelShader, mut c: Consts, sync: bool, draw: impl FnOnce(&Gfx)) -> Result<()> {
         unsafe {
             self.ctx.PSSetShaderResources(0, Some(&[None, None, None]));
             self.d2d.SetTarget(&self.target);
@@ -385,12 +437,12 @@ impl Gfx {
             c.hasbg = self.has_bg as u32 as f32;
             let srvs = [Some(self.bg.srv.clone()), Some(self.half_b.srv.clone()), Some(self.content.srv.clone())];
             if let Some(o) = &self.offscreen {
-                self.pass(&o.rtv, self.w, self.h, &self.ps, &srvs, &c);
+                self.pass(&o.rtv, self.w, self.h, ps, &srvs, &c);
             } else if let Some(sc) = &self.swap {
                 let back: ID3D11Texture2D = sc.GetBuffer(0)?;
                 let mut rtv = None;
                 self.dev.CreateRenderTargetView(&back, None, Some(&mut rtv))?;
-                self.pass(&rtv.unwrap(), self.w, self.h, &self.ps, &srvs, &c);
+                self.pass(&rtv.unwrap(), self.w, self.h, ps, &srvs, &c);
                 sc.Present(sync as u32, DXGI_PRESENT(0)).ok()?;
             }
             Ok(())

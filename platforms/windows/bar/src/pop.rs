@@ -1,18 +1,21 @@
 //! The bubble that belongs to an item: its name, window previews or a small panel.
 use crate::{
     bar::{degrees, fg, Model},
+    controls::{self, *},
     draw::*,
     icons,
-    surface::{Shape, Surface},
+    peek::Peeks,
+    surface::{Shape, Surface, Tile},
     weather::{describe, Weather},
 };
+use std::collections::HashMap;
 use windows::{
     core::*,
     Win32::{
         Foundation::*,
         Graphics::{Dwm::*, Gdi::*},
         System::LibraryLoader::GetModuleHandleW,
-        UI::{Controls::MARGINS, WindowsAndMessaging::*},
+        UI::{Controls::MARGINS, Input::KeyboardAndMouse, WindowsAndMessaging::*},
     },
 };
 
@@ -52,6 +55,7 @@ pub enum Content {
     Preview(Vec<(isize, String, f32)>, String),
     Control,
     Bluetooth,
+    Network,
     Outputs,
     Weather,
     Vpn,
@@ -59,6 +63,9 @@ pub enum Content {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Act {
     Wifi,
+    /// The list of networks.
+    Network,
+    Join(usize),
     NetSettings,
     Bluetooth,
     /// The list of devices.
@@ -66,7 +73,9 @@ pub enum Act {
     Vpn,
     /// Inside the page of the VPN.
     InVpn(crate::vpn::Act),
+    VpnMenu,
     Airplane,
+    AirplaneSettings,
     Night,
     Mic,
     Dark,
@@ -74,6 +83,8 @@ pub enum Act {
     Share,
     Shot,
     Volume,
+    Mute,
+    Bright,
     /// The list of sound outputs.
     Outputs,
     Output(usize),
@@ -96,14 +107,33 @@ pub enum Dir {
     Left,
 }
 
-const THUMB: f32 = 112.0;
+pub const THUMB: f32 = 112.0;
 const SHADOW: f32 = 22.0;
-/// Left end and length of the volume slider.
-const TRACK: (f32, f32) = (50.0, 206.0);
+/// Places in the control centre: a wide tile, a small one, a slider.
+fn wide(c: f32, r: f32) -> [f32; 4] {
+    [12.0 + c * 152.0, 12.0 + r * 60.0, 144.0, 52.0]
+}
+fn small(c: f32, r: f32) -> [f32; 4] {
+    [12.0 + c * 76.0, 132.0 + r * 72.0, 68.0, 64.0]
+}
+/// Brightness only where it can be set.
+fn sliders(m: &Model) -> (Option<[f32; 4]>, [f32; 4]) {
+    let at = |n: f32| [12.0, 276.0 + n * (SLIDER + GAP), 296.0, SLIDER];
+    if m.bright.is_some() { (Some(at(0.0)), at(1.0)) } else { (None, at(0.0)) }
+}
+/// The slider above the sound devices.
+const OUT: [f32; 4] = [6.0, 22.0, 288.0, SLIDER];
+fn icon_part(r: [f32; 4]) -> [f32; 4] {
+    [r[0], r[1], controls::ICON, r[3]]
+}
+/// Lines of the list of networks: the cable, then what is in the air.
+fn lines(m: &Model) -> usize {
+    (m.status.net == crate::status::Net::Cable) as usize + m.status.networks.len().min(6)
+}
 
 impl Content {
     pub fn is_panel(&self) -> bool {
-        matches!(self, Content::Control | Content::Bluetooth | Content::Outputs | Content::Weather | Content::Vpn | Content::Menu(_))
+        matches!(self, Content::Control | Content::Bluetooth | Content::Network | Content::Outputs | Content::Weather | Content::Vpn | Content::Menu(_))
     }
     /// Width, height and corner radius.
     pub fn size(&self, m: &Model, text: impl Fn(&str, f32, i32) -> f32) -> (f32, f32, f32) {
@@ -115,8 +145,9 @@ impl Content {
             Content::Label(s) => (text(s, 12.5, 600).min(340.0) + 24.0, 28.0, 14.0),
             Content::Preview(w, _) => (w.iter().map(|w| thumb_width(w.2) + 10.0).sum::<f32>() + 10.0, THUMB + 42.0, 18.0),
             Content::Vpn => m.vpn.size(),
-            Content::Control => (320.0, 334.0, 26.0),
-            Content::Outputs => (300.0, 104.0 + 36.0 * m.status.outputs.len().clamp(1, 6) as f32, 24.0),
+            Content::Control => (320.0, sliders(m).1[1] + SLIDER + 12.0, 28.0),
+            Content::Network => (264.0, 104.0 + 32.0 * lines(m).max(1) as f32, 24.0),
+            Content::Outputs => (300.0, 144.0 + 36.0 * m.status.outputs.len().clamp(1, 6) as f32, 24.0),
             Content::Bluetooth => (264.0, 104.0 + 30.0 * m.status.devices.len().clamp(1, 6) as f32, 24.0),
             Content::Weather if matches!(m.weather, Some(Weather::Ready(_))) => (308.0, 184.0, 26.0),
             Content::Weather => (264.0, 104.0, 24.0),
@@ -141,17 +172,29 @@ impl Content {
                 v
             }
             Content::Control => {
-                let t = |c: f32, r: f32| [12.0 + c * 152.0, 12.0 + r * 60.0, 144.0, 52.0];
-                let more = |c: f32, r: f32| [12.0 + c * 152.0 + 116.0, 12.0 + r * 60.0, 28.0, 52.0];
-                let s = |c: f32, r: f32| [12.0 + c * 76.0, 132.0 + r * 72.0, 68.0, 64.0];
                 // What lies on top of another button comes before it.
-                vec![
-                    (Act::NetSettings, more(0.0, 0.0)), (Act::Wifi, t(0.0, 0.0)), (Act::Devices, more(1.0, 0.0)), (Act::Bluetooth, t(1.0, 0.0)),
-                    (Act::Vpn, t(0.0, 1.0)), (Act::Airplane, t(1.0, 1.0)),
-                    (Act::Night, s(0.0, 0.0)), (Act::Dark, s(1.0, 0.0)), (Act::Mic, s(2.0, 0.0)), (Act::Access, s(3.0, 0.0)),
-                    (Act::Share, s(0.0, 1.0)), (Act::Shot, s(1.0, 1.0)), (Act::Lock, s(2.0, 1.0)), (Act::Settings, s(3.0, 1.0)),
-                    (Act::Outputs, [270.0, 280.0, 38.0, 42.0]), (Act::Volume, [12.0, 280.0, 296.0, 42.0]),
-                ]
+                let mut v = vec![];
+                for (n, (icon, body)) in [(Act::Wifi, Act::Network), (Act::Bluetooth, Act::Devices), (Act::Vpn, Act::VpnMenu), (Act::Airplane, Act::AirplaneSettings)].into_iter().enumerate() {
+                    let r = wide((n % 2) as f32, (n / 2) as f32);
+                    v.extend([(icon, icon_part(r)), (body, r)]);
+                }
+                for (n, act) in [Act::Night, Act::Dark, Act::Mic, Act::Access, Act::Share, Act::Shot, Act::Lock, Act::Settings].into_iter().enumerate() {
+                    v.push((act, small((n % 4) as f32, (n / 4) as f32)));
+                }
+                let (bright, sound) = sliders(m);
+                v.extend(bright.map(|r| (Act::Bright, slides(r))));
+                v.extend([(Act::Volume, slides(sound)), (Act::Outputs, sound)]);
+                v
+            }
+            Content::Network => {
+                let h = self.size(m, |_, _, _| 0.0).1;
+                let mut v = vec![(Act::Back, [8.0, 11.0, 28.0, 28.0]), (Act::NetSettings, [12.0, h - 46.0, 240.0, 34.0])];
+                if m.status.wifi.is_some() {
+                    v.push((Act::Wifi, [206.0, 12.0, 44.0, 26.0]));
+                }
+                let first = lines(m) - m.status.networks.len().min(6);
+                v.extend((0..m.status.networks.len().min(6)).map(|i| (Act::Join(i), [8.0, 46.0 + 32.0 * (first + i) as f32, 248.0, 30.0])));
+                v
             }
             Content::Bluetooth => {
                 let h = self.size(m, |_, _, _| 0.0).1;
@@ -160,7 +203,10 @@ impl Content {
             Content::Outputs => {
                 let (n, h) = (m.status.outputs.len().min(6), self.size(m, |_, _, _| 0.0).1);
                 let mut v = vec![(Act::Back, [8.0, 11.0, 28.0, 28.0]), (Act::SoundSettings, [12.0, h - 46.0, 276.0, 34.0])];
-                v.extend((0..n).map(|i| (Act::Output(i), [8.0, 46.0 + 36.0 * i as f32, 284.0, 34.0])));
+                if m.volume.is_some() {
+                    v.extend([(Act::Mute, [242.0, 12.0, 44.0, 26.0]), (Act::Volume, slides(OUT))]);
+                }
+                v.extend((0..n).map(|i| (Act::Output(i), [8.0, 86.0 + 36.0 * i as f32, 284.0, 34.0])));
                 v
             }
             Content::Weather if m.weather == Some(Weather::NoPlace) => vec![(Act::LocationSettings, [12.0, 58.0, 240.0, 34.0])],
@@ -168,6 +214,24 @@ impl Content {
         }
     }
 }
+
+/// Which buttons are switched on.
+pub fn lit(act: Act, m: &Model, dark: bool) -> bool {
+    let st = &m.status;
+    match act {
+        Act::Wifi => st.wifi.unwrap_or(st.net != crate::status::Net::None),
+        Act::Bluetooth => st.bluetooth == Some(true),
+        Act::Vpn => m.vpn.on() || st.vpn.is_some(),
+        Act::InVpn(a) => m.vpn.lit(a),
+        Act::Airplane => st.airplane == Some(true),
+        Act::Dark => dark,
+        Act::Mute => m.volume.is_some_and(|v| !v.1),
+        Act::Mic => st.mic_muted == Some(false),
+        _ => false,
+    }
+}
+/// Pictures of a window in a preview and how far the sharp one has come in.
+pub type Still = (Option<windows::Win32::Graphics::Direct2D::ID2D1Bitmap1>, Option<windows::Win32::Graphics::Direct2D::ID2D1Bitmap1>, f32);
 
 fn thumb_width(aspect: f32) -> f32 {
     (THUMB * aspect).clamp(84.0, 210.0)
@@ -200,6 +264,17 @@ pub struct Pop {
     live: f32,
     dir: Dir,
     thumbs: Vec<Thumb>,
+    /// One box of glass, or loose tiles.
+    boxed: Spring,
+    /// What a panel showed before, its size and buttons, until it has faded.
+    old: Option<(Content, (f32, f32), Feels<Act>)>,
+    feels: Feels<Act>,
+    /// The slider that is held; the pointer may leave it.
+    pub held: Option<Act>,
+    down: Option<Act>,
+    /// Latest pictures of windows, and how sharp each is already. A second look starts sharp.
+    pub peeks: Peeks,
+    clear: HashMap<isize, f32>,
     pub pointer: (f32, f32),
     pub inside: bool,
     shown: bool,
@@ -209,7 +284,7 @@ pub const THUMB_CLASS: PCWSTR = w!("UltraBarThumb");
 
 impl Pop {
     pub fn new(render: HWND, input: HWND) -> Pop {
-        Pop { surface: Surface::new(render), input, content: Content::Label(String::new()), rect: [Spring::at(0.0); 4], r: Spring::at(14.0), show: Spring::at(0.0), fade: 1.0, live: 0.0, dir: Dir::Up, thumbs: vec![], pointer: (0.0, 0.0), inside: false, shown: false }
+        Pop { surface: Surface::new(render), input, content: Content::Label(String::new()), rect: [Spring::at(0.0); 4], r: Spring::at(14.0), show: Spring::at(0.0), fade: 1.0, live: 0.0, dir: Dir::Up, thumbs: vec![], boxed: Spring::at(1.0), old: None, feels: Default::default(), held: None, down: None, peeks: Default::default(), clear: Default::default(), pointer: (0.0, 0.0), inside: false, shown: false }
     }
     pub fn visible(&self) -> bool {
         self.show.x > 0.01 || self.show.to > 0.0
@@ -248,10 +323,13 @@ impl Pop {
         if content != self.content || fresh {
             if std::mem::discriminant(&content) != std::mem::discriminant(&self.content) || fresh || matches!(content, Content::Preview(..)) {
                 self.fade = 0.0;
+                self.old = (!fresh && content.is_panel() && self.content.is_panel()).then(|| (self.content.clone(), (self.rect[2].x, self.rect[3].x), self.feels.clone()));
             }
             self.thumbs.clear();
             self.content = content;
         }
+        let boxed = (self.content != Content::Control) as u8 as f32;
+        if fresh { self.boxed = Spring::at(boxed) } else { self.boxed.to = boxed }
         // A panel draws back a little before it opens; a name just appears.
         self.show.aim(1.0, if soft { 0.0 } else { 4.0 });
         self.surface.dirty = true;
@@ -263,6 +341,11 @@ impl Pop {
             self.show.aim(0.0, 0.0);
             self.thumbs.clear();
             self.inside = false;
+            if self.held.take().is_some() {
+                let _ = unsafe { KeyboardAndMouse::ReleaseCapture() };
+            }
+            self.down = None;
+            self.feels.up();
             self.surface.dirty = true;
             let _ = unsafe { ShowWindow(self.input, SW_HIDE) };
         }
@@ -301,9 +384,42 @@ impl Pop {
         self.content.buttons(m).into_iter().find(|(_, r)| self.inside && p.0 >= r[0] && p.0 < r[0] + r[2] && p.1 >= r[1] && p.1 < r[1] + r[3])
     }
 
-    /// Volume for a pointer on the slider.
-    pub fn slider(&self) -> f32 {
-        ((self.pointer.0 - TRACK.0) / TRACK.1).clamp(0.0, 1.0)
+    /// Value for the pointer on a slider; all of them lie in one column.
+    pub fn slider(&self, m: &Model) -> f32 {
+        slid(if self.content == Content::Outputs { OUT } else { sliders(m).1 }, self.pointer.0)
+    }
+    /// The button went down on whatever is under the pointer.
+    pub fn press(&mut self, m: &Model) -> Option<Act> {
+        self.down = self.hot(m).map(|h| h.0);
+        if let Some(a) = self.down {
+            self.feels.down(a);
+            if matches!(a, Act::Volume | Act::Bright) {
+                self.held = Some(a);
+                // Goes on when the pointer slips off.
+                unsafe { KeyboardAndMouse::SetCapture(self.input) };
+            }
+        }
+        self.surface.dirty = true;
+        self.down
+    }
+    /// Let go: the button, if the pointer is still on the one it went down on.
+    pub fn release(&mut self, m: &Model) -> Option<Act> {
+        self.feels.up();
+        self.surface.dirty = true;
+        let down = self.down.take();
+        if self.held.take().is_some() {
+            let _ = unsafe { KeyboardAndMouse::ReleaseCapture() };
+            let (p, r) = (self.pointer, self.target());
+            self.inside = p.0 >= 0.0 && p.1 >= 0.0 && p.0 < r[2] && p.1 < r[3];
+            return None;
+        }
+        self.hot(m).map(|h| h.0).filter(|a| down == Some(*a))
+    }
+    /// Forgets the pictures of windows that are gone.
+    pub fn forget(&mut self, alive: impl Fn(isize) -> bool) {
+        self.peeks.retain(&alive);
+        self.clear.retain(|h, _| alive(*h));
+        self.surface.keep(|k| !k.starts_with("pee") || k[5..].parse().is_ok_and(|h| self.peeks.get(h).is_some()));
     }
 
     fn make_thumbs(&mut self, glass: bool) {
@@ -353,27 +469,42 @@ impl Pop {
     }
 
     /// Advances the animation; true while something moves.
-    pub fn step(&mut self, dt: f32, reduced: bool, glass: bool) -> bool {
+    pub fn step(&mut self, dt: f32, reduced: bool, glass: bool, m: &Model) -> bool {
         if !self.visible() {
             return false;
         }
-        let mut moving = false;
+        // While a slider is held it stays the one under the pointer.
+        let hot = self.held.or(self.hot(m).map(|h| h.0));
+        let now = self.content.buttons(m).into_iter().map(|b| (b.0, lit(b.0, m, m.status.dark)));
+        let mut moving = self.feels.step(dt, reduced, now, hot);
+        if let Content::Preview(list, _) = &self.content {
+            for h in list.iter().map(|w| w.0).filter(|h| self.peeks.get(*h).is_some_and(|p| p.sharp.is_some())) {
+                let v = self.clear.entry(h).or_insert(0.0);
+                if *v < 1.0 {
+                    *v = if reduced { 1.0 } else { (*v + dt / 0.28).min(1.0) };
+                    moving = true;
+                }
+            }
+        }
         if reduced {
-            for s in self.rect.iter_mut().chain([&mut self.r, &mut self.show, &mut self.surface.light]) {
+            for s in self.rect.iter_mut().chain([&mut self.boxed, &mut self.r, &mut self.show, &mut self.surface.light]) {
                 moving |= s.x != s.to;
                 *s = Spring::at(s.to);
             }
-            (self.fade, self.live) = (1.0, 1.0);
+            (self.fade, self.live, self.old) = (1.0, 1.0, None);
         } else {
             for s in self.rect.iter_mut().chain([&mut self.r]) {
                 moving |= s.step(dt, 420.0, 34.0, 0.05);
             }
             let (k, damp) = if self.open() { (330.0, 25.0) } else { (420.0, 41.0) };
             moving |= self.show.step(dt, k, damp, 0.003);
+            moving |= self.boxed.step(dt, 260.0, 32.0, 0.004);
             moving |= self.surface.light.step(dt, 120.0, 22.0, 0.004);
             if self.fade < 1.0 {
-                self.fade = (self.fade + dt / 0.16).min(1.0);
+                self.fade = (self.fade + dt / if self.old.is_some() { 0.30 } else { 0.16 }).min(1.0);
                 moving = true;
+            } else {
+                self.old = None;
             }
             if self.live < 1.0 && !self.thumbs.is_empty() {
                 self.live = (self.live + dt / 0.16).min(1.0);
@@ -411,14 +542,35 @@ impl Pop {
         (shape, View { k, x: v.x + x * k, y: v.y + y * k })
     }
 
-    pub fn draw(&self, m: &Model, glass: f32, dark: bool, sync: bool) -> Result<()> {
+    pub fn draw(&self, m: &Model, glass: f32, sync: bool) -> Result<()> {
         let (shape, view) = self.shape();
-        let hot = self.hot(m).map(|h| h.0);
         let (w, h) = (self.rect[2].x, self.rect[3].x);
-        self.surface.frame(shape, glass, sync, |i, light| {
+        let still: Vec<Still> = match &self.content {
+            Content::Preview(l, _) => l.iter().map(|(h, ..)| {
+                let Some(p) = self.peeks.get(*h) else { return (None, None, 0.0) };
+                let pic = |k: &str, px| self.surface.bitmap(&format!("{k}{h}"), p.rev, px);
+                (p.sharp.as_ref().and_then(|s| pic("peek:", s)), pic("peed:", &p.dim), self.clear.get(h).copied().unwrap_or(0.0))
+            }).collect(),
+            _ => vec![],
+        };
+        let paint = |i: &Ink, light: f32| {
+            // The old goes first, then the new comes.
+            let mut new = self.fade.max(0.0);
+            if let Some((c, size, f)) = &self.old {
+                i.view(view);
+                draw(i, view, c, m, *size, f, light, (1.0 - new / 0.45).max(0.0), &[]);
+                new = ((new - 0.35) / 0.65).max(0.0);
+            }
             i.view(view);
-            draw(i, &self.content, m, (w, h), hot, light, self.fade.max(0.0), dark);
-        })
+            draw(i, view, &self.content, m, (w, h), &self.feels, light, new, &still);
+        };
+        let boxed = self.boxed.x.clamp(0.0, 1.0);
+        if boxed >= 1.0 {
+            return self.surface.frame(shape, glass, sync, paint);
+        }
+        let mut list = tiles(m, if self.content == Content::Control { Some(&self.feels) } else { None }, view, 1.0);
+        stretch(&mut list, view, (w, h), Content::Control.size(m, |_, _, _| 0.0));
+        self.surface.frame_tiles(shape, glass, boxed, &list, sync, paint)
     }
 
     /// Room this bubble needs around itself for its shadow.
@@ -427,22 +579,59 @@ impl Pop {
     }
 }
 
-pub fn draw(i: &Ink, content: &Content, m: &Model, (w, h): (f32, f32), hot: Option<Act>, light: f32, a: f32, dark: bool) {
+/// Fits the tiles into a panel that is still changing its size.
+pub fn stretch(list: &mut [Tile], v: View, (w, h): (f32, f32), (fw, fh, _): (f32, f32, f32)) {
+    let (kx, ky) = (w / fw, h / fh);
+    for t in list {
+        let [x, y, tw, th] = t.rect;
+        t.rect = [v.x + (x - v.x) * kx, v.y + (y - v.y) * ky, tw * kx, th * ky];
+    }
+}
+/// The glass of the control centre.
+/// Without `f`, on their way from or to a box, they only show what is switched on.
+pub fn tiles(m: &Model, f: Option<&Feels<Act>>, view: View, a: f32) -> Vec<Tile> {
+    let still;
+    let f = match f {
+        Some(f) => f,
+        None => {
+            let mut f = Feels::default();
+            f.step(0.0, true, Content::Control.buttons(m).into_iter().map(|b| (b.0, lit(b.0, m, m.status.dark))), None);
+            still = f;
+            &still
+        }
+    };
+    let mut v = vec![];
+    for (n, act) in [Act::Network, Act::Devices, Act::VpnMenu, Act::AirplaneSettings].into_iter().enumerate() {
+        v.push(glass(wide((n % 2) as f32, (n / 2) as f32), &f.get(act), 0.0, view, a));
+    }
+    for (act, r) in Content::Control.buttons(m) {
+        if r[3] == 64.0 {
+            let f = f.get(act);
+            v.push(glass(r, &f, f.on.x, view, a));
+        }
+    }
+    let (bright, sound) = sliders(m);
+    // Holding a slider does not press its tile.
+    let calm = |act| Feel { hover: Spring::at(0.0), ..f.get(act) };
+    v.extend(bright.map(|r| glass(r, &calm(Act::Back), 0.0, view, a)));
+    v.push(glass(sound, &calm(Act::Outputs), 0.0, view, a));
+    v
+}
+
+pub fn draw(i: &Ink, view: View, content: &Content, m: &Model, (w, h): (f32, f32), f: &Feels<Act>, light: f32, a: f32, still: &[Still]) {
     let c = fg(light);
     let t = |s: &'static str, e: &'static str| if m.sk { s } else { e };
-    let over = |act: Act| if hot == Some(act) { 0.07 } else { 0.0 };
-    let button = |act: Act, r: [f32; 4], s: &str| {
-        i.g.rrect(r, r[3] / 2.0, c, (0.10 + over(act)) * a);
-        i.g.text(s, [r[0] + 6.0, r[1], r[2] - 12.0, r[3]], 12.0, 600, 0, c, 0.92 * a);
-    };
+    let kit = Kit { i, view, c, a };
+    let hot = |act: Act| f.get(act).hover.to > 0.0;
     let buttons = content.buttons(m);
     let at = |act: Act| buttons.iter().find(|b| b.0 == act).map_or([0.0; 4], |b| b.1);
-    let back = || {
-        i.g.rrect(at(Act::Back), 14.0, c, 2.0 * over(Act::Back) * a);
-        i.icon(icons::CHEVRON_LEFT, (21.0, 25.0), 16.0, 1.8, c, 0.9 * a);
+    let button = |act: Act, s: &str| kit.button(at(act), s, &f.get(act));
+    let head = |s: &str| {
+        kit.back(at(Act::Back), &f.get(Act::Back));
+        i.g.text(s, [42.0, 12.0, 160.0, 26.0], 14.0, 600, -1, c, a);
     };
     match content {
-        Content::Vpn => crate::vpn::draw(i, &m.vpn, if let Some(Act::InVpn(a)) = hot { Some(a) } else { None }, c, BLUE, a),
+        Content::Vpn => crate::vpn::draw(&kit, &m.vpn, |a| f.get(Act::InVpn(a))),
         Content::Label(s) => i.g.text(s, [10.0, 0.0, w - 20.0, h], 12.5, 600, 0, c, 0.96 * a),
         Content::Menu(l) => {
             for (n, (item, (y, h))) in l.iter().zip(rows(l)).enumerate() {
@@ -450,11 +639,11 @@ pub fn draw(i: &Ink, content: &Content, m: &Model, (w, h): (f32, f32), hot: Opti
                     i.g.rrect([14.0, y + h / 2.0 - 0.5, w - 28.0, 1.0], 0.5, c, 0.16 * a);
                     continue;
                 }
-                let on = hot == Some(Act::Item(n));
+                let on = hot(Act::Item(n));
                 if on {
-                    i.g.rrect([6.0, y, w - 12.0, h], 9.0, BLUE, a);
+                    i.g.rrect([6.0, y, w - 12.0, h], 9.0, accent(), a);
                 }
-                let c = if on { WHITE } else { c };
+                let c = if on { on_accent() } else { c };
                 let a = if item.off { 0.4 } else { 0.96 } * a;
                 if item.on {
                     i.icon(icons::CHECK, (21.0, y + h / 2.0), 13.0, 2.2, c, a);
@@ -468,14 +657,23 @@ pub fn draw(i: &Ink, content: &Content, m: &Model, (w, h): (f32, f32), hot: Opti
         Content::Preview(list, name) => {
             for (n, (_, title, _)) in list.iter().enumerate() {
                 let (r, x) = (at(Act::Window(n)), at(Act::Close(n)));
-                let on = hot == Some(Act::Window(n)) || hot == Some(Act::Close(n));
+                let on = hot(Act::Window(n)) || hot(Act::Close(n));
                 i.g.rrect(r, 14.0, c, if on { 0.12 } else { 0.0 } * a);
-                i.g.rrect([r[0] + 4.0, 10.0, r[2] - 8.0, THUMB], 8.0, c, 0.08 * a);
+                let p = [r[0] + 4.0, 10.0, r[2] - 8.0, THUMB];
+                match still.get(n) {
+                    Some((sharp, Some(dim), k)) => {
+                        i.cover(dim, p, 8.0, a);
+                        if let Some(s) = sharp {
+                            i.cover(s, p, 8.0, k * a);
+                        }
+                    }
+                    _ => i.g.rrect(p, 8.0, c, 0.08 * a),
+                }
                 let s = if list.len() == 1 { name } else { title };
                 let side = if on { 24.0 } else { 6.0 };
                 i.g.text(s, [r[0] + side, THUMB + 13.0, r[2] - 2.0 * side, 22.0], 12.0, 600, 0, c, 0.95 * a);
                 if on {
-                    i.g.rrect([x[0] + 1.0, x[1] + 1.0, 20.0, 20.0], 10.0, c, if hot == Some(Act::Close(n)) { 0.24 } else { 0.10 } * a);
+                    i.g.rrect([x[0] + 1.0, x[1] + 1.0, 20.0, 20.0], 10.0, c, if hot(Act::Close(n)) { 0.24 } else { 0.10 } * a);
                     let (cx, cy) = (x[0] + 11.0, x[1] + 11.0);
                     i.icon("M18 6L6 18M6 6l12 12", (cx, cy), 13.0, 1.5, c, 0.9 * a);
                 }
@@ -483,110 +681,96 @@ pub fn draw(i: &Ink, content: &Content, m: &Model, (w, h): (f32, f32), hot: Opti
         }
         Content::Control => {
             let st = &m.status;
-            let tile = |act: Act, icon: &'static str, name: &str, on: Option<bool>, note: &str, more: Option<Act>| {
-                let room = if more.is_some() { 76.0 } else { 54.0 };
-                let r = at(act);
-                i.g.rrect(r, 17.0, c, (0.09 + over(act)) * a);
-                let o = on == Some(true);
-                let mid = (r[0] + 26.0, r[1] + 26.0);
-                i.g.rrect([mid.0 - 16.0, mid.1 - 16.0, 32.0, 32.0], 16.0, if o { BLUE } else { c }, if o { 1.0 } else { 0.13 } * a);
-                i.icon(icon, mid, 16.0, 1.7, if o { WHITE } else { c }, a);
-                i.g.text(name, [r[0] + 49.0, r[1] + 9.0, r[2] - room, 18.0], 12.5, 600, -1, c, 0.96 * a);
-                i.g.text(note, [r[0] + 49.0, r[1] + 26.0, r[2] - room, 16.0], 11.0, 400, -1, c, 0.62 * a);
-                if let Some(m) = more {
-                    let q = at(m);
-                    i.g.rrect([q[0] + 1.0, q[1] + 12.0, 24.0, 28.0], 9.0, c, over(m) * 2.0 * a);
-                    i.icon(icons::CHEVRON_RIGHT, (q[0] + 13.0, q[1] + 26.0), 15.0, 1.7, c, 0.75 * a);
-                }
-            };
             let onoff = |o: Option<bool>| match o {
                 Some(true) => t("Zapnuté", "On"),
                 Some(false) => t("Vypnuté", "Off"),
                 None => t("Nedostupné", "Not available"),
             };
+            let tile = |icon: Act, body: Act, picture, name: &str, note: &str| kit.wide(at(body), picture, name, note, &f.get(icon), &f.get(body));
             if st.wifi.is_some() {
-                tile(Act::Wifi, icons::WIFI, "Wi-Fi", st.wifi, onoff(st.wifi), Some(Act::NetSettings));
+                let net = st.networks.iter().find(|n| n.on).map_or(onoff(st.wifi), |n| n.name.as_str());
+                tile(Act::Wifi, Act::Network, icons::WIFI, "Wi-Fi", if st.wifi == Some(true) { net } else { onoff(st.wifi) });
             } else {
                 let on = st.net != crate::status::Net::None;
-                tile(Act::Wifi, m.net_icon(), t("Sieť", "Network"), Some(on), if on { "Ethernet" } else { t("Odpojené", "Offline") }, Some(Act::NetSettings));
+                tile(Act::Wifi, Act::Network, m.net_icon(), t("Sieť", "Network"), if on { "Ethernet" } else { t("Odpojené", "Offline") });
             }
             let note = match (st.bluetooth, st.devices.first()) {
                 (Some(true), Some((d, true))) => d.as_str(),
                 (b, _) => onoff(b),
             };
-            tile(Act::Bluetooth, m.bluetooth_icon(), "Bluetooth", st.bluetooth, note, Some(Act::Devices));
-            let own = m.vpn.state.active.as_ref().map(|a| (m.vpn.state.name().unwrap_or("VPN"), a));
-            let below = own.map(|(n, a)| if a.phase == ultra_vpn::model::Phase::Connected { n.to_string() } else { crate::vpn::status(a, m.sk) });
-            tile(Act::Vpn, icons::SHIELD_CHECK, "VPN", Some(own.is_some() || st.vpn.is_some()), below.as_deref().or(st.vpn.as_deref()).unwrap_or(t("Nepripojené", "Not connected")), None);
-            tile(Act::Airplane, icons::PLANE, t("Lietadlo", "Airplane"), st.airplane, onoff(st.airplane), None);
-            let small = |act: Act, icon: &'static str, name: &str, on: bool| {
-                let r = at(act);
-                i.g.rrect(r, 16.0, if on { BLUE } else { c }, if on { 1.0 } else { 0.09 + over(act) } * a);
-                let ink = if on { WHITE } else { c };
-                i.icon(icon, (r[0] + r[2] / 2.0, r[1] + 24.0), 20.0, 1.6, ink, 0.95 * a);
-                i.g.text(name, [r[0] - 2.0, r[1] + 42.0, r[2] + 4.0, 14.0], 10.0, 600, 0, ink, 0.88 * a);
-            };
-            let mic = st.mic_muted.map(|m| !m);
-            small(Act::Night, icons::SUNSET, t("Nočné svetlo", "Night light"), false);
-            small(Act::Dark, icons::MOON, t("Tmavý režim", "Dark mode"), dark);
-            small(Act::Mic, if mic == Some(true) { icons::MIC } else { icons::MIC_OFF }, t("Mikrofón", "Mic"), mic == Some(true));
-            small(Act::Access, icons::PERSON, t("Prístupnosť", "Accessibility"), false);
-            small(Act::Share, icons::SHARE, t("Zdieľanie", "Sharing"), false);
-            small(Act::Shot, icons::CAMERA, t("Snímka", "Screenshot"), false);
-            small(Act::Lock, icons::LOCK, t("Zamknúť", "Lock"), false);
-            small(Act::Settings, icons::SETTINGS, t("Nastavenia", "Settings"), false);
-
-            let r = at(Act::Volume);
-            i.g.rrect(r, 17.0, c, 0.09 * a);
-            i.icon(m.volume_icon(), (r[0] + 21.0, r[1] + 21.0), 17.0, 1.6, c, 0.95 * a);
+            tile(Act::Bluetooth, Act::Devices, m.bluetooth_icon(), "Bluetooth", note);
+            let below = m.vpn.tile();
+            tile(Act::Vpn, Act::VpnMenu, icons::SHIELD_CHECK, "VPN", below.as_deref().or(st.vpn.as_deref()).unwrap_or(t("Nepripojené", "Not connected")));
+            tile(Act::Airplane, Act::AirplaneSettings, icons::PLANE, t("Lietadlo", "Airplane"), onoff(st.airplane));
+            let small = |act: Act, picture, name: &str| kit.small(at(act), picture, name, &f.get(act));
+            small(Act::Night, icons::SUNSET, t("Nočné svetlo", "Night light"));
+            small(Act::Dark, icons::MOON, t("Tmavý režim", "Dark mode"));
+            small(Act::Mic, if st.mic_muted == Some(false) { icons::MIC } else { icons::MIC_OFF }, t("Mikrofón", "Mic"));
+            small(Act::Access, icons::PERSON, t("Prístupnosť", "Accessibility"));
+            small(Act::Share, icons::SHARE, t("Zdieľanie", "Sharing"));
+            small(Act::Shot, icons::CAMERA, t("Snímka", "Screenshot"));
+            small(Act::Lock, icons::LOCK, t("Zamknúť", "Lock"));
+            small(Act::Settings, icons::SETTINGS, t("Nastavenia", "Settings"));
+            let (bright, sound) = sliders(m);
+            if let (Some(r), Some(v)) = (bright, m.bright) {
+                kit.slider(r, t("Jas", "Brightness"), (icons::SUN_DIM, icons::SUN), v, &f.get(Act::Bright), None);
+            }
             let v = m.volume.map_or(0.0, |v| if v.1 { 0.0 } else { v.0 });
-            let bar = [TRACK.0, r[1] + 17.5, TRACK.1, 7.0];
-            i.g.rrect(bar, 3.5, c, 0.18 * a);
-            i.g.rrect([bar[0], bar[1], (bar[2] * v).max(7.0), 7.0], 3.5, c, 0.92 * a);
-            let k = if hot == Some(Act::Volume) { 9.5 } else { 8.0 };
-            i.g.rrect([bar[0] + (bar[2] - 8.0) * v + 4.0 - k, bar[1] + 3.5 - k, 2.0 * k, 2.0 * k], k, [0.0; 3], 0.18 * a);
-            i.g.rrect([bar[0] + (bar[2] - 8.0) * v + 5.0 - k, bar[1] + 4.5 - k, 2.0 * k - 2.0, 2.0 * k - 2.0], k, WHITE, a);
-            let r = at(Act::Outputs);
-            i.g.rrect([r[0] + 3.0, r[1] + 6.0, 30.0, 30.0], 10.0, c, (0.10 + 2.0 * over(Act::Outputs)) * a);
-            i.icon(icons::SPEAKER, (r[0] + 18.0, r[1] + 21.0), 16.0, 1.6, c, 0.95 * a);
+            let less = if m.volume.is_some_and(|v| !v.1) { icons::VOLUME } else { icons::VOLUME_X };
+            // Without the name of its driver, which stands in brackets.
+            let to = m.status.outputs.iter().find(|o| o.on).map_or("", |o| o.name.split(" (").next().unwrap_or(""));
+            kit.slider(sound, t("Zvuk", "Sound"), (less, icons::VOLUME_2), v, &f.get(Act::Volume), Some((&f.get(Act::Outputs), to)));
         }
         Content::Bluetooth => {
             let on = m.status.bluetooth == Some(true);
-            back();
-            i.g.text("Bluetooth", [38.0, 12.0, 150.0, 26.0], 14.0, 600, -1, c, a);
-            let r = at(Act::Bluetooth);
-            i.g.rrect(r, 13.0, if on { BLUE } else { c }, if on { 1.0 } else { 0.22 } * a);
-            i.g.rrect([r[0] + if on { 20.0 } else { 2.0 }, r[1] + 2.0, 22.0, 22.0], 11.0, WHITE, a);
+            head("Bluetooth");
+            kit.switch(at(Act::Bluetooth), &f.get(Act::Bluetooth));
             if m.status.devices.is_empty() {
                 let s = if on { t("Žiadne spárované zariadenie", "No paired device") } else { t("Vypnuté", "Off") };
                 i.g.text(s, [16.0, 48.0, w - 32.0, 30.0], 12.5, 400, -1, c, 0.62 * a);
             }
             for (n, (d, on)) in m.status.devices.iter().take(6).enumerate() {
-                let y = 48.0 + 30.0 * n as f32;
-                i.icon(icons::BLUETOOTH, (25.0, y + 15.0), 15.0, 1.6, if *on { BLUE } else { c }, if *on { 1.0 } else { 0.5 } * a);
-                i.g.text(d, [42.0, y, w - if *on { 128.0 } else { 58.0 }, 30.0], 12.5, if *on { 600 } else { 500 }, -1, c, if *on { 0.95 } else { 0.62 } * a);
-                if *on {
-                    i.g.text(t("Pripojené", "Connected"), [w - 84.0, y, 68.0, 30.0], 11.5, 500, 1, c, 0.62 * a);
-                }
+                kit.row([8.0, 48.0 + 30.0 * n as f32, w - 16.0, 30.0], icons::BLUETOOTH, d, if *on { t("Pripojené", "Connected") } else { "" }, *on, &f.get(Act::Item(n)));
             }
-            button(Act::BluetoothSettings, at(Act::BluetoothSettings), t("Nastavenia Bluetooth", "Bluetooth settings"));
+            button(Act::BluetoothSettings, t("Nastavenia Bluetooth", "Bluetooth settings"));
+        }
+        Content::Network => {
+            let st = &m.status;
+            head(if st.wifi.is_some() { "Wi-Fi" } else { t("Sieť", "Network") });
+            if st.wifi.is_some() {
+                kit.switch(at(Act::Wifi), &f.get(Act::Wifi));
+            }
+            let on = t("Pripojené", "Connected");
+            if st.net == crate::status::Net::Cable {
+                kit.row([8.0, 46.0, w - 16.0, 30.0], icons::ETHERNET_PORT, "Ethernet", on, true, &f.get(Act::Item(0)));
+            }
+            if lines(m) == 0 {
+                let s = match st.wifi {
+                    Some(true) => t("Žiadna sieť v dosahu", "No network in reach"),
+                    Some(false) => t("Vypnuté", "Off"),
+                    None => t("Odpojené", "Offline"),
+                };
+                i.g.text(s, [16.0, 48.0, w - 32.0, 30.0], 12.5, 400, -1, c, 0.62 * a);
+            }
+            for (n, x) in st.networks.iter().take(6).enumerate() {
+                kit.row(at(Act::Join(n)), icons::WIFI, &x.name, if x.on { on } else if x.profile.is_some() { t("Známa", "Known") } else { "" }, x.on, &f.get(Act::Join(n)));
+            }
+            button(Act::NetSettings, t("Nastavenia siete", "Network settings"));
         }
         Content::Outputs => {
-            back();
-            i.g.text(t("Výstup zvuku", "Sound output"), [38.0, 12.0, 220.0, 26.0], 14.0, 600, -1, c, a);
+            head(t("Zvuk", "Sound"));
+            if let Some((v, off)) = m.volume {
+                kit.switch(at(Act::Mute), &f.get(Act::Mute));
+                kit.slider(OUT, "", (if off { icons::VOLUME_X } else { icons::VOLUME }, icons::VOLUME_2), if off { 0.0 } else { v }, &f.get(Act::Volume), None);
+            }
             if m.status.outputs.is_empty() {
-                i.g.text(t("Žiadne zariadenie", "No device"), [16.0, 48.0, w - 32.0, 30.0], 12.5, 400, -1, c, 0.62 * a);
+                i.g.text(t("Žiadne zariadenie", "No device"), [16.0, 88.0, w - 32.0, 30.0], 12.5, 400, -1, c, 0.62 * a);
             }
             for (n, o) in m.status.outputs.iter().take(6).enumerate() {
                 let r = at(Act::Output(n));
-                i.g.rrect(r, 11.0, c, (if o.on { 0.10 } else { 0.0 } + over(Act::Output(n))) * a);
-                i.icon(icons::SPEAKER, (r[0] + 19.0, r[1] + 17.0), 16.0, 1.5, if o.on { BLUE } else { c }, 0.95 * a);
-                i.g.text(&o.name, [r[0] + 38.0, r[1], r[2] - 72.0, r[3]], 12.5, 600, -1, c, 0.95 * a);
-                if o.on {
-                    i.icon(icons::CHECK, (r[0] + r[2] - 18.0, r[1] + 17.0), 15.0, 2.0, BLUE, a);
-                }
+                kit.row(r, icons::SPEAKER, &o.name, if o.on { TICK } else { "" }, o.on, &f.get(Act::Output(n)));
             }
-            button(Act::SoundSettings, at(Act::SoundSettings), t("Nastavenia zvuku", "Sound settings"));
+            button(Act::SoundSettings, t("Nastavenia zvuku", "Sound settings"));
         }
         Content::Weather => match &m.weather {
             Some(Weather::Ready(hours)) => {
@@ -606,7 +790,7 @@ pub fn draw(i: &Ink, content: &Content, m: &Model, (w, h): (f32, f32), hot: Opti
             }
             Some(Weather::NoPlace) => {
                 i.g.text(t("Počasie nevie, kde si", "The weather needs your location"), [16.0, 14.0, w - 32.0, 32.0], 12.5, 600, 0, c, 0.95 * a);
-                button(Act::LocationSettings, at(Act::LocationSettings), t("Povoliť polohu", "Allow location"));
+                button(Act::LocationSettings, t("Povoliť polohu", "Allow location"));
             }
             s => {
                 let s = if *s == Some(Weather::Failed) { t("Predpoveď sa nepodarilo načítať", "The forecast could not be loaded") } else { t("Načítavam predpoveď…", "Loading the forecast…") };
@@ -632,9 +816,11 @@ mod tests {
         let mut m = Model::default();
         m.status.devices = vec![("AirPods".into(), true); 9];
         m.status.outputs = vec![Default::default(); 9];
+        m.status.networks = vec![Default::default(); 9];
+        m.bright = Some(0.5);
         m.weather = Some(Weather::NoPlace);
         let wins = vec![(1, "a".into(), 1.7), (2, "b".into(), 0.4), (3, "c".into(), 9.0)];
-        for c in [Content::Control, Content::Outputs, Content::Bluetooth, Content::Weather, Content::Preview(wins, "App".into())] {
+        for c in [Content::Control, Content::Network, Content::Outputs, Content::Bluetooth, Content::Weather, Content::Preview(wins, "App".into())] {
             let (w, h, _) = c.size(&m, |_, _, _| 50.0);
             let b = c.buttons(&m);
             assert!(!b.is_empty());

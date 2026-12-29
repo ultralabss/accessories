@@ -1,6 +1,6 @@
 //! The service: runs as Windows itself, holds the tunnel and the stored VPNs. It starts when the menus need it
 //! and ends, with the tunnel, ten seconds after the last of them is gone.
-use crate::{model::*, pipe, store, sys::*, tunnel::Tunnel};
+use crate::{model::*, others::wireguard, pipe, store, sys::*, tunnel::Tunnel};
 use std::{
     collections::HashMap,
     ffi::c_void,
@@ -141,7 +141,8 @@ fn accept(mut h: HANDLE) {
         };
     }
 }
-fn caller(h: HANDLE) -> Res<String> {
+/// The account, and whether it is an administrator.
+fn caller(h: HANDLE) -> Res<(String, bool)> {
     unsafe {
         step("account", ImpersonateNamedPipeClient(h))?;
         let mut t = HANDLE::default();
@@ -151,20 +152,21 @@ fn caller(h: HANDLE) -> Res<String> {
             std::process::abort();
         }
         step("account", r)?;
-        token_sid(Handle(t).0)
+        let t = Handle(t);
+        Ok((token_sid(t.0)?, is_admin(t.0)))
     }
 }
 fn serve(mut p: File, h: isize) {
     // Windows tells who is calling only after the first message was read.
     let Ok(mut request) = pipe::receive::<Request>(&mut p) else { return };
-    let Ok(sid) = caller(HANDLE(h as _)) else { return };
+    let Ok((sid, admin)) = caller(HANDLE(h as _)) else { return };
     shared(|s| {
         *s.holders.entry(sid.clone()).or_default() += 1;
         s.left.remove(&sid);
     });
     loop {
-        let trouble = answer(&sid, request).err();
-        if pipe::send(&mut p, &Reply { state: state(&sid), trouble }).is_err() {
+        let trouble = answer(&sid, admin, request).err();
+        if pipe::send(&mut p, &Reply { state: state(&sid, admin), trouble }).is_err() {
             break;
         }
         match pipe::receive(&mut p) {
@@ -182,12 +184,13 @@ fn serve(mut p: File, h: isize) {
         }
     });
 }
-fn state(sid: &str) -> State {
+fn state(sid: &str, admin: bool) -> State {
     let profiles = store::load(sid).iter().map(Profile::summary).collect();
     let last = store::last(sid);
-    shared(|s| State { version: VERSION, profiles, last, active: s.now.as_ref().filter(|n| n.sid == sid).map(|n| n.active.clone()), ended: s.ended.remove(sid) })
+    let others = wireguard::list(admin);
+    shared(|s| State { version: VERSION, profiles, last, active: s.now.as_ref().filter(|n| n.sid == sid).map(|n| n.active.clone()), ended: s.ended.remove(sid), others })
 }
-fn answer(sid: &str, r: Request) -> Result<(), Trouble> {
+fn answer(sid: &str, admin: bool, r: Request) -> Result<(), Trouble> {
     let find = |id: &str| store::load(sid).into_iter().find(|p| p.id == id);
     let connect = |p: Profile| {
         store::set_last(sid, &p.id);
@@ -230,6 +233,12 @@ fn answer(sid: &str, r: Request) -> Result<(), Trouble> {
                 down();
             }
             store::remove(sid, &id).map_err(Trouble::Storage)?;
+        }
+        Request::WireGuard(name, on) => {
+            if !admin {
+                return Err(Trouble::Other(name));
+            }
+            wireguard::switch(&name, on)?;
         }
     }
     Ok(())

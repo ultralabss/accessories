@@ -15,6 +15,8 @@ mod filter;
 #[cfg(windows)]
 mod install;
 #[cfg(windows)]
+mod others;
+#[cfg(windows)]
 mod pipe;
 #[cfg(windows)]
 mod service;
@@ -32,6 +34,8 @@ mod wireguard;
 #[cfg(all(windows, feature = "fake"))]
 mod try_out;
 #[cfg(all(windows, feature = "fake"))]
+mod fake_wireguard;
+#[cfg(all(windows, feature = "fake"))]
 pub use try_out::try_out;
 
 pub const LICENSE: &str = include_str!("../wireguard/LICENSE.txt");
@@ -40,7 +44,12 @@ pub const LICENSE: &str = include_str!("../wireguard/LICENSE.txt");
 #[cfg(windows)]
 pub fn run() -> Option<i32> {
     let mut args = std::env::args().skip(1);
-    if args.next().as_deref() != Some("--vpn") {
+    let first = args.next();
+    #[cfg(feature = "fake")]
+    if let Some(a) = first.as_deref().filter(|a| a.ends_with("tunnelservice")) {
+        return Some(fake_wireguard::run(a, &args.next().unwrap_or_default()).is_err() as i32);
+    }
+    if first.as_deref() != Some("--vpn") {
         return None;
     }
     Some(match (args.next().as_deref(), args.next()) {

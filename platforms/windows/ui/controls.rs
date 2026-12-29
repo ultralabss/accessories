@@ -1,0 +1,282 @@
+//! Buttons, tiles, switches and sliders in liquid glass, the same everywhere. See README.md.
+//!
+//! Included with `#[path]` by crates that have `draw`, `surface` and `icons` as modules.
+#![allow(dead_code)]
+use crate::{draw::*, icons, surface::Tile};
+
+/// Corner radius of a tile.
+pub const ROUND: f32 = 18.0;
+/// Between tiles.
+pub const GAP: f32 = 8.0;
+/// Part of a wide tile that belongs to its icon.
+pub const ICON: f32 = 48.0;
+/// Height of a slider tile, and where in it the track lies.
+pub const SLIDER: f32 = 62.0;
+const TRACK_Y: f32 = 42.0;
+/// Note of a row that is the chosen one.
+pub const TICK: &str = "\u{2713}";
+
+/// How one button feels right now, all 0..1.
+#[derive(Clone, Copy, Debug)]
+pub struct Feel {
+    pub press: Spring,
+    pub on: Spring,
+    pub hover: Spring,
+}
+
+/// The state of all buttons of a panel, by whatever names them.
+#[derive(Clone, Debug)]
+pub struct Feels<K>(Vec<(K, Feel)>);
+impl<K> Default for Feels<K> {
+    fn default() -> Self {
+        Feels(vec![])
+    }
+}
+impl<K: Copy + PartialEq> Feels<K> {
+    pub fn get(&self, k: K) -> Feel {
+        let none = Spring::at(0.0);
+        self.0.iter().find(|f| f.0 == k).map_or(Feel { press: none, on: none, hover: none }, |f| f.1)
+    }
+    pub fn down(&mut self, k: K) {
+        if let Some(f) = self.0.iter_mut().find(|f| f.0 == k) {
+            f.1.press.to = 1.0;
+        }
+    }
+    /// Springs back past its size, also after a click too short to be seen.
+    pub fn up(&mut self) {
+        for (_, f) in self.0.iter_mut().filter(|f| f.1.press.to > 0.0) {
+            f.press.x = f.press.x.max(0.7);
+            f.press.to = 0.0;
+        }
+    }
+    /// Advances everything; true while something moves. `now` lists the buttons there are and
+    /// which are switched on. New ones start as they are, without a movement.
+    pub fn step(&mut self, dt: f32, reduced: bool, now: impl Iterator<Item = (K, bool)>, hot: Option<K>) -> bool {
+        let mut moving = false;
+        let mut list = vec![];
+        for (k, on) in now {
+            if list.iter().any(|f: &(K, Feel)| f.0 == k) {
+                continue;
+            }
+            let (on, hover) = (on as u8 as f32, (hot == Some(k)) as u8 as f32);
+            let mut f = self.0.iter().find(|f| f.0 == k).map_or(Feel { press: Spring::at(0.0), on: Spring::at(on), hover: Spring::at(0.0) }, |f| f.1);
+            (f.on.to, f.hover.to) = (on, hover);
+            if reduced {
+                moving |= [f.press, f.on, f.hover].iter().any(|s| s.x != s.to);
+                f = Feel { press: Spring::at(0.0), on: Spring::at(on), hover: Spring::at(hover) };
+            } else {
+                // The same bounce as a click on the island.
+                moving |= f.press.step(dt, 620.0, 17.0, 0.004);
+                moving |= f.on.step(dt, 380.0, 23.0, 0.003);
+                // Slow, without a swing.
+                moving |= f.hover.step(dt, 70.0, 17.0, 0.004);
+            }
+            list.push((k, f));
+        }
+        self.0 = list;
+        moving
+    }
+}
+
+/// A place that shrinks when pressed and springs out when let go.
+pub fn pressed(r: [f32; 4], f: &Feel) -> View {
+    // About the same distance whatever the size, as on the island.
+    let k = 1.0 - f.press.x * (7.0 / r[2].min(150.0)).min(0.12);
+    View::around(k, (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0))
+}
+fn moved(r: [f32; 4], v: View) -> [f32; 4] {
+    [r[0] * v.k + v.x, r[1] * v.k + v.y, r[2] * v.k, r[3] * v.k]
+}
+/// The glass of a tile; `view` is what its panel is drawn with.
+pub fn glass(r: [f32; 4], f: &Feel, fill: f32, view: View, alpha: f32) -> Tile {
+    let v = pressed(r, f).within(view);
+    Tile { rect: moved(r, v), r: ROUND * v.k, fill, alpha, glow: f.hover.x }
+}
+/// The colour between two.
+pub fn mix(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+    let t = t.clamp(0.0, 1.0);
+    std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
+}
+
+/// Draws the contents of controls. `c` is the text colour, `a` how visible everything is.
+pub struct Kit<'a> {
+    pub i: &'a Ink,
+    pub view: View,
+    pub c: [f32; 3],
+    pub a: f32,
+}
+impl Kit<'_> {
+    /// Draws pressed in; everything in dips of the panel.
+    fn bounce(&self, r: [f32; 4], f: &Feel, draw: impl FnOnce()) {
+        self.i.view(pressed(r, f).within(self.view));
+        draw();
+        self.i.view(self.view);
+    }
+
+    /// Icon in a disc, name and a line under it. The disc is a button of its own (`icon`), the
+    /// rest of the tile (`body`) opens more, which the arrow says while the pointer is there.
+    pub fn wide(&self, r: [f32; 4], picture: &'static str, name: &str, note: &str, icon: &Feel, body: &Feel) {
+        let (i, c, a) = (self.i, self.c, self.a);
+        self.bounce(r, body, || {
+            i.g.text(name, [r[0] + 51.0, r[1] + 9.0, r[2] - 72.0, 18.0], 12.5, 600, -1, c, 0.96 * a);
+            i.g.text(note, [r[0] + 51.0, r[1] + 26.0, r[2] - 72.0, 16.0], 11.0, 400, -1, c, 0.66 * a);
+            let h = body.hover.x.max(icon.hover.x).clamp(0.0, 1.0);
+            i.icon(icons::CHEVRON_RIGHT, (r[0] + r[2] - 16.0 + 3.0 * h, r[1] + r[3] / 2.0), 14.0, 1.7, c, 0.75 * h * a);
+        });
+        let d = [r[0] + 9.0, r[1] + r[3] / 2.0 - 17.0, 34.0, 34.0];
+        // Pressed with the tile as well.
+        let both = Feel { press: Spring::at(body.press.x * 0.4 + icon.press.x * 1.6), ..*icon };
+        self.bounce(d, &both, || {
+            let (x, y) = (d[0] + 17.0, d[1] + 17.0);
+            i.g.rrect(d, 17.0, c, (0.13 + 0.07 * icon.hover.x) * a);
+            self.pour((x, y), 17.0, icon.on.x);
+            i.icon(picture, (x, y), 16.0, 1.7, mix(c, on_accent(), icon.on.x), a);
+        });
+    }
+    /// The accent colour grows out of the middle and swings a little past its size.
+    fn pour(&self, (x, y): (f32, f32), r: f32, on: f32) {
+        if on > 0.01 {
+            let k = r * (0.35 + 0.65 * on);
+            self.i.g.rrect([x - k, y - k, 2.0 * k, 2.0 * k], k, accent(), (on * 1.7).min(1.0) * self.a);
+        }
+    }
+    /// Icon over a name. Its glass takes the accent colour (`fill` = `f.on.x`).
+    pub fn small(&self, r: [f32; 4], picture: &'static str, name: &str, f: &Feel) {
+        let c = mix(self.c, on_accent(), f.on.x);
+        self.bounce(r, f, || {
+            self.i.icon(picture, (r[0] + r[2] / 2.0, r[1] + 24.0), 20.0 + 1.5 * f.hover.x, 1.6, c, 0.95 * self.a);
+            self.i.g.text(name, [r[0] - 2.0, r[1] + 42.0, r[2] + 4.0, 14.0], 9.6, 600, 0, c, 0.88 * self.a);
+        });
+    }
+    /// Two rows: the name, then icon, track and icon. `v` is 0..1; `more` is for a name that
+    /// opens something: a word on what is chosen there, and an arrow under the pointer.
+    pub fn slider(&self, r: [f32; 4], name: &str, (less, full): (&'static str, &'static str), v: f32, f: &Feel, more: Option<(&Feel, &str)>) {
+        let (i, c, a) = (self.i, self.c, self.a);
+        i.g.text(name, [r[0] + 14.0, r[1] + 7.0, r[2] - 44.0, 18.0], 12.0, 600, -1, c, 0.96 * a);
+        if let Some((m, note)) = more {
+            let h = m.hover.x.clamp(0.0, 1.0);
+            i.g.text(note, [r[0] + 80.0, r[1] + 7.0, r[2] - 94.0 - 14.0 * h, 18.0], 11.5, 500, 1, c, (0.62 + 0.3 * h) * a);
+            i.icon(icons::CHEVRON_RIGHT, (r[0] + r[2] - 21.0 + 3.0 * h, r[1] + 16.0), 14.0, 1.7, c, 0.75 * h * a);
+        }
+        let y = r[1] + TRACK_Y;
+        i.icon(less, (r[0] + 23.0, y), 16.0, 1.6, c, 0.85 * a);
+        i.icon(full, (r[0] + r[2] - 23.0, y), 16.0, 1.6, c, 0.85 * a);
+        let (x, len) = track(r);
+        i.g.rrect([x, y - 3.5, len, 7.0], 3.5, c, 0.18 * a);
+        i.g.rrect([x, y - 3.5, (len * v).max(7.0), 7.0], 3.5, accent(), a);
+        let k = 8.0 + 1.5 * f.hover.x + 1.5 * f.press.x;
+        let m = x + (len - 8.0) * v + 4.0;
+        i.g.rrect([m - k, y - k + 0.5, 2.0 * k, 2.0 * k], k, [0.0; 3], 0.20 * a);
+        i.g.rrect([m - k + 1.0, y - k + 1.0, 2.0 * k - 2.0, 2.0 * k - 2.0], k, WHITE, a);
+    }
+    /// 44 x 26.
+    pub fn switch(&self, r: [f32; 4], f: &Feel) {
+        self.bounce(r, f, || {
+            let on = f.on.x;
+            self.i.g.rrect(r, 13.0, self.c, 0.22 * (1.0 - on.clamp(0.0, 1.0)) * self.a);
+            self.i.g.rrect(r, 13.0, accent(), on.clamp(0.0, 1.0) * self.a);
+            // Longer on its way, as if it were pulled.
+            let w = 22.0 + 5.0 * (1.0 - (2.0 * on.clamp(0.0, 1.0) - 1.0).abs());
+            let x = r[0] + 2.0 + (r[2] - 4.0 - w) * on.clamp(-0.05, 1.05);
+            self.i.g.rrect([x, r[1] + 2.0, w, r[3] - 4.0], 11.0, WHITE, self.a);
+        });
+    }
+    /// A plain button inside a box of glass.
+    pub fn button(&self, r: [f32; 4], name: &str, f: &Feel) {
+        self.bounce(r, f, || {
+            self.i.g.rrect(r, r[3] / 2.0, self.c, (0.10 + 0.08 * f.hover.x) * self.a);
+            self.i.g.text(name, [r[0] + 6.0, r[1], r[2] - 12.0, r[3]], 12.0, 600, 0, self.c, 0.92 * self.a);
+        });
+    }
+    /// The same in the accent colour, for the one that matters.
+    pub fn main_button(&self, r: [f32; 4], name: &str, f: &Feel) {
+        self.bounce(r, f, || {
+            self.i.g.rrect(r, r[3] / 2.0, mix(accent(), WHITE, 0.12 * f.hover.x), self.a);
+            self.i.g.text(name, [r[0] + 6.0, r[1], r[2] - 12.0, r[3]], 12.0, 600, 0, on_accent(), self.a);
+        });
+    }
+    /// A round icon button inside a box of glass, such as in a text field. `f.on` pours the
+    /// accent colour in; one that is `off` cannot be used yet.
+    pub fn round(&self, r: [f32; 4], picture: &'static str, f: &Feel, off: bool) {
+        let (i, rad) = (self.i, r[3] / 2.0);
+        let a = self.a * if off { 0.38 } else { 1.0 };
+        let hover = if off { 0.0 } else { f.hover.x };
+        self.bounce(r, f, || {
+            i.g.rrect(r, rad, self.c, (0.09 + 0.08 * hover) * a);
+            self.pour((r[0] + r[2] / 2.0, r[1] + rad), rad, f.on.x);
+            // The rim that catches the light.
+            i.g.rrect_line([r[0] + 0.5, r[1] + 0.5, r[2] - 1.0, r[3] - 1.0], rad - 0.5, 1.0, WHITE, (0.22 + 0.18 * hover) * a);
+            i.icon(picture, (r[0] + r[2] / 2.0, r[1] + rad), r[3] * 0.5, 1.7, mix(self.c, on_accent(), f.on.x), 0.95 * a);
+        });
+    }
+    /// The round arrow back, 28 x 28.
+    pub fn back(&self, r: [f32; 4], f: &Feel) {
+        self.bounce(r, f, || {
+            self.i.g.rrect(r, 14.0, self.c, (0.05 + 0.12 * f.hover.x) * self.a);
+            self.i.icon(icons::CHEVRON_LEFT, (r[0] + r[2] / 2.0 - 1.0, r[1] + r[3] / 2.0), 16.0, 1.8, self.c, 0.9 * self.a);
+        });
+    }
+    /// A line of a list: icon, name and a note on the right, or a tick for `TICK`. `on` gives the icon the accent colour.
+    pub fn row(&self, r: [f32; 4], picture: &'static str, name: &str, note: &str, on: bool, f: &Feel) {
+        let (i, c, a) = (self.i, self.c, self.a);
+        self.bounce(r, f, || {
+            i.g.rrect(r, 11.0, c, 0.09 * f.hover.x * a);
+            let y = r[1] + r[3] / 2.0;
+            i.icon(picture, (r[0] + 18.0, y), 15.0, 1.6, if on { accent() } else { c }, if on { 1.0 } else { 0.6 } * a);
+            let side = if note.is_empty() { 0.0 } else if note == TICK { 20.0 } else { 74.0 };
+            i.g.text(name, [r[0] + 36.0, r[1], r[2] - 46.0 - side, r[3]], 12.5, if on { 600 } else { 500 }, -1, c, if on { 0.96 } else { 0.72 } * a);
+            if note == TICK {
+                i.icon(icons::CHECK, (r[0] + r[2] - 18.0, y), 15.0, 2.0, accent(), a);
+            } else if side > 0.0 {
+                i.g.text(note, [r[0] + r[2] - 10.0 - side, r[1], side, r[3]], 11.5, 500, 1, c, 0.62 * a);
+            }
+        });
+    }
+}
+
+/// Left end and length of the track in a slider tile.
+pub fn track(r: [f32; 4]) -> (f32, f32) {
+    (r[0] + 44.0, r[2] - 88.0)
+}
+/// Value for a pointer at `x`.
+pub fn slid(r: [f32; 4], x: f32) -> f32 {
+    let (l, w) = track(r);
+    ((x - l) / w).clamp(0.0, 1.0)
+}
+/// The part of a slider tile that moves it.
+pub fn slides(r: [f32; 4]) -> [f32; 4] {
+    [r[0] + ICON - 12.0, r[1] + 27.0, r[2] - 2.0 * (ICON - 12.0), r[3] - 27.0]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_click_bounces_and_rests() {
+        let mut f: Feels<u8> = Feels::default();
+        let go = |f: &mut Feels<u8>, on, hot| f.step(0.008, false, [(1u8, on)].into_iter(), hot);
+        assert!(!go(&mut f, true, None) && f.get(1).on.x == 1.0, "starts as it is");
+        f.down(1);
+        f.up();
+        let mut least = 0.0f32;
+        let mut n = 0;
+        while go(&mut f, false, Some(1)) {
+            least = least.min(f.get(1).press.x);
+            n += 1;
+            assert!(n < 400);
+        }
+        // Past its size once, then exactly back.
+        assert!(least < -0.05 && f.get(1).press.x == 0.0 && f.get(1).on.x == 0.0 && f.get(1).hover.x == 1.0);
+        assert_eq!(f.get(9).on.x, 0.0);
+    }
+
+    #[test]
+    fn sliders_reach_both_ends() {
+        let r = [12.0, 276.0, 296.0, SLIDER];
+        let (l, w) = track(r);
+        assert_eq!((slid(r, l - 5.0), slid(r, l + w / 2.0), slid(r, l + w)), (0.0, 0.5, 1.0));
+        let s = slides(r);
+        assert!(s[0] < l && s[0] + s[2] > l + w && s[1] + s[3] <= r[1] + r[3]);
+    }
+}

@@ -30,7 +30,8 @@ pub fn try_out() {
         until("uninstalled", |v| !v.busy && v.known && v.trouble.is_none());
         return;
     }
-    until("known without service", |v| v.known && v.profiles.is_empty());
+    let v = until("known without service", |v| v.known && v.profiles.is_empty());
+    println!("      {:?}", v.others);
     assert!(!toggle());
     let d = |name: &str, end: &str| Draft { name: name.into(), address: "10.0.0.2".into(), server_key: Key([7; 32]).text(), endpoint: end.into(), ..Draft::fresh() };
     save(Draft { address: "x".into(), ..d("Domov", "a.test") });
@@ -58,6 +59,25 @@ pub fn try_out() {
     until("silent server gives the internet back", |v| v.trouble == Some(Trouble::Silent) && !v.on());
     connect(&v.profiles[0].id);
     until("connected again", |v| v.active.as_ref().is_some_and(|a| a.phase == Phase::Connected));
+    if view().others.is_empty() {
+        println!("no WireGuard to stand in for");
+        std::process::abort();
+    }
+    let find = |v: &View, n: &str| v.others.iter().find(|o| o.name == n).cloned().unwrap();
+    println!("      {:?}", view().others);
+    switch_other(&find(&view(), "Praca"));
+    until("WireGuard on, ours off", |v| !v.on() && find(v, "Praca").phase == Some(Phase::Connected));
+    until("counts", |v| find(v, "Praca").seconds.is_some_and(|s| (2..60).contains(&s)));
+    switch_other(&find(&view(), "Zle"));
+    until("another one that fails", |v| v.trouble == Some(Trouble::Other("Zle".into())) && v.other().is_none());
+    switch_other(&find(&view(), "Praca"));
+    until("on again", |v| find(v, "Praca").phase == Some(Phase::Connected));
+    assert!(toggle());
+    until("off by the tile", |v| !v.busy && v.other().is_none());
+    switch_other(&find(&view(), "Praca"));
+    until("on", |v| find(v, "Praca").phase == Some(Phase::Connected));
+    connect(&v.profiles[0].id);
+    until("ours again, WireGuard off", |v| v.other().is_none() && v.active.as_ref().is_some_and(|a| a.phase == Phase::Connected));
     // Ends without a word, like a crash.
     std::process::abort();
 }

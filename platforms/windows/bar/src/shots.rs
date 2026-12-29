@@ -67,9 +67,12 @@ pub fn run(dir: &str) -> Result<()> {
         tray,
         open: true,
         lang: Some("SLK".into()),
-        status: Status { net: Net::Cable, wifi: None, bluetooth: Some(true), devices: vec![("AirPods Pro".into(), true), ("MX Master 3S".into(), true), ("Xbox Wireless Controller".into(), false)], mic_muted: Some(false), dark: true, vpn: None, airplane: Some(false), outputs: ["Slúchadlá (Razer Barracuda X Chroma)", "LG ULTRAGEAR (NVIDIA High Definition Audio)", "Reproduktory (Realtek)"].iter().enumerate().map(|(i, n)| crate::output::Output { id: String::new(), name: n.to_string(), on: i == 0 }).collect() },
+        status: Status { net: Net::Cable, wifi: Some(true), accent: None,
+            networks: [("Doma 5G", 92, true, true), ("Praca", 60, true, false), ("Kaviareň Hosť", 48, false, false)].map(|(n, signal, known, on)| crate::wlan::Network { name: n.into(), signal, profile: known.then(|| n.into()), on }).into(),
+             bluetooth: Some(true), devices: vec![("AirPods Pro".into(), true), ("MX Master 3S".into(), true), ("Xbox Wireless Controller".into(), false)], mic_muted: Some(false), dark: true, vpn: None, airplane: Some(false), outputs: ["Slúchadlá (Razer Barracuda X Chroma)", "LG ULTRAGEAR (NVIDIA High Definition Audio)", "Reproduktory (Realtek)"].iter().enumerate().map(|(i, n)| crate::output::Output { id: String::new(), name: n.to_string(), on: i == 0 }).collect() },
         volume: Some((0.62, false)),
         battery: None,
+        bright: Some(0.4),
         weather: Some(Weather::Ready(vec![hour(0, -2.0, "partlycloudy_night"), hour(1, -2.4, "partlycloudy_night"), hour(2, -3.0, "clearsky_night"), hour(3, -3.0, "fog"), hour(4, -1.0, "cloudy"), hour(5, 0.4, "lightsnow"), hour(6, 1.0, "rain")])),
         date: "Ut 29 12".into(),
         time: "00:52".into(),
@@ -84,7 +87,7 @@ pub fn run(dir: &str) -> Result<()> {
         ("solid", Edge::Bottom, false, false, false, 1.0, Some(Content::Bluetooth)),
         ("attached", Edge::Bottom, false, true, true, 0.0, Some(Content::Outputs)),
         ("dock", Edge::Bottom, true, false, true, 1.0, Some(Content::Control)),
-        ("left", Edge::Left, true, false, true, 1.0, Some(Content::Weather)),
+        ("left", Edge::Left, true, false, true, 1.0, Some(Content::Network)),
         ("right", Edge::Right, true, false, true, 0.0, Some(Content::Menu(menu))),
         ("rightcorner", Edge::Right, false, false, true, 1.0, None),
         ("grow", Edge::Bottom, false, false, true, 0.5, None),
@@ -131,6 +134,27 @@ pub fn run(dir: &str) -> Result<()> {
     for back in ["dark", "light"] {
         let (w, h, px) = decode_pixels(&std::fs::read(format!("{dir}/{back}.png")).expect("background"), None)?;
         let light = (back == "light") as u8 as f32;
+        // The control centre on its way to the sound devices.
+        let mut d = Desk { w, h, back: px.clone(), px: px.clone() };
+        for (n, t) in [0.0f32, 0.12, 0.3, 0.5, 0.75, 0.97].into_iter().enumerate() {
+            let s = d.surface([10.0 + 232.0 * (n % 6) as f32, 10.0, 400.0f32.min(w as f32 / S - 10.0 - 232.0 * n as f32), 480.0], light)?;
+            let (a, b) = (Content::Control.size(&m, |_, _, _| 0.0), Content::Outputs.size(&m, |_, _, _| 0.0));
+            let mid = |x: f32, y: f32| (x + (y - x) * t) * 0.65;
+            let view = View { k: 0.65, x: 12.0, y: 12.0 };
+            let (pw, ph) = (mid(a.0, b.0), mid(a.1, b.1));
+            let shape = Shape { rect: [12.0, 12.0, pw, ph], r: mid(a.2, b.2), attached: false, alpha: 1.0, tint: 1.0 };
+            let mut list = tiles(&m, None, view, 1.0);
+            stretch(&mut list, view, (pw / 0.65, ph / 0.65), a);
+            s.frame_tiles(shape, 1.0, t, &list, true, |i, li| {
+                i.view(view);
+                let c = if t < 0.4 { Content::Control } else { Content::Outputs };
+                crate::pop::draw(i, view, &c, &m, (b.0, b.1), &crate::controls::Feels::default(), li, if t < 0.4 { 1.0 - t * 2.2 } else { t }, &[])
+            })?;
+            d.put(&s)?;
+        }
+        let mut f = format!("P6 {} {} 255\n", d.w, d.h).into_bytes();
+        f.extend(d.px.chunks(4).flat_map(|p| [p[2], p[1], p[0]]));
+        std::fs::write(format!("{dir}/out-{back}-morph.ppm"), f).unwrap();
         for (name, edge, beside, attached, glass, z, panel) in &cases {
             let mut d = Desk { w, h, back: px.clone(), px: px.clone() };
             let (sw, sh, g) = (w as f32 / S, h as f32 / S, *glass as u8 as f32);
@@ -207,7 +231,7 @@ pub fn run(dir: &str) -> Result<()> {
                     (_, Edge::Left) => [t + GAP + 10.0, sh - ph - 60.0, pw, ph],
                     _ => [sw - t - GAP - 10.0 - pw, sh - ph - 60.0, pw, ph],
                 };
-                pops.push((c.clone(), at, pr, Some(Act::Bluetooth)));
+                pops.push((c.clone(), at, pr, Some(if c == &Content::Control { Act::Network } else { Act::Back })));
             }
             if *z > 0.0 {
                 let c = if *name == "corner" { Content::Preview(vec![(1, "Zápisnica.docx – Word".into(), 1.6), (2, "Faktúra 2026 december konečná – Word".into(), 1.3)], "Word".into()) } else { Content::Label("Prehliadač".into()) };
@@ -227,10 +251,17 @@ pub fn run(dir: &str) -> Result<()> {
                 let s = d.surface([x, y, (at[2] + 2.0 * e).min(sw - x), (at[3] + 2.0 * e).min(sh - y)], light)?;
                 let label = matches!(c, Content::Label(_));
                 let shape = Shape { rect: [at[0] - x, at[1] - y, at[2], at[3]], r: pr, attached: false, alpha: 1.0, tint: if label { 0.3 } else { 1.0 } };
-                s.frame(shape, g, true, |i, li| {
-                    i.view(View { k: 1.0, x: at[0] - x, y: at[1] - y });
-                    crate::pop::draw(i, &c, &m, (at[2], at[3]), hot, li, 1.0, true)
-                })?;
+                let view = View { k: 1.0, x: at[0] - x, y: at[1] - y };
+                let mut f = crate::controls::Feels::default();
+                f.step(1.0, true, c.buttons(&m).into_iter().map(|b| (b.0, lit(b.0, &m, true))), hot);
+                // The first picture has just begun to sharpen, the second is there.
+                let px = app_icon(3);
+                let still: Vec<Still> = (0..2).map(|n| (s.bitmap("a", 0, &px), s.bitmap("b", 0, &crate::peek::wash(&px)), n as f32)).collect();
+                let paint = |i: &Ink, li: f32| {
+                    i.view(view);
+                    crate::pop::draw(i, view, &c, &m, (at[2], at[3]), &f, li, 1.0, &still)
+                };
+                if c == Content::Control { s.frame_tiles(shape, g, 0.0, &tiles(&m, Some(&f), view, 1.0), true, paint)? } else { s.frame(shape, g, true, paint)? }
                 d.put(&s)?;
             }
             let mut f = format!("P6 {} {} 255\n", d.w, d.h).into_bytes();

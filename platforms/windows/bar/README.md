@@ -34,7 +34,7 @@ In `%APPDATA%\Ultra Accessories\island.cfg`, shared with the island, default fir
 | `dock_pos` | `bottom`, `left`, `right` |
 | `dock_size` | `48`, from 28 to 80 |
 | `dock_zoom` | `1`, `0` (the icon under the pointer grows) |
-| `dock_preview` | `1`, `0` (windows of the program after a longer hover, with the name below) |
+| `dock_preview` | `1`, `0` (windows of the program after a longer hover, with the name below; the last pictures are kept, so a second look needs no loading) |
 | `dock_desktop` | `1`, `0` (a click in the dock's strip beside it shows the desktop, another click there or on the dock, Esc, or going to any program brings all windows back, that program on top) |
 | `bar` | `1`, `0` |
 | `bar_place` | `corner`, `island` (bubble beside it), `dock` (directly beside the dock; needs the dock) |
@@ -45,7 +45,7 @@ In `%APPDATA%\Ultra Accessories\island.cfg`, shared with the island, default fir
 | `weather` | `1`, `0` |
 | `weather_place` | empty for the location from Windows, or `lat,lon` |
 | `taskbar` | `hide`, `keep` |
-| `block` | `1`, `0` (windows cannot be dragged over the bar; under the dock they can). Holding a dragged window at the top maximizes it, and the bar of layouts Windows shows there is switched off while we run (`snapbar.rs`). Left and right halves come from Windows, or from us if its snapping is off |
+| `block` | `1`, `0` (a strip as deep as the island stays free at the top wherever the bar is; windows cannot be dragged into it, but they can go under the dock. When the dock comes to another edge, windows it would cover become smaller beside it). Holding a dragged window at the top maximizes it, and the bar of layouts Windows shows there is switched off while we run. During a drag Windows' own arranging is off as well (`snapbar.rs`), so left and right halves come from us; Win+arrows keep working |
 
 `style`, `placement`, `lang` and `fullscreen_hide` are the island's.
 
@@ -56,15 +56,19 @@ In `%APPDATA%\Ultra Accessories\island.cfg`, shared with the island, default fir
 - `block.rs` reserves the strips with `SHAppBarMessage` and limits the pointer while a window is dragged. Nothing is injected into other programs. The pointer cannot reach the top edge then, so `edges.rs` does the maximizing. The top strip is 44 dips high floating and 36 attached, so that the bar is centred on the island.
 - `../island/src/fullscreen.rs` hides everything while a program fills the screen (`fullscreen_hide`). The Windows key minimizes that program; Alt and a free pointer at the place of the dock or the bar show it over the program until the pointer leaves. While a program is in full screen the desktop is not captured and the glass is plain, so nothing is read back from a busy graphics card; `bar.log` then notes the frame times. Alt is not seen while a program running as administrator is in front, and it does nothing in exclusive full screen, where no other window is visible: Windows says so, and the bar also checks that its picture reaches the screen before it takes the mouse.
 - `../island/src/slide.rs` moves the finished picture in and out over a full screen program with DirectComposition, so nothing is drawn meanwhile. The window comes out unseen as soon as Alt is held with a free pointer, because Windows needs a moment to compose a game with other windows. `bar.log` notes how evenly Windows composed the screen (`slide:`) and how many of our pictures reached it (`over full screen:`).
-- `traymenu.rs` stands in for the menus of tray icons: it reads the program's own menu from outside, closes it and shows ours; a choice opens the original once more, out of sight, and makes the same choice there. Menus that cannot be read completely stay as they are, and so do those of the Valorant anticheat.
+- `traymenu.rs` stands in for the menus of tray icons: it reads the program's own menu from outside, closes it and shows ours. Only the latest click counts: one that is overtaken is given up and its late menu closed. A choice opens the original once more, out of sight, and makes the same choice there. Menus that cannot be read completely stay as they are, and so do those of the Valorant anticheat.
 - The search button and the dock's Start button send the message `UltraAccessories.Search` to a window of the class `UltraSearch`; without one, or if it answers 0, Windows gets Win+S or the Windows key.
+- `pop.rs` draws all bubbles and panels with the shared controls in `../ui` (see its README). The control center is loose pieces of glass over a blur and flows into the one box of a submenu. An icon switches, the rest of its tile opens the submenu; the sound tile and the volume icon in the bar open the sound devices.
+- `brightness.rs` sets the primary monitor over DDC/CI, or a laptop's own screen through `\\.\LCD`; the slider is missing where neither works. `wlan.rs` lists networks and connects to those Windows knows; it is asked only while the list is open, because Windows 11 ties it to the location permission.
+- `peek.rs` has windows paint themselves (`PrintWindow`) when the pointer reaches their icon, on its own thread. 24 pictures at most, dropped with their window. Full screen windows and Riot games are left out. Until the live preview is there, the picture sharpens out of a blur.
+- The accent colour comes from Windows (`status.rs`), a lighter shade of it if it is very dark.
 - `output.rs` lists the sound devices and switches between them with `IPolicyConfig`, which is not documented.
 - `weather.rs` asks MET Norway (CC BY 4.0, credited in the panel) with the position rounded to two decimals.
 - `icons.rs` are Lucide icons (ISC, `assets/LUCIDE.txt`).
 
 ## Not yet tried on real Windows
 
-Developed under Wine with an imitation taskbar. Glass, previews, reserved strips, blocked dragging, app and tray icon pictures from other programs, radios, location, the weather download, and screenshots need a real Windows 11. So do games with an anti-cheat.
+Developed under Wine with an imitation taskbar. Glass, previews, reserved strips, blocked dragging, app and tray icon pictures from other programs, radios, brightness, Wi-Fi list, Windows' layouts staying away, location, the weather download, and screenshots need a real Windows 11. So do games with an anti-cheat.
 
 ## VPN
 

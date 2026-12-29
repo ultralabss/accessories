@@ -1,5 +1,5 @@
 //! What the menus use. Every call returns at once; the work happens on a thread, which then calls `changed`.
-use crate::{install, model::*, pipe, sys::*};
+use crate::{install, model::*, others::{self, openvpn, wireguard}, pipe, sys::*};
 use std::{
     fs::{File, OpenOptions},
     os::windows::{fs::OpenOptionsExt, io::AsRawHandle},
@@ -25,6 +25,8 @@ pub struct View {
     pub last: String,
     pub active: Option<Active>,
     pub trouble: Option<Trouble>,
+    /// VPNs of other programs.
+    pub others: Vec<Other>,
     /// A request is on its way.
     pub busy: bool,
     /// Goes up with every form that was saved.
@@ -40,7 +42,16 @@ impl View {
     }
 }
 
+impl View {
+    /// A VPN of another program that is on.
+    pub fn other(&self) -> Option<&Other> {
+        self.others.iter().find(|o| o.phase.is_some())
+    }
+}
+
 enum Do {
+    Other(Other, bool),
+    Setup,
     Watch(bool),
     Ask(Request),
     Clear,
@@ -56,12 +67,12 @@ pub fn view() -> View {
 pub fn start(changed: impl Fn() + Send + 'static) {
     let (tx, rx) = channel();
     if JOBS.set(Mutex::new(tx)).is_ok() {
-        std::thread::spawn(move || Worker { pipe: None, watching: false, used: Instant::now(), changed: Box::new(changed) }.run(rx));
+        std::thread::spawn(move || Worker { pipe: None, watching: false, used: Instant::now(), want: None, sent: vec![], changed: Box::new(changed) }.run(rx));
     }
 }
 fn job(d: Do) {
     if let Some(j) = JOBS.get() {
-        if matches!(d, Do::Ask(_) | Do::Uninstall) {
+        if matches!(d, Do::Ask(_) | Do::Uninstall | Do::Setup) {
             // Seen by the caller at once; the worker ends it.
             VIEW.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().busy = true;
         }
@@ -78,11 +89,35 @@ pub fn connect(id: &str) {
 pub fn disconnect() {
     job(Do::Ask(Request::Disconnect));
 }
+/// Clicked: switches the VPN of another program, or does what has to come first. One VPN at a time, so the one in use ends.
+pub fn switch_other(o: &Other) {
+    match o.reach {
+        Reach::Full => {
+            let on = o.phase.is_none();
+            if let Some(v) = VIEW.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                v.trouble = None;
+                if let Some(o) = v.others.iter_mut().find(|x| (x.app, &x.id) == (o.app, &o.id)) {
+                    (o.phase, o.seconds) = (on.then_some(Phase::Connecting), None);
+                }
+            }
+            job(Do::Other(o.clone(), on));
+        }
+        // Asks for administrator rights.
+        Reach::Ask => job(Do::Setup),
+        Reach::Open => show_other(o),
+    }
+}
+/// Opens the program itself.
+pub fn show_other(o: &Other) {
+    others::show(o);
+}
 /// Switches the VPN used last on or off; false when there is none and the menu should open instead.
 pub fn toggle() -> bool {
     let v = view();
     if v.on() {
         disconnect();
+    } else if let Some(o) = v.other() {
+        switch_other(o);
     } else if let Some(p) = v.profiles.iter().find(|p| p.id == v.last).or(v.profiles.first()) {
         connect(&p.id);
     } else {
@@ -111,6 +146,10 @@ struct Worker {
     pipe: Option<File>,
     watching: bool,
     used: Instant,
+    /// A VPN of WireGuard on its way, and since when.
+    want: Option<(String, Instant)>,
+    /// What OpenVPN was told and may not have done yet.
+    sent: Vec<(String, bool, Instant)>,
     changed: Box<dyn Fn() + Send>,
 }
 impl Worker {
@@ -125,14 +164,16 @@ impl Worker {
             let wait = match &v.active {
                 Some(a) if self.watching || a.phase == Phase::Connecting => 500,
                 Some(_) => 5000,
+                None if self.want.is_some() || !self.sent.is_empty() => 500,
+                None if self.watching && !v.others.is_empty() => 1000,
                 None if self.pipe.is_some() => 2000,
                 None => 86_400_000,
             };
             match jobs.recv_timeout(Duration::from_millis(wait)) {
                 Err(RecvTimeoutError::Disconnected) => return,
                 Err(RecvTimeoutError::Timeout) => {
-                    if v.active.is_some() {
-                        self.ask(&Request::State, false);
+                    if v.active.is_some() || self.want.is_some() || !self.sent.is_empty() || self.watching && !v.others.is_empty() {
+                        self.look();
                     } else if !self.watching && self.used.elapsed() > Duration::from_secs(5) {
                         // Lets the service end.
                         self.pipe = None;
@@ -149,12 +190,32 @@ impl Worker {
                     self.set(|v| (v.busy, v.trouble) = (true, None));
                     self.pipe = None;
                     let r = elevate("remove");
-                    self.set(|v| *v = View { known: true, trouble: r.err(), saved: v.saved, ..if v.trouble.is_none() && installed() { v.clone() } else { View::default() } });
+                    self.set(|v| *v = View { known: true, others: v.others.clone(), trouble: r.err(), saved: v.saved, ..if v.trouble.is_none() && installed() { v.clone() } else { View::default() } });
                     self.set(|v| v.busy = false);
+                    self.look();
+                }
+                Ok(Do::Setup) => {
+                    let r = prepare();
+                    self.set(|v| v.trouble = r.err());
+                    self.look();
+                    self.set(|v| v.busy = false);
+                }
+                Ok(Do::Other(o, on)) => {
+                    if on {
+                        self.leave(Some(&o));
+                        if view().active.is_some() {
+                            self.ask(&Request::Disconnect, false);
+                        }
+                    }
+                    self.switch(&o, on);
+                    self.look();
                 }
                 Ok(Do::Ask(r)) => {
                     let save = matches!(r, Request::Save(_));
                     self.set(|v| (v.busy, v.trouble) = (true, None));
+                    if matches!(r, Request::Connect(_)) {
+                        self.leave(None);
+                    }
                     let done = match if save { prepare() } else { Ok(()) } {
                         Ok(()) => self.ask(&r, true),
                         Err(t) => {
@@ -182,10 +243,65 @@ impl Worker {
         }
     }
     fn look(&mut self) {
-        if installed() {
+        if self.pipe.is_some() || installed() {
             self.ask(&Request::State, false);
         } else {
-            self.set(|v| v.known = true);
+            self.set(|v| {
+                v.known = true;
+                v.others.retain(|o| o.app != App::WireGuard);
+                v.others.splice(0..0, wireguard::locked());
+            });
+        }
+        // The rest can be seen without the service.
+        let mut rest: Vec<Other> = openvpn::list().into_iter().chain(others::connect()).collect();
+        self.sent.retain(|(id, on, since)| {
+            let Some(o) = rest.iter_mut().find(|o| o.app == App::OpenVpn && o.id == *id) else { return false };
+            if o.phase.is_some() == *on || since.elapsed() > Duration::from_secs(5) {
+                return false;
+            }
+            (o.phase, o.seconds) = (on.then_some(Phase::Connecting), None);
+            true
+        });
+        self.set(|v| {
+            v.others.retain(|o| o.app == App::WireGuard);
+            v.others.extend(rest);
+        });
+        let Some((name, since)) = &self.want else { return };
+        let phase = view().others.iter().find(|o| o.app == App::WireGuard && o.id == *name).and_then(|o| o.phase);
+        match phase {
+            Some(Phase::Connecting) if since.elapsed() < Duration::from_secs(30) => {}
+            None => {
+                // It ended by itself; without this it would try again with every start of Windows.
+                let name = name.clone();
+                self.want = None;
+                self.ask(&Request::WireGuard(name.clone(), false), false);
+                self.set(|v| v.trouble = Some(Trouble::Other(name)));
+            }
+            _ => self.want = None,
+        }
+    }
+    fn switch(&mut self, o: &Other, on: bool) {
+        match o.app {
+            App::WireGuard => {
+                self.want = None;
+                if self.ask(&Request::WireGuard(o.id.clone(), on), true) && on {
+                    self.want = Some((o.id.clone(), Instant::now()));
+                }
+            }
+            App::OpenVpn => {
+                openvpn::switch(&o.id, on);
+                self.sent.retain(|s| s.0 != o.id);
+                self.sent.push((o.id.clone(), on, Instant::now()));
+            }
+            App::OpenVpnConnect => {}
+        }
+    }
+    /// Ends the VPNs of other programs before one of ours or `but` begins.
+    fn leave(&mut self, but: Option<&Other>) {
+        for o in view().others {
+            if o.phase.is_some() && o.reach == Reach::Full && but.is_none_or(|b| (b.app, &b.id) != (o.app, &o.id)) {
+                self.switch(&o, false);
+            }
         }
     }
     /// True when the service did what was asked. `asked`: by the user, so a failure is worth showing.
@@ -211,6 +327,8 @@ impl Worker {
                     let done = a.trouble.is_none();
                     self.set(|v| {
                         (v.known, v.profiles, v.last, v.active) = (true, a.state.profiles, a.state.last, a.state.active);
+                        v.others.retain(|o| o.app != App::WireGuard);
+                        v.others.splice(0..0, a.state.others);
                         if let Some(t) = a.trouble.or(a.state.ended) { v.trouble = Some(t) }
                     });
                     return done;

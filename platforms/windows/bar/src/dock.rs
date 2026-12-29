@@ -175,7 +175,7 @@ pub fn draw(s: &Surface, i: &Ink, d: &Scene, light: f32) {
         if cell.running > 0 {
             // A dot per program, longer for the one in front.
             let w = if cell.active { 7.0 } else { 2.0 };
-            i.g.rrect(st.rect(at - w, at + w, GAP + 2.6, GAP + 5.8), 1.6, if cell.active { BLUE } else { c }, if cell.active { 1.0 } else { 0.55 } * a);
+            i.g.rrect(st.rect(at - w, at + w, GAP + 2.6, GAP + 5.8), 1.6, if cell.active { accent() } else { c }, if cell.active { 1.0 } else { 0.55 } * a);
         }
     }
 }
