@@ -11,7 +11,7 @@ const backend = (() => {
       close: () => w.close(),
     };
   }
-  const s = { values: {}, version: "0.1.0", running: true, bar: true, autostart: false, headset: { state: "unsupported", name: "Sample Wireless Headset", level: "", charging: "0" }, glass: false, windows_accent: "#0078d4" };
+  const s = { values: {}, version: "0.1.0", running: true, autostart: false, headset: { state: "unsupported", name: "Sample Wireless Headset", level: "", charging: "0" }, glass: false, windows_accent: "#0078d4" };
   const calls = {
     state: () => structuredClone(s),
     set: a => { s.values[a.key] = a.value; },

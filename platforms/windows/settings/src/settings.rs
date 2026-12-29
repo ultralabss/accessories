@@ -15,8 +15,6 @@ struct State {
     values: BTreeMap<String, String>,
     version: &'static str,
     running: bool,
-    /// This build has the dock and the top bar.
-    bar: bool,
     autostart: bool,
     /// What the running island says about the headphones, see its README.
     headset: BTreeMap<String, String>,
@@ -35,7 +33,6 @@ fn state() -> Result<State, String> {
         values: config::parse(&config::read(&cfg()).map_err(|e| e.to_string())?),
         version: env!("CARGO_PKG_VERSION"),
         running,
-        bar: cfg!(feature = "bar"),
         headset,
         autostart: os::autostart(),
         glass: os::glass(),
@@ -105,7 +102,7 @@ fn look(window: WebviewWindow, theme: String) -> Result<(), String> {
 /// Texts that must be shipped with the program.
 #[tauri::command]
 fn licenses() -> &'static str {
-    concat!(include_str!("../../optimize/THIRD-PARTY.md"), "\n## Inter\n\nhttps://github.com/rsms/inter\n\n", include_str!("../ui/font/LICENSE.txt"))
+    concat!(include_str!("../../optimize/THIRD-PARTY.md"), "\n## Lucide\n\nhttps://lucide.dev\n\n", include_str!("../../bar/assets/LUCIDE.txt"), "\n## MET Norway\n\nWeather data from MET Norway, CC BY 4.0, https://api.met.no\n\n## Inter\n\nhttps://github.com/rsms/inter\n\n", include_str!("../ui/font/LICENSE.txt"))
 }
 
 // The optimization page. These wait for Windows and the user, so they run beside the window's thread.

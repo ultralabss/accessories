@@ -426,7 +426,6 @@ function renderNav() {
   const items = [];
   // Other files add pages too; About stays last.
   for (const p of Object.keys(PAGES).sort((a, b) => (a === "about") - (b === "about"))) {
-    if (p === "desk" && !state.bar) continue;
     if (!q) {
       if (PAGES[p].gap) items.push(el("div", { class: "gap" }));
       items.push(el("button", { "aria-current": p === page && "page", "data-id": p, onclick: () => go(p) }, icon(p), tr(p)));

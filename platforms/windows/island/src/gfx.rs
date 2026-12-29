@@ -38,7 +38,10 @@ pub struct Consts {
     pub h2: [f32; 2],
     pub r2: f32,
     pub mirror: f32,
-    pub pad: [f32; 2],
+    /// 1 lets the content reach outside the glass, 0 cuts it at the edge.
+    pub over: f32,
+    /// 0 visible .. 1 gone
+    pub fade: f32,
 }
 
 struct Tex {
@@ -392,6 +395,19 @@ impl Gfx {
         unsafe {
             self.d2d.DrawText(&u, &formats[&key], &rect(r), self.paint(rgb, a), D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
         }
+    }
+
+    /// Width of one line in dips.
+    pub fn text_width(&self, s: &str, size: f32, weight: i32) -> f32 {
+        let u: Vec<u16> = s.encode_utf16().collect();
+        let measure = || unsafe {
+            let f = self.dwrite.CreateTextFormat(&self.family, None, DWRITE_FONT_WEIGHT(weight), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!("en-us"))?;
+            let l = self.dwrite.CreateTextLayout(&u, &f, 4000.0, 100.0)?;
+            let mut m = DWRITE_TEXT_METRICS::default();
+            l.GetMetrics(&mut m)?;
+            Result::Ok(m.widthIncludingTrailingWhitespace)
+        };
+        measure().unwrap_or(0.0)
     }
 
     pub fn rrect(&self, r: [f32; 4], rad: f32, rgb: [f32; 3], a: f32) {

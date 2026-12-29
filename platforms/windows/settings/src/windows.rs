@@ -92,7 +92,6 @@ unsafe extern "system" fn close_if_settings(h: HWND, _: LPARAM) -> BOOL {
 pub fn close_settings() {
     let _ = unsafe { EnumWindows(Some(close_if_settings), LPARAM(0)) };
 }
-#[cfg(feature = "bar")]
 pub fn close_bar() {
     if let Ok(h) = unsafe { FindWindowW(w!("UltraBarInput"), None) } {
         let _ = unsafe { PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)) };

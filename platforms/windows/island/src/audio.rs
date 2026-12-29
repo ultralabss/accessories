@@ -94,6 +94,15 @@ impl Audio {
         let e = self.ep.as_ref()?;
         unsafe { Some((e.vol.GetMasterVolumeLevelScalar().ok()?, e.vol.GetMute().ok()?.as_bool())) }
     }
+    #[allow(dead_code)] // the bar shares this file and sets the volume from its panel
+    pub fn set_volume(&self, v: f32) {
+        if let Some(e) = &self.ep {
+            unsafe {
+                let _ = e.vol.SetMasterVolumeLevelScalar(v, std::ptr::null());
+                let _ = e.vol.SetMute(v <= 0.0, std::ptr::null());
+            }
+        }
+    }
     pub fn peak(&self) -> f32 {
         self.ep.as_ref().and_then(|e| unsafe { e.meter.GetPeakValue().ok() }).unwrap_or(0.0)
     }

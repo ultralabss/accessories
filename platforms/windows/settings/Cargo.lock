@@ -3396,11 +3396,23 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tauri-plugin-single-instance",
+ "ultra-bar",
  "ultra-island",
  "ultra-optimize",
  "windows",
  "windows-registry",
  "windows-version",
+]
+
+[[package]]
+name = "ultra-bar"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "windows",
+ "windows-core",
+ "windows-numerics",
+ "winresource",
 ]
 
 [[package]]

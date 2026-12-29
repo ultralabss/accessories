@@ -7,7 +7,7 @@ libraries from the neighbouring folders. Each part runs as its own process of th
 | --- | --- |
 | none | everything: the bar and the island |
 | `--island` | Dynamic Island |
-| `--bar` | dock and top bar (feature `bar`, off until that folder is in the repository) |
+| `--bar` | dock and top bar; `--bar --restore` brings the Windows taskbar back by hand |
 | `--settings` | the settings window, only while it is open |
 | `--optimize …` | started by the settings window with administrator rights for one change, see `../optimize` |
 
@@ -51,6 +51,7 @@ message `UltraAccessories.SettingsChanged`; the others then reread the file.
 | `dock_preview` | `1`, `0`: window preview on a longer hover with the name below it; otherwise the name is a plain label |
 | `bar_place` | `corner` (top right), `island` (bubble next to the island), `dock` (bubble beside the dock) |
 | `bar_date` | `ddd dd MM`; Windows date format |
+| `bar_tray` | `open`, `closed`; set by the bar itself |
 | `weather` | `1`, `0` |
 | `weather_place` | empty (Windows location) or `latitude,longitude`; not in the window |
 | `taskbar` | `hide`, `keep`: the Windows taskbar while the app runs |

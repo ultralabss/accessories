@@ -7,10 +7,6 @@ edition = "2021"
 name = "UltraAccessories"
 path = "src/main.rs"
 
-[features]
-# The dock and the top bar. Off until platforms/windows/bar exists.
-bar = []
-
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 tauri = { version = "2", default-features = false, features = ["wry", "custom-protocol"] }
@@ -18,6 +14,7 @@ tauri-plugin-single-instance = "2"
 ultra-optimize = { path = "../optimize" }
 
 [target.'cfg(windows)'.dependencies]
+ultra-bar = { path = "../bar", default-features = false }
 ultra-island = { path = "../island", default-features = false }
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_LibraryLoader"] }
 windows-registry = "0.6"
@@ -25,6 +22,9 @@ windows-version = "0.1"
 
 [build-dependencies]
 tauri-build = { version = "2", default-features = false }
+
+[profile.release.package.ultra-bar]
+opt-level = 3
 
 [profile.release.package.ultra-island]
 opt-level = 3

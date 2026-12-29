@@ -30,7 +30,7 @@ fn main() {
     }
     match std::env::args().nth(1).as_deref() {
         Some("--settings") => settings::main(),
-        #[cfg(all(windows, feature = "bar"))]
+        #[cfg(windows)]
         Some("--bar") => ultra_bar::main(&["--bar"], &std::env::args().skip(2).collect::<Vec<_>>()),
         #[cfg(windows)]
         Some("--island") => island(),
@@ -39,7 +39,6 @@ fn main() {
             // A settings window left open by an older version would come up instead of the new one.
             os::close_settings();
             os::refresh_autostart();
-            #[cfg(feature = "bar")]
             let _ = start("--bar");
             island();
         }
@@ -53,7 +52,6 @@ fn main() {
 fn island() {
     if ultra_island::main() {
         os::close_settings();
-        #[cfg(feature = "bar")]
         os::close_bar();
     }
 }

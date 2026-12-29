@@ -1,0 +1,59 @@
+# Ultra Bar
+
+A dock and a top bar for Windows 11 in place of the taskbar, in the same Liquid Glass or Solid style as the island.
+
+## Build
+
+On Windows: `cargo build --release`
+
+From Linux: install `gcc-mingw-w64-x86-64`, then
+`rustup target add x86_64-pc-windows-gnu && cargo build --release --target x86_64-pc-windows-gnu`
+
+The renderer, desktop capture, sound and screenshot watcher are the island's files, included with `#[path]`, so a change there changes the bar too.
+
+## Program
+
+The crate is a library: `ultra_bar::main(prefix, args)`. `prefix` holds the arguments with which the program that contains it gets here again, because it starts itself a second time as a guard. The feature `standalone` (default) embeds the icon and manifest.
+
+| Argument | Meaning |
+| --- | --- |
+| none | runs the dock and the bar; takes over from a running copy |
+| `--guard <pid>` | waits for that process and brings the taskbar back if it crashes or hangs |
+| `--restore` | brings the taskbar back by hand |
+| `--shots <folder>` | review pictures, only with the feature `shots`; needs `dark.png` and `light.png` |
+
+The input window has the class `UltraBarInput`; `WM_CLOSE` on it quits the program and restores the taskbar. The log is `%APPDATA%\Ultra Accessories\bar.log`, pinned programs are in `dock.txt`.
+
+## Settings
+
+In `%APPDATA%\Ultra Accessories\island.cfg`, shared with the island, default first. After a change, broadcast the registered window message `UltraAccessories.SettingsChanged`.
+
+| Key | Values |
+| --- | --- |
+| `dock` | `1`, `0`; without the dock the taskbar stays visible |
+| `dock_pos` | `bottom`, `left`, `right` |
+| `dock_size` | `48`, from 28 to 80 |
+| `dock_zoom` | `1`, `0` (icons grow under the pointer) |
+| `dock_preview` | `1`, `0` (windows of the program after a longer hover, with the name below) |
+| `bar` | `1`, `0` |
+| `bar_place` | `corner`, `island` (bubble beside it), `dock` (directly beside the dock; needs the dock) |
+| `bar_date` | `ddd dd MM` |
+| `bar_tray` | `open`, `closed` |
+| `weather` | `1`, `0` |
+| `weather_place` | empty for the location from Windows, or `lat,lon` |
+| `taskbar` | `hide`, `keep` |
+| `block` | `1`, `0` (windows cannot be dragged over the bar and the dock) |
+
+`style`, `placement`, `lang` and `fullscreen_hide` are the island's.
+
+## How it works
+
+- `taskbar.rs` hides the taskbar and notes its original state in `taskbar.restore` first. Quitting, the guard or the next start restore it from there.
+- `tray.rs` puts a hidden window with the taskbar's class above the real one, reads the icons programs send, and passes every message on. Method from the MIT crate `systray-util`.
+- `block.rs` reserves the strips with `SHAppBarMessage` and limits the pointer while a window is dragged. Nothing is injected into other programs. Dragging to the top edge to maximize therefore does nothing while `block` is on. The top strip is 44 dips high floating and 36 attached, so that the bar is centred on the island.
+- `weather.rs` asks MET Norway (CC BY 4.0, credited in the panel) with the position rounded to two decimals.
+- `icons.rs` are Lucide icons (ISC, `assets/LUCIDE.txt`).
+
+## Not yet tried on real Windows
+
+Developed under Wine with an imitation taskbar. Glass, previews, reserved strips, blocked dragging, app and tray icon pictures from other programs, radios, location, the weather download, and screenshots need a real Windows 11. So do games with an anti-cheat.
