@@ -46,6 +46,7 @@
     endtask: ["Ukončiť úlohu z lišty", "End task from the taskbar", "Pribudne po kliknutí pravým tlačidlom na appku na lište Windowsu.", "Appears when you right-click an app on the Windows taskbar."],
     stickykeys: ["Shift päťkrát nič nespustí", "Pressing Shift five times does nothing", "Vypne skratku, ktorá ponúka funkciu Sticky Keys.", "Turns off the shortcut for Sticky Keys."],
     mouse: ["Vypnúť zrýchlenie myši", "Turn off mouse acceleration", "Kurzor prejde vždy rovnako, ako pohneš rukou. Hodí sa do hier.", "The pointer always moves as far as your hand. Good for games."],
+    windowedgames: ["Rýchlejšie hry v okne", "Faster games in a window", "Hry s DirectX 10 a 11 v okne alebo v celoobrazovkovom okne bez okrajov majú nižšie oneskorenie a prepneš sa z nich hneď. Hru treba spustiť znova. Hry vo výhradnej celej obrazovke to nezmení.", "DirectX 10 and 11 games in a window or borderless window get lower latency, and you switch out of them at once. Restart the game. Games in exclusive full screen do not change."],
     faststartup: ["Vypínať počítač úplne", "Shut down completely", "Zapnutie trvá o niečo dlhšie, ale Windows začne načisto.", "Starting takes a little longer, but Windows starts clean."],
     longpaths: ["Povoliť dlhé cesty k súborom", "Allow long file paths"],
   };

@@ -45,6 +45,13 @@ companies, Store apps) and turn it off the way Task Manager does, in `StartupApp
 is no backup and "undo everything" does not touch it. Windows, drivers, antivirus and anticheat have no switch, and the
 administrator process refuses them too. The load comes from one question about all processes, asked twice a second apart.
 
+## Windowed games
+
+`windowedgames` is Windows' own "Optimizations for windowed games". It is one item of a text that holds other graphics
+settings too (`A=1;B=0;`), so `Action::Item` changes that item only and refuses a value that is not a text.
+Turning on Auto HDR in Windows turns it on as well. There is no switch for turning full screen optimizations off:
+Microsoft added them to make switching out of full screen faster.
+
 ## PowerToys
 
 PowerToys makes its sign-in task again whenever it is opened with "run at startup" on, so `powertoys` also sets its own policy.

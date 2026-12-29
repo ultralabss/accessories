@@ -41,6 +41,8 @@ pub enum Action {
         /// What Windows ships with, used when the switch was on before we first saw it.
         default: Data,
     },
+    /// One item of a text such as `A=1;B=0;` in the user's registry. The other items belong to somebody else.
+    Item { path: &'static str, name: &'static str, item: &'static str, on: &'static str },
     /// Start type of a service: 2 automatic, 3 manual, 4 disabled.
     Service { name: &'static str, on: u32, default: u32 },
     /// A scheduled task to disable. `{user}` is the name of the user; a switch with such a task belongs to a program,
@@ -313,6 +315,13 @@ pub const TWEAKS: &[Tweak] = &[
         text(Root::User, r"Control Panel\Mouse", "MouseThreshold1", "0", Text("6")),
         text(Root::User, r"Control Panel\Mouse", "MouseThreshold2", "0", Text("10")),
     ]),
+    // DirectX 10 and 11 games in a window or without borders get the faster way to the screen. Since Windows 11 22H2.
+    tweak("comfort", "windowedgames", false, Now, 22621, &[Action::Item {
+        path: r"Software\Microsoft\DirectX\UserGpuPreferences",
+        name: "DirectXUserGlobalSettings",
+        item: "SwapEffectUpgradeEnable",
+        on: "1",
+    }]),
     tweak("comfort", "faststartup", false, Restart, 0, &[Action::Reg { root: Root::Machine, path: r"SYSTEM\CurrentControlSet\Control\Session Manager\Power", name: "HiberbootEnabled", on: Num(0), default: Num(1) }]),
     tweak("comfort", "longpaths", false, Restart, 0, &[Action::Reg { root: Root::Machine, path: r"SYSTEM\CurrentControlSet\Control\FileSystem", name: "LongPathsEnabled", on: Num(1), default: Num(0) }]),
 ];
