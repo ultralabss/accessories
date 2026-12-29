@@ -66,6 +66,9 @@
     optMemory: ["Obsadená pamäť", "Memory in use"],
     optBefore: ["predtým", "before"],
     optWait: ["Pracujem. Windows si môže vypýtať povolenie.", "Working. Windows may ask for permission."],
+    optBusy: ["Pracujem", "Working"],
+    optDone: ["Hotovo", "Done"],
+    optDoneRestart: ["Treba reštart", "Restart needed"],
     optCancelled: ["Bez povolenia sa nič nezmenilo.", "Nothing changed without permission."],
     optRestart: ["Všetko sa prejaví po reštarte počítača.", "Everything takes effect after a restart."],
     optNoPoint: ["Bod obnovenia sa nepodarilo vytvoriť, lebo Ochrana systému je asi vypnutá. Zmeny sa dajú vrátiť aj bez neho.", "No restore point could be made, probably because System Protection is off. The changes can be undone without it."],
@@ -145,23 +148,56 @@
     return row("optIndex", tr("optIndex"), [tr("optIndexNote"), items > 400000 ? tr("optIndexBig") : ""].join(" ").trim(), el("span", { class: "v" }, now),
       twice("index", "optIndexRun", () => act("optimize_rebuild_index", {}, () => { toast(tr("optIndexStarted")); askIndex(); })));
   }
+  // A small island at the top while the page works and its own line cannot be seen.
+  const isle = el("button", { id: "isle", type: "button", tabindex: "-1", onclick: () => { if (page !== "optimize") go("optimize"); $("page").scrollTo({ top: 0, behavior: "smooth" }); } },
+    el("span", { class: "spin" }), el("span", { role: "status" }));
+  document.querySelector("main").append(isle);
+  let done = "", doneTimer;
+  function showIsle() {
+    const line = document.querySelector('[data-id="optState"]');
+    const hidden = page !== "optimize" || !line || line.getBoundingClientRect().bottom < $("page").getBoundingClientRect().top + 12;
+    const on = !!data && hidden && (busy || !!done);
+    const text = busy ? tr("optBusy") : done;
+    // While it leaves, it keeps its words.
+    if (on) {
+      if (isle.lastChild.textContent !== text) isle.lastChild.textContent = text;
+      isle.classList.toggle("done", !busy);
+      isle.style.width = isle.lastChild.offsetWidth + 50 + "px";
+    } else isle.style.width = "";
+    isle.classList.toggle("on", on);
+    isle.tabIndex = on ? 0 : -1;
+    isle.setAttribute("aria-hidden", String(!on));
+  }
+  $("page").addEventListener("scroll", showIsle);
+
   /** One change at a time; afterwards the page shows what is really set. */
-  async function act(name, args, done) {
+  async function act(name, args, then) {
     if (busy) return;
     busy = true;
     sure = "";
+    done = "";
+    clearTimeout(doneTimer);
     render();
+    showIsle();
+    // Another page may be opened meanwhile.
+    const watch = setInterval(showIsle, 200);
     let result, failed;
     try {
       result = await call(name, args);
     } catch (e) {
       failed = String(e);
     }
-    busy = false;
     await load();
+    busy = false;
     if (failed) toast(failed === "cancelled" ? tr("optCancelled") : tr("failed") + failed);
-    else done?.(result);
+    else {
+      then?.(result);
+      done = tr(restart ? "optDoneRestart" : "optDone");
+    }
     render();
+    showIsle();
+    doneTimer = setTimeout(() => { done = ""; clearInterval(watch); showIsle(); }, 1800);
+    if (failed) clearInterval(watch);
   }
   /** A button that must be pressed twice. */
   const twice = (id, label, f, cls = "btn") => el("button", {
@@ -230,6 +266,15 @@
     .stat strong { display: block; font-size: 25px; font-weight: 660; letter-spacing: -.025em; line-height: 1.2; font-variant-numeric: tabular-nums; }
     .stat span { color: var(--dim); font-size: 12px; }
     .stat small { display: block; color: var(--dim); font-size: 11.5px; }
+    main { position: relative; }
+    #isle { position: absolute; z-index: 5; top: 10px; left: 50%; width: 32px; height: 32px; display: flex; align-items: center; gap: 9px; padding: 0 9px; overflow: hidden; white-space: nowrap; border-radius: 16px; color: #fff; font-weight: 560;
+      background: linear-gradient(rgba(52,52,56,.72), rgba(22,22,25,.8)); backdrop-filter: blur(18px) saturate(1.6); box-shadow: inset 0 0 0 .5px rgba(255,255,255,.2), inset 0 1px 0 rgba(255,255,255,.18), 0 6px 20px rgba(0,0,0,.28);
+      opacity: 0; visibility: hidden; transform: translate(-50%, -48px) scale(.7); transition: transform .45s cubic-bezier(.3,1.3,.45,1), width .45s cubic-bezier(.3,1.2,.45,1), opacity .2s, visibility 0s .45s; }
+    #isle.on { opacity: 1; visibility: visible; transform: translate(-50%, 0); transition-delay: 0s; }
+    #isle > span:last-child { flex: none; }
+    .spin { flex: none; width: 14px; height: 14px; border-radius: 50%; border: 2px solid rgba(255,255,255,.25); border-top-color: #fff; animation: spin .8s linear infinite; }
+    #isle.done .spin { width: 6px; height: 11px; margin: -4px 4px 0; border: solid #30d158; border-width: 0 2.2px 2.2px 0; border-radius: 1px; animation: none; rotate: 45deg; }
+    @keyframes spin { to { rotate: 1turn; } }
     .info.basic { color: var(--accent); opacity: 1; }
     .info.basic svg { width: 13px; height: 13px; fill: currentColor; stroke-linejoin: round; }`));
 }
