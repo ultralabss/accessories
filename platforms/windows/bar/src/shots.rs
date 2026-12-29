@@ -1,0 +1,214 @@
+//! Puts the bar, dock and panels over a picture of a desktop, for visual review.
+use crate::{bar, config::Edge, dock::*, draw::*, gfx::*, pop::*, status::*, surface::*, tray::Icon, weather::*};
+use std::collections::HashMap;
+use windows::{core::Result, Win32::Foundation::*};
+
+const S: f32 = 1.5;
+
+/// A plain coloured app icon.
+fn app_icon(n: usize) -> (u32, u32, Vec<u8>) {
+    let c = [[0x35, 0x9c, 0xff], [0x30, 0xc4, 0x6a], [0xff, 0x7a, 0x3c], [0xc0, 0x5c, 0xf0], [0xf2, 0x48, 0x5c], [0x28, 0xb8, 0xc8], [0xf5, 0xb8, 0x2e], [0x5a, 0x62, 0x70]][n % 8];
+    let mut px = vec![0u8; 128 * 128 * 4];
+    for y in 0..128 {
+        for x in 0..128 {
+            let q = |v: i32| ((v - 64).abs() as f32 - 28.0).max(0.0);
+            let d = q(x).hypot(q(y)) - 30.0;
+            let a = (0.5 - d).clamp(0.0, 1.0);
+            let ring = ((x as f32 - 64.0).hypot(y as f32 - 64.0) - 20.0).abs() < 5.0;
+            for k in 0..3 {
+                let v = if ring { 255.0 } else { c[2 - k] as f32 * (1.12 - y as f32 / 420.0) };
+                px[((y * 128 + x) * 4) as usize + k] = (v.min(255.0) * a) as u8;
+            }
+            px[((y * 128 + x) * 4) as usize + 3] = (a * 255.0) as u8;
+        }
+    }
+    (128, 128, px)
+}
+
+struct Desk {
+    w: u32,
+    h: u32,
+    back: Vec<u8>,
+    px: Vec<u8>,
+}
+impl Desk {
+    fn surface(&self, a: [f32; 4], light: f32) -> Result<Surface> {
+        let area = RECT { left: (a[0] * S) as i32, top: (a[1] * S) as i32, right: ((a[0] + a[2]) * S) as i32, bottom: ((a[1] + a[3]) * S) as i32 };
+        let mut s = Surface::new(HWND::default());
+        let mut g = Gfx::new(Target::Offscreen, width(area) as u32, height(area) as u32)?;
+        let mut cut = vec![];
+        for y in area.top..area.bottom {
+            let i = ((y as u32 * self.w + area.left as u32) * 4) as usize;
+            cut.extend_from_slice(&self.back[i..i + width(area) as usize * 4]);
+        }
+        g.set_background(&cut);
+        (s.area, s.s, s.ink, s.light) = (area, S, Some(Ink::new(g, S)), Spring::at(light));
+        Ok(s)
+    }
+    fn put(&mut self, s: &Surface) -> Result<()> {
+        let o = s.ink.as_ref().unwrap().g.read_back()?;
+        let w = width(s.area) as usize;
+        for (n, p) in o.chunks(4).enumerate() {
+            let i = ((s.area.top as usize + n / w) * self.w as usize + s.area.left as usize + n % w) * 4;
+            for k in 0..3 {
+                self.px[i + k] = (p[k] as u32 + self.px[i + k] as u32 * (255 - p[3] as u32) / 255).min(255) as u8;
+            }
+        }
+        Ok(())
+    }
+}
+
+pub fn run(dir: &str) -> Result<()> {
+    unsafe { windows::Win32::System::Ole::OleInitialize(None)? };
+    let hour = |hour, temp, s: &str| Hour { hour, temp, symbol: s.into() };
+    let tray = (0..4).map(|i| Icon { hwnd: i, uid: 1, tip: "Discord".into(), px: Some(app_icon(i as usize + 3)), ..Default::default() }).collect();
+    let m = bar::Model {
+        sk: true,
+        tray,
+        open: true,
+        lang: Some("SLK".into()),
+        status: Status { net: Net::Cable, wifi: None, bluetooth: Some(true), devices: vec![("AirPods Pro".into(), true), ("MX Master 3S".into(), true), ("Xbox Wireless Controller".into(), false)], mic_muted: Some(false), dark: true, vpn: None, airplane: Some(false), outputs: ["Slúchadlá (Razer Barracuda X Chroma)", "LG ULTRAGEAR (NVIDIA High Definition Audio)", "Reproduktory (Realtek)"].iter().enumerate().map(|(i, n)| crate::output::Output { id: String::new(), name: n.to_string(), on: i == 0 }).collect() },
+        volume: Some((0.62, false)),
+        battery: None,
+        weather: Some(Weather::Ready(vec![hour(0, -2.0, "partlycloudy_night"), hour(1, -2.4, "partlycloudy_night"), hour(2, -3.0, "clearsky_night"), hour(3, -3.0, "fog"), hour(4, -1.0, "cloudy"), hour(5, 0.4, "lightsnow"), hour(6, 1.0, "rain")])),
+        date: "Ut 29 12".into(),
+        time: "00:52".into(),
+    };
+    let icons: HashMap<String, _> = (0..9).map(|i| (i.to_string(), app_icon(i))).collect();
+    let item = |t: &str, on, off, sub: bool| crate::pop::Item { id: 0, text: t.into(), on, off, sub: if sub { vec![Default::default()] } else { vec![] } };
+    let menu = vec![item("Razer Central", false, false, false), item("Razer Cortex", false, false, true), item("Razer Axon", true, false, false), item("", false, false, false), item("Check for Updates", false, true, false), item("Exit All Apps", false, false, false)];
+    let cases: [(&str, Edge, bool, bool, bool, f32, Option<Content>); 9] = [
+        ("corner", Edge::Bottom, false, false, true, 1.0, Some(Content::Control)),
+        ("rest", Edge::Bottom, false, false, true, 0.0, Some(Content::Weather)),
+        ("solid", Edge::Bottom, false, false, false, 1.0, Some(Content::Bluetooth)),
+        ("attached", Edge::Bottom, false, true, true, 0.0, Some(Content::Outputs)),
+        ("dock", Edge::Bottom, true, false, true, 1.0, Some(Content::Control)),
+        ("left", Edge::Left, true, false, true, 1.0, Some(Content::Weather)),
+        ("right", Edge::Right, true, false, true, 0.0, Some(Content::Menu(menu))),
+        ("rightcorner", Edge::Right, false, false, true, 1.0, None),
+        ("grow", Edge::Bottom, false, false, true, 0.5, None),
+    ];
+    // Every icon once, large enough to see a mistake.
+    let sheet = Ink::new(Gfx::new(Target::Offscreen, 960, 400)?, 1.0);
+    let all = [crate::icons::WIFI, crate::icons::WIFI_OFF, crate::icons::ETHERNET_PORT, crate::icons::UNPLUG, crate::icons::VOLUME_2, crate::icons::VOLUME_1, crate::icons::VOLUME, crate::icons::VOLUME_X, crate::icons::BLUETOOTH, crate::icons::BLUETOOTH_OFF, crate::icons::BLUETOOTH_CONNECTED, crate::icons::SEARCH, crate::icons::SLIDERS_HORIZONTAL, crate::icons::CHEVRON_LEFT, crate::icons::CHEVRON_RIGHT, crate::icons::SUN, crate::icons::MOON, crate::icons::CLOUD, crate::icons::CLOUD_SUN, crate::icons::CLOUD_MOON, crate::icons::CLOUD_RAIN, crate::icons::CLOUD_DRIZZLE, crate::icons::CLOUD_SNOW, crate::icons::CLOUD_LIGHTNING, crate::icons::CLOUD_FOG, crate::icons::MAP_PIN, crate::icons::MIC, crate::icons::MIC_OFF, crate::icons::LAYOUT_GRID, crate::icons::PLANE, crate::icons::SHIELD_CHECK, crate::icons::SUNSET, crate::icons::PERSON, crate::icons::SHARE, crate::icons::LOCK, crate::icons::SETTINGS, crate::icons::CHECK, crate::icons::SPEAKER, crate::icons::CAMERA];
+    sheet.g.frame(consts(Shape { rect: [0.0, 0.0, 960.0, 400.0], r: 0.0, alpha: 1.0, ..Default::default() }, 1.0, 0.0, 0.0), true, |_| {
+        for (n, p) in all.into_iter().enumerate() {
+            sheet.icon(p, ((n % 10) as f32 * 96.0 + 48.0, (n / 10) as f32 * 96.0 + 48.0), 64.0, 4.0, WHITE, 1.0);
+        }
+    })?;
+    let mut f = b"P6 960 400 255\n".to_vec();
+    f.extend(sheet.g.read_back()?.chunks(4).flat_map(|p| [p[2], p[1], p[0]]));
+    std::fs::write(format!("{dir}/out-icons.ppm"), f).unwrap();
+
+    for back in ["dark", "light"] {
+        let (w, h, px) = decode_pixels(&std::fs::read(format!("{dir}/{back}.png")).expect("background"), None)?;
+        let light = (back == "light") as u8 as f32;
+        for (name, edge, beside, attached, glass, z, panel) in &cases {
+            let mut d = Desk { w, h, back: px.clone(), px: px.clone() };
+            let (sw, sh, g) = (w as f32 / S, h as f32 / S, *glass as u8 as f32);
+            let upright = *edge != Edge::Bottom;
+            let long = if upright { sh } else { sw };
+            let (depth, size) = (174.0, 48.0f32);
+            let mut t = size + PAD * 2.0;
+            let form = match (beside, upright) {
+                (false, _) => bar::Form::Line,
+                (_, false) => bar::Form::Row(t),
+                _ => bar::Form::Column(t),
+            };
+            let ink = d.surface([0.0, 0.0, 10.0, 10.0], 0.0)?;
+            let measure = |s: &str, z, b| ink.ink.as_ref().unwrap().g.text_width(s, z, b);
+            let l = bar::layout(&m, form, if upright && *beside { sh * 0.5 } else { sw / 2.0 - 150.0 }, measure);
+            let bl = if upright && *beside { l.size.1 } else { l.size.0 };
+
+            let mut cells = vec![Cell::new(Kind::Start, "s".into(), String::new())];
+            cells.extend((0..8).map(|i| Cell::new(Kind::App(i), i.to_string(), i.to_string())));
+            cells.push(Cell::new(Kind::Divider, "d".into(), String::new()));
+            cells.push(Cell::new(Kind::Bin, "b".into(), "8".into()));
+            cells.iter_mut().for_each(|c| c.grow = Spring::at(1.0));
+            for i in [1, 2, 4, 8] {
+                cells[i].running = 1;
+            }
+            cells[2].active = true;
+            let size = fit(size, 10, 1, long - if *beside { bl + GAP } else { 0.0 } - 24.0 - swell(size));
+            if !upright {
+                t = size + PAD * 2.0;
+            }
+            let len = arrange(&mut cells, size, true);
+            let mid = long / 2.0 - if *beside { (bl + GAP) / 2.0 } else { 0.0 };
+            let stand = Stand { edge: *edge, mid, depth, size };
+            cells[4].mag = Spring::at(*z);
+            let lens = lens(&cells, size, len);
+            let area = |dep: f32| match edge {
+                Edge::Bottom => [0.0, sh - dep, sw, dep],
+                Edge::Left => [0.0, 0.0, dep, sh],
+                Edge::Right => [sw - dep, 0.0, dep, sh],
+            };
+            let s = d.surface(area(depth), light)?;
+            let shape = Shape { rect: stand.glass(&lens), r: (size * 0.24 + PAD).max(20.0), attached: false, alpha: 1.0, tint: 0.0 };
+            s.frame(shape, g, true, |i, li| {
+                i.view(View::NONE);
+                crate::dock::draw(&s, i, &Scene { cells: &cells, lens: &lens, stand, icons: &icons, drag: None }, li)
+            })?;
+            d.put(&s)?;
+
+            // The bar and its panel.
+            let from = mid + lens.to + GAP;
+            let (barea, r) = match (beside, edge) {
+                (false, _) => {
+                    let y = if *attached { 0.0 } else { 8.0 };
+                    ([sw / 2.0 + 40.0, 0.0, sw / 2.0 - 40.0, 64.0], [sw / 2.0 - 48.0 - bl, y, bl, bar::LINE])
+                }
+                (_, Edge::Bottom) => (area(depth), [from, depth - GAP - t, bl, t]),
+                (_, Edge::Left) => (area(depth), [GAP, from, t, bl]),
+                (_, Edge::Right) => (area(depth), [depth - GAP - t, from, t, bl]),
+            };
+            let s = d.surface(barea, light)?;
+            let shape = Shape { rect: r, r: if form == bar::Form::Line { 16.0 } else { 20.0 }, attached: *attached, alpha: 1.0, tint: 0.35 };
+            s.frame(shape, g, true, |i, li| {
+                i.view(View::NONE);
+                bar::draw(&s, i, &m, &l, form, (r[0], r[1]), Some((bar::Hit::Control, 1.0)), li, 1.0)
+            })?;
+            d.put(&s)?;
+
+            let mut pops = vec![];
+            if let Some(c) = panel {
+                let (pw, ph, pr) = c.size(&m, measure);
+                let at = match (beside, edge) {
+                    (false, _) => [sw - pw - 20.0, 48.0, pw, ph],
+                    (_, Edge::Bottom) => [sw - pw - 60.0, sh - t - GAP - 10.0 - ph, pw, ph],
+                    (_, Edge::Left) => [t + GAP + 10.0, sh - ph - 60.0, pw, ph],
+                    _ => [sw - t - GAP - 10.0 - pw, sh - ph - 60.0, pw, ph],
+                };
+                pops.push((c.clone(), at, pr, Some(Act::Bluetooth)));
+            }
+            if *z > 0.0 {
+                let c = if *name == "corner" { Content::Preview(vec![(1, "Zápisnica.docx – Word".into(), 1.6), (2, "Faktúra 2026 december konečná – Word".into(), 1.3)], "Word".into()) } else { Content::Label("Prehliadač".into()) };
+                let (pw, ph, pr) = c.size(&m, measure);
+                let (a, k) = lens.cells[4];
+                let far = GAP + PAD + size * k + 12.0;
+                let at = match edge {
+                    Edge::Bottom => [mid + a - pw / 2.0, sh - far - ph, pw, ph],
+                    Edge::Left => [far, mid + a - ph / 2.0, pw, ph],
+                    Edge::Right => [sw - far - pw, mid + a - ph / 2.0, pw, ph],
+                };
+                pops.push((c, at, pr, Some(Act::Window(0))));
+            }
+            for (c, at, pr, hot) in pops {
+                let e = 24.0f32;
+                let (x, y) = ((at[0] - e).max(0.0), (at[1] - e).max(0.0));
+                let s = d.surface([x, y, (at[2] + 2.0 * e).min(sw - x), (at[3] + 2.0 * e).min(sh - y)], light)?;
+                let label = matches!(c, Content::Label(_));
+                let shape = Shape { rect: [at[0] - x, at[1] - y, at[2], at[3]], r: pr, attached: false, alpha: 1.0, tint: if label { 0.3 } else { 1.0 } };
+                s.frame(shape, g, true, |i, li| {
+                    i.view(View { k: 1.0, x: at[0] - x, y: at[1] - y });
+                    crate::pop::draw(i, &c, &m, (at[2], at[3]), hot, li, 1.0, true)
+                })?;
+                d.put(&s)?;
+            }
+            let mut f = format!("P6 {} {} 255\n", d.w, d.h).into_bytes();
+            f.extend(d.px.chunks(4).flat_map(|p| [p[2], p[1], p[0]]));
+            std::fs::write(format!("{dir}/out-{back}-{name}.ppm"), f).unwrap();
+        }
+    }
+    Ok(())
+}
