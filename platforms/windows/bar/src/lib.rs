@@ -1739,7 +1739,14 @@ impl App {
             WM_LBUTTONDBLCLK => {
                 if let Some(Hit::Tray(i)) = self.bar_hit() {
                     if let Some(i) = self.d.tray.get(i) {
-                        tray::click(i, false, true);
+                        if self.cfg.tray_glass && steam::ready(i) {
+                            // The first click has brought our menu, or is about to.
+                            self.tray_icon = None;
+                            self.panel.close();
+                            steam::window();
+                        } else {
+                            tray::click(i, false, true);
+                        }
                     }
                 }
             }
@@ -2207,7 +2214,8 @@ impl App {
         if let (Menu::Tray(icon, _) | Menu::Short(icon), [n]) = (&m.menu, &m.path[..]) {
             // The last entries belong to the icons this one stands for.
             if let Some(i) = (n + icon.also.len()).checked_sub(m.items.len()).and_then(|k| icon.also.get(k)) {
-                return tray::click(i, false, false);
+                self.tray_icon = Some(i.clone());
+                return traymenu::click(i.clone(), &self.tray_tx);
             }
         }
         match m.menu {
