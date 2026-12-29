@@ -21,6 +21,8 @@ const TEXT = {
   dock_zoom: ["Zväčšiť ikonu pod myšou", "Magnify the icon under the pointer"],
   dock_preview: ["Náhľad okna", "Window preview"],
   dock_previewNote: ["Ukáže sa po dlhšom podržaní myši na appke, s názvom pod ním. Bez neho vidno len názov.", "Appears when the pointer rests on an app, with the name below it. Without it only the name is shown."],
+  dock_desktop: ["Ukázať plochu klikom vedľa docku", "Click beside the dock to show the desktop"],
+  dock_desktopNote: ["Ďalší klik alebo Esc vráti okná na miesto.", "Another click or Esc brings the windows back."],
   bar: ["Horná lišta", "Top bar"],
   barNote: ["Ikony appiek, počasie, Bluetooth, hľadanie, ovládanie, dátum a čas.", "App icons, weather, Bluetooth, search, controls, date and time."],
   bar_place: ["Umiestnenie ikon", "Icon position"],
@@ -103,7 +105,7 @@ const TEXT = {
   hover: ["Roztiahnuť pri prejdení myšou", "Expand when the pointer is over it"],
   hoverNote: ["Ak je vypnuté, island sa otvorí kliknutím.", "When off, the island opens with a click."],
   fullscreen: ["Skryť pri appke na celú obrazovku", "Hide while an app is full screen"],
-  fullscreenNote: ["Skryje island, dock aj lištu. Ukážu sa, keď podržíš Alt a prídeš k nim myšou. Kláves Windows appku minimalizuje.", "Hides the island, dock and bar. Hold Alt and move the mouse to them to show them. The Windows key minimizes the app."],
+  fullscreenNote: ["Skryje island, dock aj lištu. Ukážu sa, keď podržíš Alt a prídeš k nim myšou. Kláves Windows appku minimalizuje. V hrách v exkluzívnom režime Alt nič nerobí.", "Hides the island, dock and bar. Hold Alt and move the mouse to them to show them. The Windows key minimizes the app. In games with exclusive full screen, Alt does nothing."],
 
   newAlarm: ["Nový budík", "New alarm"],
   add: ["Pridať", "Add"],

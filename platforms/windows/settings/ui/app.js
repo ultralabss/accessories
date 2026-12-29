@@ -1,5 +1,5 @@
 "use strict";
-const DEFAULTS = { style: "glass", lang: "auto", settings_theme: "auto", accent: "blue", music: "1", volume: "1", power: "1", headset: "1", sounds: "glass", dock: "1", dock_pos: "bottom", dock_size: "48", dock_zoom: "1", dock_preview: "1", bar: "1", bar_place: "corner", bar_date: "ddd dd MM", weather: "1", taskbar: "hide", block: "1", win_round: "1", win_buttons: "left", win_grow: "1", hover: "1", fullscreen_hide: "1", placement: "floating", visibility: "always", shelf_hotkey: "Win+Shift+Z", alarms: "" };
+const DEFAULTS = { style: "glass", lang: "auto", settings_theme: "auto", accent: "blue", music: "1", volume: "1", power: "1", headset: "1", sounds: "glass", dock: "1", dock_pos: "bottom", dock_size: "48", dock_zoom: "1", dock_preview: "1", dock_desktop: "1", bar: "1", bar_place: "corner", bar_date: "ddd dd MM", weather: "1", taskbar: "hide", block: "1", win_round: "1", win_buttons: "left", win_grow: "1", hover: "1", fullscreen_hide: "1", placement: "floating", visibility: "always", shelf_hotkey: "Win+Shift+Z", alarms: "" };
 const $ = id => document.getElementById(id);
 const systemDark = matchMedia("(prefers-color-scheme: dark)");
 let state, page = "general", recording = false;
@@ -343,7 +343,7 @@ const PAGES = {
   desk: {
     color: "#34c759",
     icon: '<rect x="2" y="2.8" width="12" height="10.4" rx="2.2"/><rect class="f" x="4.6" y="9.2" width="6.8" height="2.2" rx="1.1"/>',
-    finds: ["dock", "dock_pos", "dock_size", "dock_zoom", "dock_preview", "bar", "bar_place", "bar_date", "weather", "taskbar", "block"],
+    finds: ["dock", "dock_pos", "dock_size", "dock_zoom", "dock_preview", "dock_desktop", "bar", "bar_place", "bar_date", "weather", "taskbar", "block"],
     body: () => {
       const dock = val("dock") === "1", bar = val("bar") === "1";
       const dates = ["ddd dd MM", "ddd d MMM", "dddd d. MMMM", "d. M. yyyy"];
@@ -352,7 +352,7 @@ const PAGES = {
         card(screen(), flag("dock", "dock"), ...(dock ? [
           row("dock_pos", tr("dock_pos"), null, menu("dock_pos", tr("dock_pos"), [["bottom", tr("bottom")], ["left", tr("left")], ["right", tr("right")]])),
           row("dock_size", tr("dock_size"), null, slider("dock_size", tr("dock_size"), 28, 80)),
-          flag("dock_zoom", "dock_zoom"), flag("dock_preview", "dock_preview", "dock_previewNote")] : [])),
+          flag("dock_zoom", "dock_zoom"), flag("dock_preview", "dock_preview", "dock_previewNote"), flag("dock_desktop", "dock_desktop", "dock_desktopNote")] : [])),
         card(flag("bar", "bar", "barNote"), ...(bar ? [
           row("bar_place", tr("bar_place"), null, menu("bar_place", tr("bar_place"), [["corner", tr("corner")], ["island", tr("nextIsland")], ...(dock ? [["dock", tr("nextDock")]] : [])], place())),
           row("bar_date", tr("bar_date"), null, menu("bar_date", tr("bar_date"), dates.map(f => [f, sampleDate(f)]))),
