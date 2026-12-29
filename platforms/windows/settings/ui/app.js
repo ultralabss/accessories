@@ -1,5 +1,5 @@
 "use strict";
-const DEFAULTS = { style: "glass", lang: "auto", settings_theme: "auto", accent: "windows", music: "1", volume: "1", power: "1", headset: "1", mic: "1", sharing: "1", vpn: "1", sounds: "glass", dock: "1", dock_pos: "bottom", dock_size: "48", dock_zoom: "1", dock_preview: "1", dock_desktop: "1", desktop_menu: "1", bar: "1", bar_place: "corner", bar_date: "ddd dd MM", weather: "1", taskbar: "hide", block: "1", control_center: "own", tray_menus: "1", win_mac: "1", win_round: "1", win_buttons: "left", win_grow: "1", win_glass: "1", tree_scroll: "1", win_open: "normal", search_look: "mac", dock_look: "floating", tray_icons: "row", control_look: "mac", dock_bin: "1", dock_downloads: "1", app_menu: "1", desktop: "1", desktop_menu: "1", desktop_sort: "", search: "1", search_key: "1", search_files: "1", search_web: "1", search_clip: "1", hover: "1", fullscreen_hide: "1", placement: "floating", visibility: "always", shelf_hotkey: "Win+Shift+Z", alarms: "" };
+const DEFAULTS = { style: "glass", lang: "auto", settings_theme: "auto", accent: "windows", music: "1", volume: "1", power: "1", headset: "1", mic: "1", sharing: "1", vpn: "1", sounds: "glass", dock: "1", dock_pos: "bottom", dock_size: "48", dock_zoom: "1", dock_preview: "1", dock_desktop: "1", desktop_menu: "1", bar: "1", bar_place: "corner", bar_date: "ddd dd MM", weather: "1", taskbar: "hide", block: "1", control_center: "own", tray_menus: "1", win_mac: "1", win_round: "1", win_buttons: "left", win_grow: "1", win_glass: "1", tree_scroll: "1", win_open: "normal", search_look: "mac", dock_look: "floating", tray_icons: "row", control_look: "mac", dock_bin: "1", dock_downloads: "1", app_menu: "1", files: "1", desktop: "1", desktop_menu: "1", desktop_sort: "", search: "1", search_key: "1", search_files: "1", search_web: "1", search_clip: "1", hover: "1", fullscreen_hide: "1", placement: "floating", visibility: "always", shelf_hotkey: "Win+Shift+Z", alarms: "" };
 const $ = id => document.getElementById(id);
 const systemDark = matchMedia("(prefers-color-scheme: dark)");
 let state, page = "general", recording = false;
@@ -482,6 +482,13 @@ const PAGES = {
       card(flag("search", "search_on")),
       ...(val("search") === "1" ? [card(row("search_look", tr("search_look"), null, segments("search_look", tr("search_look"), MAC_WINDOWS)), flag("search_key", "search_key", "search_keyNote"), flag("search_files", "search_files", "search_filesNote"), flag("search_clip", "search_clip", "search_clipNote"), flag("search_web", "search_web", "search_webNote"))] : []),
     ],
+  },
+  files: {
+    color: "#0a84ff",
+    icon: '<path d="M2 5.2c0-1 .7-1.7 1.7-1.7h2.6l1.5 1.6h4.5c1 0 1.7.7 1.7 1.7v4.4c0 1-.7 1.7-1.7 1.7H3.7c-1 0-1.7-.7-1.7-1.7z"/>',
+    finds: ["files_open"],
+    intro: true,
+    body: () => [card(row("files_open", tr("files_open"), null, el("button", { class: "btn", onclick: () => change("open_files") }, tr("openIt"))))],
   },
   alarms: {
     color: "#ff9500",

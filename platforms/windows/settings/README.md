@@ -69,6 +69,7 @@ message `UltraAccessories.SettingsChanged`; the others then reread the file.
 | `win_buttons` | `left`, `right`, `off`: Mac-style buttons |
 | `win_grow` | `1`, `0`: own animation of the yellow and green buttons |
 | `search` | `1`, `0`: the search box |
+| `files` | `1`, `0`: the dock, bar and search open folders in our file manager (`--files <folder>`), or in Explorer |
 | `search_look` | `mac`, `windows` |
 | `dock_look` | `floating`, `full`: full width at the edge |
 | `dock_bin`, `dock_downloads` | `1`, `0`: the bin and the newest download in the dock |
