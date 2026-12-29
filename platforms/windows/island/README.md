@@ -14,7 +14,7 @@ From Linux: install `gcc-mingw-w64-x86-64`, then
 - `lib.rs` windows, input, states and animation
 - `view.rs` layout and drawing of every state
 - `gfx.rs`, `glass.hlsl` Direct3D/Direct2D renderer and the glass shader
-- `capture.rs` desktop behind the glass (Desktop Duplication)
+- `capture.rs` desktop behind the glass (the Windows magnifier, which leaves our own windows out, woken by Desktop Duplication)
 - `media.rs`, `audio.rs` media session, volume and output level
 - `shelf.rs`, `files.rs` files kept in the island, drag and drop, Explorer selection, clipboard
 - `headset/` battery of wireless headphones: `models.rs` table of receivers and Logitech, `razer.rs` Barracuda family, `hid.rs` device access, `airpods.rs` broadcasts of AirPods and Beats, `mod.rs` Bluetooth and status files
@@ -82,4 +82,4 @@ Played when headphones or the computer start or stop charging, a battery falls t
 ## Notes
 
 Settings, the drawer list and the log are in `%APPDATA%\Ultra Accessories`.
-In the glass style the island is excluded from screenshots, because it has to read the desktop behind itself.
+The island is visible to others in shared screens and recordings. Only where the magnifier does not work, which `island.log` says, the glass style hides it from every capture and shows it for a moment for a screenshot.

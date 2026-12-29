@@ -366,13 +366,13 @@ impl App {
         // Reading the picture of a running game would slow both down, so over one the glass is plain.
         let read = self.d.glass && self.screen == State::Shown;
         // Glass reads the desktop, so its own windows must be left out of the picture.
-        let affinity = if read { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE };
+        let affinity = capture::affinity(read);
         let ok = unsafe {
             // The input window is practically invisible, so only the drawn one matters.
             let _ = SetWindowDisplayAffinity(self.input, affinity);
-            SetWindowDisplayAffinity(self.render, affinity).is_ok()
+            SetWindowDisplayAffinity(self.render, affinity).is_ok() || !capture::hides()
         };
-        if ok && read {
+        if ok && read && capture::hides() {
             // The next pictures of the desktop are already without the island.
             for _ in 0..2 {
                 let _ = unsafe { DwmFlush() };
@@ -643,7 +643,7 @@ config::set("style", if glass { "glass" } else { "solid" });
 
     /// Lets a screenshot see the island. The glass keeps its last picture of the desktop meanwhile.
     fn expose(&mut self) {
-        if self.d.glass && self.screen == State::Shown {
+        if self.d.glass && self.screen == State::Shown && capture::hides() {
             capture::stop();
             unsafe {
                 let _ = SetWindowDisplayAffinity(self.render, WDA_NONE);
