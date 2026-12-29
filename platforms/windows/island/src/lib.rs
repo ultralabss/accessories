@@ -48,6 +48,8 @@ use windows::{
     },
 };
 
+/// After a full screen, until the glass looks at the desktop again.
+const CALM: Duration = Duration::from_millis(250);
 const WM_BACKGROUND: u32 = WM_APP + 1;
 const WM_MEDIA: u32 = WM_APP + 2;
 const WM_VOLUME: u32 = WM_APP + 3;
@@ -299,6 +301,9 @@ struct App {
     art_id: u32,
     /// Tells when something covers the whole screen and when the island is called back.
     watch: fullscreen::Watch,
+    follow: fullscreen::Follow,
+    /// When the glass looks at the desktop again after a full screen.
+    style_at: Option<Instant>,
     screen: State,
     checked: Instant,
     /// The picture is hidden, after the island has left the screen.
@@ -403,6 +408,8 @@ impl App {
             timer: None,
             art_id: 0,
             watch: Default::default(),
+            follow: Default::default(),
+            style_at: None,
             screen: State::Shown,
             checked: Instant::now(),
             off: false,
@@ -428,7 +435,7 @@ impl App {
 
     fn apply_style(&mut self) {
         self.glass.to = self.d.glass as u8 as f32;
-        self.exposed = None;
+        (self.exposed, self.style_at) = (None, None);
         capture::stop();
         // Reading the picture of a running game would slow both down, so over one the glass is plain.
         let read = self.d.glass && self.screen == State::Shown;
@@ -566,7 +573,13 @@ config::set("style", if glass { "glass" } else { "solid" });
             }
             self.raise(self.render);
         }
-        self.apply_style();
+        if new == State::Shown && self.d.glass {
+            // Graphics made just now would hold up the program that is still changing its size.
+            self.style_at = Some(Instant::now() + CALM);
+            self.dirty = true;
+        } else {
+            self.apply_style();
+        }
         self.retarget();
     }
 
@@ -719,6 +732,7 @@ config::set("style", if glass { "glass" } else { "solid" });
                 let _ = SetWindowDisplayAffinity(self.render, WDA_NONE);
                 let _ = SetWindowDisplayAffinity(self.input, WDA_NONE);
             }
+            self.style_at = None;
             self.exposed = Some(Instant::now() + Duration::from_secs_f32(snap::SECONDS));
         }
     }
@@ -1488,13 +1502,20 @@ config::set("style", if glass { "glass" } else { "solid" });
                 (self.d.volume, self.d.muted) = v;
             }
         }
-        if self.moved.is_some_and(|t| now >= t) {
+        if self.moved.is_some_and(|t| now >= t) && self.hidden() {
+            // A game has a mode of its own; building everything anew for it would slow down both ways.
+            self.moved = Some(now + Duration::from_millis(500));
+        } else if self.moved.is_some_and(|t| now >= t) {
             self.moved = None;
             if place() != (self.area, self.scale) {
                 self.relocate()?;
             }
         }
-        self.check_screen(false);
+        let news = if self.cfg.fullscreen_hide { self.follow.look(now) } else { None };
+        self.check_screen(news == Some(true));
+        if self.style_at.is_some_and(|t| t <= now) {
+            self.apply_style();
+        }
         self.step_slide(now)?;
         if self.dots.is_some_and(|(_, t)| now - t >= HOLD) {
             self.split_pages();
@@ -1655,7 +1676,10 @@ config::set("style", if glass { "glass" } else { "solid" });
             wait = wait.min(Duration::from_millis(30));
         }
         if self.cfg.fullscreen_hide {
-            wait = wait.min(if self.screen == State::Shown { Duration::from_secs(1) } else { POLL });
+            wait = wait.min(if self.screen == State::Shown && news.is_none() { Duration::from_secs(1) } else { POLL });
+        }
+        if let Some(t) = self.style_at {
+            wait = wait.min(t.saturating_duration_since(now));
         }
         if let Some(t) = self.moved {
             wait = wait.min(t.saturating_duration_since(now));

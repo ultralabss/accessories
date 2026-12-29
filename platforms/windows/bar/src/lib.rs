@@ -124,6 +124,8 @@ const WM_MEDIA: u32 = WM_APP + 15;
 const WM_NOTES: u32 = WM_APP + 16;
 const WM_DAYS: u32 = WM_APP + 17;
 const WM_BADGE: u32 = WM_APP + 18;
+/// After a full screen, until the glass looks at the desktop again.
+const CALM: Duration = Duration::from_millis(250);
 
 pub fn data_dir() -> PathBuf {
     let d = PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("Ultra Accessories");
@@ -551,6 +553,9 @@ struct App {
     /// What a program in full screen means for the bar and for the dock.
     room: [State; 2],
     watch: [fullscreen::Watch; 2],
+    follow: fullscreen::Follow,
+    /// When the glass looks at the desktop again after a full screen.
+    style_at: Option<Instant>,
     watched: Instant,
     pace: Pace,
     /// In charge of the bar and the dock while they are out over a program in full screen.
@@ -685,6 +690,8 @@ impl App {
             came: vec![],
             room: Default::default(),
             watch: Default::default(),
+            follow: Default::default(),
+            style_at: None,
             watched: Instant::now(),
             pace: Pace::default(),
             slide: Default::default(),
@@ -1001,7 +1008,7 @@ impl App {
 
     /// Glass reads the desktop, so its own windows must be left out of the picture.
     fn apply_style(&mut self) {
-        self.exposed = None;
+        (self.exposed, self.style_at) = (None, None);
         capture::stop();
         let mode = capture::affinity(self.cfg.glass);
         let ok = self.affinity(mode) || !capture::hides();
@@ -1019,8 +1026,11 @@ impl App {
                 self.plain_glass();
             }
         } else if !self.hidden() && (self.cfg.bar || self.cfg.dock) {
-            for _ in 0..2 {
-                let _ = unsafe { DwmFlush() };
+            if capture::hides() {
+                // The next pictures of the desktop are already without us.
+                for _ in 0..2 {
+                    let _ = unsafe { DwmFlush() };
+                }
             }
             let all = [&self.bar, &self.dock, &self.tip.surface, &self.panel.surface, &self.side.surface];
             // Unused ones have no size; a harmless corner stands in, their bit is never set.
@@ -1050,6 +1060,7 @@ impl App {
         if capture::hides() && self.cfg.glass && !self.hidden() {
             capture::stop();
             self.affinity(WDA_NONE);
+            self.style_at = None;
             self.exposed = Some(Instant::now() + Duration::from_secs_f32(snap::SECONDS));
         }
     }
@@ -3046,7 +3057,11 @@ impl App {
                 self.show_windows();
                 self.dirty_all();
             }
-            if was.0 != self.hidden() || full != self.full() {
+            if full && !self.full() && self.cfg.glass {
+                // Graphics made just now would hold up the program that is still changing its size.
+                // Until then the glass shows what was there before.
+                self.style_at = Some(Instant::now() + CALM);
+            } else if was.0 != self.hidden() || full != self.full() {
                 self.apply_style();
             }
             if !self.room.contains(&State::Called) {
@@ -3116,6 +3131,9 @@ impl App {
     /// Explorer sometimes gives the room of our strips back to the windows.
     fn check_strips(&mut self) {
         if self.full() || self.strips_hold() {
+            if self.forgot >= 2 && !self.full() {
+                log("our strips are free again");
+            }
             self.forgot = 0;
             return;
         }
@@ -3283,11 +3301,19 @@ impl App {
             self.room_later = (old, late.into_iter().filter(|h| !self.give_room(*h, old)).collect());
             watch::at("tick", 1);
         }
-        if self.full() {
-            if self.watched.elapsed() >= fullscreen::POLL {
+        let news = self.follow.look(now);
+        if self.full() || news.is_some() {
+            if news == Some(true) || self.watched.elapsed() >= fullscreen::POLL {
                 self.check_fullscreen();
             }
             wait = wait.min(fullscreen::POLL);
+        }
+        if let Some(t) = self.style_at {
+            if t <= now {
+                self.apply_style();
+            } else {
+                wait = wait.min(due(t));
+            }
         }
         if self.full() || self.slide.iter().any(|s| s.active()) {
             self.step_slides(now)?;

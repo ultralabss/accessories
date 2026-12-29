@@ -19,7 +19,7 @@ From Linux: install `gcc-mingw-w64-x86-64`, then
 - `shelf.rs`, `files.rs` files kept in the island, drag and drop, Explorer selection, clipboard
 - `headset/` battery of wireless headphones: `models.rs` table of receivers and Logitech, `razer.rs` Barracuda family, `hid.rs` device access, `airpods.rs` broadcasts of AirPods and Beats, `mod.rs` Bluetooth and status files
 - `system.rs` load of processor, graphics, memory, disk and network, temperatures
-- `fullscreen.rs` hides the island while something fills the screen, brings it back for Alt with the pointer at its place, and leaves the full screen on the Windows key; shared with the bar. Nothing comes out over exclusive full screen. Over a full screen program the desktop is not captured and the glass is plain
+- `fullscreen.rs` hides the island while something fills the screen, brings it back for Alt with the pointer at its place, and leaves the full screen on the Windows key; shared with the bar. It hears of the change at once (`Follow`), except for programs with an anti-cheat, which are looked at once a second. Nothing comes out over exclusive full screen. Over a full screen program the desktop is not captured and the glass is plain
 - `slide.rs` lets Windows move the finished picture in and out over a full screen program; shared with the bar
 - `snap.rs` notices a coming screenshot, so that the glass island is in it; stands alone and can be included elsewhere
 - `config.rs` settings shared with the settings window

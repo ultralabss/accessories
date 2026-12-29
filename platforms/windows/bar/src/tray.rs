@@ -179,7 +179,9 @@ extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
         match m {
             WM_TIMER => {
                 crate::badge::offer(h, TASKS.load(Ordering::Relaxed));
-                let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                if !BELOW.load(Ordering::Relaxed) {
+                    raise(h);
+                }
                 // Programs that ended without removing their icon.
                 let mut list = ICONS.lock().unwrap();
                 let n = list.len();
@@ -225,6 +227,25 @@ extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     }
 }
 
+/// The look-alike, and whether it lies below the real one for a moment.
+static OURS: AtomicIsize = AtomicIsize::new(0);
+static BELOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+fn raise(h: HWND) {
+    let _ = unsafe { SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
+}
+/// Lets a call find Windows' own taskbar first. Passed on by us, Explorer forgets our strips and
+/// does not take new ones. Only for the thread of `aside`, one after the other.
+pub fn directly<T>(call: impl FnOnce() -> T) -> T {
+    let h = HWND(OURS.load(Ordering::Relaxed) as _);
+    let Some(real) = crate::taskbar::real().filter(|_| !h.is_invalid()) else { return call() };
+    BELOW.store(true, Ordering::Relaxed);
+    let _ = unsafe { SetWindowPos(h, Some(real), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
+    let r = call();
+    BELOW.store(false, Ordering::Relaxed);
+    raise(h);
+    r
+}
+
 /// Starts listening; `msg` is posted to `owner` after every visible change.
 /// `badge` when a program has changed its badge.
 pub fn start(owner: HWND, msg: u32, badge: u32) {
@@ -243,7 +264,8 @@ pub fn start(owner: HWND, msg: u32, badge: u32) {
                 let class = w!("Shell_TrayWnd");
                 RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: inst.into(), lpszClassName: class, ..Default::default() });
                 let h = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, class, None, WS_POPUP, 0, 0, 0, 0, None, None, Some(inst.into()), None)?;
-                SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)?;
+                raise(h);
+                OURS.store(h.0 as isize, Ordering::Relaxed);
                 SetTimer(Some(h), 1, 250, None);
                 crate::badge::listen(OWNER.load(Ordering::Relaxed), badge);
                 crate::badge::offer(h, TASKS.load(Ordering::Relaxed));
@@ -253,6 +275,7 @@ pub fn start(owner: HWND, msg: u32, badge: u32) {
                 while GetMessageW(&mut msg, None, 0, 0).as_bool() {
                     DispatchMessageW(&msg);
                 }
+                OURS.store(0, Ordering::Relaxed);
                 crate::badge::offer(h, false);
                 let _ = DestroyWindow(h);
                 crate::badge::close();

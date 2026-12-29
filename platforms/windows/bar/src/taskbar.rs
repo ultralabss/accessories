@@ -34,7 +34,7 @@ pub fn real() -> Option<HWND> {
 
 fn state(msg: u32, value: u32) -> u32 {
     let mut a = APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: real().unwrap_or_default(), lParam: LPARAM(value as _), ..Default::default() };
-    unsafe { SHAppBarMessage(msg, &mut a) as u32 }
+    crate::tray::directly(|| unsafe { SHAppBarMessage(msg, &mut a) as u32 })
 }
 
 /// Auto-hide gives the reserved space back; hiding the window keeps it from sliding in.
@@ -180,7 +180,7 @@ impl Strip {
         let (h, msg, edge) = (self.hwnd.0 as isize, self.msg, self.edge);
         crate::aside::run(move || {
             let mut a = APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: HWND(h as _), uCallbackMessage: msg, uEdge: edge, rc, ..Default::default() };
-            unsafe { SHAppBarMessage(op, &mut a) };
+            crate::tray::directly(|| unsafe { SHAppBarMessage(op, &mut a) });
         });
     }
     pub fn set(&mut self, want: Option<(u32, RECT)>) {
