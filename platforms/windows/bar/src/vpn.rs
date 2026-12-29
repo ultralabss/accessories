@@ -1,7 +1,7 @@
 //! The VPN page of the control center: the list, and the form for a new or stored VPN.
-use crate::{draw::*, field::{self, Field, RED}, icons};
+use crate::{controls::*, draw::*, field::{self, Field, RED}, icons};
 use std::time::{Duration, Instant};
-use ultra_vpn::{client::{self, View as State}, model::{Active, Draft, Field as Name, Phase, Trouble, EVERYTHING}};
+use ultra_vpn::{client::{self, View as State}, model::{Draft, Field as Name, Other, Phase, Reach, Trouble, EVERYTHING}};
 use windows::Win32::{Foundation::HWND, UI::Input::KeyboardAndMouse::*};
 
 pub const W: f32 = 340.0;
@@ -11,6 +11,7 @@ const LINE: f32 = 38.0;
 /// Left end of the boxes in the form.
 const BOX: f32 = 118.0;
 const FOOT: f32 = 52.0;
+/// Lines of the list in sight; the wheel shows the others.
 const MOST: usize = 7;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -19,6 +20,7 @@ pub enum Act {
     Back,
     Add,
     Row(usize),
+    /// The arrow of a line: our VPN to edit, or the program another one belongs to.
     Edit(usize),
     Windows,
     Focus(usize),
@@ -38,6 +40,8 @@ pub enum Then {
     Reopen,
     Control,
     Windows,
+    /// Another program comes to the front.
+    Close,
 }
 
 const FIELDS: [Name; 10] = [Name::Name, Name::Endpoint, Name::ServerKey, Name::Address, Name::PrivateKey, Name::Dns, Name::Allowed, Name::Preshared, Name::Keepalive, Name::Mtu];
@@ -67,6 +71,8 @@ pub struct Menu {
     pub sk: bool,
     pub state: State,
     form: Option<Form>,
+    /// First line in sight.
+    from: usize,
     typed: Option<Instant>,
 }
 
@@ -135,9 +141,11 @@ impl Menu {
     /// Pages for the review pictures.
     #[cfg(feature = "shots")]
     pub fn samples() -> [Menu; 4] {
-        use ultra_vpn::model::Summary;
+        use ultra_vpn::model::{Active, App, Summary};
         let p = |id: &str, name: &str, end: &str| Summary { id: id.into(), name: name.into(), endpoint: end.into(), public_key: "loVSWh+3DIMR6Le2LYzsBTXuiv7/lp2q7VKm1nvmXQY=".into(), server_key: "bAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=".into(), address: "10.8.0.3/32".into(), dns: "10.8.0.1".into(), allowed: "10.8.0.0/24, 192.168.1.0/24".into(), keepalive: 25, ..Default::default() };
-        let list = State { known: true, profiles: vec![p("a", "Domov", "vpn.example.com:51820"), p("b", "Ultra Labs", "185.12.44.7:51820")], active: Some(Active { id: "a".into(), phase: Phase::Connected, seconds: 4000, received: 1_240_000_000, sent: 86_000_000 }), ..Default::default() };
+        let other = |app, name: &str, reach, s: Option<u64>| Other { app, id: name.into(), name: name.into(), reach, phase: s.map(|_| Phase::Connected), seconds: s };
+        let list = State { known: true, profiles: vec![p("a", "Domov", "vpn.example.com:51820"), p("b", "Ultra Labs", "185.12.44.7:51820")], active: Some(Active { id: "a".into(), phase: Phase::Connected, seconds: 4000, received: 1_240_000_000, sent: 86_000_000 }), others: vec![other(App::WireGuard, "Praca", Reach::Full, Some(93_000)), other(App::WireGuard, "Berlin", Reach::Full, None), other(App::OpenVpn, "klient-ba", Reach::Full, None), other(App::OpenVpnConnect, "OpenVPN Connect", Reach::Open, None)], ..Default::default() };
+        let locked = State { others: vec![other(App::WireGuard, "WireGuard", Reach::Ask, None)], ..Default::default() };
         let menu = |state: State| Menu { sk: true, state, ..Default::default() };
         let (mut new, mut edit) = (menu(State::default()), menu(list.clone()));
         new.act(Act::Add, None, HWND::default(), 0.0);
@@ -146,7 +154,7 @@ impl Menu {
         edit.state.trouble = Some(Trouble::Silent);
         edit.act(Act::Edit(0), None, HWND::default(), 0.0);
         edit.act(Act::More, None, HWND::default(), 0.0);
-        [menu(list), menu(State::default()), new, edit]
+        [menu(list), menu(locked), new, edit]
     }
     pub fn typing(&self) -> bool {
         self.form.is_some()
@@ -155,8 +163,47 @@ impl Menu {
     pub fn wait(&self) -> Option<Duration> {
         self.form.is_some().then_some(Duration::from_millis(500))
     }
+    fn all(&self) -> usize {
+        self.state.profiles.len() + self.state.others.len()
+    }
     fn count(&self) -> usize {
-        self.state.profiles.len().min(MOST)
+        self.all().min(MOST)
+    }
+    /// The lines in sight.
+    fn rows(&self) -> std::ops::Range<usize> {
+        let from = self.from.min(self.all() - self.count());
+        from..from + self.count()
+    }
+    /// Ours come first.
+    fn other(&self, n: usize) -> Option<&Other> {
+        self.state.others.get(n.checked_sub(self.state.profiles.len())?)
+    }
+    /// Up is positive, as Windows counts.
+    pub fn wheel(&mut self, up: bool) {
+        let r = self.rows();
+        self.from = if up { r.start.saturating_sub(1) } else { (r.start + 1).min(self.all() - r.len()) };
+    }
+    pub fn on(&self) -> bool {
+        self.state.on() || self.state.other().is_some()
+    }
+    pub fn lit(&self, a: Act) -> bool {
+        match a {
+            Act::Row(n) => match self.state.profiles.get(n) {
+                Some(p) => self.state.active.as_ref().is_some_and(|a| a.id == p.id),
+                None => self.other(n).is_some_and(|o| o.phase.is_some()),
+            },
+            Act::All => self.form.as_ref().is_some_and(|f| f.all),
+            _ => false,
+        }
+    }
+    /// What the tile says while a VPN we can name is on.
+    pub fn tile(&self) -> Option<String> {
+        let (name, phase, s) = match (&self.state.active, self.state.other()) {
+            (Some(a), _) => (self.state.name().unwrap_or("VPN"), a.phase, a.seconds),
+            (_, Some(o)) => (o.name.as_str(), o.phase?, 0),
+            _ => return None,
+        };
+        Some(if phase == Phase::Connected { name.into() } else { status(phase, Some(s), self.sk) })
     }
     fn note(&self) -> Option<String> {
         self.state.trouble.as_ref().and_then(|t| trouble(t, self.sk))
@@ -180,9 +227,11 @@ impl Menu {
             None => {
                 v.push((Act::Add, if self.count() == 0 { [12.0, h - 46.0, half, 34.0] } else { [W - 40.0, 11.0, 28.0, 28.0] }));
                 v.push((Act::Windows, if self.count() == 0 { [20.0 + half, h - 46.0, half, 34.0] } else { [12.0, h - 46.0, W - 24.0, 34.0] }));
-                for n in 0..self.count() {
-                    let y = top + ROW * n as f32;
-                    v.push((Act::Edit(n), [W - 44.0, y, 36.0, ROW - 2.0]));
+                for (at, n) in self.rows().enumerate() {
+                    let y = top + ROW * at as f32;
+                    if self.other(n).is_none_or(|o| o.reach == Reach::Full) {
+                        v.push((Act::Edit(n), [W - 44.0, y, 36.0, ROW - 2.0]));
+                    }
                     v.push((Act::Row(n), [8.0, y, W - 16.0, ROW - 2.0]));
                 }
             }
@@ -228,6 +277,16 @@ impl Menu {
     /// `x` is the pointer inside the page.
     pub fn act(&mut self, a: Act, i: Option<&Ink>, h: HWND, x: f32) -> Then {
         self.typed = Some(Instant::now());
+        if let Act::Row(n) | Act::Edit(n) = a {
+            if let Some(o) = self.other(n).cloned() {
+                if matches!(a, Act::Edit(_)) { client::show_other(&o) } else { client::switch_other(&o) }
+                if matches!(a, Act::Edit(_)) || o.reach == Reach::Open {
+                    return Then::Close;
+                }
+                self.state = client::view();
+                return Then::Reopen;
+            }
+        }
         let known = |n: usize| self.state.profiles.get(n);
         match (a, &mut self.form) {
             (Act::Back, None) => return Then::Control,
@@ -350,6 +409,7 @@ fn trouble(t: &Trouble, sk: bool) -> Option<String> {
         Trouble::Silent => s("Server neodpovedá, internet ide zas bez VPN. Skontroluj adresu, port a kľúče.", "No answer, so you are back online without the VPN. Check address, port and keys."),
         Trouble::Tunnel(e) => s(&format!("Windows tunel nevytvoril. {e}"), &format!("Windows could not create the tunnel. {e}")),
         Trouble::Storage(e) => s(&format!("VPN sa nepodarilo uložiť. {e}"), &format!("The VPN could not be saved. {e}")),
+        Trouble::Other(n) => s(&format!("VPN {n} sa nezapla. Dôvod nájdeš v jej aplikácii."), &format!("The VPN {n} did not start. Its app says why.")),
         Trouble::Missing => s("Táto VPN už neexistuje.", "This VPN no longer exists."),
     }
 }
@@ -362,48 +422,37 @@ pub fn bytes(n: u64, sk: bool) -> String {
     let s = if u < 2 || v >= 9.95 { format!("{v:.0}") } else { format!("{v:.1}") };
     format!("{} {}", if sk { s.replace('.', ",") } else { s }, ["B", "kB", "MB", "GB", "TB"][u])
 }
-/// State of the VPN in use, for its line and the tile.
-pub fn status(a: &Active, sk: bool) -> String {
+/// State of a VPN that is on, for its line and the tile.
+pub fn status(phase: Phase, seconds: Option<u64>, sk: bool) -> String {
     let s = |a: &str, b: &str| if sk { a } else { b }.to_string();
-    match a.phase {
+    match phase {
         Phase::Connecting => s("Pripájam…", "Connecting…"),
         Phase::Stalled => s("Server neodpovedá", "No answer from the server"),
-        Phase::Connected => match a.seconds / 60 {
+        Phase::Connected => match seconds.unwrap_or(0) / 60 {
             0 => s("Pripojené", "Connected"),
             m if m < 60 => format!("{} · {m} min", s("Pripojené", "Connected")),
-            m => format!("{} · {} h {:02} min", s("Pripojené", "Connected"), m / 60, m % 60),
+            m if m < 1440 => format!("{} · {} h {:02} min", s("Pripojené", "Connected"), m / 60, m % 60),
+            m => format!("{} · {} d {} h", s("Pripojené", "Connected"), m / 1440, m / 60 % 24),
         },
     }
 }
 
-pub fn draw(i: &Ink, m: &Menu, hot: Option<Act>, c: [f32; 3], tint: [f32; 3], a: f32) {
+pub fn draw(k: &Kit, m: &Menu, feel: impl Fn(Act) -> Feel) {
     let t = |s: &'static str, e: &'static str| if m.sk { s } else { e };
+    let (i, c, a, tint) = (k.i, k.c, k.a, accent());
     let (g, all) = (&i.g, m.buttons());
     let at = |act: Act| all.iter().find(|b| b.0 == act).map_or([0.0; 4], |b| b.1);
-    let over = |act: Act| if hot == Some(act) { 0.07 } else { 0.0 };
-    let round = |act: Act, icon: &'static str, size: f32| {
-        let r = at(act);
-        g.rrect(r, r[3] / 2.0, c, 2.0 * over(act) * a);
-        i.icon(icon, (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0), size, 1.8, c, 0.85 * a);
-    };
-    let button = |act: Act, s: &str, main: Option<[f32; 3]>| {
-        let r = at(act);
-        g.rrect(r, r[3] / 2.0, main.unwrap_or(c), if main.is_some() { 0.92 - 2.0 * over(act) } else { 0.10 + over(act) } * a);
-        g.text(s, [r[0] + 6.0, r[1], r[2] - 12.0, r[3]], 12.0, 600, 0, if main.is_some() { WHITE } else { c }, 0.95 * a);
-    };
-    let switch = |r: [f32; 4], on: bool| {
-        g.rrect(r, r[3] / 2.0, if on { tint } else { c }, if on { 1.0 } else { 0.22 } * a);
-        let d = r[3] - 4.0;
-        g.rrect([if on { r[0] + r[2] - d - 2.0 } else { r[0] + 2.0 }, r[1] + 2.0, d, d], d / 2.0, WHITE, a);
-    };
+    let round = |act: Act, icon: &'static str| k.round(at(act), icon, &feel(act), false);
+    let button = |act: Act, s: &str| k.button(at(act), s, &feel(act));
+    let main_button = |act: Act, s: &str| k.main_button(at(act), s, &feel(act));
 
-    round(Act::Back, icons::CHEVRON_LEFT, 16.0);
+    k.back(at(Act::Back), &feel(Act::Back));
     let title = match &m.form {
         None => "VPN",
         Some(f) if f.id.is_empty() => t("Nová VPN", "New VPN"),
         _ => t("Upraviť VPN", "Edit VPN"),
     };
-    g.text(title, [38.0, 12.0, 220.0, 26.0], 14.0, 600, -1, c, a);
+    g.text(title, [42.0, 12.0, 220.0, 26.0], 14.0, 600, -1, c, a);
     let mut top = HEAD;
     if let Some(s) = m.note() {
         g.rrect([12.0, top, W - 24.0, 38.0], 12.0, RED, 0.18 * a);
@@ -418,33 +467,45 @@ pub fn draw(i: &Ink, m: &Menu, hot: Option<Act>, c: [f32; 3], tint: [f32; 3], a:
     }
 
     let Some(f) = &m.form else {
-        button(Act::Windows, t("VPN vo Windowse", "VPN in Windows"), None);
+        button(Act::Windows, t("VPN vo Windowse", "VPN in Windows"));
         if m.count() == 0 {
             i.icon(icons::SHIELD_CHECK, (W / 2.0, top + 30.0), 30.0, 1.6, c, 0.5 * a);
             g.text(t("Zatiaľ tu nemáš žiadnu VPN", "You have no VPN yet"), [16.0, top + 54.0, W - 32.0, 24.0], 12.5, 500, 0, c, 0.62 * a);
-            button(Act::Add, t("Pridať VPN", "Add VPN"), Some(tint));
+            main_button(Act::Add, t("Pridať VPN", "Add VPN"));
             return;
         }
-        round(Act::Add, icons::PLUS, 17.0);
-        for (n, p) in m.state.profiles.iter().take(MOST).enumerate() {
-            let y = top + ROW * n as f32;
-            let on = m.state.active.as_ref().filter(|a| a.id == p.id);
-            let lit = hot == Some(Act::Row(n)) || hot == Some(Act::Edit(n));
-            if lit {
-                g.rrect(at(Act::Row(n)), 14.0, c, 0.07 * a);
-            }
-            g.rrect([16.0, y + 7.0, 30.0, 30.0], 15.0, if on.is_some() { tint } else { c }, if on.is_some() { 1.0 } else { 0.14 } * a);
-            i.icon(icons::SHIELD_CHECK, (31.0, y + 22.0), 16.0, 1.8, if on.is_some() { WHITE } else { c }, 0.95 * a);
-            g.text(&p.name, [56.0, y + 5.0, W - 110.0, 18.0], 13.0, 600, -1, c, 0.96 * a);
-            let below = match on {
-                Some(x) if x.phase != Phase::Connecting => format!("{}  ↓ {}  ↑ {}", status(x, m.sk), bytes(x.received, m.sk), bytes(x.sent, m.sk)),
-                Some(x) => status(x, m.sk),
-                None => p.endpoint.clone(),
+        round(Act::Add, icons::PLUS);
+        for (line, n) in m.rows().enumerate() {
+            let y = top + ROW * line as f32;
+            let (row, arrow) = (feel(Act::Row(n)), feel(Act::Edit(n)));
+            let r = at(Act::Row(n));
+            let over = row.hover.x.max(arrow.hover.x).clamp(0.0, 1.0);
+            // Programs without a VPN to switch open by themselves.
+            let (name, below) = match (m.state.profiles.get(n), m.other(n)) {
+                (Some(p), _) => (&p.name, match m.state.active.as_ref().filter(|a| a.id == p.id) {
+                    Some(x) if x.phase != Phase::Connecting => format!("{}  ↓ {}  ↑ {}", status(x.phase, Some(x.seconds), m.sk), bytes(x.received, m.sk), bytes(x.sent, m.sk)),
+                    Some(x) => status(x.phase, None, m.sk),
+                    None => p.endpoint.clone(),
+                }),
+                (_, Some(o)) => (&o.name, match (o.reach, o.phase) {
+                    (Reach::Ask, _) if m.state.busy => t("Čakám na povolenie…", "Waiting for permission…").into(),
+                    (Reach::Ask, _) => t("Klikni a povoľ, aby sa ukázali jeho VPN", "Click and allow, to see its VPNs").into(),
+                    (Reach::Open, None) => t("Otvoriť aplikáciu", "Open the app").into(),
+                    (Reach::Open, Some(p)) => format!("{}, {}", status(p, None, m.sk), t("ovláda sa v aplikácii", "see the app")),
+                    (_, Some(p)) => format!("{} · {}", o.app.name(), status(p, o.seconds, m.sk)),
+                    (_, None) => format!("{} · {}", o.app.name(), t("Odpojené", "Not connected")),
+                }),
+                _ => continue,
             };
-            g.text(&below, [56.0, y + 23.0, W - if lit { 104.0 } else { 72.0 }, 16.0], 11.0, 500, -1, c, 0.6 * a);
-            if lit {
-                round(Act::Edit(n), icons::CHEVRON_RIGHT, 16.0);
-            }
+            let v = pressed(r, &row).within(k.view);
+            i.view(v);
+            g.rrect(r, 14.0, c, 0.08 * over * a);
+            Kit { i, view: v, c, a }.round([16.0, y + 7.0, 30.0, 30.0], icons::SHIELD_CHECK, &Feel { press: Spring::at(0.0), ..row }, false);
+            g.text(name, [56.0, y + 5.0, W - 110.0, 18.0], 13.0, 600, -1, c, 0.96 * a);
+            g.text(&below, [56.0, y + 23.0, W - 72.0 - 32.0 * over, 16.0], 11.0, 500, -1, c, 0.6 * a);
+            g.rrect([W - 40.0, y + 8.0, 28.0, 28.0], 14.0, c, 0.12 * arrow.hover.x * a);
+            i.icon(icons::CHEVRON_RIGHT, (W - 29.0 + 3.0 * over, y + 22.0), 15.0, 1.7, c, 0.8 * over * a);
+            i.view(k.view);
         }
         return;
     };
@@ -470,34 +531,42 @@ pub fn draw(i: &Ink, m: &Menu, hot: Option<Act>, c: [f32; 3], tint: [f32; 3], a:
                 label(name, y);
                 f.fields[n].draw(i, at(Act::Focus(n)), hint, field::Look { ink: c, tint, a, focus: f.focus == n, wrong: f.wrong.contains(&FIELDS[n]), caret: blink });
                 if n == 4 {
-                    round(Act::Own, icons::X, 15.0);
+                    round(Act::Own, icons::X);
                 }
             }
             Line::Public => {
                 label(t("Môj kľúč", "My key"), y);
                 let r = at(Act::Copy);
-                g.rrect(r, r[3] / 2.0, c, (0.08 + over(Act::Copy)) * a);
+                g.rrect(r, r[3] / 2.0, c, (0.08 + 0.07 * feel(Act::Copy).hover.x) * a);
                 let copied = f.copied.is_some_and(|t| t.elapsed() < Duration::from_secs(2));
                 let s = if copied { t("Skopírované, daj ho serveru", "Copied, give it to the server") } else { &f.public };
                 g.text(s, [r[0] + 10.0, r[1], r[2] - 36.0, r[3]], 12.5, 500, -1, c, 0.75 * a);
                 i.icon(if copied { icons::CHECK } else { icons::COPY }, (r[0] + r[2] - 16.0, r[1] + r[3] / 2.0), 14.0, 1.8, c, 0.85 * a);
-                round(Act::Own, icons::PENCIL, 14.0);
+                round(Act::Own, icons::PENCIL);
             }
             Line::All => {
                 g.text(t("Celý internet cez VPN", "All internet through the VPN"), [18.0, y, W - 84.0, LINE], 12.5, 500, -1, c, 0.8 * a);
-                switch(at(Act::All), f.all);
+                k.switch(at(Act::All), &feel(Act::All));
             }
             Line::More => {
                 let r = at(Act::More);
-                g.rrect(r, r[3] / 2.0, c, 1.4 * over(Act::More) * a);
+                g.rrect(r, r[3] / 2.0, c, 0.10 * feel(Act::More).hover.x * a);
                 g.text(if f.more { t("Menej", "Less") } else { t("Viac možností", "More options") }, [18.0, y, 100.0, LINE], 12.5, 600, -1, c, 0.8 * a);
             }
         }
     }
     if !f.id.is_empty() {
-        button(Act::Remove, if f.sure { t("Naozaj odstrániť", "Really remove") } else { t("Odstrániť", "Remove") }, f.sure.then_some(RED));
+        let (r, h) = (at(Act::Remove), feel(Act::Remove));
+        if f.sure {
+            i.view(pressed(r, &h).within(k.view));
+            g.piece(r, r[3] / 2.0, RED, POUR, h.hover.x, a);
+            g.text(t("Naozaj odstrániť", "Really remove"), r, 12.0, 600, 0, WHITE, a);
+            i.view(k.view);
+        } else {
+            button(Act::Remove, t("Odstrániť", "Remove"));
+        }
     }
-    button(Act::Save, if f.sent.is_some() { t("Ukladám…", "Saving…") } else { t("Uložiť", "Save") }, Some(tint));
+    main_button(Act::Save, if f.sent.is_some() { t("Ukladám…", "Saving…") } else { t("Uložiť", "Save") });
 }
 /// Breaks a sentence into two lines.
 fn split(i: &Ink, s: &str, w: f32) -> (String, String) {
@@ -512,6 +581,7 @@ fn split(i: &Ink, s: &str, w: f32) -> (String, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ultra_vpn::model::App;
 
     #[test]
     fn flow() {
@@ -543,7 +613,20 @@ mod tests {
     #[test]
     fn numbers() {
         assert_eq!([0, 999, 1500, 12_345_678, 3_400_000_000].map(|n| bytes(n, true)), ["0 B", "999 B", "2 kB", "12 MB", "3,4 GB"]);
-        let a = |s| Active { id: String::new(), phase: Phase::Connected, seconds: s, received: 0, sent: 0 };
-        assert_eq!([5, 60, 3900].map(|s| status(&a(s), true)), ["Pripojené", "Pripojené · 1 min", "Pripojené · 1 h 05 min"]);
+        assert_eq!([5, 60, 3900, 93_000].map(|s| status(Phase::Connected, Some(s), true)), ["Pripojené", "Pripojené · 1 min", "Pripojené · 1 h 05 min", "Pripojené · 1 d 1 h"]);
+    }
+    #[test]
+    fn others_follow_ours() {
+        let o = |n: u64| Other { app: App::WireGuard, id: n.to_string(), name: format!("vpn{n}"), reach: if n == 8 { Reach::Open } else { Reach::Full }, phase: (n == 2).then_some(Phase::Connected), seconds: None };
+        let mut m = Menu { state: State { profiles: vec![Default::default()], others: (0..9).map(o).collect(), ..Default::default() }, ..Default::default() };
+        assert!(m.other(0).is_none() && m.lit(Act::Row(3)) && !m.lit(Act::Row(0)) && m.on());
+        assert_eq!((m.tile().as_deref(), m.rows()), (Some("vpn2"), 0..7));
+        (0..9).for_each(|_| m.wheel(false));
+        assert_eq!(m.rows(), 3..10);
+        // A program that only opens has no arrow of its own.
+        let b = m.buttons();
+        assert!(b.iter().any(|b| b.0 == Act::Edit(8)) && b.iter().any(|b| b.0 == Act::Row(9)) && !b.iter().any(|b| b.0 == Act::Edit(9)));
+        m.state.others.clear();
+        assert_eq!(m.rows(), 0..1);
     }
 }

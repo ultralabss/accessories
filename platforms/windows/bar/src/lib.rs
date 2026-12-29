@@ -1772,11 +1772,12 @@ impl App {
         match then {
             vpn::Then::Nothing => {}
             vpn::Then::Reopen => {
-                if self.panel.open() && self.panel.content == Content::Vpn {
-                    self.open_panel(self.panel_at, Content::Vpn);
+                if self.panel.content == Content::Vpn {
+                    self.refit();
                 }
             }
             vpn::Then::Control => self.open_panel(self.panel_at, Content::Control),
+            vpn::Then::Close => self.panel.close(),
             vpn::Then::Windows => {
                 apps::open("ms-settings:network-vpn");
                 self.panel.close();
@@ -2045,6 +2046,10 @@ impl App {
             WM_ICON => {
                 self.icons.extend(self.icon_slot.lock().unwrap().drain(..));
                 self.dock.dirty = true;
+            }
+            WM_MOUSEWHEEL if win == Win::Panel && self.panel.content == Content::Vpn => {
+                self.d.vpn.wheel((w.0 >> 16) as i16 > 0);
+                self.panel.surface.dirty = true;
             }
             WM_CHAR | WM_KEYDOWN => {
                 if win == Win::Panel && self.vpn_before.is_some() {

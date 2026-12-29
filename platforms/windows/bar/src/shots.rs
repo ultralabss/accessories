@@ -114,10 +114,13 @@ pub fn run(dir: &str) -> Result<()> {
             let (pw, ph, pr) = Content::Vpn.size(&m, |_, _, _| 0.0);
             let s = d.surface([x - 24.0, 6.0, pw + 48.0, ph + 48.0], light)?;
             let shape = Shape { rect: [24.0, 24.0, pw, ph], r: pr, attached: false, alpha: 1.0, tint: 1.0 };
-            let hot = [Some(crate::vpn::Act::Row(1)), None, Some(crate::vpn::Act::Copy), None][n].map(Act::InVpn);
+            let hot = [Some(crate::vpn::Act::Row(2)), None, Some(crate::vpn::Act::Copy), None][n].map(Act::InVpn);
+            let mut f = crate::controls::Feels::default();
+            f.step(0.0, true, Content::Vpn.buttons(&m).into_iter().map(|b| (b.0, crate::pop::lit(b.0, &m, true))), hot);
             s.frame(shape, 1.0, true, |i, li| {
-                i.view(View { k: 1.0, x: 24.0, y: 24.0 });
-                crate::pop::draw(i, &Content::Vpn, &m, (pw, ph), hot, li, 1.0, true)
+                let v = View { k: 1.0, x: 24.0, y: 24.0 };
+                i.view(v);
+                crate::pop::draw(i, v, &Content::Vpn, &m, (pw, ph), &f, li, 1.0, &[])
             })?;
             d.put(&s)?;
             x += pw + 14.0;

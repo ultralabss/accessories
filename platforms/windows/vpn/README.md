@@ -19,6 +19,14 @@ A WireGuard client inside Ultra Accessories. The menus are in the bar; this crat
 - The pipe accepts only the accounts named at installation, and the client checks that the other end is the service. Any program of such an account can switch the VPN or add one, but not read keys.
 - `remove` deletes the service, files, registry keys, the entries of our adapters in the network list and the driver, unless WireGuard itself is installed.
 
+## Other programs
+
+`src/others.rs`; the menu shows them below ours. One VPN at a time: switching one on ends the one that was on.
+
+- **WireGuard**: the names come from its folder, which only Windows and administrators can read, so our service looks, and answers administrator accounts only. The files are never opened. On, off and the time come from its Windows services `WireGuardTunnel$name`; it is switched with `wireguard.exe /installtunnelservice` and `/uninstalltunnelservice`. "Connected" means switched on: whether the server answers is not known. A VPN left on comes back after a restart of Windows, as it does with WireGuard itself. Without our service there is one line that asks for the administrator prompt.
+- **OpenVPN GUI**: files from its config folders; it is on while OpenVPN holds its log open, and the log says since when. Switched with `openvpn-gui.exe --command`. No administrator prompt of ours.
+- **OpenVPN Connect**: says nothing about its VPNs, so there is one line that opens it; on while its adapter is.
+
 ## Licences
 
 `wireguard.dll` (WireGuardNT 1.1, amd64, from https://download.wireguard.com/wireguard-nt/) comes unchanged from WireGuard LLC with its *Prebuilt Binaries License* (`wireguard/LICENSE.txt`): it may be shipped with closed software that uses it only through `wireguard.h`. Its source is GPLv2, so none of it is copied here. "WireGuard" is a trademark of Jason A. Donenfeld; the app may say that it uses WireGuard, but not be named after it. The Rust crates are MIT, Apache-2.0 or BSD-3-Clause.
@@ -30,6 +38,6 @@ A WireGuard client inside Ultra Accessories. The menus are in the bar; this crat
 ## Tests
 
 `cargo test`, and with Wine the whole flow without a driver:
-`cargo build --features fake --target x86_64-pc-windows-gnu`, then `vpn-try.exe`, wait 12 seconds, `vpn-try.exe after`.
+`cargo build --features fake --target x86_64-pc-windows-gnu`, then `vpn-try.exe`, wait 12 seconds, `vpn-try.exe after`. To include WireGuard, put `vpn-try.exe` as `wireguard.exe` into `Program Files\WireGuard` with empty files `Praca.conf.dpapi` and `Zle.conf.dpapi` in `Data\Configurations`; it then stands in for it.
 
-Not yet tried on real Windows: the driver, addresses, routes, DNS, the leak rules, the administrator prompt, access rights of the pipe and the service.
+Not yet tried on real Windows: the driver, addresses, routes, DNS, the leak rules, the administrator prompt, access rights of the pipe and the service, the real WireGuard and OpenVPN programs.
