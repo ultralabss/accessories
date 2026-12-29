@@ -38,7 +38,10 @@ pub struct Consts {
     pub h2: [f32; 2],
     pub r2: f32,
     pub mirror: f32,
-    pub pad: [f32; 2],
+    /// 1 lets the content reach outside the glass, 0 cuts it at the edge.
+    pub over: f32,
+    /// 0 visible .. 1 gone
+    pub fade: f32,
 }
 
 struct Tex {
@@ -142,6 +145,8 @@ impl Gfx {
             let (dev, ctx) = create_device(None)?;
             let dxgi: IDXGIDevice1 = dev.cast()?;
             let _ = dxgi.SetMaximumFrameLatency(1);
+            // A few small triangles, which a game that fills the graphics card should not hold up.
+            let _ = dxgi.SetGPUThreadPriority(7);
             let (swap, mut dcomp, mut offscreen);
             (dcomp, offscreen) = (None, None);
             match target {
@@ -272,6 +277,52 @@ impl Gfx {
         }
     }
 
+    /// Whether Windows can move the finished picture itself, see `slide.rs`.
+    #[allow(dead_code)]
+    pub fn slides(&self) -> bool {
+        // Wine cannot, but a test may want to see everything around it.
+        self.dcomp.is_some() || cfg!(feature = "shots") && std::env::var_os("ULTRA_TEST_SLIDE").is_some()
+    }
+    /// Puts the picture `d` pixels beside its place in the window.
+    #[allow(dead_code)]
+    pub fn offset(&self, vertical: bool, d: f32) {
+        if let Some((dev, _, v)) = &self.dcomp {
+            unsafe {
+                let _ = if vertical { v.SetOffsetY2(d) } else { v.SetOffsetX2(d) };
+                let _ = dev.Commit();
+            }
+        }
+    }
+    /// Lets Windows move the picture, without any more work here.
+    #[allow(dead_code)]
+    pub fn glide(&self, vertical: bool, pieces: &[crate::slide::Piece]) {
+        let Some((dev, _, v)) = &self.dcomp else { return };
+        let go = || -> Result<()> {
+            unsafe {
+                let a = dev.CreateAnimation()?;
+                for p in pieces {
+                    a.AddCubic(p.from as f64, p.k[0], p.k[1], p.k[2], p.k[3])?;
+                }
+                let e = pieces.last().ok_or(Error::from(E_FAIL))?;
+                let t = e.secs;
+                a.End((e.from + t) as f64, e.k[0] + t * (e.k[1] + t * (e.k[2] + t * e.k[3])))?;
+                if vertical { v.SetOffsetY(&a)? } else { v.SetOffsetX(&a)? }
+                dev.Commit()
+            }
+        };
+        if let Err(e) = go() {
+            crate::log(&format!("slide: {e}"));
+            self.offset(vertical, 0.0);
+        }
+    }
+    /// Number of our last picture that reached the screen, and the refresh it did so in.
+    #[allow(dead_code)]
+    pub fn shown(&self) -> Option<(u32, u32)> {
+        let mut s = DXGI_FRAME_STATISTICS::default();
+        unsafe { self.swap.as_ref()?.GetFrameStatistics(&mut s) }.ok()?;
+        Some((s.PresentCount, s.PresentRefreshCount))
+    }
+
     /// Frees the window's composition target and swap chain ahead of a rebuild.
     pub fn release(&mut self) {
         self.dcomp = None;
@@ -392,6 +443,19 @@ impl Gfx {
         unsafe {
             self.d2d.DrawText(&u, &formats[&key], &rect(r), self.paint(rgb, a), D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
         }
+    }
+
+    /// Width of one line in dips.
+    pub fn text_width(&self, s: &str, size: f32, weight: i32) -> f32 {
+        let u: Vec<u16> = s.encode_utf16().collect();
+        let measure = || unsafe {
+            let f = self.dwrite.CreateTextFormat(&self.family, None, DWRITE_FONT_WEIGHT(weight), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!("en-us"))?;
+            let l = self.dwrite.CreateTextLayout(&u, &f, 4000.0, 100.0)?;
+            let mut m = DWRITE_TEXT_METRICS::default();
+            l.GetMetrics(&mut m)?;
+            Result::Ok(m.widthIncludingTrailingWhitespace)
+        };
+        measure().unwrap_or(0.0)
     }
 
     pub fn rrect(&self, r: [f32; 4], rad: f32, rgb: [f32; 3], a: f32) {

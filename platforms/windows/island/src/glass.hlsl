@@ -15,7 +15,8 @@ cbuffer C : register(b0) {
   float2 h2;
   float r2;
   float mirror;   // 1 when the second shape is also on the other side of the first
-  float2 pad;
+  float over;     // 1 lets the content reach outside the glass
+  float fade;     // 0 visible .. 1 gone
 };
 Texture2D bg : register(t0);
 Texture2D blurred : register(t1);
@@ -115,7 +116,9 @@ float4 ps(V i) : SV_Target {
   float4 body = float4(col * a, a);
 
   float4 ct = content.Load(int3(i.p.xy, 0));
-  body = ct + body * (1 - ct.a);
+  float4 glassy = ct + body * (1 - ct.a);
+  float4 outside = float4(0, 0, 0, sh);
+  outside = lerp(outside, ct + outside * (1 - ct.a), over);
 
-  return body * inside + float4(0, 0, 0, sh) * (1 - inside);
+  return (glassy * inside + outside * (1 - inside)) * (1 - fade);
 }
