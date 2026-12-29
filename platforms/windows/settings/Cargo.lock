@@ -3422,6 +3422,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-single-instance",
  "ultra-bar",
+ "ultra-desktop",
  "ultra-frames",
  "ultra-island",
  "ultra-optimize",
@@ -3439,6 +3440,15 @@ dependencies = [
  "windows",
  "windows-core",
  "windows-numerics",
+ "winresource",
+]
+
+[[package]]
+name = "ultra-desktop"
+version = "0.1.0"
+dependencies = [
+ "windows",
+ "windows-registry",
  "winresource",
 ]
 

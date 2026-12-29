@@ -9,5 +9,6 @@ Small, fast tools that improve the desktop. One repository for all platforms.
 | `platforms/windows/optimize` | reversible switches for Copilot, telemetry, ads and background work (Rust library) |
 | `platforms/windows/bar` | Ultra Bar, a dock and a top bar in place of the taskbar (Rust, prototype) |
 | `platforms/windows/frames` | Ultra Frames, rounded corners and Mac-like buttons for all windows (Rust, prototype) |
+| `platforms/windows/desktop` | Ultra Desktop, free positions and sorting of the desktop icons (Rust, prototype) |
 | `platforms/linux` | not started |
 | `platforms/mac` | not started |
