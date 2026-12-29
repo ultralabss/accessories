@@ -54,6 +54,7 @@ pub enum Content {
     Bluetooth,
     Outputs,
     Weather,
+    Vpn,
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Act {
@@ -63,6 +64,8 @@ pub enum Act {
     /// The list of devices.
     Devices,
     Vpn,
+    /// Inside the page of the VPN.
+    InVpn(crate::vpn::Act),
     Airplane,
     Night,
     Mic,
@@ -100,7 +103,7 @@ const TRACK: (f32, f32) = (50.0, 206.0);
 
 impl Content {
     pub fn is_panel(&self) -> bool {
-        matches!(self, Content::Control | Content::Bluetooth | Content::Outputs | Content::Weather | Content::Menu(_))
+        matches!(self, Content::Control | Content::Bluetooth | Content::Outputs | Content::Weather | Content::Vpn | Content::Menu(_))
     }
     /// Width, height and corner radius.
     pub fn size(&self, m: &Model, text: impl Fn(&str, f32, i32) -> f32) -> (f32, f32, f32) {
@@ -111,6 +114,7 @@ impl Content {
             }
             Content::Label(s) => (text(s, 12.5, 600).min(340.0) + 24.0, 28.0, 14.0),
             Content::Preview(w, _) => (w.iter().map(|w| thumb_width(w.2) + 10.0).sum::<f32>() + 10.0, THUMB + 42.0, 18.0),
+            Content::Vpn => m.vpn.size(),
             Content::Control => (320.0, 334.0, 26.0),
             Content::Outputs => (300.0, 104.0 + 36.0 * m.status.outputs.len().clamp(1, 6) as f32, 24.0),
             Content::Bluetooth => (264.0, 104.0 + 30.0 * m.status.devices.len().clamp(1, 6) as f32, 24.0),
@@ -122,6 +126,7 @@ impl Content {
     pub fn buttons(&self, m: &Model) -> Vec<(Act, [f32; 4])> {
         match self {
             Content::Label(_) => vec![],
+            Content::Vpn => m.vpn.buttons().into_iter().map(|(a, r)| (Act::InVpn(a), r)).collect(),
             // As wide as the widest bubble; the pointer is inside anyway.
             Content::Menu(l) => rows(l).enumerate().filter(|(n, _)| !l[*n].text.is_empty() && !l[*n].off).map(|(n, (y, h))| (Act::Item(n), [0.0, y, 360.0, h])).collect(),
             Content::Preview(w, _) => {
@@ -437,6 +442,7 @@ pub fn draw(i: &Ink, content: &Content, m: &Model, (w, h): (f32, f32), hot: Opti
         i.icon(icons::CHEVRON_LEFT, (21.0, 25.0), 16.0, 1.8, c, 0.9 * a);
     };
     match content {
+        Content::Vpn => crate::vpn::draw(i, &m.vpn, if let Some(Act::InVpn(a)) = hot { Some(a) } else { None }, c, BLUE, a),
         Content::Label(s) => i.g.text(s, [10.0, 0.0, w - 20.0, h], 12.5, 600, 0, c, 0.96 * a),
         Content::Menu(l) => {
             for (n, (item, (y, h))) in l.iter().zip(rows(l)).enumerate() {
@@ -509,7 +515,9 @@ pub fn draw(i: &Ink, content: &Content, m: &Model, (w, h): (f32, f32), hot: Opti
                 (b, _) => onoff(b),
             };
             tile(Act::Bluetooth, m.bluetooth_icon(), "Bluetooth", st.bluetooth, note, Some(Act::Devices));
-            tile(Act::Vpn, icons::SHIELD_CHECK, "VPN", Some(st.vpn.is_some()), st.vpn.as_deref().unwrap_or(t("Nepripojené", "Not connected")), None);
+            let own = m.vpn.state.active.as_ref().map(|a| (m.vpn.state.name().unwrap_or("VPN"), a));
+            let below = own.map(|(n, a)| if a.phase == ultra_vpn::model::Phase::Connected { n.to_string() } else { crate::vpn::status(a, m.sk) });
+            tile(Act::Vpn, icons::SHIELD_CHECK, "VPN", Some(own.is_some() || st.vpn.is_some()), below.as_deref().or(st.vpn.as_deref()).unwrap_or(t("Nepripojené", "Not connected")), None);
             tile(Act::Airplane, icons::PLANE, t("Lietadlo", "Airplane"), st.airplane, onoff(st.airplane), None);
             let small = |act: Act, icon: &'static str, name: &str, on: bool| {
                 let r = at(act);

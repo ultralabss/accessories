@@ -4,6 +4,8 @@
 //! - `--vpn remove`: with administrator rights; removes the service, the stored VPNs and all traces
 //! - `--vpn service`: started by Windows only
 
+#![cfg_attr(feature = "fake", allow(dead_code))]
+
 pub mod model;
 
 #[cfg(windows)]
