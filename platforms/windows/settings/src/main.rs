@@ -7,7 +7,7 @@
 //! - `--frames`: corners and buttons of other programs' windows
 //! - `--desktop`: positions and order of the icons on the desktop
 //! - `--search`: search box for the Windows key
-//! - `--files [place or folder]`: file manager, only while a window of it is open
+//! - `--files [place or folder]`, `--files --select <path>`: file manager, only while a window of it is open
 //! - `--empty-bin`: asks and empties the Recycle Bin, then ends
 //! - `--settings`: settings window
 #![windows_subsystem = "windows"]

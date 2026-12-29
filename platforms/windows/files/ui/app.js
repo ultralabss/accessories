@@ -940,9 +940,12 @@ async function reload() {
 (async () => {
   try {
     await reload();
-    tabs = [newTab(KNOWN.find(k => k.id === S.at)?.path ?? (S.at || "home"))];
+    // One thing to be shown in its folder
+    const [, dir, end] = /^select:(.*\\)([^\\]+)\\?$/.exec(S.at) ?? [];
+    tabs = [newTab(dir ? dir.replace(/([^:])\\$/, "$1") : KNOWN.find(k => k.id === S.at)?.path ?? (S.at || "home"))];
     drawSide();
     await go(tab().at, 0, true);
+    if (dir) select(view.items.findIndex(i => i.n.toLowerCase() === end.toLowerCase()));
   } catch (e) { fail(e); }
   await document.fonts.ready;
   if (side) markSide(true);

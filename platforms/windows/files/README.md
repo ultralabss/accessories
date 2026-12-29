@@ -4,7 +4,7 @@ Our own file manager, between Finder and File Explorer. In the single exe it is 
 a process that runs only while a window of it is open.
 
 `where`: `home` (default), `recents`, `apps`, `pc`, `desktop`, `downloads`, `documents`, `pictures`, `music`, `videos`
-or the path of a folder. A start while it runs opens one more window there.
+or the path of a folder. `--files --select <path>` opens the folder of a file or folder with it selected. A start while it runs opens one more window there.
 
 ## Parts
 

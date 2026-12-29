@@ -122,6 +122,10 @@ const tests = {
     await p.waitForFunction(() => tab()); await p.waitForTimeout(400); await p.evaluate(() => backend.say("moved", [500, 90])); assert.equal(await t(), "translate(-500px, -90px)");
     await p.goto(p.url() + "&win_glass=0"); await p.waitForFunction(() => typeof view !== "undefined" && view?.drawn); assert.equal(await has(), false);
   },
+  async "one thing shown in its folder"(p) {
+    assert.equal(await at(p), "C:\\Big"); assert.deepEqual(await selected(p), ["file 15000.txt"]); assert.ok(await cell(p, "file 15000.txt").isVisible());
+  },
+  async "a folder shown on its drive"(p) { assert.equal(await at(p), "C:\\"); assert.deepEqual(await selected(p), ["Windows"]); },
   async "preview"(p) {
     await cell(p, "poznámky").click(); await p.keyboard.press("Space"); await p.locator(".peek pre", { hasText: "chlieb" }).waitFor(); await p.keyboard.press("Space"); await p.waitForFunction(() => !document.querySelector(".peek"));
   },
@@ -137,7 +141,7 @@ const tests = {
     const n = await p.locator(".cell").count(); assert.ok(n < 80, `${n} elements`); assert.ok(ms < 1500, `${ms} ms`);
   },
 };
-const START = { "folders open, up selects the one left": "C:\\" };
+const START = { "one thing shown in its folder": `select:C:\\Big\\file 15000.TXT`, "a folder shown on its drive": "select:C:\\Windows\\", "folders open, up selects the one left": "C:\\" };
 (async () => {
   const b = await chromium.launch();
   let bad = 0;

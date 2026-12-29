@@ -430,13 +430,21 @@ fn decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// `args`: a place (`home`, `recents`, `apps`, `pc`) or a folder. Opens the first or one more window.
+/// What follows `--files`. A thing to be shown selected in its folder goes to the page as `select:<path>`.
+fn place(args: &[String]) -> String {
+    match args {
+        [a, path, ..] if a == "--select" => format!("select:{path}"),
+        [a, ..] => a.clone(),
+        [] => String::new(),
+    }
+}
+/// `args`: a place (`home`, `recents`, `apps`, `pc`), a folder, or `--select` and a path. Opens the first or one more window.
 pub fn main(context: tauri::Context, args: &[String]) {
-    let first = args.first().cloned().unwrap_or_default();
+    let first = place(args);
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
             // Program, `--files`, place
-            let (app, at) = (app.clone(), args.get(2).cloned().unwrap_or_default());
+            let (app, at) = (app.clone(), place(args.get(2..).unwrap_or_default()));
             std::thread::spawn(move || show(&app, at));
         }))
         .register_asynchronous_uri_scheme_protocol("icon", |_, request, answer| {
