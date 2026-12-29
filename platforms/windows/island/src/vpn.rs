@@ -157,7 +157,7 @@ mod tests {
 
     #[test]
     fn says_simply_how_long() {
-        let at = |s| length(Some(1000), 1000 + s);
+        let at = |s: u64| length(Some(1000), 1000 + s);
         assert_eq!([5, 60, 3600, 3900, 86_400, 93_700].map(at), ["< 1 min", "1 min", "1 h", "1 h 5 min", "1 d", "1 d 2 h"]);
         assert_eq!(length(Some(1000), 900), "< 1 min");
         assert_eq!(length(None, 900), "");
