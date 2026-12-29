@@ -76,6 +76,9 @@ pub enum Content {
     Outputs,
     Weather,
     Vpn,
+    /// Notifications, watch and calendar, and the page that adds calendars.
+    Day,
+    Calendars,
     /// The icons behind the arrow of the bar.
     Tray,
 }
@@ -92,6 +95,8 @@ pub enum Act {
     Vpn,
     /// Inside the page of the VPN.
     InVpn(crate::vpn::Act),
+    /// Inside the panel of the clock.
+    InDay(crate::day::Act),
     VpnMenu,
     Airplane,
     Night,
@@ -190,7 +195,7 @@ fn lines(m: &Model) -> usize {
 
 impl Content {
     pub fn is_panel(&self) -> bool {
-        matches!(self, Content::Control | Content::Bluetooth | Content::Network | Content::Outputs | Content::Weather | Content::Vpn | Content::Tray | Content::Menu(_))
+        matches!(self, Content::Control | Content::Bluetooth | Content::Network | Content::Outputs | Content::Weather | Content::Vpn | Content::Day | Content::Calendars | Content::Tray | Content::Menu(_))
     }
     /// Width, height and corner radius.
     pub fn size(&self, m: &Model, text: impl Fn(&str, f32, i32) -> f32) -> (f32, f32, f32) {
@@ -202,6 +207,7 @@ impl Content {
             Content::Label(s) => (text(s, 12.5, 600).min(340.0) + 24.0, 28.0, 14.0),
             Content::Preview(w, _) => (w.iter().map(|w| thumb_width(w.2) + 10.0).sum::<f32>() + 10.0, THUMB + 42.0, 18.0),
             Content::Vpn => m.vpn.size(),
+            Content::Day | Content::Calendars => m.day.size(*self == Content::Calendars),
             Content::Tray => (PLACE * across(m) as f32 + 16.0, PLACE * m.tray.len().max(1).div_ceil(across(m)) as f32 + 34.0, 18.0),
             Content::Control if m.win_panel => (WIN, cuts(m).1 + 48.0, 22.0),
             Content::Control => (320.0, sliders(m).1[1] + SLIDER + 12.0, 28.0),
@@ -217,6 +223,7 @@ impl Content {
         match self {
             Content::Label(_) => vec![],
             Content::Vpn => m.vpn.buttons().into_iter().map(|(a, r)| (Act::InVpn(a), r)).collect(),
+            Content::Day | Content::Calendars => m.day.buttons(*self == Content::Calendars).into_iter().map(|(a, r)| (Act::InDay(a), r)).collect(),
             // As wide as the widest bubble; the pointer is inside anyway.
             Content::Menu(l) => rows(l).enumerate().filter(|(n, _)| !l[*n].text.is_empty() && !l[*n].off).map(|(n, (y, h))| (Act::Item(n), [0.0, y, 360.0, h])).collect(),
             Content::Preview(w, _) => {
@@ -689,6 +696,7 @@ impl Pop {
                 let pic = |k: &str, px: &Option<Arc<Pixels>>| px.as_ref().and_then(|x| self.surface.bitmap(k, p.rev, x));
                 (pic("player", &p.icon), pic("cover", &p.art), 1.0)
             }).collect(),
+            Content::Day => m.day.pictures(|k, p| self.surface.bitmap(&format!("note:{k}"), 0, p)).into_iter().map(|b| (b, None, 1.0)).collect(),
             _ => vec![],
         };
         let paint = |i: &Ink, light: f32| {
@@ -780,6 +788,10 @@ pub fn draw(i: &Ink, view: View, content: &Content, m: &Model, (w, h): (f32, f32
     };
     match content {
         Content::Vpn => crate::vpn::draw(&kit, &m.vpn, |a| f.get(Act::InVpn(a))),
+        Content::Day | Content::Calendars => {
+            let pictures: Vec<_> = still.iter().map(|s| s.0.clone()).collect();
+            crate::day::draw(&kit, &m.day, *content == Content::Calendars, &pictures, |a| f.get(Act::InDay(a)))
+        }
         Content::Label(s) => i.g.text(s, [10.0, 0.0, w - 20.0, h], 12.5, 600, 0, c, 0.96 * a),
         Content::Menu(l) => {
             let left = indent(l);

@@ -53,6 +53,7 @@ pub struct Model {
     pub date: String,
     pub time: String,
     pub vpn: crate::vpn::Menu,
+    pub day: crate::day::Panel,
     /// The tray icons are in a menu behind the arrow.
     pub tray_menu: bool,
     /// The control centre is laid out like the one of Windows.

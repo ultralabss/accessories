@@ -92,6 +92,7 @@ pub fn run(dir: &str) -> Result<()> {
         date: "Ut 29 12".into(),
         time: "00:52".into(),
         vpn: crate::vpn::Menu::new(true),
+        day: Default::default(),
     };
     let mac = model(false, tray);
     let win = model(true, (0..7).map(|i| Icon { hwnd: i, uid: 1, tip: "Discord".into(), px: Some(app_icon(i as usize)), ..Default::default() }).collect());
@@ -151,6 +152,34 @@ pub fn run(dir: &str) -> Result<()> {
         f.extend(d.px.chunks(4).flat_map(|p| [p[2], p[1], p[0]]));
         std::fs::write(format!("{dir}/out-vpn-{back}.ppm"), f).unwrap();
         let _ = h;
+    }
+    for back in ["dark", "light"] {
+        let mut d = Desk::open(dir, back)?;
+        let light = (back == "light") as u8 as f32;
+        for (n, day) in crate::day::Panel::samples().into_iter().enumerate() {
+            let c = if n == 4 { Content::Calendars } else { Content::Day };
+            let m = bar::Model { sk: true, day, ..Default::default() };
+            let (pw, ph, pr) = c.size(&m, |_, _, _| 0.0);
+            let (x, y) = [(20.0, 20.0), (380.0, 20.0), (740.0, 20.0), (1100.0, 20.0), (380.0, 520.0)][n];
+            if (x + pw + 24.0) * S > d.w as f32 || (y + ph + 24.0) * S > d.h as f32 {
+                continue;
+            }
+            let s = d.surface([x - 20.0, y - 20.0, pw + 40.0, ph + 40.0], light)?;
+            let hot = [Some(crate::day::Act::Open(3)), Some(crate::day::Act::After), None, None, Some(crate::day::Act::Add)][n].map(Act::InDay);
+            let mut f = crate::controls::Feels::default();
+            f.step(0.0, true, c.buttons(&m).into_iter().map(|b| (b.0, false)), hot);
+            let still: Vec<Still> = m.day.pictures(|k, p| s.bitmap(k, 0, p)).into_iter().map(|b| (b, None, 1.0)).collect();
+            s.frame(Shape { rect: [20.0, 20.0, pw, ph], r: pr, attached: false, alpha: 1.0, tint: 1.0 }, 1.0, true, |i, li| {
+                let v = View { k: 1.0, x: 20.0, y: 20.0 };
+                i.view(v);
+                crate::pop::draw(i, v, &c, &m, (pw, ph), &f, li, 1.0, &still)
+            })?;
+            d.put(&s)?;
+        }
+        d.save(&format!("{dir}/out-day-{back}.ppm"));
+    }
+    if std::env::var_os("ULTRA_DAY_SHOTS").is_some() {
+        return Ok(());
     }
     if std::env::var_os("ULTRA_VPN_SHOTS").is_some() {
         return Ok(());
