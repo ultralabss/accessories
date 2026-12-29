@@ -24,6 +24,7 @@ mod fullscreen;
 mod gfx;
 mod icons;
 mod edges;
+mod shade;
 mod snapbar;
 mod sound;
 mod keys;
@@ -157,6 +158,7 @@ enum Event {
     Thumb(isize, u32, LPARAM),
     Window(u32, isize),
     Shot,
+    Escape,
 }
 thread_local! {
     static EVENTS: RefCell<VecDeque<Event>> = const { RefCell::new(VecDeque::new()) };
@@ -195,6 +197,8 @@ extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             WM_INPUT => {
                 if snap::is_shot(l) {
                     push(Event::Shot);
+                } else if shade::is_escape(l) {
+                    push(Event::Escape);
                 }
             }
             WM_CLOSE => {
@@ -219,6 +223,9 @@ extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             _ => {}
         }
     }
+    unsafe { DefWindowProcW(h, m, w, l) }
+}
+extern "system" fn plainproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe { DefWindowProcW(h, m, w, l) }
 }
 extern "system" fn thumbproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -415,6 +422,9 @@ struct App {
     status_tx: Sender<status::Cmd>,
     /// Where the pointer has just moved.
     moved: Option<Win>,
+    shade: shade::Shade,
+    /// A game that wants nothing over it, looked up once a second.
+    game: bool,
     /// Switches clicked and not yet carried out.
     wants: wants::Wants,
     /// Sound switched on or off by a click, and when.
@@ -482,7 +492,7 @@ struct App {
 }
 
 impl App {
-    fn new(w: [HWND; 11]) -> Result<App> {
+    fn new(w: [HWND; 11], shade: HWND) -> Result<App> {
         let [bar, bar_in, dock, dock_in, tip, tip_in, panel, panel_in, side, side_in, edges] = w;
         let cfg = Config::load();
         set_language(&cfg.lang);
@@ -536,6 +546,8 @@ impl App {
             asked: vec![],
             sound_tx: sound::start(bar_in, WM_VOLUME, WM_AUDIODEV),
             moved: None,
+            shade: shade::Shade::new(shade),
+            game: false,
             wants: Default::default(),
             muted: None,
             status_tx: status::start(bar_in, WM_STATUS, status_slot.clone()),
@@ -1807,10 +1819,19 @@ impl App {
         let _ = self.sound_tx.send(sound::Cmd::Set(v.clamp(0.0, 1.0)));
     }
 
+    fn set_bright(&mut self, v: f32) {
+        let before = self.d.bright.replace(v).map(|v| shade::split(v).0);
+        let hard = shade::split(v).0;
+        if before != Some(hard) {
+            let _ = self.bright_tx.send(brightness::Cmd::Set(hard));
+        }
+        self.panel.surface.dirty = true;
+    }
+
     fn slide_to(&mut self, a: Act, v: f32) {
         if a == Act::Bright {
-            self.d.bright = Some(v);
-            let _ = self.bright_tx.send(brightness::Cmd::Set(v));
+            self.shade.stop();
+            self.set_bright(v);
         } else {
             self.set_volume(v);
         }
@@ -2376,8 +2397,8 @@ impl App {
                 self.refit();
             }
             WM_BRIGHT => {
-                if self.panel.held != Some(Act::Bright) {
-                    self.d.bright = (w.0 != usize::MAX).then_some(w.0 as f32 / 1000.0);
+                if self.panel.held != Some(Act::Bright) && !self.shade.rising() {
+                    self.d.bright = (w.0 != usize::MAX).then_some(shade::join(w.0 as f32 / 1000.0, self.d.bright));
                     self.panel.surface.dirty = true;
                     self.refit();
                 }
@@ -2620,6 +2641,7 @@ impl App {
                 taskbar::keep_hidden();
             }
             self.check_fullscreen();
+            self.game = self.d.bright.is_some_and(|v| v < shade::LOW) && shade::game();
             self.keep_shown();
             if self.wide.0 != self.wide.1 && !(cfg!(feature = "shots") && std::env::var_os("ULTRA_WIDE").is_some()) {
                 self.arrange_all()?;
@@ -2771,6 +2793,12 @@ impl App {
             self.menu = None;
         }
         if let Some(w) = self.submenu(now) {
+            wait = wait.min(w);
+        }
+        if let Some(v) = self.shade.climb(now) {
+            self.set_bright(v);
+        }
+        if let Some(w) = self.shade.step(self.d.bright, self.screen.m, self.game, self.reduced, dt, now) {
             wait = wait.min(w);
         }
         if let Some(w) = self.moved.take() {
@@ -3193,7 +3221,11 @@ fn run(prefix: &[&str]) -> Result<()> {
 
         watch::start();
         watch::at("start", 0);
-        let mut app = App::new(wins)?;
+        let black = w!("UltraShade");
+        RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(plainproc), hInstance: inst.into(), lpszClassName: black, hbrBackground: HBRUSH(GetStockObject(BLACK_BRUSH).0), ..Default::default() });
+        let shade = CreateWindowExW(base | WS_EX_TRANSPARENT, black, w!("Ultra Shade"), WS_POPUP, 0, 0, 1, 1, None, None, Some(inst.into()), None)?;
+
+        let mut app = App::new(wins, shade)?;
         let bar_in = wins[1].0 as isize;
         ultra_vpn::client::start(move || {
             let _ = PostMessageW(Some(HWND(bar_in as _)), WM_VPN, WPARAM(0), LPARAM(0));
@@ -3228,6 +3260,7 @@ fn run(prefix: &[&str]) -> Result<()> {
                         Event::Input(win, m, w, l) => app.input(win, m, w, l)?,
                         Event::Window(e, h) => app.window_event(e, h),
                         Event::Shot => app.expose(),
+                        Event::Escape => app.shade.escape(app.d.bright, Instant::now()),
                         Event::Thumb(h, m, l) => {
                             if m == WM_MOUSEMOVE {
                                 app.track(HWND(h as _));

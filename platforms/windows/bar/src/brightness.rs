@@ -113,6 +113,8 @@ pub fn start(owner: HWND, msg: u32) -> Sender<Cmd> {
                         screen = Screen::find();
                         v = screen.as_ref().and_then(|s| s.get());
                     }
+                    // For a look at the slider where there is no monitor.
+                    let v = v.or((cfg!(feature = "shots") && std::env::var_os("ULTRA_TEST_BRIGHT").is_some()).then_some(0.0));
                     let v = v.map_or(usize::MAX, |v| (v * 1000.0) as usize);
                     let _ = unsafe { PostMessageW(Some(HWND(owner as _)), msg, WPARAM(v), LPARAM(0)) };
                 }
