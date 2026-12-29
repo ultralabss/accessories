@@ -3,6 +3,7 @@
 //!
 //! Nothing is injected into other programs: while a window is being moved, the pointer itself
 //! is held where the window would touch the reserved strip.
+use crate::config::Edge;
 use std::cell::RefCell;
 use windows::Win32::{
     Foundation::*,
@@ -19,7 +20,38 @@ struct Drag {
     moved: bool,
     hook: HWINEVENTHOOK,
 }
-thread_local!(static DRAG: RefCell<Option<Drag>> = const { RefCell::new(None) });
+thread_local! {
+    static DRAG: RefCell<Option<Drag>> = const { RefCell::new(None) };
+    /// Windows we have moved: where they were and where we put them.
+    static MOVED: RefCell<Vec<(isize, RECT, RECT)>> = const { RefCell::new(vec![]) };
+}
+
+fn near(a: RECT, b: RECT) -> bool {
+    [(a.left, b.left), (a.top, b.top), (a.right, b.right), (a.bottom, b.bottom)].iter().all(|(a, b)| (a - b).abs() <= 2)
+}
+/// Remembers a move. One that goes on from an earlier one keeps the first place.
+fn note(list: &mut Vec<(isize, RECT, RECT)>, h: isize, from: RECT, to: RECT) {
+    match list.iter_mut().find(|m| m.0 == h) {
+        Some(m) if near(m.2, from) => m.2 = to,
+        Some(m) => *m = (h, from, to),
+        None => list.push((h, from, to)),
+    }
+}
+fn place(h: HWND, from: RECT, to: RECT) {
+    let _ = unsafe { SetWindowPos(h, None, to.left, to.top, to.right - to.left, to.bottom - to.top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS) };
+    MOVED.with_borrow_mut(|m| note(m, h.0 as isize, from, to));
+}
+/// When we go: windows nobody has touched since return to where they were before us.
+pub fn give_back() {
+    for (h, from, to) in MOVED.take() {
+        let (h, mut r) = (HWND(h as _), RECT::default());
+        unsafe {
+            if GetWindowRect(h, &mut r).is_ok() && near(r, to) && !IsZoomed(h).as_bool() && !IsIconic(h).as_bool() {
+                let _ = SetWindowPos(h, None, from.left, from.top, from.right - from.left, from.bottom - from.top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+            }
+        }
+    }
+}
 
 /// The visible part of a window, without its invisible resize borders.
 pub fn frame(h: HWND) -> RECT {
@@ -132,6 +164,42 @@ pub fn animated() -> bool {
     unsafe { FindWindowW(windows::core::w!("UltraFrameStage"), None).is_ok_and(|h| IsWindowVisible(h).as_bool()) }
 }
 
+/// Where a window goes that a dock at `edge` would cover: narrower or lower beside the dock, or
+/// moved when it cannot be resized or too little would be left.
+fn beside(w: RECT, strip: RECT, edge: Edge, free: RECT, sizable: bool) -> RECT {
+    const LEAST: (i32, i32) = (420, 260);
+    let (tall, wide) = (w.bottom - w.top, w.right - w.left);
+    match edge {
+        Edge::Bottom => {
+            let up = if sizable && strip.top - w.top >= LEAST.1.min(tall) { w.top } else { (strip.top - tall).max(free.top) };
+            RECT { top: up, bottom: if sizable { strip.top } else { up + tall }, ..w }
+        }
+        Edge::Left => {
+            let right = if sizable && w.right - strip.right >= LEAST.0.min(wide) { w.right } else { (strip.right + wide).min(free.right.max(w.right)) };
+            RECT { left: strip.right, right: if sizable { right } else { strip.right + wide }, ..w }
+        }
+        Edge::Right => {
+            let left = if sizable && strip.left - w.left >= LEAST.0.min(wide) { w.left } else { (strip.left - wide).max(free.left.min(w.left)) };
+            RECT { left: if sizable { left } else { strip.left - wide }, right: strip.left, ..w }
+        }
+    }
+}
+/// Moves or resizes a window the dock's strip would cover. Maximized ones follow by themselves.
+pub fn make_room(h: HWND, strip: RECT, edge: Edge, free: RECT, screen: RECT) {
+    unsafe {
+        if !IsWindowVisible(h).as_bool() || IsZoomed(h).as_bool() || IsIconic(h).as_bool() || !crate::apps::is_app(h) {
+            return;
+        }
+        let (win, mut r, mut both) = (frame(h), RECT::default(), RECT::default());
+        if win == screen || !IntersectRect(&mut both, &win, &strip).as_bool() || GetWindowRect(h, &mut r).is_err() {
+            return;
+        }
+        let to = beside(win, strip, edge, free, GetWindowLongW(h, GWL_STYLE) as u32 & WS_THICKFRAME.0 != 0);
+        // The invisible borders stay as wide as they are.
+        place(h, r, RECT { left: to.left + r.left - win.left, top: to.top + r.top - win.top, right: to.right + r.right - win.right, bottom: to.bottom + r.bottom - win.bottom });
+    }
+}
+
 /// Moves a window that lies in a strip out of it.
 pub fn push_out(h: HWND, free: RECT, screen: RECT) {
     unsafe {
@@ -147,7 +215,7 @@ pub fn push_out(h: HWND, free: RECT, screen: RECT) {
         }
         let mut r = RECT::default();
         let _ = GetWindowRect(h, &mut r);
-        let _ = SetWindowPos(h, None, r.left, r.top + dy, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+        place(h, r, RECT { top: r.top + dy, bottom: r.bottom + dy, ..r });
     }
 }
 
@@ -169,6 +237,33 @@ mod tests {
         assert_eq!(limits(r(0, 1010, 900, 1500), POINT { x: 400, y: 1025 }, FREE, SCREEN).1, 1025);
         // No strips, no limits.
         assert_eq!(limits(r(100, 200, 900, 700), POINT { x: 400, y: 212 }, SCREEN, SCREEN), (0, 1079));
+    }
+
+    #[test]
+    fn remembers_the_first_place() {
+        let (a, b, c, d) = (r(0, 0, 9, 9), r(80, 0, 90, 9), r(0, 0, 9, 5), r(50, 50, 99, 99));
+        let mut l = vec![];
+        note(&mut l, 1, a, b);
+        note(&mut l, 1, b, c);
+        assert_eq!(l, [(1, a, c)]);
+        // Moved by the user in between.
+        note(&mut l, 1, d, b);
+        assert_eq!(l, [(1, d, b)]);
+    }
+
+    #[test]
+    fn makes_room_for_the_dock() {
+        let bottom = RECT { top: 1000, ..SCREEN };
+        let left = RECT { right: 80, ..SCREEN };
+        let right = RECT { left: 1840, ..SCREEN };
+        let go = |w, s, e, sizable| beside(w, s, e, FREE, sizable);
+        assert_eq!(go(r(100, 300, 900, 1070), bottom, Edge::Bottom, true), r(100, 300, 900, 1000));
+        assert_eq!(go(r(0, 44, 960, 1000), left, Edge::Left, true), r(80, 44, 960, 1000));
+        assert_eq!(go(r(960, 44, 1920, 1000), right, Edge::Right, true), r(960, 44, 1840, 1000));
+        // Almost nothing would be left, or its size is fixed.
+        assert_eq!(go(r(100, 900, 900, 1500), bottom, Edge::Bottom, true), r(100, 400, 900, 1000));
+        assert_eq!(go(r(1700, 100, 2500, 700), right, Edge::Right, true), r(1040, 100, 1840, 700));
+        assert_eq!(go(r(0, 100, 500, 400), left, Edge::Left, false), r(80, 100, 580, 400));
     }
 
     #[test]
