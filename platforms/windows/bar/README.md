@@ -118,6 +118,16 @@ Force Quit (`quit.rs`) lists the open apps or all processes, frozen ones and tho
 
 Wine has no UI Automation and no menus across processes, so reading is tested only within one process there.
 
+## Clock panel
+
+A click on the date and time opens `src/day.rs`: notifications, a watch with seconds, the calendar. While it is closed nothing is asked or drawn.
+
+- `agenda.rs` reads the notifications of Windows with `UserNotificationListener`. That works without a package identity (checked from a plain program on Windows 11 26H2, build 26300), but its event for new ones does not, so they are read every 1.2 seconds while the panel is open. A click brings the program to the front or starts it; the exact place a notification leads to is known to Windows only. `bar.log` has `notifications: read`, or why not.
+- Calendars are added by their private iCal link (`https://` or `webcal://`), on the page behind the calendar button. Links and the last download are in `calendars.dat`, locked with DPAPI for the account; a link never goes to the log. They are downloaded again when the panel opens, at most every five minutes.
+- `ics.rs` is a reader of iCalendar without dependencies: repeated events, exceptions, moved ones, and time zones as the file explains them.
+- The panel shows fewer notifications, then fewer events, where the screen is low (`Panel::plan`).
+- `ULTRA_DAY_SHOTS=1` limits `--shots` to this panel.
+
 ## Not yet tried on real Windows
 
 Developed under Wine with an imitation taskbar. Glass, previews, reserved strips, blocked dragging, app and tray icon pictures from other programs, radios, brightness, Wi-Fi list, the menu of the desktop, Windows' layouts staying away, location, the weather download, and screenshots need a real Windows 11. So do games with an anti-cheat.

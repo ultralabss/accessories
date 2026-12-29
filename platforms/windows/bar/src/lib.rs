@@ -2,6 +2,7 @@
 #![allow(clippy::too_many_arguments)]
 
 mod appmenu;
+mod agenda;
 mod apps;
 mod aside;
 mod away;
@@ -24,6 +25,8 @@ mod deskmenu;
 mod deskpop;
 #[cfg(feature = "shots")]
 mod fakeshell;
+mod day;
+mod ics;
 mod dock;
 mod draw;
 #[path = "../../island/src/fullscreen.rs"]
@@ -117,6 +120,8 @@ const WM_DESKMENU: u32 = WM_APP + 12;
 const WM_APPBAR: u32 = WM_APP + 13;
 const WM_STACK: u32 = WM_APP + 14;
 const WM_MEDIA: u32 = WM_APP + 15;
+const WM_NOTES: u32 = WM_APP + 16;
+const WM_DAYS: u32 = WM_APP + 17;
 
 pub fn data_dir() -> PathBuf {
     let d = PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("Ultra Accessories");
@@ -210,7 +215,7 @@ fn push(e: Event) {
 extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     if let Some(win) = INPUTS.with_borrow(|i| i.iter().find(|i| i.0 == h.0 as isize).map(|i| i.1)) {
         match m {
-            WM_CHAR | WM_KEYDOWN | WM_MOUSEMOVE | WM_MOUSELEAVE | WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP | WM_MOUSEWHEEL | WM_DISPLAYCHANGE | WM_DPICHANGED | WM_TIMECHANGE | WM_BACKGROUND..=WM_MEDIA => {
+            WM_CHAR | WM_KEYDOWN | WM_MOUSEMOVE | WM_MOUSELEAVE | WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP | WM_MOUSEWHEEL | WM_DISPLAYCHANGE | WM_DPICHANGED | WM_TIMECHANGE | WM_BACKGROUND..=WM_DAYS => {
                 push(Event::Input(win, m, w, l));
                 return LRESULT(0);
             }
@@ -500,6 +505,11 @@ struct App {
     screen_at: Option<Instant>,
     /// Item of the bar the panel belongs to.
     /// The client was told that the VPN is in sight.
+    notes_slot: agenda::NoteSlot,
+    notes_tx: Sender<agenda::Tell>,
+    days_slot: agenda::DaySlot,
+    days_tx: Sender<agenda::Order>,
+    day_seen: bool,
     vpn_seen: bool,
     /// The window in front before the form took the keyboard.
     vpn_before: Option<HWND>,
@@ -560,6 +570,7 @@ impl App {
         let tray_slot = traymenu::Slot::default();
         let peek_slot = peek::Slot::default();
         let weather_slot = weather::Slot::default();
+        let (notes_slot, days_slot) = (agenda::NoteSlot::default(), agenda::DaySlot::default());
         let stack_slot = stack::Slot::default();
         stack::start(bar_in, WM_STACK, stack_slot.clone());
         let mut a = App {
@@ -574,7 +585,7 @@ impl App {
             side_of: None,
             side_next: None,
             desk: deskpop::DeskPop::new([desk, desk_in, desk_side, desk_side_in], bar_in, WM_DESKMENU, 5),
-            d: bar::Model { sk: slovak(), vpn: vpn::Menu::new(slovak()), open: cfg.tray_open && !cfg.tray_menu, tray_menu: cfg.tray_menu, win_panel: cfg.win_panel, battery: status::battery(), lang: status::language(), ..Default::default() },
+            d: bar::Model { sk: slovak(), vpn: vpn::Menu::new(slovak()), day: day::Panel::new(slovak()), open: cfg.tray_open && !cfg.tray_menu, tray_menu: cfg.tray_menu, win_panel: cfg.win_panel, battery: status::battery(), lang: status::language(), ..Default::default() },
             layout: Layout { size: (0.0, bar::LINE), items: vec![] },
             tail: None,
             beside: None,
@@ -639,6 +650,11 @@ impl App {
             kept: (0, 0),
             screen_at: None,
             panel_at: Hit::Control,
+            notes_tx: agenda::notes(bar_in, WM_NOTES, notes_slot.clone()),
+            notes_slot,
+            days_tx: agenda::days(bar_in, WM_DAYS, days_slot.clone()),
+            days_slot,
+            day_seen: false,
             vpn_seen: false,
             vpn_before: None,
             vpn_wide: None,
@@ -741,8 +757,8 @@ impl App {
         let sc = self.screen;
         self.fit();
         let depth = self.dock_depth();
-        // Enough for the longest form of the VPN page; on a small screen it rolls.
-        let pop_room = (620.0 + Pop::margin()).min(sc.h() - TOP - bar::LINE);
+        // Enough for a full panel of the clock; on a small screen it shows less.
+        let pop_room = (780.0 + Pop::margin()).min(sc.h() - TOP - bar::LINE);
         let (bar_area, panel_area) = if self.cfg.place == Place::Dock {
             (sc.along(self.cfg.edge, depth), sc.along(self.cfg.edge, depth + pop_room))
         } else {
@@ -1036,6 +1052,7 @@ impl App {
         set_language(&new.lang);
         self.d.sk = slovak();
         self.d.vpn.sk = slovak();
+        self.d.day.sk = slovak();
         let open = new.tray_open && !new.tray_menu;
         if self.d.open != open && !self.d.tray.is_empty() {
             // Filled by the layout that follows.
@@ -1780,7 +1797,7 @@ impl App {
     /// A hand over everything that can be clicked.
     fn point(&self, win: Win) {
         let pop = |p: &Pop| match p.hot(&self.d) {
-            Some((Act::InVpn(vpn::Act::Focus(_)), _)) => IDC_IBEAM,
+            Some((Act::InVpn(vpn::Act::Focus(_)) | Act::InDay(day::Act::Focus), _)) => IDC_IBEAM,
             Some(_) => IDC_HAND,
             None => IDC_ARROW,
         };
@@ -2038,8 +2055,8 @@ impl App {
         self.capture_mask();
     }
 
-    /// Tells the VPN page how high it may get.
-    fn vpn_room(&mut self, h: Hit) {
+    /// Tells the pages that can get long how high they may be.
+    fn page_room(&mut self, h: Hit) {
         let ((_, y), dir) = self.anchor(h);
         let all = height(self.panel.surface.area) as f32 / self.screen.s;
         self.d.vpn.room = match dir {
@@ -2047,9 +2064,14 @@ impl App {
             Dir::Up => y - 12.0,
             _ => all - 16.0,
         };
+        self.d.day.room = self.d.vpn.room;
     }
     fn open_panel(&mut self, h: Hit, c: Content) {
-        self.vpn_room(h);
+        if c == Content::Day && !(self.panel.open() && self.panel.content == Content::Calendars) {
+            self.d.day.begin(agenda::today());
+            self.day_time();
+        }
+        self.page_room(h);
         let _ = self.status_tx.send(if c == Content::Network { status::Cmd::Networks } else { status::Cmd::Look });
         let _ = self.bright_tx.send(brightness::Cmd::Look);
         let (at, dir) = self.anchor(h);
@@ -2063,7 +2085,7 @@ impl App {
     /// Fits an open panel to what it shows now.
     fn refit(&mut self) {
         if self.panel.open() && self.panel.content.is_panel() {
-            self.vpn_room(self.panel_at);
+            self.page_room(self.panel_at);
             let (at, dir) = self.anchor(self.panel_at);
             self.panel.open_at(self.panel.content.clone(), &self.d, at, dir, true);
         }
@@ -2087,6 +2109,7 @@ impl App {
             Hit::Volume => toggle(self, Content::Outputs),
             Hit::Bluetooth => toggle(self, Content::Bluetooth),
             Hit::Weather => toggle(self, Content::Weather),
+            Hit::Clock => toggle(self, Content::Day),
             Hit::Chevron if self.cfg.tray_menu => toggle(self, Content::Tray),
             _ => self.panel.close(),
         }
@@ -2113,7 +2136,6 @@ impl App {
             }
             Hit::Net if !self.cfg.own_panel => apps::open("ms-availablenetworks:"),
             Hit::Search => search_or(&[VK_LWIN, VK_S]),
-            Hit::Clock => tray::keys(&[VK_LWIN, VK_N]),
             _ => {}
         }
     }
@@ -2255,6 +2277,14 @@ impl App {
                 let then = self.d.vpn.act(a, self.panel.surface.ink.as_ref(), h, x);
                 self.vpn_then(then);
             }
+            Act::InDay(a) => {
+                let x = self.panel.pointer.0;
+                let then = self.d.day.act(a, self.panel.surface.ink.as_ref(), x);
+                if let day::Act::Open(id) = a {
+                    let _ = self.notes_tx.send(agenda::Tell::Remove(id));
+                }
+                self.day_then(then);
+            }
             Act::Airplane => {
                 if !self.wants.flip(What::Airplane, &mut self.d.status, Instant::now()) {
                     apps::open("ms-settings:network-airplanemode");
@@ -2327,6 +2357,64 @@ impl App {
         self.bar.dirty = true;
     }
 
+    // --- the clock
+
+    /// Shows the present second; how long it lasts.
+    fn day_time(&mut self) -> Duration {
+        let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+        if self.d.day.time(agenda::minutes(&t).div_euclid(ics::DAY), t.wHour as u32, t.wMinute as u32, t.wSecond as u32) {
+            self.refit();
+        }
+        self.panel.surface.dirty = true;
+        Duration::from_millis(1002u64.saturating_sub(t.wMilliseconds as u64))
+    }
+    /// Asks for notifications and calendars only while they can be seen.
+    fn day_care(&mut self) -> Option<Duration> {
+        let seen = self.panel.open() && matches!(self.panel.content, Content::Day | Content::Calendars);
+        if seen != self.day_seen {
+            self.day_seen = seen;
+            let _ = self.notes_tx.send(agenda::Tell::Watch(seen));
+            if seen { _ = self.days_tx.send(agenda::Order::Look(agenda::today())) } else { self.d.day.close() }
+        }
+        seen.then(|| self.day_time())
+    }
+    fn day_icons(&mut self) {
+        for k in self.d.day.wanted().collect::<Vec<_>>() {
+            if self.d.day.icons.contains_key(&k) {
+                continue;
+            }
+            if let Some(p) = self.icons.get(&k) {
+                self.d.day.icons.insert(k, std::sync::Arc::new(p.clone()));
+            } else if !self.asked.contains(&k) {
+                self.asked.push(k.clone());
+                let _ = self.icon_tx.send(k);
+            }
+        }
+    }
+    fn day_then(&mut self, then: day::Then) {
+        match then {
+            day::Then::Nothing => {}
+            day::Then::Open(what) => {
+                // A program that runs comes to the front, another one starts.
+                let runs = self.apps.list.iter().find(|a| a.id.aumid.as_deref().is_some_and(|i| day::icon_key(i) == what)).and_then(|a| a.windows.first().copied());
+                match runs {
+                    Some(h) => apps::activate(h),
+                    None => apps::open(&what),
+                }
+                return self.panel.close();
+            }
+            day::Then::Tell(t) => {
+                if matches!(t, agenda::Tell::Ask) {
+                    apps::open("ms-settings:privacy-notifications");
+                }
+                let _ = self.notes_tx.send(t);
+            }
+            day::Then::Order(o) => _ = self.days_tx.send(o),
+            day::Then::Turn(page) => return self.open_panel(self.panel_at, if page { Content::Calendars } else { Content::Day }),
+        }
+        self.refit();
+    }
+
     // --- VPN
 
     fn vpn_then(&mut self, then: vpn::Then) {
@@ -2355,7 +2443,8 @@ impl App {
             self.d.vpn.rest(seen);
             ultra_vpn::client::watch(seen);
         }
-        let typing = open && self.panel.content == Content::Vpn && self.d.vpn.typing();
+        let calendars = open && self.panel.content == Content::Calendars;
+        let typing = calendars || open && self.panel.content == Content::Vpn && self.d.vpn.typing();
         if typing != self.vpn_before.is_some() {
             unsafe {
                 if typing {
@@ -2371,7 +2460,7 @@ impl App {
         }
         if typing {
             self.panel.surface.dirty = true;
-            return self.d.vpn.wait();
+            return if calendars { Some(day::wait()) } else { self.d.vpn.wait() };
         }
         let left = self.d.vpn.ages();
         if left == Some(Duration::ZERO) {
@@ -2380,21 +2469,30 @@ impl App {
         }
         left
     }
+    /// For the text fields of the VPN and of the calendars.
     fn vpn_key(&mut self, m: u32, w: WPARAM) {
+        let calendars = self.panel.content == Content::Calendars;
+        let mut write = |s: &str| if calendars { self.d.day.character(s) } else { self.d.vpn.character(s) };
         if m == WM_CHAR {
             let u = w.0 as u16;
             match (self.vpn_wide.take(), u) {
                 (_, 0xd800..=0xdbff) => self.vpn_wide = Some(u),
-                (Some(h), 0xdc00..=0xdfff) => self.d.vpn.character(&String::from_utf16_lossy(&[h, u])),
+                (Some(h), 0xdc00..=0xdfff) => write(&String::from_utf16_lossy(&[h, u])),
                 // Shortcuts arrive as control characters.
                 (_, 0..=0x1f | 0x7f) => {}
-                _ => self.d.vpn.character(&String::from_utf16_lossy(&[u])),
+                _ => write(&String::from_utf16_lossy(&[u])),
             }
         } else {
             let down = |k: VIRTUAL_KEY| unsafe { GetKeyState(k.0 as i32) } < 0;
             // The right Alt of our keyboards counts as Ctrl with Alt.
-            let then = self.d.vpn.key(self.panel.input, VIRTUAL_KEY(w.0 as u16), down(VK_CONTROL) && !down(VK_MENU), down(VK_SHIFT));
-            self.vpn_then(then);
+            let (k, ctrl, shift) = (VIRTUAL_KEY(w.0 as u16), down(VK_CONTROL) && !down(VK_MENU), down(VK_SHIFT));
+            if calendars {
+                let then = self.d.day.key(self.panel.input, k, ctrl, shift);
+                self.day_then(then);
+            } else {
+                let then = self.d.vpn.key(self.panel.input, k, ctrl, shift);
+                self.vpn_then(then);
+            }
         }
         self.panel.surface.dirty = true;
     }
@@ -2760,11 +2858,34 @@ impl App {
                 if self.d.player.as_ref().is_some_and(|p| p.icon.is_none()) {
                     self.take_media();
                 }
+                self.day_icons();
                 self.dock.dirty = true;
             }
             WM_MOUSEWHEEL if win == Win::Panel && self.panel.content == Content::Vpn => {
                 self.d.vpn.wheel((w.0 >> 16) as i16 > 0);
                 self.panel.surface.dirty = true;
+            }
+            WM_MOUSEWHEEL if win == Win::Panel && self.panel.content == Content::Day => {
+                let y = self.panel.pointer.1;
+                if let Some(then) = self.d.day.wheel((w.0 >> 16) as i16 > 0, y) {
+                    self.day_then(then);
+                }
+                self.panel.surface.dirty = true;
+            }
+            WM_NOTES => {
+                let new = self.notes_slot.lock().unwrap().clone();
+                self.d.day.update_notes(new);
+                self.day_icons();
+                self.panel.surface.dirty = true;
+                self.refit();
+            }
+            WM_DAYS => {
+                let new = self.days_slot.lock().unwrap().clone();
+                if self.d.day.update_days(new) && self.panel.open() && self.panel.content == Content::Calendars {
+                    self.open_panel(self.panel_at, Content::Day);
+                }
+                self.panel.surface.dirty = true;
+                self.refit();
             }
             WM_CHAR | WM_KEYDOWN => {
                 if win == Win::Panel && self.vpn_before.is_some() {
@@ -3242,6 +3363,9 @@ impl App {
                 wait = wait.min(Duration::from_millis(30));
             }
         }
+        if let Some(d) = self.day_care() {
+            wait = wait.min(d);
+        }
         if let Some(d) = self.vpn_care() {
             wait = wait.min(d);
         }
@@ -3367,6 +3491,7 @@ impl App {
         moving[1] |= gone != self.cells.len();
         moving[2] = self.tip.step(dt, r, self.cfg.glass && self.exposed.is_none(), &self.d);
         moving[3] = self.d.vpn.step(dt, r);
+        moving[3] |= self.d.day.step(dt, r);
         moving[3] |= self.panel.step(dt, r, self.cfg.glass, &self.d);
         moving[4] = self.side.step(dt, r, self.cfg.glass, &self.d);
         moving[5] = self.desk.menu.step(dt, r, self.cfg.glass, &self.d);
