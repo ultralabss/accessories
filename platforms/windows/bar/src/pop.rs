@@ -454,7 +454,7 @@ impl Pop {
                 let none = DWMWA_COLOR_NONE;
                 let _ = DwmSetWindowAttribute(host, DWMWA_BORDER_COLOR, &none as *const _ as _, 4);
                 if glass {
-                    let _ = SetWindowDisplayAffinity(host, WDA_EXCLUDEFROMCAPTURE);
+                    let _ = SetWindowDisplayAffinity(host, crate::capture::affinity(true));
                 }
                 match DwmRegisterThumbnail(host, HWND(*h as _)) {
                     Ok(id) => Result::Ok(Thumb { host, id }),

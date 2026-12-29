@@ -170,7 +170,7 @@ impl Edges {
         }
     }
     pub fn exclude(&self, on: bool) {
-        let _ = unsafe { SetWindowDisplayAffinity(self.surface.hwnd, if on { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE }) };
+        let _ = unsafe { SetWindowDisplayAffinity(self.surface.hwnd, crate::capture::affinity(on)) };
     }
 
     /// Advances and draws; true while something moves.

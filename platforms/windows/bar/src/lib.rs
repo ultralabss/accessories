@@ -758,8 +758,8 @@ impl App {
     fn apply_style(&mut self) {
         self.exposed = None;
         capture::stop();
-        let mode = if self.cfg.glass { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE };
-        let ok = self.affinity(mode);
+        let mode = capture::affinity(self.cfg.glass);
+        let ok = self.affinity(mode) || !capture::hides();
         self.edges.exclude(self.cfg.glass);
         if !self.cfg.glass {
             for s in [&mut self.bar, &mut self.dock, &mut self.tip.surface, &mut self.panel.surface] {
@@ -800,7 +800,8 @@ impl App {
     }
     /// A screenshot is being taken: be visible in it.
     fn expose(&mut self) {
-        if self.cfg.glass && !self.hidden() {
+        // Usually it always is.
+        if capture::hides() && self.cfg.glass && !self.hidden() {
             capture::stop();
             self.affinity(WDA_NONE);
             self.exposed = Some(Instant::now() + Duration::from_secs_f32(snap::SECONDS));

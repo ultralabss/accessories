@@ -808,7 +808,7 @@ impl App {
         self.surf.place(RECT { left: x, top: y, right: x + w, bottom: y + h }, s)
     }
     fn watch_background(&mut self) {
-        let hidden = self.cfg.glass && self.exposed.is_none() && unsafe { SetWindowDisplayAffinity(self.hwnd, WDA_EXCLUDEFROMCAPTURE) }.is_ok();
+        let hidden = self.cfg.glass && self.exposed.is_none() && (unsafe { SetWindowDisplayAffinity(self.hwnd, capture::affinity(true)) }.is_ok() || !capture::hides());
         if hidden && self.open {
             capture::start(self.hwnd, WM_BACKGROUND, vec![(self.surf.area, self.surf.slot.clone())]);
             capture::set_active(1);
@@ -1111,6 +1111,8 @@ impl App {
             }
             WM_NEWS => self.news(),
             WM_CLIPS => self.clipped(),
+            // Only where the window is hidden from captures.
+            key::WM_SHOT if !capture::hides() => {}
             key::WM_SHOT => {
                 self.exposed = Some(Instant::now() + Duration::from_secs_f32(snap::SECONDS));
                 let _ = unsafe { SetWindowDisplayAffinity(self.hwnd, WDA_NONE) };
