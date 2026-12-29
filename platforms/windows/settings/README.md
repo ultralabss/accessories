@@ -11,6 +11,7 @@ libraries from the neighbouring folders. Each part runs as its own process of th
 | `--search` | the search box that opens with the Windows key |
 | `--desktop` | positions and order of the desktop icons; `--desktop --restore` puts back the layout of Windows by hand |
 | `--frames` | corners and buttons of other programs' windows; `--frames --restore` resets them by hand |
+| `--files [where]` | the file manager, only while a window of it is open, see `../files` |
 | `--empty-bin` | asks, then empties the Recycle Bin of the user and shows the progress, see `../trash` |
 | `--settings` | the settings window, only while it is open |
 | `--optimize …` | started by the settings window with administrator rights for one change, see `../optimize` |
