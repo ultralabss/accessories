@@ -14,9 +14,9 @@ cbuffer C : register(b0) {
   float2 c2;      // small island beside it: centre, half size and radius; no size hides it
   float2 h2;
   float r2;
+  float mirror;   // 1 when the second shape is also on the other side of the first
   float over;     // 1 lets the content reach outside the glass
   float fade;     // 0 visible .. 1 gone
-  float pad;
 };
 Texture2D bg : register(t0);
 Texture2D blurred : register(t1);
@@ -47,7 +47,9 @@ float box(float2 p, float2 h, float r) {
 float sd(float2 px) {
   float a = box(px - c, h, r);
   if (h2.x < 0.5) return a;
-  float b = box(px - c2, h2, r2);
+  float2 q = px;
+  if (mirror > 0.5) q.x = c.x + abs(px.x - c.x);
+  float b = box(q - c2, h2, r2);
   float k = max(blend, 1e-3), u = max(k - abs(a - b), 0) / k;
   return min(a, b) - u * u * k * 0.25;
 }

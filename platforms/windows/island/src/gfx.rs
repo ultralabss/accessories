@@ -37,11 +37,11 @@ pub struct Consts {
     pub c2: [f32; 2],
     pub h2: [f32; 2],
     pub r2: f32,
+    pub mirror: f32,
     /// 1 lets the content reach outside the glass, 0 cuts it at the edge.
     pub over: f32,
     /// 0 visible .. 1 gone
     pub fade: f32,
-    pub pad: f32,
 }
 
 struct Tex {

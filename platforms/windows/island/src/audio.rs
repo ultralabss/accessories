@@ -94,6 +94,7 @@ impl Audio {
         let e = self.ep.as_ref()?;
         unsafe { Some((e.vol.GetMasterVolumeLevelScalar().ok()?, e.vol.GetMute().ok()?.as_bool())) }
     }
+    #[allow(dead_code)] // the bar shares this file and sets the volume from its panel
     pub fn set_volume(&self, v: f32) {
         if let Some(e) = &self.ep {
             unsafe {
