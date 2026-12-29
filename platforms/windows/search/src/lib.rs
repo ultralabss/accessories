@@ -885,6 +885,11 @@ impl App {
                 };
                 run_hidden("runas", "cmd.exe".into(), does);
             }
+            Do::EmptyBin if !cfg!(feature = "standalone") => {
+                if let Err(e) = std::env::current_exe().and_then(|e| std::process::Command::new(e).arg("--empty-bin").spawn()) {
+                    log(&format!("recycle bin: {e}"));
+                }
+            }
             Do::EmptyBin => drop(std::thread::spawn(|| {
                 if let Err(e) = unsafe { SHEmptyRecycleBinW(None, None, SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI) } {
                     log(&format!("recycle bin: {e}"));

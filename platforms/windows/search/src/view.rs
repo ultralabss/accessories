@@ -70,7 +70,8 @@ impl Do {
         match self {
             Do::Power(p) => p.risky(),
             Do::Service(_, running) => *running,
-            Do::EmptyBin => true,
+            // The common program has a panel that asks.
+            Do::EmptyBin => cfg!(feature = "standalone"),
             _ => false,
         }
     }

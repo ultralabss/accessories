@@ -20,6 +20,7 @@ ultra-desktop = { path = "../desktop", default-features = false }
 ultra-frames = { path = "../frames", default-features = false }
 ultra-island = { path = "../island", default-features = false }
 ultra-search = { path = "../search", default-features = false }
+ultra-trash = { path = "../trash", default-features = false }
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_LibraryLoader"] }
 windows-registry = "0.6"
 windows-version = "0.1"
@@ -40,6 +41,9 @@ opt-level = 3
 opt-level = 3
 
 [profile.release.package.ultra-search]
+opt-level = 3
+
+[profile.release.package.ultra-trash]
 opt-level = 3
 
 [profile.release]
