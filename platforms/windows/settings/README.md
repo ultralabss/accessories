@@ -62,6 +62,7 @@ message `UltraAccessories.SettingsChanged`; the others then reread the file.
 | `weather_place` | empty (Windows location) or `latitude,longitude`; not in the window |
 | `taskbar` | `hide`, `keep`: the Windows taskbar while the app runs |
 | `block` | `1`, `0`: keep dragged windows off the top bar; one held at the top is maximized, without the layout bar of Windows |
+| `block_top` | `1`, `0`: the strip at the top stays free, or windows reach the edge behind the island; without the key `0` with `dock_look=full`, else `1` |
 | `control_center` | `own`, `windows`: what opens for quick settings, also on Win+A |
 | `tray_menus` | `1`, `0`: menus of tray icons in our glass |
 | `win_mac` | `1`, `0`: switches the next three on or off together, they keep their values |
@@ -72,6 +73,7 @@ message `UltraAccessories.SettingsChanged`; the others then reread the file.
 | `files` | `1`, `0`: the dock, bar and search open folders in our file manager (`--files <folder>`), or in Explorer |
 | `search_look` | `mac`, `windows` |
 | `dock_look` | `floating`, `full`: full width at the edge |
+| `dock_badges` | `1`, `0`: what is new in a program, on its icon in the dock |
 | `dock_bin`, `dock_downloads` | `1`, `0`: the bin and the newest download in the dock |
 | `tray_icons` | `row`, `menu`: icons of other programs in the bar, or in a menu behind the up arrow |
 | `control_look` | `mac`, `windows`; for the own control center |
