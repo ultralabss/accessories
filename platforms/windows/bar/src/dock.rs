@@ -18,6 +18,8 @@ pub enum Kind {
     /// Index into the list of programs.
     App(usize),
     Divider,
+    /// The newest file among the downloads.
+    Downloads,
     Bin,
 }
 
@@ -27,6 +29,9 @@ pub struct Cell {
     pub key: String,
     /// Shell path whose icon is shown.
     pub icon: String,
+    /// What it showed before, until the new picture has come in (`swap` 0..1).
+    pub was: String,
+    pub swap: Spring,
     pub running: usize,
     pub active: bool,
     /// 0 not there .. 1 full width
@@ -41,7 +46,19 @@ pub struct Cell {
 }
 impl Cell {
     pub fn new(kind: Kind, key: String, icon: String) -> Cell {
-        Cell { kind, key, icon, running: 0, active: false, grow: Spring::at(0.0), at: Spring::at(0.0), hop: Spring::at(0.0), press: Spring::at(0.0), mag: Spring::at(0.0) }
+        Cell { kind, key, icon, was: String::new(), swap: Spring::at(1.0), running: 0, active: false, grow: Spring::at(0.0), at: Spring::at(0.0), hop: Spring::at(0.0), press: Spring::at(0.0), mag: Spring::at(0.0) }
+    }
+    pub fn show(&mut self, icon: String) {
+        if icon != self.icon {
+            let old = std::mem::replace(&mut self.icon, icon);
+            if !old.is_empty() {
+                // One that never arrived gives way to the one still on show.
+                if self.swap.to > 0.0 || self.was.is_empty() {
+                    self.was = old;
+                }
+                self.swap = Spring::at(0.0);
+            }
+        }
     }
     fn width(&self, size: f32) -> f32 {
         if self.kind == Kind::Divider { DIVIDER } else { size + BETWEEN }
@@ -118,6 +135,10 @@ pub struct Stand {
     /// Size of the window across the edge.
     pub depth: f32,
     pub size: f32,
+    /// From the edge of the screen to the glass.
+    pub gap: f32,
+    /// Length of the edge, for a dock that is as long as the edge.
+    pub full: Option<f32>,
 }
 impl Stand {
     pub fn thick(&self) -> f32 {
@@ -132,7 +153,11 @@ impl Stand {
         }
     }
     pub fn glass(&self, l: &Lens) -> [f32; 4] {
-        self.rect(l.from, l.to, GAP, GAP + self.thick())
+        match self.full {
+            // Its other sides lie beyond the screen, so that they do not shine.
+            Some(all) => self.rect(-self.mid - 20.0, all - self.mid + 20.0, -20.0, self.thick()),
+            None => self.rect(l.from, l.to, self.gap, self.gap + self.thick()),
+        }
     }
 }
 
@@ -155,12 +180,12 @@ pub fn draw(s: &Surface, i: &Ink, d: &Scene, light: f32) {
         }
         let a = g.min(1.0);
         if cell.kind == Kind::Divider {
-            i.g.rrect(st.rect(at - 0.6, at + 0.6, GAP + PAD + 4.0, GAP + st.thick() - PAD - 4.0), 0.6, c, 0.28 * a);
+            i.g.rrect(st.rect(at - 0.6, at + 0.6, st.gap + PAD + 4.0, st.gap + st.thick() - PAD - 4.0), 0.6, c, 0.28 * a);
             continue;
         }
         let size = st.size * k * g * (1.0 - PRESS * cell.press.x);
         // Icons stand on the inner margin and grow away from the screen edge.
-        let foot = GAP + PAD + (st.size * k * (1.0 - g * (1.0 - PRESS * cell.press.x))) / 2.0 + cell.hop.x * st.size;
+        let foot = st.gap + PAD + (st.size * k * (1.0 - g * (1.0 - PRESS * cell.press.x))) / 2.0 + cell.hop.x * st.size;
         let mut r = st.rect(at - size / 2.0, at + size / 2.0, foot, foot + size);
         if let Some((_, p)) = d.drag.filter(|x| x.0 == n) {
             r = [p.0 - size * 0.54, p.1 - size * 0.54, size * 1.08, size * 1.08];
@@ -168,16 +193,38 @@ pub fn draw(s: &Surface, i: &Ink, d: &Scene, light: f32) {
         if cell.kind == Kind::Start {
             start(i, r, a);
         } else if let Some(b) = d.icons.get(&cell.icon).and_then(|p| s.bitmap(&cell.icon, 0, p)) {
-            i.picture(&b, r, a);
+            let k = cell.swap.x.clamp(0.0, 1.0);
+            if let Some(o) = d.icons.get(&cell.was).filter(|_| k < 1.0).and_then(|p| s.bitmap(&cell.was, 0, p)) {
+                put(i, &cell.was, &o, scaled(r, 1.0 - 0.15 * k), a * (1.0 - k));
+            }
+            put(i, &cell.icon, &b, scaled(r, 0.75 + 0.25 * cell.swap.x), a * k);
+        } else if let Some(o) = d.icons.get(&cell.was).and_then(|p| s.bitmap(&cell.was, 0, p)) {
+            put(i, &cell.was, &o, r, a);
         } else {
             i.g.rrect(r, size * 0.24, c, 0.16 * a);
         }
         if cell.running > 0 {
             // A dot per program, longer for the one in front.
             let w = if cell.active { 7.0 } else { 2.0 };
-            i.g.rrect(st.rect(at - w, at + w, GAP + 2.6, GAP + 5.8), 1.6, c, 0.55 * a);
+            i.g.rrect(st.rect(at - w, at + w, st.gap + 2.6, st.gap + 5.8), 1.6, c, 0.55 * a);
         }
     }
+}
+
+fn scaled(r: [f32; 4], k: f32) -> [f32; 4] {
+    [r[0] + r[2] * (1.0 - k) / 2.0, r[1] + r[3] * (1.0 - k) / 2.0, r[2] * k, r[3] * k]
+}
+/// An icon, or a photo with round corners.
+fn put(i: &Ink, key: &str, b: &windows::Win32::Graphics::Direct2D::ID2D1Bitmap1, r: [f32; 4], a: f32) {
+    if !key.starts_with("file:") || !crate::apps::pictured(key) {
+        return i.picture(b, r, a);
+    }
+    let z = unsafe { b.GetSize() };
+    let k = (r[2] / z.width.max(1.0)).min(r[3] / z.height.max(1.0)) * 0.94;
+    let (w, h) = (z.width * k, z.height * k);
+    let t = [r[0] + (r[2] - w) / 2.0, r[1] + (r[3] - h) / 2.0, w, h];
+    i.cover(b, t, r[2] * 0.09, a);
+    i.g.rrect_line(t, r[2] * 0.09, 1.0, WHITE, 0.35 * a);
 }
 
 /// Our own start button, drawn like a neighbouring app icon.
@@ -236,8 +283,11 @@ mod tests {
 
     #[test]
     fn stands_on_every_side() {
-        let st = |edge| Stand { edge, mid: 500.0, depth: 120.0, size: 48.0 };
+        let st = |edge| Stand { edge, mid: 500.0, depth: 120.0, size: 48.0, gap: GAP, full: None };
         assert_eq!(st(Edge::Bottom).rect(-10.0, 10.0, 8.0, 72.0), [490.0, 48.0, 20.0, 64.0]);
+        let l = Lens { cells: vec![], from: -10.0, to: 10.0 };
+        let g = Stand { gap: 0.0, full: Some(1000.0), ..st(Edge::Bottom) }.glass(&l);
+        assert_eq!(g, [-20.0, 56.0, 1040.0, 84.0]);
         assert_eq!(st(Edge::Left).rect(-10.0, 10.0, 8.0, 72.0), [8.0, 490.0, 64.0, 20.0]);
         assert_eq!(st(Edge::Right).rect(-10.0, 10.0, 8.0, 72.0), [48.0, 490.0, 64.0, 20.0]);
     }

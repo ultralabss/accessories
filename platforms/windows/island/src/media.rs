@@ -34,6 +34,8 @@ pub enum Cmd {
 
 #[derive(Clone, Default)]
 pub struct Media {
+    /// What the program calls itself towards Windows.
+    pub app: String,
     pub title: String,
     pub artist: String,
     pub playing: bool,
@@ -183,6 +185,7 @@ fn run(hwnd: isize, msg: u32, slot: &Slot, tx: &Sender<Cmd>, rx: &Receiver<Cmd>)
                     Ok(())
                 }))?;
             }
+            m.app = ses.as_ref().and_then(|s| s.SourceAppUserModelId().ok()).map(|a| a.to_string()).unwrap_or_default();
             (track, state) = (true, true);
         }
         let Some(s) = &ses else {

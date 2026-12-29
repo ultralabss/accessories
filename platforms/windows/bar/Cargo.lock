@@ -279,6 +279,7 @@ dependencies = [
  "ultra-vpn",
  "windows",
  "windows-core",
+ "windows-future",
  "windows-numerics",
  "winresource",
 ]

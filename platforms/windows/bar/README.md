@@ -36,11 +36,16 @@ In `%APPDATA%\Ultra Accessories\island.cfg`, shared with the island, default fir
 | `dock_zoom` | `1`, `0` (the icon under the pointer grows) |
 | `dock_preview` | `1`, `0` (windows of the program after a longer hover, with the name below; the last pictures are kept, so a second look needs no loading) |
 | `dock_desktop` | `1`, `0` (a click in the dock's strip beside it shows the desktop, another click there or on the dock, Esc, or going to any program brings all windows back, that program on top) |
+| `dock_look` | `floating`, `full` (as wide as the screen and without a gap, like the taskbar; the bar with `bar_place=dock` lies in its glass at the end, the last pixels in the corner show the desktop) |
+| `dock_bin` | `1`, `0` (the bin; its icon says whether something is in it) |
+| `dock_downloads` | `1`, `0` (the newest download beside the bin; a click spreads the last ones out along a curve, with a dock on the left or right in a menu) |
 | `bar` | `1`, `0` |
 | `bar_place` | `corner`, `island` (bubble beside it), `dock` (directly beside the dock; needs the dock) |
 | `control_center` | `own`, `windows` (what opens in place of Windows' quick settings, also with Win+A) |
+| `control_look` | `mac`, `windows` (how our own control centre is laid out; `windows` also shows what plays) |
 | `bar_date` | `ddd dd MM` |
 | `bar_tray` | `open`, `closed` |
+| `tray_icons` | `row`, `menu` (behind the arrow, like in Windows; `bar_tray` then means nothing) |
 | `tray_menus` | `1`, `0` (menus of tray icons in our look, where they can be read) |
 | `desktop_menu` | `1`, `0` (the desktop's right-click menu in our look; needs `Sort By` in it, see `../desktop`, and `classicmenu` of `../optimize`) |
 | `weather` | `1`, `0` |
@@ -59,6 +64,16 @@ In `%APPDATA%\Ultra Accessories\island.cfg`, shared with the island, default fir
 - Windows of programs with administrator rights (Task Manager) refuse `ShowWindowAsync` from us, but take the commands of their own window menu: `apps::show` tries both. A window that is still there 400 ms after a click beside the dock is asked once more and named in `bar.log`.
 - `src/steam.rs` is the menu of Steam's icon. Steam draws its own with a browser in another process, so ours is made of what Steam notes on the disk (`appmanifest_*.acf`, `libraryfolders.vdf`, `librarycache`) and does everything with `steam://` links. Either button brings it, Steam does not hear of the click; a double click opens Steam. Games are the last five played of those installed.
 - Icons of one program with the same picture become one (`tray::merge`): the first one takes the clicks, the others are the last entries of its menu, each standing for a left click on that icon. Programs that only run others (Java, Python) are left out, and so is all of this without `tray_menus`.
+- `stack.rs` watches the downloads and the bin of the system drive through change notifications,
+  the bins of other drives every 20 seconds. It only lists names (`$I…` in the user's own folder of
+  `$Recycle.Bin`), nothing is opened. The pictures come from the shell on the thread of the icons.
+- The downloads (`fan.rs`) have a window of their own, whose graphics are made when the pointer
+  first comes near. Newest means last arrived (creation time); unfinished downloads are left out.
+- Icons of the bin come from the registry, where a user's own icons for it are noted.
+- What plays is asked for only with `control_look=windows` (`../island/src/media.rs`). The hotspot is
+  switched through Windows' tethering interface; where that fails, its settings page opens.
+- The overflow icons left of the island stop at the property `UltraAccessories.AppMenu` of the
+  window `UltraAppMenu` (right end in pixels).
 - The bin's own menu starts `--empty-bin` of the single exe (`../trash`), which asks before it deletes.
 - When the dock changes its edge, every window moves out of its way (`block::make_room`), also those behind others; the bar stays where it is unless its own place changes.
 - New windows end above (beside) the dock, moved once after they appear; pulled under it later they stay. Maximized ones do so through the work area; one in front that covers the dock all the same is looked for once a second and made smaller. When Explorer forgets our strips they are registered again, `bar.log` says so (`block::keep_off`, `check_strips`).

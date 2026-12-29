@@ -65,12 +65,15 @@ pub fn run(dir: &str) -> Result<()> {
     unsafe { windows::Win32::System::Ole::OleInitialize(None)? };
     let hour = |hour, temp, s: &str| Hour { hour, temp, symbol: s.into() };
     let tray = (0..4).map(|i| Icon { hwnd: i, uid: 1, tip: "Discord".into(), px: Some(app_icon(i as usize + 3)), ..Default::default() }).collect();
-    let m = bar::Model {
+    let model = |win: bool, tray: Vec<Icon>| bar::Model {
         sk: true,
         tray,
-        open: true,
+        open: !win,
+        tray_menu: win,
+        win_panel: win,
+        player: win.then(|| bar::Player { app: "Spotify".into(), icon: Some(std::sync::Arc::new(app_icon(1))), art: Some(std::sync::Arc::new(app_icon(3))), title: "Threshold Glow".into(), artist: "Interwave".into(), playing: true, rev: 1 }),
         lang: Some("SLK".into()),
-        status: Status { net: Net::Cable, wifi: Some(true), accent: None, done: 0,
+        status: Status { net: Net::Cable, wifi: Some(true), accent: None, done: 0, hotspot: Some(false),
             networks: [("Doma 5G", 92, true, true), ("Praca", 60, true, false), ("Kaviareň Hosť", 48, false, false)].map(|(n, signal, known, on)| crate::wlan::Network { name: n.into(), signal, profile: known.then(|| n.into()), on }).into(),
              bluetooth: Some(true), devices: vec![("AirPods Pro".into(), true), ("MX Master 3S".into(), true), ("Xbox Wireless Controller".into(), false)], mic_muted: Some(false), dark: true, vpn: None, airplane: Some(false), outputs: ["Slúchadlá (Razer Barracuda X Chroma)", "LG ULTRAGEAR (NVIDIA High Definition Audio)", "Reproduktory (Realtek)"].iter().enumerate().map(|(i, n)| crate::output::Output { id: String::new(), name: n.to_string(), on: i == 0 }).collect() },
         volume: Some((0.62, false)),
@@ -81,10 +84,15 @@ pub fn run(dir: &str) -> Result<()> {
         time: "00:52".into(),
         vpn: crate::vpn::Menu::new(true),
     };
+    let mac = model(false, tray);
+    let win = model(true, (0..7).map(|i| Icon { hwnd: i, uid: 1, tip: "Discord".into(), px: Some(app_icon(i as usize)), ..Default::default() }).collect());
+    let m = &mac;
     let icons: HashMap<String, _> = (0..9).map(|i| (i.to_string(), app_icon(i))).collect();
     let item = |t: &str, on, off, sub: bool| crate::pop::Item { id: 0, text: t.into(), on, off, sub: if sub { vec![Default::default()] } else { vec![] }, ..Default::default() };
     let menu = vec![item("Razer Central", false, false, false), item("Razer Cortex", false, false, true), item("Razer Axon", true, false, false), item("", false, false, false), item("Check for Updates", false, true, false), item("Exit All Apps", false, false, false)];
-    let cases: [(&str, Edge, bool, bool, bool, f32, Option<Content>); 9] = [
+    let cases: [(&str, Edge, bool, bool, bool, f32, Option<Content>); 11] = [
+        ("win", Edge::Bottom, true, false, true, 0.0, Some(Content::Control)),
+        ("wintray", Edge::Bottom, true, false, true, 0.0, Some(Content::Tray)),
         ("corner", Edge::Bottom, false, false, true, 1.0, Some(Content::Control)),
         ("rest", Edge::Bottom, false, false, true, 0.0, Some(Content::Weather)),
         ("solid", Edge::Bottom, false, false, false, 1.0, Some(Content::Bluetooth)),
@@ -139,6 +147,7 @@ pub fn run(dir: &str) -> Result<()> {
         return Ok(());
     }
 
+    let only = std::env::var("ULTRA_ONLY").ok();
     for back in ["dark", "light"] {
         let (w, h, px) = decode_pixels(&std::fs::read(format!("{dir}/{back}.png")).expect("background"), None)?;
         let light = (back == "light") as u8 as f32;
@@ -253,6 +262,11 @@ pub fn run(dir: &str) -> Result<()> {
         f.extend(d.px.chunks(4).flat_map(|p| [p[2], p[1], p[0]]));
         std::fs::write(format!("{dir}/out-{back}-desk.ppm"), f).unwrap();
         for (name, edge, beside, attached, glass, z, panel) in &cases {
+            let full = name.starts_with("win");
+            if only.as_ref().is_some_and(|o| !name.starts_with(o.as_str())) {
+                continue;
+            }
+            let m = if full { &win } else { m };
             let mut d = Desk { w, h, back: px.clone(), px: px.clone() };
             let (sw, sh, g) = (w as f32 / S, h as f32 / S, *glass as u8 as f32);
             let upright = *edge != Edge::Bottom;
@@ -284,7 +298,8 @@ pub fn run(dir: &str) -> Result<()> {
             }
             let len = arrange(&mut cells, size, true);
             let mid = long / 2.0 - if *beside { (bl + GAP) / 2.0 } else { 0.0 };
-            let stand = Stand { edge: *edge, mid, depth, size };
+            let stand = Stand { edge: *edge, mid, depth, size, gap: if full { 0.0 } else { GAP }, full: full.then_some(long) };
+            let (mid, stand) = if full { (long / 2.0, Stand { mid: long / 2.0, ..stand }) } else { (mid, stand) };
             cells[4].mag = Spring::at(*z);
             let lens = lens(&cells, size, len);
             let area = |dep: f32| match edge {
@@ -293,7 +308,7 @@ pub fn run(dir: &str) -> Result<()> {
                 Edge::Right => [sw - dep, 0.0, dep, sh],
             };
             let s = d.surface(area(depth), light)?;
-            let shape = Shape { rect: stand.glass(&lens), r: (size * 0.24 + PAD).max(20.0), attached: false, alpha: 1.0, tint: 0.0 };
+            let shape = Shape { rect: stand.glass(&lens), r: if full { 0.0 } else { (size * 0.24 + PAD).max(20.0) }, attached: false, alpha: 1.0, tint: 0.0 };
             s.frame(shape, g, true, |i, li| {
                 i.view(View::NONE);
                 crate::dock::draw(&s, i, &Scene { cells: &cells, lens: &lens, stand, icons: &icons, drag: None }, li)
@@ -307,12 +322,14 @@ pub fn run(dir: &str) -> Result<()> {
                     let y = if *attached { 0.0 } else { 8.0 };
                     ([sw / 2.0 + 40.0, 0.0, sw / 2.0 - 40.0, 64.0], [sw / 2.0 - 48.0 - bl, y, bl, bar::LINE])
                 }
+                (_, Edge::Bottom) if full => (area(depth), [sw - bl - 8.0, depth - t, bl, t]),
                 (_, Edge::Bottom) => (area(depth), [from, depth - GAP - t, bl, t]),
                 (_, Edge::Left) => (area(depth), [GAP, from, t, bl]),
                 (_, Edge::Right) => (area(depth), [depth - GAP - t, from, t, bl]),
             };
             let s = d.surface(barea, light)?;
             let shape = Shape { rect: r, r: if form == bar::Form::Line { 16.0 } else { 20.0 }, attached: *attached, alpha: 1.0, tint: 0.35 };
+            let shape = if full { Shape { rect: [-900.0, -900.0, 2.0, 2.0], ..shape } } else { shape };
             s.frame(shape, g, true, |i, li| {
                 i.view(View::NONE);
                 bar::draw(&s, i, &m, &l, &[], form, (r[0], r[1]), Some((bar::Hit::Control, 1.0)), li, 1.0)
@@ -328,7 +345,7 @@ pub fn run(dir: &str) -> Result<()> {
                     (_, Edge::Left) => [t + GAP + 10.0, sh - ph - 60.0, pw, ph],
                     _ => [sw - t - GAP - 10.0 - pw, sh - ph - 60.0, pw, ph],
                 };
-                pops.push((c.clone(), at, pr, Some(if c == &Content::Control { Act::Network } else { Act::Back })));
+                pops.push((c.clone(), at, pr, Some(match c { Content::Tray => Act::Tray(5), Content::Control if full => Act::Devices, Content::Control => Act::Network, _ => Act::Back })));
             }
             if *z > 0.0 {
                 let c = if *name == "corner" { Content::Preview(vec![(1, "Zápisnica.docx – Word".into(), 1.6), (2, "Faktúra 2026 december konečná – Word".into(), 1.3)], "Word".into()) } else { Content::Label("Prehliadač".into()) };
@@ -361,7 +378,8 @@ pub fn run(dir: &str) -> Result<()> {
                 }
                 // The first picture has just begun to sharpen, the second is there.
                 let px = app_icon(3);
-                let still: Vec<Still> = (0..2).map(|n| (s.bitmap("a", 0, &px), s.bitmap("b", 0, &crate::peek::wash(&px)), n as f32)).collect();
+                let still: Vec<Still> = if c == Content::Tray { m.tray.iter().map(|t| (bar::tray_picture(&s, t), None, 1.0)).collect() } else if full { vec![(s.bitmap("p", 0, &app_icon(1)), s.bitmap("q", 0, &app_icon(3)), 1.0)] } else { vec![] };
+                let still: Vec<Still> = if full { still } else { (0..2).map(|n| (s.bitmap("a", 0, &px), s.bitmap("b", 0, &crate::peek::wash(&px)), n as f32)).collect() };
                 let paint = |i: &Ink, li: f32| {
                     i.view(view);
                     crate::pop::draw(i, view, &c, &m, (at[2], at[3]), &f, li, 1.0, &still)

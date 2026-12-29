@@ -13,6 +13,7 @@ use std::{
 };
 use windows::{
     core::*,
+    Networking::{Connectivity::NetworkInformation, NetworkOperators::*},
     Devices::{Bluetooth::*, Enumeration::*, Radios::*},
     Win32::{
         Foundation::*,
@@ -45,6 +46,8 @@ pub struct Status {
     pub vpn: Option<String>,
     /// Every radio is off; `None` without any radio.
     pub airplane: Option<bool>,
+    /// Shares its connection; `None` where that is not possible or nobody has asked.
+    pub hotspot: Option<bool>,
     pub outputs: Vec<Output>,
     /// Read only while somebody looks at the list.
     pub networks: Vec<Network>,
@@ -61,6 +64,9 @@ pub enum Cmd {
     Dark(bool),
     /// All radios off, or those back on that were.
     Airplane(bool),
+    Hotspot(bool),
+    /// Whether the panel with the hotspot is in use.
+    Tether(bool),
     /// Id of the device sound should go to.
     Output(String),
     /// The list of wireless networks was opened.
@@ -131,6 +137,18 @@ fn airplane(off: bool, were: &mut Vec<RadioKind>) -> Result<()> {
         were.clear();
     }
     list.into_iter().try_for_each(|k| switch(k, !off))
+}
+fn tethering() -> Result<NetworkOperatorTetheringManager> {
+    NetworkOperatorTetheringManager::CreateFromConnectionProfile(&NetworkInformation::GetInternetConnectionProfile()?)
+}
+fn hotspot(on: bool) -> Result<()> {
+    let t = tethering()?;
+    let r = if on { t.StartTetheringAsync()? } else { t.StopTetheringAsync()? }.join()?.Status()?;
+    if r != TetheringOperationStatus::Success {
+        crate::log(&format!("hotspot: status {}", r.0));
+        crate::apps::open("ms-settings:network-mobilehotspot");
+    }
+    Ok(())
 }
 fn devices() -> Result<Vec<(String, bool)>> {
     let mut names: Vec<(String, bool)> = vec![];
@@ -205,7 +223,7 @@ pub fn start(owner: HWND, msg: u32, slot: Slot) -> Sender<Cmd> {
         let (mut s, mut round, mut were) = (Status::default(), 0u32, vec![]);
         let mut look: Option<Instant> = None;
         // Windows may report the old state right after a change, so it is read once more.
-        let mut again = false;
+        let (mut again, mut tether) = (false, false);
         loop {
             // The network often, the rest rarely; opening a panel asks for all of it.
             (s.net, s.vpn) = net();
@@ -216,6 +234,7 @@ pub fn start(owner: HWND, msg: u32, slot: Slot) -> Sender<Cmd> {
                 s.devices = if s.bluetooth == Some(true) { devices().unwrap_or_default() } else { vec![] };
                 s.mic_muted = mic().and_then(|m| unsafe { m.GetMute() }).ok().map(|m| m.as_bool());
                 s.dark = dark();
+                s.hotspot = tether.then(|| tethering().and_then(|t| t.TetheringOperationalState()).ok().map(|s| s == TetheringOperationalState::On || s == TetheringOperationalState::InTransition)).flatten();
                 s.airplane = (!list.is_empty()).then(|| list.iter().all(|r| r.State() != Ok(RadioState::On)));
                 s.outputs = output::list().unwrap_or_default();
             }
@@ -234,13 +253,14 @@ pub fn start(owner: HWND, msg: u32, slot: Slot) -> Sender<Cmd> {
                     continue;
                 }
                 Err(_) => return,
-                Ok(c) if matches!(c, Cmd::Wifi(_) | Cmd::Bluetooth(_) | Cmd::MicMute(_) | Cmd::Airplane(_) | Cmd::Dark(_)) => {
+                Ok(c) if matches!(c, Cmd::Wifi(_) | Cmd::Bluetooth(_) | Cmd::MicMute(_) | Cmd::Airplane(_) | Cmd::Hotspot(_) | Cmd::Dark(_)) => {
                     again = true;
                     s.done = s.done.wrapping_add(1);
                     match c {
                         Cmd::Wifi(on) => switch(RadioKind::WiFi, on),
                         Cmd::Bluetooth(on) => switch(RadioKind::Bluetooth, on),
                         Cmd::MicMute(on) => mic().and_then(|m| unsafe { m.SetMute(on, std::ptr::null()) }),
+                        Cmd::Hotspot(on) => hotspot(on),
                         Cmd::Airplane(off) => airplane(off, &mut were),
                         Cmd::Dark(on) => {
                             set_dark(on);
@@ -250,6 +270,10 @@ pub fn start(owner: HWND, msg: u32, slot: Slot) -> Sender<Cmd> {
                     }
                 }
                 Ok(Cmd::Look) => Ok(()),
+                Ok(Cmd::Tether(on)) => {
+                    tether = on;
+                    Ok(())
+                }
                 Ok(Cmd::Networks) => {
                     look = Some(Instant::now());
                     Ok(())
