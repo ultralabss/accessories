@@ -74,6 +74,16 @@ impl Surface {
         self.measure(rect);
         self.dirty = true;
     }
+    /// Dark glass that needs no picture of the desktop.
+    pub fn plain(&mut self) {
+        let _ = self.slot.lock().unwrap().take();
+        if let Some(i) = &mut self.ink {
+            i.g.has_bg = false;
+        }
+        self.bg.clear();
+        self.light = Spring::at(0.0);
+        self.dirty = true;
+    }
     pub fn measure(&mut self, r: [f32; 4]) {
         let Some(ink) = &self.ink else { return };
         let k = [r[0], r[1], r[0] + r[2], r[1] + r[3]].map(|v| (v * self.s).max(0.0) as usize);

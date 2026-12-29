@@ -7,6 +7,8 @@ pub const GAP: f32 = 8.0;
 pub const PAD: f32 = 8.0;
 const BETWEEN: f32 = 8.0;
 const DIVIDER: f32 = 15.0;
+/// How much an icon gives way to a click.
+const PRESS: f32 = 0.05;
 /// How much an icon grows right under the pointer.
 pub const GROW: f32 = 0.55;
 
@@ -162,9 +164,9 @@ pub fn draw(s: &Surface, i: &Ink, d: &Scene, light: f32) {
             i.g.rrect(st.rect(at - 0.6, at + 0.6, GAP + PAD + 4.0, GAP + st.thick() - PAD - 4.0), 0.6, c, 0.28 * a);
             continue;
         }
-        let size = st.size * k * g * (1.0 - 0.12 * cell.press.x);
+        let size = st.size * k * g * (1.0 - PRESS * cell.press.x);
         // Icons stand on the inner margin and grow away from the screen edge.
-        let foot = GAP + PAD + (st.size * k * (1.0 - g * (1.0 - 0.12 * cell.press.x))) / 2.0 + cell.hop.x * st.size;
+        let foot = GAP + PAD + (st.size * k * (1.0 - g * (1.0 - PRESS * cell.press.x))) / 2.0 + cell.hop.x * st.size;
         let mut r = st.rect(at - size / 2.0, at + size / 2.0, foot, foot + size);
         if let Some((_, p)) = d.drag.filter(|x| x.0 == n) {
             r = [p.0 - size * 0.54, p.1 - size * 0.54, size * 1.08, size * 1.08];

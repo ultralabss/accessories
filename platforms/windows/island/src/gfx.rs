@@ -145,6 +145,8 @@ impl Gfx {
             let (dev, ctx) = create_device(None)?;
             let dxgi: IDXGIDevice1 = dev.cast()?;
             let _ = dxgi.SetMaximumFrameLatency(1);
+            // A few small triangles, which a game that fills the graphics card should not hold up.
+            let _ = dxgi.SetGPUThreadPriority(7);
             let (swap, mut dcomp, mut offscreen);
             (dcomp, offscreen) = (None, None);
             match target {

@@ -320,26 +320,51 @@ fn icon(what: &str) -> Result<Pixels> {
     }
 }
 
-/// Old programs have only small icons, which the shell puts in the middle of a large empty square.
-fn trim((w, h, px): Pixels) -> Pixels {
-    let (mut l, mut t, mut r, mut b) = (w, h, 0, 0);
-    for y in 0..h {
-        for x in 0..w {
-            if px[((y * w + x) * 4 + 3) as usize] > 8 {
-                (l, t, r, b) = (l.min(x), t.min(y), r.max(x + 1), b.max(y + 1));
+/// Smallest rectangle (left, top, right, bottom) inside `r` that holds everything visible.
+fn bounds(w: u32, px: &[u8], r: [u32; 4]) -> Option<[u32; 4]> {
+    let mut b = [u32::MAX, u32::MAX, 0, 0];
+    for y in r[1]..r[3] {
+        for x in r[0]..r[2] {
+            if px[((y * w + x) * 4 + 3) as usize] > 24 {
+                b = [b[0].min(x), b[1].min(y), b[2].max(x + 1), b[3].max(y + 1)];
             }
         }
     }
-    let side = (r.saturating_sub(l)).max(b.saturating_sub(t));
-    if side == 0 || side * 10 > w.min(h) * 7 {
+    (b[2] > 0).then_some(b)
+}
+
+/// Programs with only small icons: the shell puts them in the middle of a large empty square,
+/// often with a thin frame around it. Both go, so that the icon fills its place.
+fn trim((w, h, px): Pixels) -> Pixels {
+    let Some(all) = bounds(w, &px, [0, 0, w, h]) else { return (w, h, px) };
+    let mut b = all;
+    let clear = |x: u32, y: u32| px[((y * w + x) * 4 + 3) as usize] <= 24;
+    // A frame is a line with an empty ring right behind it.
+    for n in 1..=w.min(h) / 16 {
+        let r = [all[0] + n, all[1] + n, all[2].saturating_sub(n), all[3].saturating_sub(n)];
+        if r[0] + 2 >= r[2] || r[1] + 2 >= r[3] {
+            break;
+        }
+        if (r[0]..r[2]).all(|x| clear(x, r[1]) && clear(x, r[3] - 1)) && (r[1]..r[3]).all(|y| clear(r[0], y) && clear(r[2] - 1, y)) {
+            if let Some(i) = bounds(w, &px, r) {
+                b = i;
+            }
+            break;
+        }
+    }
+    let side = (b[2] - b[0]).max(b[3] - b[1]);
+    if side * 10 > w.min(h) * 7 {
         return (w, h, px);
     }
-    let (ox, oy) = ((l + r).saturating_sub(side) / 2, (t + b).saturating_sub(side) / 2);
+    let (ox, oy) = ((b[0] + b[2]).saturating_sub(side) / 2, (b[1] + b[3]).saturating_sub(side) / 2);
     let mut out = vec![0; (side * side * 4) as usize];
     for y in 0..side.min(h - oy) {
         for x in 0..side.min(w - ox) {
-            let (a, c) = (((y * side + x) * 4) as usize, (((y + oy) * w + x + ox) * 4) as usize);
-            out[a..a + 4].copy_from_slice(&px[c..c + 4]);
+            // Only what is inside, or a wide icon would bring back a piece of the frame.
+            if (b[0]..b[2]).contains(&(x + ox)) && (b[1]..b[3]).contains(&(y + oy)) {
+                let (a, c) = (((y * side + x) * 4) as usize, (((y + oy) * w + x + ox) * 4) as usize);
+                out[a..a + 4].copy_from_slice(&px[c..c + 4]);
+            }
         }
     }
     (side, side, out)
@@ -372,5 +397,31 @@ mod tests {
         let (w, h, out) = trim((16, 16, px));
         assert_eq!((w, h, out[3], out[(3 * 4 + 3) * 4 + 3]), (4, 4, 255, 255));
         assert_eq!(trim((2, 2, vec![255; 16])).0, 2);
+        // The same in a thin frame, as the shell draws it.
+        let put = |px: &mut Vec<u8>, x: usize, y: usize| px[(y * 256 + x) * 4 + 3] = 255;
+        let mut px = vec![0u8; 256 * 256 * 4];
+        for i in 0..256 {
+            for e in [0, 1, 254, 255] {
+                put(&mut px, i, e);
+                put(&mut px, e, i);
+            }
+        }
+        let frame = px.clone();
+        for i in 0..48 * 48 {
+            put(&mut px, 104 + i % 48, 104 + i / 48);
+        }
+        let (w, h, out) = trim((256, 256, px));
+        assert!((w, h) == (48, 48) && out.chunks(4).all(|p| p[3] == 255));
+        // An icon that is a frame, and one that is a ring, stay as they are.
+        assert_eq!(trim((256, 256, frame)).0, 256);
+        let mut ring = vec![0u8; 256 * 256 * 4];
+        for i in 0..256 * 256 {
+            let d = (i % 256) as f32 - 127.5;
+            let e = (i / 256) as f32 - 127.5;
+            if (120.0..127.0).contains(&d.hypot(e)) || d.hypot(e) < 30.0 {
+                put(&mut ring, i % 256, i / 256);
+            }
+        }
+        assert_eq!(trim((256, 256, ring)).0, 256);
     }
 }

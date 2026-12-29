@@ -293,6 +293,7 @@ struct App {
     room: [State; 2],
     watch: [fullscreen::Watch; 2],
     watched: Instant,
+    pace: Pace,
     /// Whether the windows of the bar and the dock are on screen, also while they leave.
     up: [bool; 2],
     exposed: Option<Instant>,
@@ -359,6 +360,7 @@ impl App {
             room: Default::default(),
             watch: Default::default(),
             watched: Instant::now(),
+            pace: Pace::default(),
             up: [false; 2],
             exposed: None,
             reduced: !anim.as_bool(),
@@ -513,6 +515,12 @@ impl App {
             }
         } else if !ok {
             log("windows cannot be excluded from capture, glass runs without refraction");
+        } else if self.full() {
+            // Reading a moving game back from the graphics card would hold up both of us. Without
+            // a picture the glass is plain, and Windows itself shows the game through it.
+            if !self.hidden() {
+                self.plain_glass();
+            }
         } else if !self.hidden() && (self.cfg.bar || self.cfg.dock) {
             for _ in 0..2 {
                 let _ = unsafe { DwmFlush() };
@@ -525,6 +533,11 @@ impl App {
             capture::start(self.bar_in, WM_BACKGROUND, areas);
         }
         self.dirty_all();
+    }
+    fn plain_glass(&mut self) {
+        for s in [&mut self.bar, &mut self.dock, &mut self.tip.surface, &mut self.panel.surface] {
+            s.plain();
+        }
     }
     fn affinity(&self, mode: WINDOW_DISPLAY_AFFINITY) -> bool {
         [self.bar.hwnd, self.dock.hwnd, self.tip.surface.hwnd, self.panel.surface.hwnd].into_iter().all(|h| unsafe { SetWindowDisplayAffinity(h, mode) }.is_ok())
@@ -814,8 +827,13 @@ impl App {
         }
     }
     fn lens(&self) -> Lens {
-        let holding = !matches!(self.hold, Hold::None);
-        dock::lens(&self.cells, self.size, self.dock_len.x, self.along().0, if holding { 0.0 } else { self.zoom.x.max(0.0) })
+        dock::lens(&self.cells, self.size, self.dock_len.x, self.along().0, self.zoom.x.max(0.0))
+    }
+    /// Magnified under the pointer, but not while something is dragged. A mere press changes nothing.
+    fn aim_zoom(&mut self) {
+        let drags = matches!(self.hold, Hold::Divider { .. } | Hold::Cell { moved: true, .. });
+        let on = self.cfg.zoom && !drags && (self.over_dock || matches!(self.hold, Hold::Cell { .. }));
+        self.zoom.aim(on as u8 as f32, 0.0);
     }
     fn cell_at(&self, l: &Lens) -> Option<usize> {
         let (p, far) = self.along();
@@ -832,7 +850,7 @@ impl App {
                 self.track(self.dock_in);
                 self.over_dock = true;
                 self.left_at = None;
-                self.zoom.aim(self.cfg.zoom as u8 as f32, 0.0);
+                self.aim_zoom();
                 let (p, far) = self.along();
                 match &mut self.hold {
                     Hold::Cell { i, from, moved } => {
@@ -858,9 +876,7 @@ impl App {
                 self.over_dock = false;
                 self.over = None;
                 self.left_at = Some(Instant::now());
-                if matches!(self.hold, Hold::None) {
-                    self.zoom.aim(0.0, 0.0);
-                }
+                self.aim_zoom();
                 self.dock.dirty = true;
             }
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
@@ -868,6 +884,7 @@ impl App {
                     let far = self.along().1;
                     self.hold = if self.cells[i].kind == Kind::Divider { Hold::Divider { size: self.size, from: far } } else { Hold::Cell { i, from: self.pointer, moved: false } };
                     self.cells[i].press.aim(1.0, 0.0);
+                    self.aim_zoom();
                     unsafe { SetCapture(self.dock_in) };
                     self.dock.dirty = true;
                 }
@@ -888,9 +905,7 @@ impl App {
                     Hold::Divider { .. } => config::set("dock_size", &format!("{}", self.size.round())),
                     Hold::None => {}
                 }
-                if !self.over_dock {
-                    self.zoom.aim(0.0, 0.0);
-                }
+                self.aim_zoom();
                 self.relayout();
             }
             WM_MBUTTONUP => {
@@ -1377,7 +1392,7 @@ impl App {
         }
         match m {
             WM_BACKGROUND => {
-                if self.cfg.glass && self.exposed.is_none() {
+                if self.cfg.glass && self.exposed.is_none() && !self.full() {
                     match w.0 {
                         0 => {
                             let r = self.bar_rect(self.bar_x.to, self.bar_len.to);
@@ -1481,13 +1496,17 @@ impl App {
         }
         if room != self.room {
             let was = (self.hidden(), self.bar_on(), self.dock_on());
+            let full = self.full();
             self.room = room;
             if was != (self.hidden(), self.bar_on(), self.dock_on()) {
                 self.show_windows();
                 self.dirty_all();
             }
-            if was.0 != self.hidden() {
+            if was.0 != self.hidden() || full != self.full() {
                 self.apply_style();
+            }
+            if !self.room.contains(&State::Called) {
+                self.pace.report();
             }
         }
     }
@@ -1718,7 +1737,11 @@ impl App {
                 _ => self.panel.surface.dirty = false,
             }
         }
-        if (0..4).any(|i| on[i] && moving[i]) {
+        let busy = (0..4).any(|i| on[i] && moving[i]);
+        if self.room.contains(&State::Called) {
+            self.pace.frame(busy);
+        }
+        if busy {
             return Ok(Duration::from_millis(4).saturating_sub(now.elapsed()));
         }
         for t in [self.refresh_at, self.push_at.map(|p| p.0)].into_iter().flatten() {
@@ -1820,6 +1843,31 @@ impl App {
     }
 }
 
+/// How smoothly we move over a program in full screen, for the log.
+#[derive(Default)]
+struct Pace {
+    last: Option<Instant>,
+    n: u32,
+    sum: f32,
+    worst: f32,
+}
+impl Pace {
+    fn frame(&mut self, moving: bool) {
+        let now = Instant::now();
+        if let Some(t) = self.last {
+            let ms = (now - t).as_secs_f32() * 1000.0;
+            (self.n, self.sum, self.worst) = (self.n + 1, self.sum + ms, self.worst.max(ms));
+        }
+        self.last = moving.then_some(now);
+    }
+    fn report(&mut self) {
+        let p = std::mem::take(self);
+        if p.n > 10 {
+            log(&format!("over full screen: {} frames, {:.1} ms each, slowest {:.1} ms", p.n, p.sum / p.n as f32, p.worst));
+        }
+    }
+}
+
 /// Jumps of an icon whose program is starting: up quickly, down and again, lower with time.
 fn hop(t: f32) -> f32 {
     let (n, x) = ((t / 0.62).floor(), (t / 0.62).fract());
@@ -1845,6 +1893,8 @@ fn run(prefix: &[&str]) -> Result<()> {
         let _ = std::fs::remove_file(data_dir().join("bar.log"));
         log(concat!("Ultra Bar ", env!("CARGO_PKG_VERSION")));
         taskbar::start_guard(prefix);
+        // Little work, but a game must not keep it waiting.
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
 
         let inst = GetModuleHandleW(None)?;
         let class = w!("UltraBar");
