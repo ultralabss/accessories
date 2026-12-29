@@ -145,7 +145,7 @@
     }
     asking = false;
     loaded = Date.now();
-    if (state) render();
+    if (state && page.startsWith("optimize")) render();
   }
   /** Separate from the rest, because an indexer that hangs answers late. Looks again while it works. */
   async function askIndex() {
@@ -153,7 +153,7 @@
     index = await call("optimize_index").catch(() => null);
     asked = Date.now();
     if (!document.querySelector('[data-id="optIndex"]') && !index) return;
-    if (state) render();
+    if (state && page.startsWith("optimize")) render();
     if (index && index.status !== "idle") setTimeout(() => { if (asked !== Infinity && document.querySelector('[data-id="optIndex"]')) askIndex(); }, 5000);
   }
   // What starts with Windows. Measured only while its page is open.
@@ -172,6 +172,15 @@
       setTimeout(() => { if (page === "optimize_startup" && !busy && !document.hidden && Date.now() - startupAsked > 4000) askStartup(); }, 5000);
     }
   }
+  /** Asked once, one after another, soon after the window opens, so the pages have something to show at once. */
+  async function ahead() {
+    if (!data) await load();
+    if (!index && !asked) await askIndex();
+    if (!startup && !startupAsked) await askStartup();
+    // What failed here is asked again when its page opens.
+    if (!page.startsWith("optimize")) { error = startupError = ""; if (!startup) startupAsked = 0; }
+  }
+  setTimeout(ahead, 600);
   /** Programs that people know under another name than their file. */
   const KNOWN = {
     system: ["Jadro Windowsu a ovládače", "Windows kernel and drivers"], audiodg: ["Zvuk Windowsu", "Windows audio"], dwm: ["Vykresľovanie okien", "Drawing of windows"], svchost: ["Služby Windowsu", "Windows services"], explorer: ["Prieskumník", "File Explorer"],
@@ -280,13 +289,15 @@
 
   /** What a page shows until the state is known. */
   function waiting() {
+    // A page that opens shows what the last visit or `ahead` found, and that is asked for again.
+    const opened = $("page").firstElementChild?.dataset.id !== page;
     if (!data) {
       if (!error) load();
       return [loading(page, error, () => { error = ""; render(); })];
     }
     // The switches can change outside this window, so look again when the page is opened later.
-    if (!busy && Date.now() - loaded > 30000) load();
-    if (!busy && Date.now() - asked > 30000) askIndex();
+    if (!busy && Date.now() - loaded > (opened ? 3000 : 30000)) load();
+    if (!busy && Date.now() - asked > (opened ? 3000 : 30000)) askIndex();
     return null;
   }
   function body() {
