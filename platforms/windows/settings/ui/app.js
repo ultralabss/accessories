@@ -486,9 +486,9 @@ const PAGES = {
   files: {
     color: "#0a84ff",
     icon: '<path d="M2 5.2c0-1 .7-1.7 1.7-1.7h2.6l1.5 1.6h4.5c1 0 1.7.7 1.7 1.7v4.4c0 1-.7 1.7-1.7 1.7H3.7c-1 0-1.7-.7-1.7-1.7z"/>',
-    finds: ["files_open"],
+    finds: ["files_use", "files_open"],
     intro: true,
-    body: () => [card(row("files_open", tr("files_open"), null, el("button", { class: "btn", onclick: () => change("open_files") }, tr("openIt"))))],
+    body: () => [card(flag("files", "files_use", "files_useNote"), row("files_open", tr("files_open"), null, el("button", { class: "btn", onclick: () => change("open_files") }, tr("openIt"))))],
   },
   alarms: {
     color: "#ff9500",
