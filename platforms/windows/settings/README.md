@@ -58,9 +58,12 @@ message `UltraAccessories.SettingsChanged`; the others then reread the file.
 | `weather_place` | empty (Windows location) or `latitude,longitude`; not in the window |
 | `taskbar` | `hide`, `keep`: the Windows taskbar while the app runs |
 | `block` | `1`, `0`: keep dragged windows out of the bar and the dock |
+| `control_center` | `own`, `windows`: what opens for quick settings, also on Win+A |
+| `tray_menus` | `1`, `0`: menus of tray icons in our glass |
+| `win_mac` | `1`, `0`: switches the next three on or off together, they keep their values |
 | `win_round` | `1`, `0`: rounded corners, also when maximized |
 | `win_buttons` | `left`, `right`, `off`: Mac-style buttons |
-| `win_grow` | `1`, `0`: own animation of the green button |
+| `win_grow` | `1`, `0`: own animation of the yellow and green buttons |
 | `settings_theme` | `auto`, `light`, `dark`: this window only |
 | `accent` | `blue`, `purple`, `pink`, `red`, `orange`, `yellow`, `green`, `gray`, `windows` (the Windows accent color): this window only |
 
