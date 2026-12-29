@@ -33,6 +33,8 @@ pub enum Mode {
     Files,
     /// Timer, stopwatch and alarms; opened by the clock button of the main page.
     Clock,
+    /// Split into one part per page while the mouse is held on the dots.
+    Pick,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -126,6 +128,7 @@ pub fn size(m: Mode, d: &Model) -> (f32, f32, f32) {
         Mode::System => (480.0, 178.0, 34.0),
         Mode::Files => (480.0, 172.0, 34.0),
         Mode::Clock => (LEFT, if d.alarms.is_empty() { 214.0 } else { 254.0 }, 34.0),
+        Mode::Pick => (536.0, 104.0, 30.0),
     }
 }
 
@@ -140,7 +143,7 @@ pub fn side_width(d: &Model) -> f32 {
 
 /// Whether the small island is out beside this state. The pages show the battery themselves.
 pub fn side(m: Mode, d: &Model) -> bool {
-    d.headset.is_some() && !matches!(m, Mode::Headset | Mode::Main | Mode::System | Mode::Files | Mode::Clock)
+    d.headset.is_some() && !matches!(m, Mode::Headset | Mode::Main | Mode::System | Mode::Files | Mode::Clock | Mode::Pick)
 }
 
 /// Artwork place inside a state, so that it can glide from one to another.
@@ -159,13 +162,25 @@ pub const PAGES: [Mode; 3] = [Mode::Main, Mode::System, Mode::Files];
 
 /// Whether this state is an expanded one.
 pub fn expanded(m: Mode) -> bool {
-    m == Mode::Clock || PAGES.contains(&m)
+    matches!(m, Mode::Clock | Mode::Pick) || PAGES.contains(&m)
+}
+
+/// Whether a point of the expanded island lies on the row with the dots.
+pub fn on_dots(m: Mode, d: &Model, (x, y): (f32, f32)) -> bool {
+    expanded(m) && m != Mode::Pick && (x - size(m, d).0 / 2.0).abs() < 40.0 && (0.0..18.0).contains(&y)
+}
+
+/// The part of the split island under the pointer; none once it is far above or below.
+pub fn part_at(d: &Model, (x, y): (f32, f32)) -> Option<usize> {
+    let (w, h, _) = size(Mode::Pick, d);
+    let n = PAGES.len() as f32;
+    (-40.0..h + 60.0).contains(&y).then(|| (x / w * n).clamp(0.0, n - 1.0) as usize)
 }
 
 /// Every clickable area of a state.
 pub fn buttons(m: Mode, d: &Model) -> Vec<(Action, [f32; 4])> {
     let mut v = inner_buttons(m, d);
-    if expanded(m) {
+    if expanded(m) && m != Mode::Pick {
         v.iter_mut().for_each(|b| b.1[1] += DOTS);
         for (i, p) in PAGES.iter().enumerate() {
             v.push((Action::Page(*p), [size(m, d).0 / 2.0 + 16.0 * (i as f32 - PAGES.len() as f32 / 2.0), 0.0, 16.0, 18.0]));
@@ -512,6 +527,15 @@ impl Pen<'_> {
         }
     }
 
+    /// An arrow into a tray.
+    fn tray(&self, (x, y): (f32, f32)) {
+        self.fill([x - 11.0, y + 7.0, 22.0, 2.4], 1.2, self.ink(), 1.0);
+        self.fill([x - 11.0, y + 1.0, 2.4, 8.0], 1.2, self.ink(), 1.0);
+        self.fill([x + 8.6, y + 1.0, 2.4, 8.0], 1.2, self.ink(), 1.0);
+        self.fill([x - 1.2, y - 12.0, 2.4, 10.0], 1.2, self.ink(), 1.0);
+        self.poly(&[(x - 5.2, y - 5.0), (x + 5.2, y - 5.0), (x, y + 1.6)], 1.0, 1.0);
+    }
+
     fn note(&self, x: f32, y: f32, s: f32) {
         self.fill([x + s * 0.18, y + s * 0.62, s * 0.28, s * 0.22], s * 0.11, self.ink(), 0.9);
         self.fill([x + s * 0.40, y + s * 0.18, s * 0.07, s * 0.56], s * 0.03, self.ink(), 0.9);
@@ -534,16 +558,50 @@ impl Pen<'_> {
         if self.a <= 0.004 {
             return;
         }
-        let (w, _, _) = size(m, d);
-        if !expanded(m) {
-            return self.content(m, d, hot);
+        match m {
+            _ if expanded(m) => Pen { y: self.y + DOTS, ..*self }.content(m, d, hot),
+            _ => self.content(m, d, hot),
         }
-        // The dots stay at the same place when the height of the page changes.
-        for (i, p) in PAGES.iter().enumerate() {
-            let x = w / 2.0 + 16.0 * (i as f32 + 0.5 - PAGES.len() as f32 / 2.0);
-            self.fill([x - 2.5, 7.0, 5.0, 5.0], 2.5, self.ink(), if *p == m { 0.95 } else { 0.3 });
+    }
+
+    /// The dots, `step` apart around x = 0. They stay in place when the height of the page
+    /// changes. `on` says how much each of them is lit.
+    pub fn dots(&self, step: f32, on: [f32; 3]) {
+        for (i, on) in on.into_iter().enumerate() {
+            let (x, r) = (step * (i as f32 - 1.0), 2.5);
+            self.fill([x - r, 9.5 - r, 2.0 * r, 2.0 * r], r, self.ink(), 0.3 + 0.65 * on);
         }
-        Pen { y: self.y + DOTS, ..*self }.content(m, d, hot);
+    }
+
+    /// Icons and names of the pages in the split island, laid out like the dots.
+    pub fn parts(&self, step: f32, w: f32, d: &Model, on: [f32; 3]) {
+        let (_, h, r) = size(Mode::Pick, d);
+        for (i, on) in on.into_iter().enumerate() {
+            let (x, y) = (step * (i as f32 - 1.0), 46.0);
+            self.fill([x - w / 2.0 + 5.0, 5.0, w - 10.0, h - 10.0], r - 5.0, self.ink(), 0.15 * on);
+            let name = match PAGES[i] {
+                Mode::System => {
+                    self.arc((x, y), 12.0, 0.0, 1.0, 3.4, self.ink(), 0.25);
+                    self.arc((x, y), 12.0, 0.0, 0.68, 3.4, self.accent(GREEN), 1.0);
+                    d.t("Prehľad", "Overview")
+                }
+                Mode::Files => {
+                    self.tray((x, y));
+                    d.t("Súbory", "Files")
+                }
+                _ if d.media.is_some() => {
+                    self.note(x - 19.0, y - 19.0, 40.0);
+                    d.t("Hudba", "Music")
+                }
+                _ => {
+                    self.arc((x, y), 12.0, 0.0, 1.0, 1.8, self.ink(), 1.0);
+                    self.fill([x - 0.9, y - 7.2, 1.8, 8.1], 0.9, self.ink(), 1.0);
+                    self.fill([x - 0.9, y - 0.9, 6.6, 1.8], 0.9, self.ink(), 1.0);
+                    d.t("Domov", "Home")
+                }
+            };
+            self.text(name, [x - w / 2.0, 70.0, w, 20.0], 13.0, 600, 0, 0.75 + 0.25 * on);
+        }
     }
 
     fn content(&self, m: Mode, d: &Model, hot: Option<Action>) {
@@ -564,6 +622,8 @@ impl Pen<'_> {
             }
         }
         match m {
+            // Drawn apart, as its parts move.
+            Mode::Pick => {}
             Mode::Compact => {
                 match (&d.media, d.timer.map(|t| t.0).or(d.stopwatch.map(|t| t.0))) {
                     (None, None) => {
@@ -669,12 +729,7 @@ impl Pen<'_> {
                     self.g.rrect_line(self.at([13.0, y, w - 26.0, h - DOTS - 13.0 - y]), 22.0, 1.4, self.ink(), if s.over { 0.9 } else { 0.28 } * self.a);
                 }
                 if s.items.is_empty() {
-                    let (x, y) = (w / 2.0, 52.0);
-                    self.fill([x - 11.0, y + 7.0, 22.0, 2.4], 1.2, self.ink(), 1.0);
-                    self.fill([x - 11.0, y + 1.0, 2.4, 8.0], 1.2, self.ink(), 1.0);
-                    self.fill([x + 8.6, y + 1.0, 2.4, 8.0], 1.2, self.ink(), 1.0);
-                    self.fill([x - 1.2, y - 12.0, 2.4, 10.0], 1.2, self.ink(), 1.0);
-                    self.poly(&[(x - 5.2, y - 5.0), (x + 5.2, y - 5.0), (x, y + 1.6)], 1.0, 1.0);
+                    self.tray((w / 2.0, 52.0));
                     self.text(d.t("Sem pusti súbory", "Drop files here"), [20.0, 72.0, w - 40.0, 22.0], 14.5, 600, 0, 1.0);
                     if !s.hotkey.is_empty() {
                         self.text(&format!("{} {}", d.t("alebo ich označ a stlač", "or select them and press"), s.hotkey), [20.0, 95.0, w - 40.0, 18.0], 12.0, 400, 0, 0.7);
@@ -774,5 +829,21 @@ impl Pen<'_> {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parts_follow_the_pointer() {
+        let d = Model { sk: true, time: String::new(), date: String::new(), battery: None, headset: None, devices: vec![], shelf: Shelf::default(), volume: 0.0, muted: false, media: None, art: None, bars: [0.0; 5], timer: None, glass: true, stopwatch: None, load: Default::default(), alarms: vec![], setting: (7, 0), ring: String::new() };
+        let (w, h, _) = size(Mode::Pick, &d);
+        let at = |x: f32, y: f32| part_at(&d, (x, y));
+        assert_eq!([at(-200.0, 9.0), at(10.0, 9.0), at(w / 2.0, h), at(w + 300.0, 9.0)], [Some(0), Some(0), Some(1), Some(2)]);
+        assert_eq!(at(w / 2.0, h + 61.0), None);
+        assert!(on_dots(Mode::Main, &d, (size(Mode::Main, &d).0 / 2.0, 9.0)));
+        assert!(!on_dots(Mode::Compact, &d, (46.0, 9.0)));
     }
 }

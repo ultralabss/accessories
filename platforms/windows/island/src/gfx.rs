@@ -37,7 +37,8 @@ pub struct Consts {
     pub c2: [f32; 2],
     pub h2: [f32; 2],
     pub r2: f32,
-    pub pad: [f32; 3],
+    pub mirror: f32,
+    pub pad: [f32; 2],
 }
 
 struct Tex {
