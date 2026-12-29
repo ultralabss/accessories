@@ -275,12 +275,15 @@ fn merge(list: &mut Vec<App>, found: Vec<(isize, Ident)>) {
 
 pub fn open(what: &str) {
     let what = HSTRING::from(what);
-    unsafe {
+    // A program may take long to start, and the dock is not to wait for it.
+    std::thread::spawn(move || unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         let r = ShellExecuteW(None, w!("open"), &what, None, None, SW_SHOWNORMAL);
         if r.0 as isize <= 32 {
             crate::log(&format!("open {what}: {}", r.0 as isize));
         }
-    }
+        CoUninitialize();
+    });
 }
 
 /// Without the movement of Windows, which goes to the button of its hidden taskbar.

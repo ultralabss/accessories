@@ -142,7 +142,12 @@ pub fn create_device(adapter: Option<&IDXGIAdapter>) -> Result<(ID3D11Device, ID
         match unsafe {
             D3D11CreateDevice(adapter, *kind, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT, Some(&[D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0]), D3D11_SDK_VERSION, Some(&mut d), None, Some(&mut c))
         } {
-            Ok(()) => return Ok((d.unwrap(), c.unwrap())),
+            Ok(()) => {
+                if *kind == D3D_DRIVER_TYPE_WARP {
+                    crate::log(&format!("no graphics card to draw with ({last}), the processor does it"));
+                }
+                return Ok((d.unwrap(), c.unwrap()));
+            }
             Err(e) => last = e,
         }
     }

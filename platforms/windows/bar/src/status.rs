@@ -13,7 +13,6 @@ use std::{
 };
 use windows::{
     core::*,
-    UI::ViewManagement::{UIColorType, UISettings},
     Devices::{Bluetooth::*, Enumeration::*, Radios::*},
     Win32::{
         Foundation::*,
@@ -158,13 +157,26 @@ fn mic() -> Result<IAudioEndpointVolume> {
     }
 }
 
-/// Dark colours would be lost on dark glass, so those get the lighter shade Windows offers.
-fn accent() -> Result<[u8; 3]> {
-    let s = UISettings::new()?;
-    let get = |k| s.GetColorValue(k).map(|c| [c.R, c.G, c.B]);
-    let c = get(UIColorType::Accent)?;
+/// The accent colour from the shades Windows has made of it, four bytes each: three lighter ones
+/// first, then the colour itself. Read from the registry, because asking Windows' own settings
+/// object again and again costs a thread or more every time.
+fn accent() -> Option<[u8; 3]> {
+    let mut b = [0u8; 32];
+    let mut n = b.len() as u32;
+    let r = unsafe { RegGetValueW(HKEY_CURRENT_USER, w!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Accent"), w!("AccentPalette"), RRF_RT_REG_BINARY, None, Some(b.as_mut_ptr() as _), Some(&mut n)) };
+    if r.is_ok() && n >= 16 {
+        return Some(shade(&b));
+    }
+    let (mut v, mut n) = (0u32, 4u32);
+    let r = unsafe { RegGetValueW(HKEY_CURRENT_USER, w!(r"Software\Microsoft\Windows\DWM"), w!("AccentColor"), RRF_RT_REG_DWORD, None, Some(&mut v as *mut _ as _), Some(&mut n)) };
+    r.is_ok().then(|| [v as u8, (v >> 8) as u8, (v >> 16) as u8])
+}
+/// Dark colours would be lost on dark glass, so those get the lighter shade.
+fn shade(b: &[u8; 32]) -> [u8; 3] {
+    let at = |n: usize| [b[n * 4], b[n * 4 + 1], b[n * 4 + 2]];
+    let c = at(3);
     let bright = 0.2126 * c[0] as f32 + 0.7152 * c[1] as f32 + 0.0722 * c[2] as f32;
-    if bright < 60.0 { get(UIColorType::AccentLight1) } else { Ok(c) }
+    if bright < 60.0 { at(2) } else { c }
 }
 
 const THEME: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
@@ -194,7 +206,8 @@ pub fn start(owner: HWND, msg: u32, slot: Slot) -> Sender<Cmd> {
         loop {
             // The network often, the rest rarely; opening a panel asks for all of it.
             (s.net, s.vpn) = net();
-            if round % 6 == 0 {
+            // Looking for devices is work for several threads of Windows, so only every two minutes.
+            if round % 24 == 0 {
                 let list = radios().unwrap_or_default();
                 (s.wifi, s.bluetooth) = (radio(&list, RadioKind::WiFi), radio(&list, RadioKind::Bluetooth));
                 s.devices = if s.bluetooth == Some(true) { devices().unwrap_or_default() } else { vec![] };
@@ -203,7 +216,7 @@ pub fn start(owner: HWND, msg: u32, slot: Slot) -> Sender<Cmd> {
                 s.airplane = (!list.is_empty()).then(|| list.iter().all(|r| r.State() != Ok(RadioState::On)));
                 s.outputs = output::list().unwrap_or_default();
             }
-            s.accent = accent().ok();
+            s.accent = accent();
             // For half a minute, in which new ones may still turn up.
             if look.is_some_and(|t| t.elapsed() < Duration::from_secs(30)) {
                 s.networks = if s.wifi == Some(true) { wlan::list() } else { vec![] };
@@ -272,4 +285,17 @@ pub fn battery() -> Option<(u8, bool)> {
     let mut s = SYSTEM_POWER_STATUS::default();
     unsafe { GetSystemPowerStatus(&mut s).ok()? };
     (s.BatteryFlag & 128 == 0 && s.BatteryLifePercent <= 100).then_some((s.BatteryLifePercent, s.ACLineStatus == 1))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_dark_accent_gets_lighter() {
+        let mut b = [0u8; 32];
+        b[8..12].copy_from_slice(&[90, 80, 200, 255]);
+        b[12..16].copy_from_slice(&[10, 10, 90, 255]);
+        assert_eq!(super::shade(&b), [90, 80, 200]);
+        b[12..16].copy_from_slice(&[0, 120, 212, 255]);
+        assert_eq!(super::shade(&b), [0, 120, 212]);
+    }
 }
