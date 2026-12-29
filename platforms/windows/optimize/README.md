@@ -45,6 +45,11 @@ companies, Store apps) and turn it off the way Task Manager does, in `StartupApp
 is no backup and "undo everything" does not touch it. Windows, drivers, antivirus and anticheat have no switch, and the
 administrator process refuses them too. The load comes from one question about all processes, asked twice a second apart.
 
+## PowerToys
+
+PowerToys makes its sign-in task again whenever it is opened with "run at startup" on, so `powertoys` also sets its own policy.
+With the policy PowerToys deletes the task instead. We keep a copy of the task in our HKLM key and undoing registers it again.
+
 ## Administrator rights
 
 The window has none. For changes that need them the crate starts the same program again as

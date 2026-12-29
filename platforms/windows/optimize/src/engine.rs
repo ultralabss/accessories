@@ -167,16 +167,19 @@ pub enum Status {
 }
 
 pub fn status(t: &Tweak, s: &dyn System) -> Res<Status> {
-    let (mut on, mut all, mut ours) = (0, 0, false);
+    let (mut on, mut all, mut ours, mut program) = (0, 0, false, true);
     for a in t.actions {
         ours |= s.saved(a.part(), &a.key()).is_some();
         if let Some(v) = a.now(s)? {
             all += 1;
             on += (v == a.goal().0) as u32;
+        } else if matches!(a, Action::Task(p) if p.contains("{user}")) {
+            program = false;
         }
     }
     Ok(match (on, all) {
         (_, 0) => Status::Missing,
+        _ if !program && !ours => Status::Missing,
         _ if on == all => Status::On,
         _ if ours => Status::Broken,
         _ => Status::Off,
@@ -429,6 +432,19 @@ mod tests {
         *m.locked.borrow_mut() = None;
         assert!(both(&["copilot"], Change::Undo, &m).is_empty());
         assert!(m.values.borrow().is_empty() && m.backup.borrow().is_empty());
+    }
+
+    #[test]
+    fn switch_of_a_program_that_is_not_here() {
+        let m = Memory::default();
+        let t = find("powertoys").unwrap();
+        assert_eq!(status(t, &m).unwrap(), Status::Missing);
+        m.tasks.borrow_mut().insert(r"\PowerToys\Autorun for {user}".into(), true);
+        assert_eq!(status(t, &m).unwrap(), Status::Off);
+        assert!(both(&["powertoys"], Change::On, &m).is_empty());
+        assert_eq!(status(t, &m).unwrap(), Status::On);
+        assert!(both(&["powertoys"], Change::Undo, &m).is_empty());
+        assert!(m.tasks.borrow().values().all(|on| *on) && m.values.borrow().is_empty());
     }
 
     #[test]

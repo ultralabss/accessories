@@ -43,7 +43,8 @@ pub enum Action {
     },
     /// Start type of a service: 2 automatic, 3 manual, 4 disabled.
     Service { name: &'static str, on: u32, default: u32 },
-    /// A scheduled task to disable.
+    /// A scheduled task to disable. `{user}` is the name of the user; a switch with such a task belongs to a program,
+    /// so it is there only when the program has the task.
     Task(&'static str),
     /// Inter in place of Segoe UI, see font.rs.
     Font,
@@ -251,6 +252,11 @@ pub const TWEAKS: &[Tweak] = &[
     tweak("background", "maps", true, Restart, 0, &[
         Service { name: "MapsBroker", on: 3, default: 2 },
         Task(r"\Microsoft\Windows\Maps\MapsToastTask"),
+    ]),
+    tweak("background", "powertoys", true, Restart, 0, &[
+        Task(r"\PowerToys\Autorun for {user}"),
+        // Without it PowerToys makes its task again when somebody opens it.
+        user_policy(r"Software\Policies\PowerToys", "ConfigureRunAtStartup", 0),
     ]),
     tweak("background", "startupdelay", true, Restart, 0, &[
         user(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Serialize", "Startupdelayinmsec", 0, Unset),
