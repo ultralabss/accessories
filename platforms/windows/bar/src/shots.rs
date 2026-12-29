@@ -201,6 +201,29 @@ pub fn run(dir: &str) -> Result<()> {
         let mut f = format!("P6 {} {} 255\n", d.w, d.h).into_bytes();
         f.extend(d.px.chunks(4).flat_map(|p| [p[2], p[1], p[0]]));
         std::fs::write(format!("{dir}/out-{back}-fold.ppm"), f).unwrap();
+        // A small submenu beside its menu, held open by its row.
+        let mut d = Desk { w, h, back: px.clone(), px: px.clone() };
+        let t = |s: &str, on: bool| Item::new(0, s, on);
+        let times = Item { sub: vec![t("30 minutes", false), t("1 hour", true), t("2 hours", false)], ..t("Keep awake on interval", false) };
+        let menu = vec![times.clone(), Item { off: true, ..t("Keep awake until expiration date and time", false) }, t("Keep awake indefinitely", false), Item::default(), t("Keep screen on", true), t("Exit", false)];
+        let mut x = 60.0;
+        for (list, row) in [(menu, 0), (times.sub, 2)] {
+            let c = Content::Menu(list);
+            let s = d.surface([x - 24.0, 36.0, 420.0, 300.0], light)?;
+            let (pw, ph, pr) = c.size(&m, |s_, z, b| s.ink.as_ref().unwrap().g.text_width(s_, z, b));
+            let mut f = crate::controls::Feels::default();
+            f.step(0.0, true, c.buttons(&m).into_iter().map(|b| (b.0, false)), Some(Act::Item(row)));
+            s.frame(Shape { rect: [24.0, 24.0, pw, ph], r: pr, attached: false, alpha: 1.0, tint: 1.0 }, 1.0, true, |i, li| {
+                let v = View { k: 1.0, x: 24.0, y: 24.0 };
+                i.view(v);
+                crate::pop::draw(i, v, &c, &m, (pw, ph), &f, li, 1.0, &[])
+            })?;
+            d.put(&s)?;
+            x += pw + 6.0;
+        }
+        let mut f = format!("P6 {} {} 255\n", d.w, d.h).into_bytes();
+        f.extend(d.px.chunks(4).flat_map(|p| [p[2], p[1], p[0]]));
+        std::fs::write(format!("{dir}/out-{back}-side.ppm"), f).unwrap();
         for (name, edge, beside, attached, glass, z, panel) in &cases {
             let mut d = Desk { w, h, back: px.clone(), px: px.clone() };
             let (sw, sh, g) = (w as f32 / S, h as f32 / S, *glass as u8 as f32);

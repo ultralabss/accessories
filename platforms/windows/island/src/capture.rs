@@ -122,6 +122,8 @@ fn find_output(area: RECT) -> Result<(IDXGIAdapter1, IDXGIOutput1, RECT)> {
 }
 
 struct Region {
+    /// Not filled already by another one in the same place.
+    copy: bool,
     st: ID3D11Texture2D,
     src: D3D11_BOX,
     w: u32,
@@ -140,7 +142,9 @@ fn run(mut eye: Option<Eye>, hwnd: HWND, msg: u32, areas: &[(RECT, Slot)], alive
         for (a, _) in areas {
             let (w, h) = ((a.right - a.left) as u32, (a.bottom - a.top) as u32);
             let (x, y) = ((a.left - screen.left) as u32, (a.top - screen.top) as u32);
-            regions.push(Region { st: staging(&dev, w, h)?, src: D3D11_BOX { left: x, top: y, front: 0, right: x + w, bottom: y + h, back: 1 }, w, h, last: vec![], cur: vec![] });
+            // Two windows in one place share the picture.
+            let same = regions.iter().find(|r: &&Region| (r.src.left, r.src.top, r.w, r.h) == (x, y, w, h)).map(|r| r.st.clone());
+            regions.push(Region { copy: same.is_none(), st: same.map_or_else(|| staging(&dev, w, h), Ok)?, src: D3D11_BOX { left: x, top: y, front: 0, right: x + w, bottom: y + h, back: 1 }, w, h, last: vec![], cur: vec![] });
         }
         let mut first = true;
         let mut seen = 0;
@@ -221,13 +225,16 @@ fn run(mut eye: Option<Eye>, hwnd: HWND, msg: u32, areas: &[(RECT, Slot)], alive
             if let (Some(eye), true) = (&mut eye, fresh) {
                 eye.due |= if first { u32::MAX } else { touched(dup, &info, &regions) };
             }
+            let mut changed = 0;
             let read = (|| -> Result<()> {
-                if fresh && eye.is_none() {
+                // Most of the screen changes somewhere else, and reading back is the costly part.
+                changed = if first { u32::MAX } else if fresh && eye.is_none() { touched(dup, &info, &regions) } else { 0 };
+                if fresh && eye.is_none() && changed != 0 {
                     let tex: ID3D11Texture2D = res.as_ref().ok_or(Error::from(E_FAIL))?.cast()?;
-                    for r in &regions {
+                    for (_, r) in regions.iter().enumerate().filter(|r| r.1.copy && changed >> r.0 & 1 != 0) {
                         ctx.CopySubresourceRegion(&r.st, 0, 0, 0, 0, &tex, 0, Some(&r.src));
                     }
-                    for (_, r) in regions.iter_mut().enumerate().filter(|r| on(r.0)) {
+                    for (_, r) in regions.iter_mut().enumerate().filter(|r| on(r.0) && changed >> r.0 & 1 != 0) {
                         read_staging(&ctx, &r.st, r.w, r.h, &mut r.cur)?;
                     }
                 }
@@ -241,7 +248,7 @@ fn run(mut eye: Option<Eye>, hwnd: HWND, msg: u32, areas: &[(RECT, Slot)], alive
                 if eye.is_some() {
                     continue;
                 }
-                for (i, r) in regions.iter_mut().enumerate().filter(|r| on(r.0)) {
+                for (i, r) in regions.iter_mut().enumerate().filter(|r| on(r.0) && changed >> r.0 & 1 != 0) {
                     // Our own redraws also wake us up, but leave these pixels untouched.
                     if r.cur != r.last {
                         *areas[i].1.lock().unwrap() = Some(r.cur.clone());
@@ -315,6 +322,12 @@ thread_local! {
     static PICTURE: RefCell<(u32, u32, Vec<u8>)> = const { RefCell::new((0, 0, vec![])) };
 }
 
+/// How often this version has ended while trying, from the file it left behind.
+fn tries(note: &str) -> Option<u32> {
+    let (version, n) = note.split_once(' ')?;
+    (version == env!("CARGO_PKG_VERSION")).then(|| n.trim().parse().ok())?
+}
+
 fn settled() {
     if let Some(p) = TRYING.lock().unwrap().take() {
         let _ = std::fs::remove_file(p);
@@ -382,12 +395,13 @@ impl Eye {
         let n = unsafe { GetClassNameW(owner, &mut class) }.max(0) as usize;
         let mark = crate::data_dir().join(format!("{}.trying", String::from_utf16_lossy(&class[..n])));
         if TRYING.lock().unwrap().is_none() {
-            // A new version may try again.
-            if std::fs::read_to_string(&mark).is_ok_and(|v| v == env!("CARGO_PKG_VERSION")) {
-                hide("the program ended while trying it");
+            // Once may be chance, such as a computer that was switched off just then. A new version may try again.
+            let before = std::fs::read_to_string(&mark).ok().and_then(|v| tries(&v)).unwrap_or(0);
+            if before >= 2 {
+                hide("the program ended twice while trying it");
                 return None;
             }
-            let _ = std::fs::write(&mark, env!("CARGO_PKG_VERSION"));
+            let _ = std::fs::write(&mark, format!("{} {}", env!("CARGO_PKG_VERSION"), before + 1));
             *TRYING.lock().unwrap() = Some(mark);
         }
         if !unsafe { MagInitialize() }.as_bool() {
@@ -525,6 +539,12 @@ mod tests {
     fn leaves_out_only_our_glass() {
         assert!(["UltraIsland", "UltraIslandInput", "UltraBar", "UltraBarThumb", "UltraSearch"].iter().all(|c| mine(c)));
         assert!(["UltraFrameStage", "Chrome_WidgetWin_1", "Static"].iter().all(|c| !mine(c)));
+    }
+
+    #[test]
+    fn one_bad_end_is_no_proof() {
+        let v = env!("CARGO_PKG_VERSION");
+        assert_eq!([tries(v), tries(&format!("{v} 1")), tries(&format!("{v} 2")), tries("0.0.1 2")], [None, Some(1), Some(2), None]);
     }
 
     #[test]
