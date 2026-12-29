@@ -905,6 +905,7 @@ impl App {
         }
         match item.act {
             Do::Program(p) => run_shell(if side { "runas" } else { "open" }, p, None),
+            Do::File(p) if side && self.cfg.own_files => show_here(p),
             Do::File(p) if side => run_shell("open", "explorer.exe".into(), Some(format!("/select,\"{}\"", p.display()))),
             Do::File(p) if self.cfg.own_files => open_here(p),
             Do::File(p) => run_shell("open", p.to_string_lossy().into(), None),
@@ -1552,14 +1553,23 @@ fn open_here(p: PathBuf) {
         if !whole.is_empty() && !p.is_dir() {
             return run_shell("open", whole, None);
         }
-        // Its window may come to the front.
-        let _ = unsafe { AllowSetForegroundWindow(u32::MAX) };
-        let own = std::env::current_exe().and_then(|e| std::process::Command::new(e).arg("--files").arg(if whole.is_empty() { "home" } else { &whole }).spawn());
-        if let Err(e) = own {
-            log(&format!("files: {e}"));
+        if !own_files(&[if whole.is_empty() { "home" } else { &whole }]) {
             run_shell("open", if whole.is_empty() { "explorer.exe".into() } else { whole }, None);
         }
     });
+}
+/// Shows a thing selected in its folder there.
+fn show_here(p: PathBuf) {
+    std::thread::spawn(move || {
+        if !own_files(&["--select", &p.to_string_lossy()]) {
+            run_shell("open", "explorer.exe".into(), Some(format!("/select,\"{}\"", p.display())));
+        }
+    });
+}
+fn own_files(args: &[&str]) -> bool {
+    // Its window may come to the front.
+    let _ = unsafe { AllowSetForegroundWindow(u32::MAX) };
+    std::env::current_exe().and_then(|e| std::process::Command::new(e).arg("--files").args(args).spawn()).inspect_err(|e| log(&format!("files: {e}"))).is_ok()
 }
 /// Starts something without holding up the animation.
 fn run_shell(verb: &'static str, what: String, args: Option<String>) {
