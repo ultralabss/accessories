@@ -55,7 +55,8 @@ pub fn hide() {
 /// Explorer shows its taskbar again on some occasions.
 pub fn keep_hidden() {
     if let Some(h) = real().filter(|h| unsafe { IsWindowVisible(*h) }.as_bool()) {
-        let _ = unsafe { ShowWindow(h, SW_HIDE) };
+        // Explorer may be busy, and this is called all the time.
+        let _ = unsafe { ShowWindowAsync(h, SW_HIDE) };
     }
 }
 
@@ -92,9 +93,47 @@ fn restore_all() {
     crate::snapbar::restore();
     restore();
 }
-pub fn guard(pid: u32) {
+/// How often the dock may come back by itself, and in what time.
+const TRIES: usize = 3;
+const WITHIN: u64 = 600;
+fn restarts() -> PathBuf {
+    crate::data_dir().join("bar.restarts")
+}
+/// The times of earlier restarts that still count.
+fn recent(note: &str, now: u64) -> Vec<u64> {
+    note.lines().filter_map(|l| l.parse().ok()).filter(|t| *t <= now && now - t < WITHIN).collect()
+}
+fn clock() -> u64 {
+    std::time::SystemTime::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_secs())
+}
+/// Something that goes wrong at every start must not go on forever.
+pub fn may_restart() -> bool {
+    recent(&std::fs::read_to_string(restarts()).unwrap_or_default(), clock()).len() < TRIES
+}
+/// Starts the dock again after it crashed or hung. Its log stays as `bar.crash.log`.
+fn restart(prefix: &[&str]) {
+    let _ = std::fs::copy(crate::data_dir().join("bar.log"), crate::data_dir().join("bar.crash.log"));
+    let now = clock();
+    let mut list = recent(&std::fs::read_to_string(restarts()).unwrap_or_default(), now);
+    if list.len() >= TRIES {
+        return crate::log("ended too often, not started again");
+    }
+    list.push(now);
+    // Without the note nobody could count.
+    if std::fs::write(restarts(), list.iter().map(|t| format!("{t}\n")).collect::<String>()).is_err() {
+        return;
+    }
+    // Whatever was wrong gets a moment to pass.
+    std::thread::sleep(Duration::from_secs(2));
+    let r = std::env::current_exe().and_then(|e| std::process::Command::new(e).args(prefix).spawn());
+    if let Err(e) = r {
+        crate::log(&format!("not started again: {e}"));
+    }
+}
+
+pub fn guard(pid: u32, prefix: &[&str]) {
     unsafe {
-        let Ok(p) = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_TERMINATE, false, pid) else {
+        let Ok(p) = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
             return restore_all();
         };
         let mut hung = 0;
@@ -114,8 +153,14 @@ pub fn guard(pid: u32) {
                 break;
             }
         }
+        let mut code = 0;
+        let _ = GetExitCodeProcess(p, &mut code);
         let _ = CloseHandle(p);
         restore_all();
+        // Zero when it was asked to end; at the end of the session everything does.
+        if code != 0 && GetSystemMetrics(SM_SHUTTINGDOWN) == 0 {
+            restart(prefix);
+        }
     }
 }
 
@@ -130,10 +175,13 @@ impl Strip {
     pub fn new(hwnd: HWND, msg: u32) -> Strip {
         Strip { hwnd, edge: 0, msg, rect: None }
     }
-    fn send(&self, op: u32, rc: RECT) -> RECT {
-        let mut a = APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: self.hwnd, uCallbackMessage: self.msg, uEdge: self.edge, rc, ..Default::default() };
-        unsafe { SHAppBarMessage(op, &mut a) };
-        a.rc
+    /// Explorer has to answer, so nobody waits for it here.
+    fn send(&self, op: u32, rc: RECT) {
+        let (h, msg, edge) = (self.hwnd.0 as isize, self.msg, self.edge);
+        crate::aside::run(move || {
+            let mut a = APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: HWND(h as _), uCallbackMessage: msg, uEdge: edge, rc, ..Default::default() };
+            unsafe { SHAppBarMessage(op, &mut a) };
+        });
     }
     pub fn set(&mut self, want: Option<(u32, RECT)>) {
         let new = want.map(|w| w.1);
@@ -162,5 +210,16 @@ impl Strip {
         if let Some(rc) = self.rect.take() {
             self.set(Some((self.edge, rc)));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_late_restarts_count() {
+        assert_eq!(recent("100\nnonsense\n900\n1000\n5000\n", 1000), [900, 1000]);
+        assert!(recent("", 1000).is_empty());
     }
 }

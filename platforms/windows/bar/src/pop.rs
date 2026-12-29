@@ -34,9 +34,16 @@ impl Item {
     pub fn new(id: u32, text: &str, on: bool) -> Item {
         Item { id, text: text.into(), on, ..Default::default() }
     }
+    /// A submenu of a few short entries opens beside the menu while the pointer is on its row.
+    /// A larger one, or one with submenus of its own, takes the menu's place after a click.
+    pub fn small(&self) -> bool {
+        (1..=8).contains(&self.sub.len()) && self.sub.iter().all(|i| i.sub.is_empty() && i.text.chars().count() <= 28)
+    }
 }
 const ROW: f32 = 28.0;
 const LINE: f32 = 9.0;
+/// Between a menu and its submenu.
+const BESIDE: f32 = 6.0;
 /// Top and height of every line of a menu.
 fn rows(list: &[Item]) -> impl Iterator<Item = (f32, f32)> + '_ {
     let mut y = 7.0;
@@ -273,6 +280,8 @@ pub struct Pop {
     feels: Feels<Act>,
     /// The slider that is held; the pointer may leave it.
     pub held: Option<Act>,
+    /// Stays marked while the pointer is elsewhere: the row a submenu beside this one belongs to.
+    pub keep: Option<Act>,
     down: Option<Act>,
     /// A switch that is held, where it was taken and whether it has been dragged since.
     pull: Option<(Act, [f32; 4], f32, bool)>,
@@ -288,7 +297,7 @@ pub const THUMB_CLASS: PCWSTR = w!("UltraBarThumb");
 
 impl Pop {
     pub fn new(render: HWND, input: HWND) -> Pop {
-        Pop { surface: Surface::new(render), input, content: Content::Label(String::new()), rect: [Spring::at(0.0); 4], r: Spring::at(14.0), show: Spring::at(0.0), fade: 1.0, live: 0.0, dir: Dir::Up, thumbs: vec![], boxed: Spring::at(1.0), old: None, feels: Default::default(), held: None, down: None, pull: None, peeks: Default::default(), clear: Default::default(), pointer: (0.0, 0.0), inside: false, shown: false }
+        Pop { surface: Surface::new(render), input, content: Content::Label(String::new()), rect: [Spring::at(0.0); 4], r: Spring::at(14.0), show: Spring::at(0.0), fade: 1.0, live: 0.0, dir: Dir::Up, thumbs: vec![], boxed: Spring::at(1.0), old: None, feels: Default::default(), held: None, keep: None, down: None, pull: None, peeks: Default::default(), clear: Default::default(), pointer: (0.0, 0.0), inside: false, shown: false }
     }
     pub fn visible(&self) -> bool {
         self.show.x > 0.01 || self.show.to > 0.0
@@ -362,6 +371,20 @@ impl Pop {
     }
     pub fn is_menu(&self) -> bool {
         self.open() && matches!(self.content, Content::Menu(_))
+    }
+
+    /// Opens as the submenu of row `n` of `menu`, its first line level with the row, on whichever
+    /// side has room. False if neither has.
+    pub fn open_beside(&mut self, menu: &Pop, n: usize, m: &Model) -> bool {
+        let (Content::Menu(list), Some(ink)) = (&menu.content, &self.surface.ink) else { return false };
+        let (Some(item), Some((y, _))) = (list.get(n), rows(list).nth(n)) else { return false };
+        let content = Content::Menu(item.sub.clone());
+        let (w, h, _) = content.size(m, |s, z, b| ink.g.text_width(s, z, b));
+        let (r, room, mid) = (menu.target(), ink.g.w as f32 / self.surface.s - 8.0, h / 2.0 - 7.0);
+        let (right, left) = (r[0] + r[2] + BESIDE, r[0] - BESIDE);
+        let (x, dir) = if right + w <= room { (right, Dir::Right) } else if left - w >= 8.0 { (left, Dir::Left) } else { return false };
+        self.open_at(content, m, (x, r[1] + y + mid), dir, true);
+        true
     }
 
     pub fn target(&self) -> [f32; 4] {
@@ -497,7 +520,7 @@ impl Pop {
             return false;
         }
         // While a slider is held it stays the one under the pointer.
-        let hot = self.held.or(self.pull.map(|p| p.0)).or(self.hot(m).map(|h| h.0));
+        let hot = self.held.or(self.pull.map(|p| p.0)).or(self.hot(m).map(|h| h.0)).or(self.keep);
         let now = self.content.buttons(m).into_iter().map(|b| (b.0, lit(b.0, m, m.status.dark)));
         let mut moving = self.feels.step(dt, reduced, now, hot);
         if let Some((a, r, from, moved)) = &mut self.pull {
@@ -841,6 +864,14 @@ pub fn register_class(proc: WNDPROC) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn small_submenus_open_beside() {
+        let of = |n: usize, text: &str| Item { sub: (0..n).map(|i| Item::new(i as u32, text, false)).collect(), ..Item::new(0, "x", false) };
+        assert!(of(3, "30 minutes").small() && of(8, "1 hour").small());
+        assert!(!of(0, "").small() && !of(9, "1 hour").small() && !of(3, "A name that goes on and on and on").small());
+        assert!(!Item { sub: vec![of(2, "deeper")], ..Default::default() }.small());
+    }
 
     #[test]
     fn buttons_lie_inside_their_bubble() {
