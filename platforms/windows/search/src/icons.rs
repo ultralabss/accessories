@@ -38,4 +38,7 @@ pub const CROSS: &str = "M18 6L6 18 M6 6l12 12";
 pub const DOWNLOAD: &str = "M12 15V3 M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4 M7 10l5 5 5-5";
 pub const LINK: &str = "M11 6l1.5-1.5a5 5 0 0 1 8.415 3.51A5 5 0 0 1 19.5 11.5L18 13 M13 18l-1.5 1.5a5 5 0 0 1-8.415-3.51A5 5 0 0 1 4.5 12.5L6 11 M9 15l6-6";
 // The shared controls look for theirs here.
-pub use crate::lucide::{CHECK, CHEVRON_LEFT, CHEVRON_RIGHT};
+pub use crate::lucide::{CHECK, CHEVRON_LEFT, CHEVRON_RIGHT, COPY};
+pub const ARROW_LEFT: &str = "M12 19l-7-7 7-7 M19 12H5";
+pub const SORT: &str = "M7 15l5 5 5-5 M7 9l5-5 5 5";
+pub const OPEN: &str = "M15 3h6v6 M10 14L21 3 M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6";

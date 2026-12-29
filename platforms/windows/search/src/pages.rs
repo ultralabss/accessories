@@ -31,7 +31,7 @@ pub fn folder(p: &Path) -> Vec<Thing> {
 /// Quick places with the user's files, and disks with free and whole size.
 #[derive(Default, Clone, PartialEq)]
 pub struct Places {
-    folders: Vec<PathBuf>,
+    pub folders: Vec<PathBuf>,
     disks: Vec<(String, u64, u64)>,
 }
 impl Places {
@@ -80,7 +80,7 @@ pub fn size(b: u64) -> String {
     let s = if n == 0 || v >= 10.0 { format!("{v:.0}") } else { format!("{v:.1}") };
     format!("{} {}", if slovak() { s.replace('.', ",") } else { s }, ["B", "kB", "MB", "GB", "TB"][n])
 }
-fn date(ticks: u64) -> String {
+pub fn date(ticks: u64) -> String {
     use windows::Win32::{Storage::FileSystem::FileTimeToLocalFileTime, System::Time::FileTimeToSystemTime};
     let f = FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks >> 32) as u32 };
     let (mut l, mut s) = (FILETIME::default(), SYSTEMTIME::default());
@@ -114,7 +114,7 @@ pub fn shopper(owner: isize, rx: Receiver<String>, board: Board) {
     }
 }
 
-fn line(name: &str, detail: &str, icon: &'static str, act: Do) -> Item {
+pub fn line(name: &str, detail: &str, icon: &'static str, act: Do) -> Item {
     Item { name: name.into(), detail: detail.into(), pic: Pic::Line(icon), act }
 }
 /// Pages that can be found by typing.
@@ -240,14 +240,14 @@ impl App {
         Layout::list(vec![("", vec![first]), (t("Kľúče", "Keys"), keys), (t("Hodnoty · Enter skopíruje", "Values · Enter copies"), values)])
     }
 
-    fn width(&self, i: &Item) -> f32 {
+    pub fn width(&self, i: &Item) -> f32 {
         self.surf.ink.as_ref().map_or(140.0, |k| k.g.text_width(&i.name, 13.0, 500) + 48.0)
     }
-    fn foot(&self, l: Layout, left: Item, right: Vec<Item>) -> Layout {
+    pub fn foot(&self, l: Layout, left: Item, right: Vec<Item>) -> Layout {
         let w = self.width(&left);
         l.footer((left, w), right)
     }
-    fn folder_item(&mut self, p: &Path) -> Item {
+    pub fn folder_item(&mut self, p: &Path) -> Item {
         let mut i = self.file_item(p.into(), true);
         i.act = Do::Dir(p.into());
         // These have pictures of their own.

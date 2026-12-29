@@ -89,7 +89,7 @@ async function change(name, args) {
 const set = (key, value) => change("set", { values: [[key, value]] });
 
 /** Settings whose part of the program is not in yet; their rows wait. */
-const SOON = new Set(["looks", "search_look", "dock_look", "tray_icons", "control_look", "dock_bin", "dock_downloads", "app_menu"]);
+const SOON = new Set(["looks", "dock_look", "tray_icons", "control_look", "dock_bin", "dock_downloads", "app_menu"]);
 const ready = (key, make) => SOON.has(key) ? null : make();
 /** A style sets these all at once. Each stays a setting of its own. */
 const LOOKS = {
