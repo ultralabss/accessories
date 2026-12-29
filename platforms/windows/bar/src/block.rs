@@ -184,19 +184,72 @@ fn beside(w: RECT, strip: RECT, edge: Edge, free: RECT, sizable: bool) -> RECT {
         }
     }
 }
-/// Moves or resizes a window the dock's strip would cover. Maximized ones follow by themselves.
-pub fn make_room(h: HWND, strip: RECT, edge: Edge, free: RECT, screen: RECT) {
+/// An edge of a window that lay at an edge or in the middle of the free part of the screen
+/// goes where that is now, so windows that filled it or half of it still do.
+fn follow(w: RECT, old: RECT, new: RECT) -> RECT {
+    let go = |x: i32, (a, b): (i32, i32), (c, d): (i32, i32)| match [(a, c), (b, d), ((a + b) / 2, (c + d) / 2)].into_iter().find(|(o, _)| (x - o).abs() <= 3) {
+        Some((_, n)) => n,
+        None => x,
+    };
+    let (x, y) = (((old.left, old.right), (new.left, new.right)), ((old.top, old.bottom), (new.top, new.bottom)));
+    let r = RECT { left: go(w.left, x.0, x.1), top: go(w.top, y.0, y.1), right: go(w.right, x.0, x.1), bottom: go(w.bottom, y.0, y.1) };
+    // One edge alone says nothing about a window, it may just happen to end there.
+    let (wide, tall) = (r.left != w.left && r.right != w.right, r.top != w.top && r.bottom != w.bottom);
+    let fills = |a: i32, b: i32, (c, d): (i32, i32)| (a - c).abs() <= 3 && (b - d).abs() <= 3;
+    if fills(w.top, w.bottom, y.0) || fills(w.left, w.right, x.0) || wide || tall { r } else { w }
+}
+/// The part of the screen Windows leaves to programs.
+pub fn work(screen: RECT) -> RECT {
+    let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    let ok = unsafe { GetMonitorInfoW(MonitorFromRect(&screen, MONITOR_DEFAULTTOPRIMARY), &mut i) };
+    if ok.as_bool() { i.rcWork } else { screen }
+}
+/// The dock has come to another edge: gives a window its place beside it. Windows we had moved for
+/// the old edge start from where they were before; `old` is what was free then.
+/// False for one that is minimized and has to be asked again.
+pub fn make_room(h: HWND, strip: Option<RECT>, edge: Edge, free: RECT, screen: RECT, old: RECT) -> bool {
     unsafe {
-        if !IsWindowVisible(h).as_bool() || IsZoomed(h).as_bool() || IsIconic(h).as_bool() || !crate::apps::is_app(h) {
-            return;
+        if !IsWindowVisible(h).as_bool() || !crate::apps::is_app(h) || MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) != MonitorFromRect(&screen, MONITOR_DEFAULTTOPRIMARY) {
+            return true;
         }
-        let (win, mut r, mut both) = (frame(h), RECT::default(), RECT::default());
-        if win == screen || !IntersectRect(&mut both, &win, &strip).as_bool() || GetWindowRect(h, &mut r).is_err() {
-            return;
+        if IsIconic(h).as_bool() {
+            return false;
         }
-        let to = beside(win, strip, edge, free, GetWindowLongW(h, GWL_STYLE) as u32 & WS_THICKFRAME.0 != 0);
+        let (win, mut r, new) = (frame(h), RECT::default(), work(screen));
+        if win == screen || GetWindowRect(h, &mut r).is_err() {
+            return true;
+        }
+        let wr = r;
+        let set = |to: RECT| _ = SetWindowPos(h, None, to.left, to.top, to.right - to.left, to.bottom - to.top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+        if IsZoomed(h).as_bool() {
+            // Windows tells only some of them. All stay maximized; the borders hang over as before.
+            let over = [old.left - r.left, old.top - r.top, r.right - old.right, r.bottom - old.bottom];
+            if old != new && over.iter().all(|o| (-2..=24).contains(o)) {
+                set(RECT { left: new.left - over[0], top: new.top - over[1], right: new.right + over[2], bottom: new.bottom + over[3] });
+            }
+            return true;
+        }
+        let ours = MOVED.with_borrow(|m| m.iter().find(|m| m.0 == h.0 as isize && near(m.2, r)).map(|m| m.1));
+        let base = ours.unwrap_or(r);
         // The invisible borders stay as wide as they are.
-        place(h, r, RECT { left: to.left + r.left - win.left, top: to.top + r.top - win.top, right: to.right + r.right - win.right, bottom: to.bottom + r.bottom - win.bottom });
+        let seen = |r: RECT, k: i32| RECT { left: r.left + k * (win.left - wr.left), top: r.top + k * (win.top - wr.top), right: r.right + k * (win.right - wr.right), bottom: r.bottom + k * (win.bottom - wr.bottom) };
+        let sizable = GetWindowLongW(h, GWL_STYLE) as u32 & WS_THICKFRAME.0 != 0;
+        let mut to = seen(base, 1);
+        if sizable {
+            to = follow(to, old, new);
+        }
+        if let Some(strip) = strip {
+            if IntersectRect(&mut RECT::default(), &to, &strip).as_bool() {
+                to = beside(to, strip, edge, free, sizable);
+            }
+            let dy = pushed(to, free);
+            (to.top, to.bottom) = (to.top + dy, to.bottom + dy);
+        }
+        let to = seen(to, -1);
+        if !near(to, r) {
+            place(h, r, to);
+        }
+        true
     }
 }
 
@@ -264,6 +317,18 @@ mod tests {
         assert_eq!(go(r(100, 900, 900, 1500), bottom, Edge::Bottom, true), r(100, 400, 900, 1000));
         assert_eq!(go(r(1700, 100, 2500, 700), right, Edge::Right, true), r(1040, 100, 1840, 700));
         assert_eq!(go(r(0, 100, 500, 400), left, Edge::Left, false), r(80, 100, 580, 400));
+    }
+
+    #[test]
+    fn windows_that_filled_the_screen_still_do() {
+        let (left, bottom) = (r(80, 44, 1920, 1080), r(0, 44, 1920, 1000));
+        assert_eq!(follow(left, left, bottom), bottom);
+        // Two halves.
+        assert_eq!(follow(r(80, 44, 1000, 1080), left, bottom), r(0, 44, 960, 1000));
+        assert_eq!(follow(r(1000, 44, 1920, 1080), left, bottom), r(960, 44, 1920, 1000));
+        // Free ones stay, also where one edge happens to match.
+        assert_eq!(follow(r(300, 200, 900, 700), left, bottom), r(300, 200, 900, 700));
+        assert_eq!(follow(r(80, 200, 900, 700), left, bottom), r(80, 200, 900, 700));
     }
 
     #[test]
