@@ -298,6 +298,9 @@ struct App {
     pace: Pace,
     /// In charge of the bar and the dock while they are out over a program in full screen.
     slide: [slide::Slide; 2],
+    proof: [Proof; 2],
+    /// Windows has told us before which of our pictures reached the screen.
+    counts: bool,
     /// Whether the windows of the bar and the dock are on screen, also while they leave.
     up: [bool; 2],
     exposed: Option<Instant>,
@@ -366,6 +369,8 @@ impl App {
             watched: Instant::now(),
             pace: Pace::default(),
             slide: Default::default(),
+            proof: Default::default(),
+            counts: false,
             up: [false; 2],
             exposed: None,
             reduced: !anim.as_bool(),
@@ -489,6 +494,33 @@ impl App {
         self.full() && self.cfg.fullscreen_hide && !self.reduced && (self.slide[n].active() || !self.up[n]) && s.ink.as_ref().is_some_and(|i| i.g.slides())
     }
 
+    /// The mouse belongs to the game until our picture has really reached the screen.
+    fn prove(&mut self, n: usize, now: Instant) {
+        let Proof::Open { before, since } = self.proof[n] else { return };
+        if !self.slide[n].here() {
+            return;
+        }
+        let s = [&self.bar, &self.dock][n];
+        let since = since.unwrap_or(now);
+        self.proof[n] = Proof::Open { before, since: Some(since) };
+        let seen = s.ink.as_ref().and_then(|i| i.g.shown()).is_some_and(|c| c.0 != before);
+        let late = now - since > Duration::from_millis(250);
+        if seen || late && !self.counts {
+            self.proof[n] = Proof::Done;
+            if [self.bar_on(), self.dock_on()][n] {
+                let input = [self.bar_in, self.dock_in][n];
+                let _ = unsafe { SetWindowPos(input, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW) };
+            }
+        } else if late {
+            self.proof[n] = Proof::Done;
+            log("our picture does not reach the screen, Alt does nothing until this program leaves it");
+            fullscreen::set_unseen(self.bar_in, self.watch[n].program());
+        } else {
+            // Something new to show, so that there is something to count.
+            [&mut self.bar, &mut self.dock][n].dirty = true;
+        }
+    }
+
     /// Before the graphics are made anew: what was sliding goes and may be called again.
     fn end_slides(&mut self) {
         for (n, h) in [self.bar.hwnd, self.dock.hwnd].into_iter().enumerate() {
@@ -544,6 +576,7 @@ impl App {
                 }
                 slide::Act::Keep => {}
             }
+            self.prove(n, now);
         }
         Ok(())
     }
@@ -553,7 +586,9 @@ impl App {
         for (n, (h, input)) in [(self.bar.hwnd, self.bar_in), (self.dock.hwnd, self.dock_in)].into_iter().enumerate() {
             unsafe {
                 if on[n] && self.slides(n) {
-                    let _ = SetWindowPos(input, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                    // Takes the mouse only once it is seen, see `prove`.
+                    let s = [&self.bar, &self.dock][n];
+                    self.proof[n] = Proof::Open { before: s.ink.as_ref().and_then(|i| i.g.shown()).map_or(0, |c| c.0), since: None };
                 } else if on[n] {
                     for h in [h, input] {
                         // A game may have put itself above everything else in the meantime.
@@ -1594,6 +1629,9 @@ impl App {
             let was = (self.hidden(), self.bar_on(), self.dock_on());
             let full = self.full();
             self.room = room;
+            if full && !self.full() {
+                fullscreen::set_unseen(self.bar_in, None);
+            }
             if was != (self.hidden(), self.bar_on(), self.dock_on()) {
                 self.show_windows();
                 self.dirty_all();
@@ -1699,6 +1737,9 @@ impl App {
             self.aim_zoom();
             for w in self.slide.iter().filter_map(|s| s.wait(now)) {
                 wait = wait.min(w);
+            }
+            if self.proof.iter().any(|p| matches!(p, Proof::Open { since: Some(_), .. })) {
+                wait = wait.min(Duration::from_millis(8));
             }
         }
         if let Some((t, h, bottom)) = self.push_at.filter(|p| p.0 <= now) {
@@ -1849,6 +1890,9 @@ impl App {
                 _ => self.panel.surface.dirty = false,
             }
         }
+        if !self.counts && !self.full() {
+            self.counts = [&self.bar, &self.dock].iter().any(|s| s.ink.as_ref().and_then(|i| i.g.shown()).is_some_and(|c| c.0 > 0));
+        }
         let busy = (0..4).any(|i| on[i] && moving[i]);
         if self.room.contains(&State::Called) {
             let shown = self.dock.ink.as_ref().and_then(|i| i.g.shown());
@@ -1954,6 +1998,15 @@ impl App {
             _ => self.panel.draw(&self.d, glass, self.d.status.dark, sync),
         }
     }
+}
+
+/// Whether a part that came out over a program in full screen can be seen there.
+#[derive(Clone, Copy, Default)]
+enum Proof {
+    #[default]
+    Done,
+    /// Count of pictures on screen before it came out, and since when it should be visible.
+    Open { before: u32, since: Option<Instant> },
 }
 
 /// How smoothly we move over a program in full screen, for the log.
