@@ -226,6 +226,11 @@ input[type=range]:active::-webkit-slider-thumb { transform: scale(1.42); backgro
 .pos-bottom .sdock { left: 50%; top: calc(100% - 7px); translate: -50% -100%; }
 .pos-left .sdock { left: 7px; top: 54%; translate: 0 -50%; flex-direction: column; }
 .pos-right .sdock { left: calc(100% - 7px); top: 54%; translate: -100% -50%; flex-direction: column; }
+.full.pos-bottom .sdock { top: 100%; width: 100%; border-radius: 0; }
+.full.pos-bottom.tray-dock .stray { left: calc(100% - 6px); top: calc(100% - 4px - var(--w) / 2); translate: -100% -50%; background: none; box-shadow: none; }
+.full:is(.pos-left, .pos-right) .sdock { top: 50%; height: 100%; border-radius: 0; }
+.full.pos-left .sdock { left: 0; }
+.full.pos-right .sdock { left: 100%; }
 .nodock .sdock { opacity: 0; scale: .8; }
 .stray { gap: 3px; height: 13px; padding: 0 6px; border-radius: 7px; }
 .stray i { width: 5px; height: 5px; border-radius: 3px; background: #fff; }
@@ -284,6 +289,12 @@ input[type=range]:active::-webkit-slider-thumb { transform: scale(1.42); backgro
 .hero .isl.attached { top: 0; border-radius: 0 0 22px 22px; }
 .hero.off .isl { transform: translateY(-64px); }
 
+.pic.whole i { position: absolute; left: 50%; top: 4px; width: 30px; height: 7px; translate: -50% 0; border-radius: 4px; background: #08080a; }
+.pic.whole b { position: absolute; left: 50%; bottom: 5px; translate: -50% 0; display: flex; justify-content: center; gap: 2.5px; padding: 3px; border-radius: 5px; background: rgba(255,255,255,.3); box-shadow: inset 0 0 0 .5px rgba(255,255,255,.5); }
+.pic.whole u { width: 8px; height: 8px; border-radius: 27%; }
+.pic.whole.mac::after { content: ""; position: absolute; inset: 0 0 auto; height: 9px; background: rgba(255,255,255,.16); }
+.pic.whole.windows b { left: 0; right: 0; bottom: 0; translate: none; border-radius: 0; }
+.pic.whole.windows b::after { content: ""; position: absolute; right: 5px; top: 5.5px; width: 13px; height: 3px; border-radius: 2px; background: #fff; }
 .pic.mini { width: 70px; height: 46px; background: none; }
 .pic.mini::before { display: none; }
 .desk { position: absolute; inset: 0; background: linear-gradient(150deg, #cfe6fb 20%, #5b9bea 60%, #2f6fd6); }

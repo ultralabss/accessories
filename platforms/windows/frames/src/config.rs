@@ -16,6 +16,17 @@ pub struct Config {
     pub buttons: Buttons,
     /// Our own movement for the green and the yellow button.
     pub grow: bool,
+    /// Liquid glass for Windows' own windows.
+    pub glass: bool,
+    /// The folder tree scrolls sideways.
+    pub tree: bool,
+    /// Programs do not open maximized.
+    pub open: bool,
+}
+impl Default for Config {
+    fn default() -> Config {
+        Config { round: false, buttons: Buttons::Off, grow: false, glass: false, tree: false, open: false }
+    }
 }
 
 /// Broadcast by whoever changed the file.
@@ -30,10 +41,15 @@ impl Config {
     }
     pub fn parse(s: &str) -> Config {
         let get = |k: &str| s.trim_start_matches('\u{feff}').lines().filter_map(|l| l.split_once('=')).filter(|(n, _)| n.trim() == k).map(|(_, v)| v.trim()).last();
+        // These suit either style, so the switch for the Mac windows leaves them alone.
+        let (glass, tree, open) = (get("win_glass") != Some("0"), get("tree_scroll") != Some("0"), get("win_open") != Some("any"));
         if get("win_mac") == Some("0") {
-            return Config { round: false, grow: false, buttons: Buttons::Off };
+            return Config { glass, tree, open, ..Default::default() };
         }
         Config {
+            glass,
+            tree,
+            open,
             round: get("win_round") != Some("0"),
             grow: get("win_grow") != Some("0"),
             buttons: match get("win_buttons") {
@@ -44,7 +60,7 @@ impl Config {
         }
     }
     pub fn off(&self) -> bool {
-        !self.round && self.buttons == Buttons::Off
+        *self == Config::default()
     }
 }
 
@@ -54,9 +70,11 @@ mod tests {
 
     #[test]
     fn values() {
-        assert_eq!(Config::parse("dock=1\n"), Config { round: true, buttons: Buttons::Left, grow: true });
-        assert!(Config::parse("\u{feff}win_round = 0\nwin_buttons=right\nwin_buttons=off").off());
+        assert_eq!(Config::parse("dock=1\n"), Config { round: true, buttons: Buttons::Left, grow: true, glass: true, tree: true, open: true });
+        assert!(Config::parse("\u{feff}win_round = 0\nwin_buttons=right\nwin_buttons=off\nwin_grow=0\nwin_glass=0\ntree_scroll=0\nwin_open=any").off());
+        let c = Config::parse("win_mac=0");
+        assert!(c.glass && c.tree && c.open && !c.round);
         // One switch for everything keeps the choices below it.
-        assert!(Config::parse("win_mac=0\nwin_round=1\n").off());
+        assert!(Config::parse("win_mac=0\nwin_round=1\nwin_glass=0\ntree_scroll=0\nwin_open=any").off());
     }
 }

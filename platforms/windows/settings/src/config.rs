@@ -37,7 +37,7 @@ pub fn valid(key: &str, value: &str) -> bool {
         "visibility" => matches!(value, "always" | "edge"),
         "settings_theme" => matches!(value, "auto" | "light" | "dark"),
         "music" | "volume" | "power" | "headset" | "mic" | "sharing" | "vpn" | "hover" | "fullscreen_hide" => matches!(value, "0" | "1"),
-        "desktop" | "desktop_menu" | "dock" | "dock_zoom" | "dock_preview" | "dock_desktop" | "bar" | "weather" | "block" | "tray_menus" | "win_mac" | "win_round" | "win_grow" | "search" | "search_key" | "search_files" | "search_web" | "search_clip" => matches!(value, "0" | "1"),
+        "desktop" | "desktop_menu" | "dock" | "dock_zoom" | "dock_preview" | "dock_desktop" | "bar" | "weather" | "block" | "tray_menus" | "win_mac" | "win_round" | "win_grow" | "win_glass" | "tree_scroll" | "dock_bin" | "dock_downloads" | "app_menu" | "search" | "search_key" | "search_files" | "search_web" | "search_clip" => matches!(value, "0" | "1"),
         // Empty: the icons lie as Windows has them.
         "desktop_sort" => matches!(value, "" | "none" | "grid" | "name" | "kind" | "opened" | "added" | "modified" | "created" | "size" | "tags" | "az" | "za"),
         "dock_pos" => matches!(value, "bottom" | "left" | "right"),
@@ -45,6 +45,10 @@ pub fn valid(key: &str, value: &str) -> bool {
         "bar_place" => matches!(value, "corner" | "island" | "dock"),
         "bar_date" => (1..=40).contains(&value.len()) && value.chars().all(|c| "dMy .,/-".contains(c)),
         "control_center" => matches!(value, "own" | "windows"),
+        "search_look" | "control_look" => matches!(value, "mac" | "windows"),
+        "dock_look" => matches!(value, "floating" | "full"),
+        "tray_icons" => matches!(value, "row" | "menu"),
+        "win_open" => matches!(value, "normal" | "any"),
         "win_buttons" => matches!(value, "left" | "right" | "off"),
         "taskbar" => matches!(value, "hide" | "keep"),
         "alarms" => value.is_empty() || (value.split(',').all(time) && value.split(',').count() <= 4),
@@ -94,8 +98,9 @@ pub fn read(path: &Path) -> io::Result<String> {
 }
 
 /// Replaces the file in one step, so the island never reads half of it.
-pub fn set(path: &Path, key: &str, value: &str) -> io::Result<()> {
-    let text = with(&read(path)?, key, value);
+/// Writes all of them at once, so nobody reads a half of them.
+pub fn set(path: &Path, values: &[(String, String)]) -> io::Result<()> {
+    let text = values.iter().fold(read(path)?, |t, (k, v)| with(&t, k, v));
     if let Some(d) = path.parent() {
         fs::create_dir_all(d)?;
     }
@@ -125,7 +130,7 @@ mod tests {
 
     #[test]
     fn checks_values() {
-        for (k, v) in [("alarms", ""), ("alarms", "07:00,23:59"), ("shelf_hotkey", ""), ("shelf_hotkey", "Win+Shift+Z"), ("shelf_hotkey", "Shift+F9"), ("hover", "0"), ("placement", "attached"), ("dock_size", "80"), ("win_buttons", "off"), ("desktop_menu", "0"), ("desktop_sort", ""), ("desktop_sort", "za"), ("win_mac", "0"), ("search_key", "0"), ("control_center", "windows"), ("bar_date", "ddd d MMM")] {
+        for (k, v) in [("alarms", ""), ("alarms", "07:00,23:59"), ("shelf_hotkey", ""), ("shelf_hotkey", "Win+Shift+Z"), ("shelf_hotkey", "Shift+F9"), ("hover", "0"), ("placement", "attached"), ("dock_size", "80"), ("win_buttons", "off"), ("desktop_menu", "0"), ("desktop_sort", ""), ("desktop_sort", "za"), ("win_mac", "0"), ("search_look", "windows"), ("dock_look", "full"), ("tray_icons", "menu"), ("control_look", "windows"), ("win_open", "any"), ("app_menu", "0"), ("search_key", "0"), ("control_center", "windows"), ("bar_date", "ddd d MMM")] {
             assert!(valid(k, v), "{k}={v}");
         }
         for (k, v) in [("alarms", "24:00"), ("alarms", "7:00"), ("alarms", "07:60"), ("alarms", "07:00,"), ("shelf_hotkey", "Shift+Z"), ("shelf_hotkey", "Z"), ("shelf_hotkey", "Ctrl+Ctrl+Z"), ("shelf_hotkey", "F9"), ("shelf_hotkey", "Ctrl+F25"), ("alarms", "01:00,02:00,03:00,04:00,05:00"), ("style", "x\ny=1"), ("other", "1"), ("dock_size", "81"), ("win_buttons", "top"), ("desktop_sort", "date"), ("search", "on"), ("control_center", "1"), ("bar_date", "HH:mm")] {
@@ -138,10 +143,10 @@ mod tests {
     #[test]
     fn writes_file() {
         let p = std::env::temp_dir().join(format!("ultra-settings-{}/island.cfg", std::process::id()));
-        set(&p, "style", "solid").unwrap();
-        set(&p, "hover", "0").unwrap();
-        set(&p, "style", "glass").unwrap();
-        assert_eq!(read(&p).unwrap(), "style=glass\nhover=0\n");
+        set(&p, &[("style".into(), "solid".into())]).unwrap();
+        set(&p, &[("hover".into(), "0".into())]).unwrap();
+        set(&p, &[("style".into(), "glass".into()), ("dock".into(), "0".into())]).unwrap();
+        assert_eq!(read(&p).unwrap(), "style=glass\nhover=0\ndock=0\n");
         fs::remove_dir_all(p.parent().unwrap()).unwrap();
     }
 }
