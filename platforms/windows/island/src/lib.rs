@@ -352,14 +352,16 @@ impl App {
         self.glass.to = self.d.glass as u8 as f32;
         self.exposed = None;
         capture::stop();
+        // Reading the picture of a running game would slow both down, so over one the glass is plain.
+        let read = self.d.glass && self.screen == State::Shown;
         // Glass reads the desktop, so its own windows must be left out of the picture.
-        let affinity = if self.d.glass { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE };
+        let affinity = if read { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE };
         let ok = unsafe {
             // The input window is practically invisible, so only the drawn one matters.
             let _ = SetWindowDisplayAffinity(self.input, affinity);
             SetWindowDisplayAffinity(self.render, affinity).is_ok()
         };
-        if ok && self.d.glass {
+        if ok && read {
             // The next pictures of the desktop are already without the island.
             for _ in 0..2 {
                 let _ = unsafe { DwmFlush() };
@@ -368,8 +370,13 @@ impl App {
         if !ok {
             log("window cannot be excluded from capture, glass runs without refraction");
         }
-        if self.d.glass && ok && !self.hidden() {
+        if read && ok {
             capture::start(self.input, WM_BACKGROUND, vec![(self.area, self.bg_slot.clone())]);
+        }
+        if self.screen == State::Called {
+            self.gfx.has_bg = false;
+            self.bg.clear();
+            self.light = Spring::at(0.0);
         }
         if !self.d.glass {
             self.light.to = 0.0;
@@ -470,8 +477,8 @@ config::set("style", if glass { "glass" } else { "solid" });
                     let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
                 }
             }
-            self.apply_style();
         }
+        self.apply_style();
         self.retarget();
     }
 
@@ -559,7 +566,7 @@ config::set("style", if glass { "glass" } else { "solid" });
 
     /// Lets a screenshot see the island. The glass keeps its last picture of the desktop meanwhile.
     fn expose(&mut self) {
-        if self.d.glass && !self.hidden() {
+        if self.d.glass && self.screen == State::Shown {
             capture::stop();
             unsafe {
                 let _ = SetWindowDisplayAffinity(self.render, WDA_NONE);
@@ -995,7 +1002,7 @@ config::set("style", if glass { "glass" } else { "solid" });
             WM_TRAY if matches!(l.0 as u32 & 0xffff, WM_RBUTTONUP | WM_LBUTTONUP) => self.menu(),
             WM_BACKGROUND => {
                 let px = self.bg_slot.lock().unwrap().take();
-                if let Some(px) = px.filter(|_| self.d.glass && self.exposed.is_none()) {
+                if let Some(px) = px.filter(|_| self.d.glass && self.screen == State::Shown && self.exposed.is_none()) {
                     self.gfx.set_background(&px);
                     self.bg = px;
                     self.measure_light();
@@ -1291,7 +1298,6 @@ config::set("style", if glass { "glass" } else { "solid" });
         if away && self.screen == State::Hidden && !self.off {
             self.off = true;
             let _ = unsafe { ShowWindow(self.render, SW_HIDE) };
-            self.apply_style();
         }
         let hidden = self.off || away;
         let draw = !hidden && (moving || bars || self.dirty);
