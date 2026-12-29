@@ -17,6 +17,7 @@ ultra-vpn = { path = "../vpn" }
 [target.'cfg(windows)'.dependencies]
 ultra-bar = { path = "../bar", default-features = false }
 ultra-desktop = { path = "../desktop", default-features = false }
+ultra-files = { path = "../files" }
 ultra-frames = { path = "../frames", default-features = false }
 ultra-island = { path = "../island", default-features = false }
 ultra-search = { path = "../search", default-features = false }
