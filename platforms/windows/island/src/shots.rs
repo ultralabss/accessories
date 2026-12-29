@@ -19,7 +19,7 @@ pub fn run(dir: &str) -> Result<()> {
         let mut g = Gfx::new(Target::Offscreen, w, h)?;
         g.set_background(&px);
         let media = Media { title: "Midnight City Lights".into(), artist: "Aurora Lane".into(), playing: true, duration: 214.0, position: 83.0, stamp: crate::media::unix_like_now(), ..Default::default() };
-        let mut d = Model { sk: true, time: "20:51".into(), date: "pondelok, 28. december".into(), battery: Some((76, false)), headset: None, devices: vec![], shelf: Shelf::default(), volume: 0.62, muted: false, media: None, art: None, bars: [0.5, 0.9, 0.65, 1.0, 0.4], timer: None, glass: true, stopwatch: None, load: crate::system::Load { cpu: 0.27, gpu: Some(0.82), cpu_temp: Some(54.0), gpu_temp: Some(78.0), ram: 0.61, ram_used: 10_300_000_000, disk: 0.43, disk_free: 530_000_000_000, down: 3_400_000.0, up: 182_000.0 }, alarms: vec![], setting: (7, 0), ring: "Budík 07:00".into() };
+        let mut d = Model { sk: true, time: "20:51".into(), date: "pondelok, 28. december".into(), battery: Some((76, false)), headset: None, mic: vec![], voice: 0.0, tip: false, tip_w: 0.0, sharing: false, devices: vec![], shelf: Shelf::default(), volume: 0.62, muted: false, media: None, art: None, bars: [0.5, 0.9, 0.65, 1.0, 0.4], timer: None, glass: true, stopwatch: None, load: crate::system::Load { cpu: 0.27, gpu: Some(0.82), cpu_temp: Some(54.0), gpu_temp: Some(78.0), ghz: Some(4.24), ram: 0.61, ram_used: 10_300_000_000, disk: 0.43, disk_free: 530_000_000_000, down: 3_400_000.0, up: 182_000.0 }, alarms: vec![], setting: (7, 0), ring: "Budík 07:00".into() };
         let cases = [
             ("idle", Mode::Compact, false, false),
             ("music", Mode::Compact, true, false),
@@ -66,6 +66,13 @@ pub fn run(dir: &str) -> Result<()> {
             ("pick-b", Mode::Pick, true, false),
             ("pick-c", Mode::Pick, true, false),
             ("att-pick", Mode::Pick, true, false),
+            ("mic", Mode::Compact, false, false),
+            ("mic-on-hs", Mode::Compact, true, false),
+            ("mic-tip", Mode::Compact, true, false),
+            ("att-mic-tip-share", Mode::Compact, false, false),
+            ("share", Mode::Compact, false, false),
+            ("share-mic-on", Mode::Compact, true, true),
+            ("share-mic-on-main", Mode::Main, true, false),
         ];
         for (name, mode, m, t) in cases {
             d.media = m.then(|| media.clone());
@@ -98,6 +105,10 @@ pub fn run(dir: &str) -> Result<()> {
                 "hs-charge" | "hs-idle" => Some((23, true)),
                 _ => name.contains("hs").then_some((84, false)),
             };
+            d.mic = if name.contains("mic") { vec!["Discord".into(), "Google Chrome".into()] } else { vec![] };
+            d.voice = name.contains("mic-on") as u8 as f32;
+            (d.tip, d.sharing) = (name.contains("tip"), name.contains("share"));
+            d.tip_w = tip_width(&g, &d);
             for (style, glass) in [("glass", 1.0), ("solid", 0.0)] {
                 d.glass = glass > 0.5;
                 let (sw, sh, r) = size(mode, &d);
@@ -109,7 +120,7 @@ pub fn run(dir: &str) -> Result<()> {
                     Mode::Files => Some(Action::RemoveFile(1)),
                     _ => None,
                 };
-                draw_island(&g, &d, Look { scale, w: sw, h: sh, r, glass, light, tint, attach: name.starts_with("att") as u8 as f32, away: 0.0, press: 0.0, spread: match name { "pick-a" => 15.0, "pick-b" => 40.0, "pick-c" => 75.0, _ if mode == Mode::Pick => 100.0, _ => 0.0 }, lit: [0.0, 0.0, (mode == Mode::Pick) as u8 as f32], split: match name { "hs-a" => 25.0, "hs-b" => 50.0, "hs-c" => 75.0, _ if side(mode, &d) => 100.0, _ => 0.0 }, art: [a[0] - sw / 2.0, a[1], a[2], a[3]], mode, prev: mode, fade: 1.0, hot }, true)?;
+                draw_island(&g, &d, Look { scale, w: sw, h: sh, r, glass, light, tint, attach: name.starts_with("att") as u8 as f32, away: 0.0, press: 0.0, spread: match name { "pick-a" => 15.0, "pick-b" => 40.0, "pick-c" => 75.0, _ if mode == Mode::Pick => 100.0, _ => 0.0 }, lit: [0.0, 0.0, (mode == Mode::Pick) as u8 as f32], split: match name { "hs-a" => 25.0, "hs-b" => 50.0, "hs-c" => 75.0, _ if side(mode, &d) => 100.0, _ => 0.0 }, side: [side_size(&d).0, side_size(&d).1], tip: d.tip as u8 as f32, pour: d.sharing as u8 as f32, art: [a[0] - sw / 2.0, a[1], a[2], a[3]], mode, prev: mode, fade: 1.0, hot }, true)?;
                 save(&g, &px, &format!("{dir}/out-{bg}-{style}-{name}.ppm"))?;
             }
         }
