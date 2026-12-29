@@ -272,6 +272,8 @@ pub struct Pop {
     /// The slider that is held; the pointer may leave it.
     pub held: Option<Act>,
     down: Option<Act>,
+    /// A switch that is held, where it was taken and whether it has been dragged since.
+    pull: Option<(Act, [f32; 4], f32, bool)>,
     /// Latest pictures of windows, and how sharp each is already. A second look starts sharp.
     pub peeks: Peeks,
     clear: HashMap<isize, f32>,
@@ -284,7 +286,7 @@ pub const THUMB_CLASS: PCWSTR = w!("UltraBarThumb");
 
 impl Pop {
     pub fn new(render: HWND, input: HWND) -> Pop {
-        Pop { surface: Surface::new(render), input, content: Content::Label(String::new()), rect: [Spring::at(0.0); 4], r: Spring::at(14.0), show: Spring::at(0.0), fade: 1.0, live: 0.0, dir: Dir::Up, thumbs: vec![], boxed: Spring::at(1.0), old: None, feels: Default::default(), held: None, down: None, peeks: Default::default(), clear: Default::default(), pointer: (0.0, 0.0), inside: false, shown: false }
+        Pop { surface: Surface::new(render), input, content: Content::Label(String::new()), rect: [Spring::at(0.0); 4], r: Spring::at(14.0), show: Spring::at(0.0), fade: 1.0, live: 0.0, dir: Dir::Up, thumbs: vec![], boxed: Spring::at(1.0), old: None, feels: Default::default(), held: None, down: None, pull: None, peeks: Default::default(), clear: Default::default(), pointer: (0.0, 0.0), inside: false, shown: false }
     }
     pub fn visible(&self) -> bool {
         self.show.x > 0.01 || self.show.to > 0.0
@@ -341,7 +343,7 @@ impl Pop {
             self.show.aim(0.0, 0.0);
             self.thumbs.clear();
             self.inside = false;
-            if self.held.take().is_some() {
+            if self.held.take().is_some() | self.pull.take().is_some() {
                 let _ = unsafe { KeyboardAndMouse::ReleaseCapture() };
             }
             self.down = None;
@@ -388,11 +390,24 @@ impl Pop {
     pub fn slider(&self, m: &Model) -> f32 {
         slid(if self.content == Content::Outputs { OUT } else { sliders(m).1 }, self.pointer.0)
     }
+    /// How far a dragged switch is on.
+    fn pulled(&self, r: [f32; 4]) -> f32 {
+        ((self.pointer.0 - r[0] - 13.0) / (r[2] - 26.0)).clamp(0.0, 1.0)
+    }
+    /// Something is held, so the pointer may be anywhere.
+    pub fn holding(&self) -> bool {
+        self.held.is_some() || self.pull.is_some()
+    }
     /// The button went down on whatever is under the pointer.
     pub fn press(&mut self, m: &Model) -> Option<Act> {
-        self.down = self.hot(m).map(|h| h.0);
-        if let Some(a) = self.down {
+        let hot = self.hot(m);
+        self.down = hot.map(|h| h.0);
+        if let Some((a, r)) = hot {
             self.feels.down(a);
+            if (r[2], r[3]) == SWITCH {
+                self.pull = Some((a, r, self.pointer.0, false));
+                unsafe { KeyboardAndMouse::SetCapture(self.input) };
+            }
             if matches!(a, Act::Volume | Act::Bright) {
                 self.held = Some(a);
                 // Goes on when the pointer slips off.
@@ -407,11 +422,17 @@ impl Pop {
         self.feels.up();
         self.surface.dirty = true;
         let down = self.down.take();
-        if self.held.take().is_some() {
+        let (held, pull) = (self.held.take(), self.pull.take());
+        if held.is_some() || pull.is_some() {
             let _ = unsafe { KeyboardAndMouse::ReleaseCapture() };
             let (p, r) = (self.pointer, self.target());
             self.inside = p.0 >= 0.0 && p.1 >= 0.0 && p.0 < r[2] && p.1 < r[3];
-            return None;
+            match pull {
+                // Dragged: it stays on the side it was let go on.
+                Some((a, r, _, true)) => return ((self.pulled(r) > 0.5) != lit(a, m, m.status.dark)).then_some(a),
+                Some(_) => {}
+                None => return None,
+            }
         }
         self.hot(m).map(|h| h.0).filter(|a| down == Some(*a))
     }
@@ -474,9 +495,17 @@ impl Pop {
             return false;
         }
         // While a slider is held it stays the one under the pointer.
-        let hot = self.held.or(self.hot(m).map(|h| h.0));
+        let hot = self.held.or(self.pull.map(|p| p.0)).or(self.hot(m).map(|h| h.0));
         let now = self.content.buttons(m).into_iter().map(|b| (b.0, lit(b.0, m, m.status.dark)));
         let mut moving = self.feels.step(dt, reduced, now, hot);
+        if let Some((a, r, from, moved)) = &mut self.pull {
+            *moved |= (self.pointer.0 - *from).abs() > 3.0;
+            if let (a, r, true) = (*a, *r, *moved) {
+                let v = self.pulled(r);
+                self.feels.pull(a, v);
+                moving = true;
+            }
+        }
         if let Content::Preview(list, _) = &self.content {
             for h in list.iter().map(|w| w.0).filter(|h| self.peeks.get(*h).is_some_and(|p| p.sharp.is_some())) {
                 let v = self.clear.entry(h).or_insert(0.0);
@@ -641,7 +670,7 @@ pub fn draw(i: &Ink, view: View, content: &Content, m: &Model, (w, h): (f32, f32
                 }
                 let on = hot(Act::Item(n));
                 if on {
-                    i.g.rrect([6.0, y, w - 12.0, h], 9.0, accent(), a);
+                    i.g.piece([6.0, y, w - 12.0, h], 9.0, accent(), POUR, 0.0, a);
                 }
                 let c = if on { on_accent() } else { c };
                 let a = if item.off { 0.4 } else { 0.96 } * a;

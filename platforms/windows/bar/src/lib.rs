@@ -2436,7 +2436,7 @@ impl App {
             let mut p = POINT::default();
             let _ = unsafe { GetCursorPos(&mut p) };
             let at = unsafe { WindowFromPoint(p) };
-            if escape || (left || right) && self.panel.held.is_none() && ( at != self.panel.input && at != self.tip.input && at != self.bar_in) {
+            if escape || (left || right) && !self.panel.holding() && ( at != self.panel.input && at != self.tip.input && at != self.bar_in) {
                 self.panel.close();
                 if self.tip.is_menu() {
                     self.tip.close();
