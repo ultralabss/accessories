@@ -3415,7 +3415,7 @@ dependencies = [
 
 [[package]]
 name = "ultra-accessories"
-version = "6.0.0"
+version = "7.0.0"
 dependencies = [
  "serde",
  "tauri",
