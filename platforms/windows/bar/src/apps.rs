@@ -283,11 +283,32 @@ pub fn open(what: &str) {
     }
 }
 
+/// Without the movement of Windows, which goes to the button of its hidden taskbar.
+fn at_once(h: HWND, cmd: SHOW_WINDOW_CMD) {
+    let quiet = move |h: isize, on: bool| {
+        let on = BOOL::from(on);
+        let _ = unsafe { DwmSetWindowAttribute(HWND(h as _), DWMWA_TRANSITIONS_FORCEDISABLED, &on as *const _ as _, 4) };
+    };
+    let id = h.0 as isize;
+    quiet(id, true);
+    let _ = unsafe { ShowWindowAsync(h, cmd) };
+    // Only this once; the window's own movements come back when the program has had time to obey.
+    std::thread::spawn(move || {
+        let start = std::time::Instant::now();
+        let done = || unsafe { IsIconic(HWND(id as _)) }.as_bool() == (cmd == SW_MINIMIZE);
+        while !done() && start.elapsed().as_millis() < 3000 {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        quiet(id, false);
+    });
+}
+
 pub fn activate(h: isize) {
     let h = HWND(h as _);
     unsafe {
         if IsIconic(h).as_bool() {
-            let _ = ShowWindowAsync(h, SW_RESTORE);
+            at_once(h, SW_RESTORE);
         }
         // A window blocked by a dialog hands over to that dialog.
         let p = GetLastActivePopup(h);
@@ -296,7 +317,7 @@ pub fn activate(h: isize) {
     }
 }
 pub fn minimize(h: isize) {
-    let _ = unsafe { ShowWindowAsync(HWND(h as _), SW_MINIMIZE) };
+    at_once(HWND(h as _), SW_MINIMIZE);
 }
 pub fn close(h: isize) {
     let _ = unsafe { PostMessageW(Some(HWND(h as _)), WM_CLOSE, WPARAM(0), LPARAM(0)) };

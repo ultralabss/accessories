@@ -19,7 +19,8 @@ mod fullscreen;
 #[path = "../../island/src/gfx.rs"]
 mod gfx;
 mod icons;
-mod layouts;
+mod edges;
+mod snapbar;
 mod output;
 mod pop;
 #[cfg(feature = "shots")]
@@ -170,6 +171,7 @@ extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                 // The process ends when this returns, so the taskbar has to be back by then.
                 if win == Win::Bar {
                     tray::stop();
+                    snapbar::restore();
                     taskbar::restore();
                 }
                 return LRESULT(0);
@@ -351,7 +353,7 @@ struct App {
     island: Option<(isize, HWINEVENTHOOK)>,
     real_taskbar: isize,
     refresh_at: Option<Instant>,
-    push_at: Option<(Instant, isize, bool)>,
+    push_at: Option<(Instant, isize)>,
     /// The display mode has changed; looked at once it has settled.
     screen_at: Option<Instant>,
     /// Item of the bar the panel belongs to.
@@ -365,7 +367,7 @@ struct App {
     tip_of: Option<String>,
     /// Quick settings of Windows came up: when to go on, and whether they were sent away.
     quick: Option<(Instant, bool)>,
-    layouts: layouts::Layouts,
+    edges: edges::Edges,
     /// What a program in full screen means for the bar and for the dock.
     room: [State; 2],
     watch: [fullscreen::Watch; 2],
@@ -391,7 +393,7 @@ struct App {
 
 impl App {
     fn new(w: [HWND; 9]) -> Result<App> {
-        let [bar, bar_in, dock, dock_in, tip, tip_in, panel, panel_in, layouts] = w;
+        let [bar, bar_in, dock, dock_in, tip, tip_in, panel, panel_in, edges] = w;
         let cfg = Config::load();
         set_language(&cfg.lang);
         let mut anim = BOOL(1);
@@ -452,7 +454,7 @@ impl App {
             tray_slot,
             tip_of: None,
             quick: None,
-            layouts: layouts::Layouts::new(layouts),
+            edges: edges::Edges::new(edges),
             room: Default::default(),
             watch: Default::default(),
             watched: Instant::now(),
@@ -718,7 +720,7 @@ impl App {
         capture::stop();
         let mode = if self.cfg.glass { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE };
         let ok = self.affinity(mode);
-        self.layouts.exclude(self.cfg.glass);
+        self.edges.exclude(self.cfg.glass);
         if !self.cfg.glass {
             for s in [&mut self.bar, &mut self.dock, &mut self.tip.surface, &mut self.panel.surface] {
                 s.light.to = 0.0;
@@ -793,7 +795,7 @@ impl App {
                 self.dock_show = Spring::at(0.0);
             }
         }
-        if (new.hide_taskbar, new.dock) != (old.hide_taskbar, old.dock) {
+        if (new.hide_taskbar, new.dock, new.block) != (old.hide_taskbar, old.dock, old.block) {
             self.taskbar_mode();
         }
         self.sync_cells(false);
@@ -812,6 +814,7 @@ impl App {
         } else {
             taskbar::restore();
         }
+        if self.cfg.block { snapbar::hide() } else { snapbar::restore() }
         self.real_taskbar = taskbar::real().map_or(0, |h| h.0 as isize);
     }
 
@@ -1723,7 +1726,7 @@ impl App {
             (3, t("Zväčšovať ikony pod myšou", "Magnify icons"), c.zoom),
             (4, t("Náhľady okien", "Window previews"), c.preview),
             (9, t("Klik vedľa docku ukáže plochu", "Click beside the dock shows the desktop"), c.desktop),
-            (5, t("Nepúšťať okná na lištu a dock", "Keep windows off the bar and dock"), c.block),
+            (5, t("Nepúšťať okná na lištu", "Keep windows off the bar"), c.block),
             (0, "", false),
             (7, t("Nastavenia…", "Settings…"), false),
             (8, t("Ukončiť dock a lištu", "Quit the dock and bar"), false),
@@ -1987,26 +1990,23 @@ impl App {
             EVENT_SYSTEM_MOVESIZESTART if self.cfg.block && !self.full() => {
                 let free = self.free();
                 block::begin(hwnd, free, self.screen.m);
-                // Without a strip at the top the choice Windows itself offers can be reached.
-                if free.top > self.screen.m.top && block::moving().is_some() {
-                    if let Err(e) = self.layouts.prepare(free, self.cfg.edge, self.screen.s) {
-                        log(&format!("layouts: {e}"));
-                    }
+                if block::moving().is_some() {
+                    self.edges.prepare(free, self.screen.m, self.cfg.edge);
                 }
                 return;
             }
             EVENT_SYSTEM_MOVESIZEEND => {
                 // Esc ends it as well, with the button still down and the window back in its place.
-                let to = self.layouts.drop().filter(|_| !block::dragging());
+                let to = self.edges.drop().filter(|_| !block::dragging());
                 block::end();
-                if let Some(to) = to {
+                if let Some(side) = to {
                     self.recent.retain(|r| *r != h);
                     self.recent.insert(0, h);
-                    layouts::put(hwnd, to, self.layouts.free());
+                    self.edges.put(hwnd, side);
                     return;
                 }
                 // After Windows has finished snapping.
-                self.push_at = Some((now + Duration::from_millis(180), h, true));
+                self.push_at = Some((now + Duration::from_millis(180), h));
                 return;
             }
             // Win+A and whatever else opens them, except where our panel could not be seen.
@@ -2022,7 +2022,7 @@ impl App {
                 if let Some(l) = status::language() {
                     self.set_lang(Some(l));
                 }
-                self.push_at = Some((now + Duration::from_millis(250), h, false));
+                self.push_at = Some((now + Duration::from_millis(250), h));
                 self.refresh_at = Some(now);
                 return;
             }
@@ -2111,17 +2111,17 @@ impl App {
                 Some((now + Duration::from_millis(90), true))
             };
         }
-        if let Some((_, h, bottom)) = self.push_at.filter(|p| p.0 <= now) {
+        if let Some((_, h)) = self.push_at.filter(|p| p.0 <= now) {
             self.push_at = None;
             if block::animated() {
-                self.push_at = Some((now + Duration::from_millis(100), h, bottom));
+                self.push_at = Some((now + Duration::from_millis(100), h));
             } else if self.cfg.block && !self.full() {
-                block::push_out(HWND(h as _), self.free(), self.screen.m, bottom);
+                block::push_out(HWND(h as _), self.free(), self.screen.m);
             }
         }
         if block::check() {
             wait = wait.min(Duration::from_millis(40));
-            if self.layouts.follow(self.screen.s)? {
+            if self.edges.follow(now, self.screen.s)? {
                 wait = wait.min(Duration::from_millis(12));
             }
         }
@@ -2297,7 +2297,7 @@ impl App {
             self.counts = [&self.bar, &self.dock].iter().any(|s| s.ink.as_ref().and_then(|i| i.g.shown()).is_some_and(|c| c.0 > 0));
         }
         let mut busy = (0..4).any(|i| on[i] && moving[i]);
-        busy |= self.layouts.step(dt, r);
+        busy |= self.edges.step(dt, r);
         if self.room.contains(&State::Called) {
             let shown = self.dock.ink.as_ref().and_then(|i| i.g.shown());
             self.pace.frame(moving[1], shown);
@@ -2558,6 +2558,7 @@ fn run(prefix: &[&str]) -> Result<()> {
         // The taskbar first: whatever fails after this, the user has it back.
         block::end();
         tray::stop();
+        snapbar::restore();
         taskbar::restore();
         capture::stop();
         app.strips.iter_mut().for_each(|s| s.set(None));
@@ -2573,7 +2574,10 @@ fn run(prefix: &[&str]) -> Result<()> {
 pub fn main(prefix: &[&str], args: &[String]) {
     match args.iter().map(|a| a.as_str()).collect::<Vec<_>>()[..] {
         ["--guard", pid] => return taskbar::guard(pid.parse().unwrap_or(0)),
-        ["--restore"] => return taskbar::restore(),
+        ["--restore"] => {
+            snapbar::restore();
+            return taskbar::restore();
+        }
         #[cfg(feature = "shots")]
         ["--shots", dir] => return shots::run(dir).unwrap(),
         _ => {}

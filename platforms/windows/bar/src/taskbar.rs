@@ -86,10 +86,14 @@ pub fn start_guard(prefix: &[&str]) {
 }
 
 /// Body of the guard process.
+fn restore_all() {
+    crate::snapbar::restore();
+    restore();
+}
 pub fn guard(pid: u32) {
     unsafe {
         let Ok(p) = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_TERMINATE, false, pid) else {
-            return restore();
+            return restore_all();
         };
         let mut hung = 0;
         while WaitForSingleObject(p, 2000) == WAIT_TIMEOUT {
@@ -109,7 +113,7 @@ pub fn guard(pid: u32) {
             }
         }
         let _ = CloseHandle(p);
-        restore();
+        restore_all();
     }
 }
 

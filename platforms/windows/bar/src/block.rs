@@ -1,4 +1,5 @@
-//! Keeps windows out of the bar and the dock while they are dragged.
+//! Keeps windows out of the bar's strip while they are dragged. Under the dock they may go, but
+//! their title stays above it, or nobody could pull them out again.
 //!
 //! Nothing is injected into other programs: while a window is being moved, the pointer itself
 //! is held where the window would touch the reserved strip.
@@ -38,24 +39,16 @@ fn resizing(win: RECT, p: POINT) -> bool {
 
 /// Pointer limits for a window grabbed at `p`. Only the strips count, so a side without one stays open.
 fn limits(win: RECT, p: POINT, free: RECT, screen: RECT) -> (i32, i32) {
-    let (above, below) = if resizing(win, p) { (0, 0) } else { (p.y - win.top, win.bottom - p.y) };
+    let sized = resizing(win, p);
+    let above = if sized { 0 } else { p.y - win.top };
     let top = if free.top > screen.top { free.top + above } else { screen.top };
-    let bottom = if free.bottom < screen.bottom { free.bottom - below } else { screen.bottom - 1 };
-    let bottom = bottom.min(screen.bottom - 1);
-    // A window taller than the free space gives way at the bottom.
-    (top, if bottom < top { screen.bottom - 1 } else { bottom })
+    // One that is already lower stays where it is.
+    (top, if sized { screen.bottom - 1 } else { (free.bottom - 1).max(p.y).min(screen.bottom - 1) })
 }
 
-/// Where a window has to move to be out of the strips.
-fn pushed(win: RECT, free: RECT, screen: RECT, bottom: bool) -> i32 {
-    let mut dy = 0;
-    if bottom && free.bottom < screen.bottom && win.bottom > free.bottom {
-        dy = free.bottom - win.bottom;
-    }
-    if win.top + dy < free.top {
-        dy = free.top - win.top;
-    }
-    dy
+/// How far a window has to move to be out of the upper strip.
+fn pushed(win: RECT, free: RECT) -> i32 {
+    (free.top - win.top).max(0)
 }
 
 fn clip(d: &Drag) {
@@ -140,7 +133,7 @@ pub fn animated() -> bool {
 }
 
 /// Moves a window that lies in a strip out of it.
-pub fn push_out(h: HWND, free: RECT, screen: RECT, bottom: bool) {
+pub fn push_out(h: HWND, free: RECT, screen: RECT) {
     unsafe {
         if !IsWindowVisible(h).as_bool() || IsZoomed(h).as_bool() || IsIconic(h).as_bool() || !crate::apps::is_app(h) {
             return;
@@ -148,7 +141,7 @@ pub fn push_out(h: HWND, free: RECT, screen: RECT, bottom: bool) {
         let win = frame(h);
         let whole = win.left <= screen.left && win.top <= screen.top && win.right >= screen.right && win.bottom >= screen.bottom;
         let inside = win.right > screen.left && win.left < screen.right && win.bottom > screen.top && win.top < screen.bottom;
-        let dy = pushed(win, free, screen, bottom);
+        let dy = pushed(win, free);
         if whole || !inside || dy == 0 {
             return;
         }
@@ -170,21 +163,17 @@ mod tests {
     #[test]
     fn pointer_limits() {
         // Held by the title, 12 px under the top of a 500 px high window.
-        assert_eq!(limits(r(100, 200, 900, 700), POINT { x: 400, y: 212 }, FREE, SCREEN), (56, 512));
-        // Resizing by the bottom edge only keeps the pointer out.
-        assert_eq!(limits(r(100, 200, 900, 700), POINT { x: 400, y: 697 }, FREE, SCREEN), (44, 1000));
-        // Taller than the free space: the top wins.
-        let (a, b) = limits(r(0, 100, 900, 1070), POINT { x: 400, y: 110 }, FREE, SCREEN);
-        assert!(a == 54 && b == 1079);
+        assert_eq!(limits(r(100, 200, 900, 700), POINT { x: 400, y: 212 }, FREE, SCREEN), (56, 999));
+        assert_eq!(limits(r(100, 200, 900, 700), POINT { x: 400, y: 697 }, FREE, SCREEN), (44, 1079));
+        // Its title lies beside the dock already.
+        assert_eq!(limits(r(0, 1010, 900, 1500), POINT { x: 400, y: 1025 }, FREE, SCREEN).1, 1025);
         // No strips, no limits.
         assert_eq!(limits(r(100, 200, 900, 700), POINT { x: 400, y: 212 }, SCREEN, SCREEN), (0, 1079));
     }
 
     #[test]
     fn pushes_out_of_the_strips() {
-        assert_eq!(pushed(r(0, 10, 500, 400), FREE, SCREEN, true), 34);
-        assert_eq!(pushed(r(0, 700, 500, 1050), FREE, SCREEN, true), -50);
-        assert_eq!(pushed(r(0, 700, 500, 1050), FREE, SCREEN, false), 0);
-        assert_eq!(pushed(r(0, 60, 500, 1060), FREE, SCREEN, true), -16);
+        assert_eq!(pushed(r(0, 10, 500, 400), FREE), 34);
+        assert_eq!(pushed(r(0, 700, 500, 1050), FREE), 0);
     }
 }
