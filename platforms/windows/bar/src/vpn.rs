@@ -771,15 +771,6 @@ mod tests {
         (0..9).for_each(|_| m.wheel(true));
         m.step(0.0, true);
         assert!(y(&m, Act::Focus(0)).is_some() && y(&m, Act::Focus(9)).is_none());
-        // Once nobody follows them, only the network itself can say what is on.
-        let mut gone = m.clone();
-        gone.rest(false);
-        assert!(gone.on() && gone.ages().is_some_and(|d| !d.is_zero()));
-        gone.age();
-        assert!(!gone.on() && gone.tile().is_none() && gone.ages().is_none());
-        gone.rest(true);
-        gone.update(m.state.clone());
-        assert!(gone.on());
         (0..9).for_each(|_| m.wheel(false));
         m.step(0.0, true);
         let last = y(&m, Act::Focus(9)).unwrap();
@@ -799,6 +790,15 @@ mod tests {
         let mut m = Menu { state: State { profiles: vec![Default::default()], others: (0..9).map(o).collect(), ..Default::default() }, fresh: true, ..Default::default() };
         assert!(m.other(0).is_none() && m.lit(Act::Row(3)) && !m.lit(Act::Row(0)) && m.on());
         assert_eq!((m.tile().as_deref(), m.rows()), (Some("vpn2"), 0..7));
+        // Once nobody follows them, only the network itself can say what is on.
+        let mut gone = m.clone();
+        gone.rest(false);
+        assert!(gone.on() && gone.ages().is_some_and(|d| !d.is_zero()));
+        gone.age();
+        assert!(!gone.on() && gone.tile().is_none() && gone.ages().is_none());
+        gone.rest(true);
+        gone.update(m.state.clone());
+        assert!(gone.on());
         (0..9).for_each(|_| m.wheel(false));
         assert_eq!(m.rows(), 3..10);
         // A program that only opens has no arrow of its own.
