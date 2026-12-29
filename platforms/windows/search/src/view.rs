@@ -64,7 +64,7 @@ pub enum Do {
     Run(String, String),
     /// An open window.
     Window(isize),
-    Clip(u32),
+    Clip(u64),
     ClearClips,
     /// Starts it, or stops it when it runs.
     Service(String, bool),
@@ -86,6 +86,7 @@ impl Do {
     pub fn risky(&self) -> bool {
         match self {
             Do::Power(p) => p.risky(),
+            Do::ClearClips => true,
             Do::Service(_, running) => *running,
             // The common program has a panel that asks.
             Do::EmptyBin => cfg!(feature = "standalone"),
@@ -950,8 +951,9 @@ fn foot_cell(i: &Ink, v: &Look, c: [f32; 3], cell: &Cell, on: bool, y: f32, a: f
         _ => return,
     };
     if cell.form == Form::Button {
+        let c = if warn { WHITE } else { c };
         i.icon(p, (r[0] + 18.0, mid.1), 15.0, 1.8, c, 0.85 * a);
-        i.g.text(&cell.item.name, [r[0] + 33.0, r[1], r[2] - 40.0, r[3]], 13.0, 500, -1, c, 0.9 * a);
+        i.g.text(if warn { if v.sk { "Naozaj?" } else { "Sure?" } } else { &cell.item.name }, [r[0] + 33.0, r[1], r[2] - 40.0, r[3]], 13.0, 500, -1, c, 0.9 * a);
     } else {
         i.icon(p, mid, 16.0, 1.8, if warn { WHITE } else { c }, if on { 1.0 } else { 0.75 } * a);
     }
