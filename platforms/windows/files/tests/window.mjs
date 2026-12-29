@@ -4,9 +4,10 @@ import { spawn } from "node:child_process";
 const app = spawn(process.argv[2], ["--files", "downloads"], { env: { ...process.env, ULTRA_FILES_QUIET: "1", WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9341" } });
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const begin = Date.now();
-setTimeout(() => { console.log("too long"); app.kill(); process.exit(2); }, 60000).unref();
+let list;
+setTimeout(() => { console.log("too long", JSON.stringify(list?.map(p => [p.type, p.url]))); app.kill(); process.exit(2); }, 60000).unref();
 let page;
-while (!page) { await sleep(100); page = await fetch("http://127.0.0.1:9341/json").then(r => r.json()).then(l => l.find(p => p.type === "page" && /index\.html/.test(p.url)), () => null); }
+while (!page) { await sleep(100); page = await fetch("http://127.0.0.1:9341/json").then(r => r.json()).then(l => (list = l).find(p => p.type === "page" && /tauri\.localhost/.test(p.url)), () => null); }
 const ws = new WebSocket(page.webSocketDebuggerUrl);
 await new Promise((r, e) => { ws.onopen = r; ws.onerror = e; });
 let n = 0;
