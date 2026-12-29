@@ -52,8 +52,8 @@ impl Watch {
         let front = unsafe { GetForegroundWindow() };
         let id = front.0 as isize;
         let game = if front.is_invalid() {
-            // Between two windows there is none for a moment.
-            self.game
+            // Between two windows there is none for a moment, or for long once the game has ended.
+            self.game.filter(|g| fills(HWND(*g as _), monitor))
         } else if fills(front, monitor) {
             if self.seen.is_none_or(|t| t.0 != id) {
                 self.seen = Some((id, if crate::snap::tool_in_front() { Kind::Shot } else if start(front) { Kind::Start } else { Kind::Game }));
