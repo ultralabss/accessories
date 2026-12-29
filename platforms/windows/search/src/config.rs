@@ -12,6 +12,8 @@ pub struct Config {
     pub web: bool,
     /// Remembers what was copied, in memory only.
     pub clip: bool,
+    /// Looks and behaves like Start of Windows 11.
+    pub windows_look: bool,
 }
 
 /// Broadcast by whoever changed the file.
@@ -27,7 +29,7 @@ impl Config {
     pub fn parse(s: &str) -> Config {
         let get = |k: &str| s.trim_start_matches('\u{feff}').lines().filter_map(|l| l.split_once('=')).filter(|(n, _)| n.trim() == k).map(|(_, v)| v.trim()).last();
         let on = |k: &str| get(k) != Some("0");
-        Config { glass: get("style") != Some("solid"), lang: get("lang").unwrap_or("auto").into(), on: on("search"), key: on("search_key"), files: on("search_files"), web: on("search_web"), clip: on("search_clip") }
+        Config { glass: get("style") != Some("solid"), lang: get("lang").unwrap_or("auto").into(), on: on("search"), key: on("search_key"), files: on("search_files"), web: on("search_web"), clip: on("search_clip"), windows_look: get("search_look") == Some("windows") }
     }
 }
 
@@ -37,5 +39,6 @@ mod tests {
     fn reads_its_keys() {
         let c = super::Config::parse("search_key=0\r\nstyle=solid\nsearch_web = 0\n");
         assert_eq!((c.on, c.key, c.files, c.web, c.glass), (true, false, true, false, false));
+        assert!(!c.windows_look && super::Config::parse("search_look=windows").windows_look);
     }
 }

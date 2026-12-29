@@ -16,6 +16,7 @@ mod fullscreen;
 #[allow(dead_code)]
 #[path = "../../island/src/gfx.rs"]
 mod gfx;
+mod groups;
 mod icons;
 mod key;
 #[allow(dead_code)]
@@ -39,6 +40,9 @@ mod apps;
 mod draw;
 #[path = "../../ui/controls.rs"]
 mod controls;
+#[path = "../../ui/pointer.rs"]
+mod pointer;
+mod start;
 #[allow(dead_code)]
 #[path = "../../bar/src/surface.rs"]
 mod surface;
@@ -145,6 +149,7 @@ extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             push();
             LRESULT(0)
         }
+        WM_SETCURSOR if l.0 as u16 as u32 == HTCLIENT => pointer::answer(),
         // Alt with a letter would only beep.
         WM_SYSCHAR => LRESULT(0),
         WM_DISPLAYCHANGE => {
@@ -189,7 +194,7 @@ enum Ask {
     /// Programs and files opened lately.
     Lists,
     /// What the answer is marked with, the query, and the folder to stay in.
-    Find(String, String, Option<PathBuf>),
+    Find(String, String, Option<PathBuf>, files::Kind),
     Folder(PathBuf),
     Services,
 }
@@ -202,7 +207,7 @@ fn librarian(owner: isize, rx: Receiver<Ask>, board: Board, shelf: Arc<Mutex<Vec
         for a in std::iter::once(first).chain(rx.try_iter()) {
             match a {
                 Ask::Lists => lists = true,
-                Ask::Find(k, q, u) => find = Some((k, q, u)),
+                Ask::Find(k, q, u, kind) => find = Some((k, q, u, kind)),
                 Ask::Folder(p) => folder = Some(p),
                 Ask::Services => services = true,
             }
@@ -217,9 +222,9 @@ fn librarian(owner: isize, rx: Receiver<Ask>, board: Board, shelf: Arc<Mutex<Vec
             board.lock().unwrap().services = Some(l);
             tell();
         }
-        if let Some((k, q, under)) = find {
+        if let Some((k, q, under, kind)) = find {
             let all = shelf.lock().unwrap().clone();
-            let f = files::search(&all, &q, under.as_deref(), 30);
+            let f = files::search(&all, &q, under.as_deref(), kind, if kind == files::Kind::All { 40 } else { 60 });
             board.lock().unwrap().files = Some((k, f));
             tell();
         }
@@ -306,6 +311,8 @@ pub enum Page {
     Clip,
     Services,
     Load,
+    /// Programs of one group, in the Windows look.
+    Group(usize),
 }
 impl Page {
     /// Its button beside the field.
@@ -319,7 +326,7 @@ impl Page {
     }
     /// Typing on these stays there.
     fn own(&self) -> bool {
-        !matches!(self, Page::Home | Page::All | Page::Results)
+        !matches!(self, Page::Home | Page::All | Page::Results | Page::Group(_))
     }
 }
 
@@ -328,6 +335,8 @@ struct App {
     cfg: Config,
     surf: Surface,
     monitor: RECT,
+    /// Part of the monitor the box may use.
+    room: RECT,
     open: bool,
     /// Waits for the first picture of the desktop.
     waiting: Option<Instant>,
@@ -385,6 +394,7 @@ struct App {
     wanted: RefCell<HashSet<String>>,
     /// One picture for all files with the same ending.
     endings: HashMap<String, String>,
+    win: start::State,
 }
 
 /// Averages a picture down to about `side` pixels, so that hundreds of them stay small.
@@ -461,13 +471,16 @@ impl App {
 
     /// Programs for the first page: the most used ones, the rest by name.
     fn favourites(&self) -> Vec<Item> {
+        self.ranked().into_iter().take(if self.cfg.windows_look { 14 } else { 12 }).map(|p| self.program_item(p)).collect()
+    }
+    fn ranked(&self) -> Vec<&Program> {
         let worth = |p: &Program| {
             let seen = |k: &str| self.counts.get(k).copied().unwrap_or(0);
             self.usage.boost(&p.open()) as u32 * 4 + seen(&p.id.to_lowercase()).max(seen(&p.name.to_lowercase())).min(2000)
         };
         let mut l: Vec<(u32, &Program)> = self.programs.iter().filter(|p| !p.minor()).map(|p| (worth(p), p)).collect();
         l.sort_by_key(|p| std::cmp::Reverse(p.0));
-        l.iter().take(12).map(|p| self.program_item(p.1)).collect()
+        l.into_iter().map(|p| p.1).collect()
     }
 
     /// Everything that is known at once; files come a moment later.
@@ -500,7 +513,6 @@ impl App {
             })
             .collect();
         list.sort_by_key(|i| -i.0);
-        list.truncate(6);
         let mut pages: Vec<(i32, Item)> = settings::PAGES
             .iter()
             .filter_map(|p| {
@@ -518,13 +530,10 @@ impl App {
         }
         pages.extend(self.doors(&q));
         pages.sort_by_key(|i| -i.0);
-        pages.truncate(5);
         let mut wins = self.window_items(&q);
         wins.sort_by_key(|i| -i.0);
-        wins.truncate(4);
         let mut others = self.place_items(&q);
         others.sort_by_key(|i| -i.0);
-        others.truncate(4);
         // The last answer stays until the new one is here, without what no longer fits.
         let found: Vec<Found> = if self.cfg.files { self.found.1.clone() } else { vec![] };
         let same = self.found.0 == self.question();
@@ -537,10 +546,15 @@ impl App {
             }
         }
         docs.sort_by_key(|i| -i.0);
-        docs.truncate(8);
-
+        let split = self.cfg.windows_look;
+        if !split {
+            for (l, n) in [(&mut list, 6), (&mut pages, 5), (&mut wins, 4), (&mut others, 4), (&mut docs, 8)] {
+                l.truncate(n);
+            }
+        }
         // The best of all goes first, on its own.
-        if let Some(best) = [&mut list, &mut wins, &mut pages, &mut others, &mut docs].into_iter().filter(|l| !l.is_empty()).max_by_key(|l| l[0].0) {
+        if split {
+        } else if let Some(best) = [&mut list, &mut wins, &mut pages, &mut others, &mut docs].into_iter().filter(|l| !l.is_empty()).max_by_key(|l| l[0].0) {
             top.push(best.remove(0));
         }
         let mut first: Vec<Item> = vec![];
@@ -555,6 +569,9 @@ impl App {
         let items = |l: Vec<(i32, Item)>| l.into_iter().map(|i| i.1).collect::<Vec<_>>();
         first.extend(items(top));
         let web = web(typed.trim());
+        if split {
+            return self.split_results(first, list, wins, pages, others, docs, web);
+        }
         Layout::list(vec![("", first), (t("Aplikácie", "Apps"), items(list)), (t("Okná", "Windows"), items(wins)), (t("Nastavenia a nástroje", "Settings and tools"), items(pages)), (t("Pripojenia", "Connections"), items(others)), (t("Súbory", "Files"), items(docs)), ("Web", web)])
     }
     /// A path, or a Windows tool typed by its file name that Start's list does not have.
@@ -588,7 +605,10 @@ impl App {
     fn fill(&mut self, keep: bool) {
         let act = self.sel.and_then(|s| self.l.cells.get(s)).map(|c| c.item.act.clone());
         let (from, dir) = (self.scroll.x, std::mem::take(&mut self.dir));
+        let look = self.cfg.windows_look;
         let mut new = match self.page.clone() {
+            Page::Home if look => self.start_page(),
+            Page::Group(n) => self.group_page(n),
             Page::Home => {
                 let recent: Vec<Item> = self.recent.clone().into_iter().map(|p| self.file_item(p, false)).collect();
                 let all = Item { name: t("Všetky aplikácie", "All apps").into(), detail: String::new(), pic: Pic::Line(lucide::LAYOUT_GRID), act: Do::All };
@@ -609,9 +629,13 @@ impl App {
         if new.cells.is_empty() {
             new.body = 74.0;
         }
+        if look {
+            new = new.still();
+        }
         let old = std::mem::replace(&mut self.l, new);
         self.sel = match (keep, act) {
-            (true, Some(o)) => self.l.cells.iter().position(|c| c.item.act == o),
+            // The same program may be in more places.
+            (true, Some(o)) => self.sel.filter(|s| self.l.cells.get(*s).is_some_and(|c| c.item.act == o)).or_else(|| self.l.cells.iter().position(|c| c.item.act == o)),
             _ => None,
         };
         if self.sel.is_none() && self.page != Page::Home && !self.l.cells.is_empty() {
@@ -622,6 +646,7 @@ impl App {
             self.armed = None;
         }
         self.scroll.to = self.scroll.to.clamp(0.0, self.deepest());
+        (self.win.hot, self.win.tab_over) = (None, None);
         self.aim(!keep);
         // Numbers alone may change where they are.
         let moved = old.cells.len() != self.l.cells.len() || old.cells.iter().zip(&self.l.cells).any(|(a, b)| a.item.act != b.item.act || a.rect != b.rect);
@@ -653,6 +678,7 @@ impl App {
         let q = find::fold(self.field.string().trim());
         match &self.page {
             Page::Files(Some(p)) => format!("{}|{q}", p.display()),
+            Page::Results if self.kind() != files::Kind::All => format!("{:?}|{q}", self.kind()),
             _ => q,
         }
     }
@@ -661,8 +687,8 @@ impl App {
         let typed = self.field.string();
         let q = find::fold(typed.trim());
         match &self.page {
-            Page::Results if self.cfg.files && pages::mode(&typed).0 == Mode::All => drop(self.ask.send(Ask::Find(self.question(), q, None))),
-            Page::Files(p) if !q.is_empty() => drop(self.ask.send(Ask::Find(self.question(), q, p.clone()))),
+            Page::Results if self.cfg.files && pages::mode(&typed).0 == Mode::All => drop(self.ask.send(Ask::Find(self.question(), q, None, self.kind()))),
+            Page::Files(p) if !q.is_empty() => drop(self.ask.send(Ask::Find(self.question(), q, p.clone(), files::Kind::All))),
             Page::Store if !typed.trim().is_empty() => drop(self.shop.send(typed.trim().into())),
             _ => {}
         }
@@ -679,6 +705,7 @@ impl App {
         if clear {
             self.field.clear();
         }
+        self.win.tab = 0;
         self.page = if page == Page::Home && !self.field.string().trim().is_empty() { Page::Results } else { page };
         self.inquire();
         match &self.page {
@@ -714,7 +741,7 @@ impl App {
     }
     /// What the height of the screen leaves for the body.
     fn most(&self) -> f32 {
-        ((height(self.monitor) as f32 / self.surf.s) - 2.0 * MARGIN - view::FIELD - view::FOOT).max(120.0)
+        ((height(self.room) as f32 / self.surf.s) - 2.0 * MARGIN - view::FIELD - view::FOOT).max(120.0)
     }
     fn deepest(&self) -> f32 {
         (self.l.body - self.l.seen(self.most())).max(0.0)
@@ -722,6 +749,7 @@ impl App {
     /// Sends the highlight to the selected cell.
     fn aim(&mut self, jump: bool) {
         self.surf.dirty = true;
+        self.detail();
         let Some(r) = self.sel.and_then(|s| self.l.cells.get(s)).filter(|c| !c.fixed()).map(|c| c.rect) else {
             self.marked = Spring::at(0.0);
             return;
@@ -763,10 +791,12 @@ impl App {
             let (mut dx, mut dy) = (96, 96);
             let _ = GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
             self.monitor = m.rcMonitor;
+            self.room = if self.cfg.windows_look { start::above_dock(m.rcMonitor, m.rcWork) } else { m.rcMonitor };
             self.surf.s = dx as f32 / 96.0;
             self.place(self.surf.s)?;
         }
         (self.open, self.page, self.waiting, self.side, self.armed) = (true, Page::Home, Some(Instant::now()), false, None);
+        (self.win.tab, self.win.unfolded) = (0, false);
         self.field.clear();
         self.typed = Instant::now();
         self.windows = tools::windows();
@@ -801,10 +831,10 @@ impl App {
         Ok(())
     }
     fn place(&mut self, s: f32) -> Result<()> {
-        let m = self.monitor;
-        let most = ((height(m) as f32 / s) - 2.0 * MARGIN - view::FIELD - view::FOOT).clamp(120.0, view::BODY);
+        let (m, start) = (self.room, self.cfg.windows_look);
+        let most = ((height(m) as f32 / s) - 2.0 * MARGIN - view::FIELD - view::FOOT).clamp(120.0, if start { view::TALL - view::FOOT } else { view::BODY });
         let (w, h) = ((((W + 2.0 * MARGIN) * s) as i32).min(width(m)), (((view::FIELD + most + view::FOOT + 2.0 * MARGIN) * s) as i32).min(height(m)));
-        let (x, y) = (m.left + (width(m) - w) / 2, m.top + (height(m) - h) / 2);
+        let (x, y) = (m.left + (width(m) - w) / 2, if start { m.bottom - h + ((MARGIN - start::GAP) * s) as i32 } else { m.top + (height(m) - h) / 2 });
         self.surf.place(RECT { left: x, top: y, right: x + w, bottom: y + h }, s)
     }
     fn watch_background(&mut self) {
@@ -840,6 +870,10 @@ impl App {
             _ if self.field.string().trim().is_empty() => Page::Home,
             _ => Page::Results,
         };
+        if page != Page::Results {
+            self.win.tab = 0;
+        }
+        self.win.part = None;
         self.page = page;
         self.inquire();
         self.fill(false);
@@ -848,6 +882,9 @@ impl App {
     /// Does what the selected cell stands for. `side` is its second button.
     fn go(&mut self, i: usize, side: bool) {
         let Some(item) = self.l.cells.get(i).map(|c| c.item.clone()) else { return };
+        self.act(item, side)
+    }
+    fn act(&mut self, item: Item, side: bool) {
         if item.act.risky() && self.armed.is_none() {
             self.armed = Some(Instant::now());
             self.surf.dirty = true;
@@ -917,6 +954,16 @@ impl App {
             }
             // These stay in the box.
             Do::All => return self.turn(Page::All, false),
+            Do::Tab(n) => return self.filter(n),
+            Do::Group(n) => return self.turn(Page::Group(n), true),
+            Do::Sort => {
+                self.win.resort();
+                return self.fill(true);
+            }
+            Do::Unfold => {
+                self.win.unfolded ^= true;
+                return self.fill(true);
+            }
             Do::Go(p) => return self.turn(p, true),
             Do::Up => {
                 self.back();
@@ -962,6 +1009,9 @@ impl App {
         self.typed = Instant::now();
         self.surf.dirty = true;
         let seen = self.l.seen(self.most());
+        if self.split_key(k, ctrl, shift) {
+            return;
+        }
         match k {
             VK_ESCAPE if self.page == Page::Home => self.close(true),
             // First what was typed, then the page, then the box.
@@ -1086,6 +1136,11 @@ impl App {
         if over != self.over {
             (self.over, self.surf.dirty) = (over, true);
         }
+        self.hover(p);
+        self.shape(p);
+        if self.l.split_up() {
+            return;
+        }
         if let Some((i, side)) = self.l.at(p, self.scroll.x, self.most()) {
             self.select(i, false);
             if self.side != side {
@@ -1107,9 +1162,9 @@ impl App {
                 }
             }
             WM_ICON => {
-                let side = (44.0 * self.surf.s).ceil() as u32;
+                let side = (if self.cfg.windows_look { 68.0 } else { 44.0 } * self.surf.s).ceil() as u32;
                 for (what, px) in self.icon_slot.lock().unwrap().drain(..) {
-                    let side = if what.starts_with("clip:") { side * 5 / 2 } else { side };
+                    let side = if what.starts_with("photo:") { u32::MAX } else if what.starts_with("clip:") { side * 5 / 2 } else { side };
                     self.pics.insert(what, shrink(px, side));
                 }
                 self.surf.dirty = true;
@@ -1184,6 +1239,7 @@ impl App {
                     if e.m == WM_LBUTTONUP {
                         self.tap(n);
                     }
+                } else if self.split_click(self.point(e.l), e.m == WM_RBUTTONUP) {
                 } else if let Some((i, side)) = self.l.at(self.point(e.l), self.scroll.x, self.most()) {
                     self.select(i, false);
                     // The right button does the second thing there is.
@@ -1261,8 +1317,14 @@ impl App {
         }
     }
     fn want(&self, p: &Pic) {
+        if let Pic::Many(l) = p {
+            return l.iter().for_each(|p| self.want(&Pic::Shell(p.clone())));
+        }
         if let Pic::Shell(p) = p {
             if !self.pics.contains_key(p) && self.wanted.borrow_mut().insert(p.clone()) {
+                if let Some(f) = p.strip_prefix("photo:") {
+                    return start::decode(f, p.clone(), self.icon_slot.clone(), self.hwnd);
+                }
                 if let Some(id) = p.strip_prefix("clip:") {
                     let c = self.clips.lock().unwrap().list.iter().find(|c| c.id.to_string() == id).cloned();
                     let (slot, owner, p) = (self.icon_slot.clone(), self.hwnd.0 as isize, p.clone());
@@ -1334,6 +1396,7 @@ impl App {
         busy |= self.marked.step(dt, 500.0, 45.0, 0.01);
         busy |= self.scroll.step(dt, 320.0, 36.0, 0.2);
         busy |= self.fresh.step(dt, 240.0, 31.0, 0.004);
+        busy |= self.win.shown.step(dt, 300.0, 34.0, 0.004);
         let on = self.page.tool();
         busy |= self.tools.step(dt, false, (0..view::TOOLS).map(|n| (n, on == Some(n))), self.over);
         if self.open && self.page == Page::Load && self.measured.elapsed() >= Duration::from_secs(1) {
@@ -1344,7 +1407,9 @@ impl App {
         if busy && self.scroll.v != 0.0 {
             // What passes under a resting pointer gets selected, as in every list.
             if let Some((i, _)) = self.pointer.filter(|_| self.scroll.to != self.scroll.x).and_then(|p| self.l.at(p, self.scroll.x, self.most())) {
-                if !self.l.cells[i].fixed() && self.wheel() {
+                if self.l.split_up() {
+                    self.win.hot = Some(i);
+                } else if !self.l.cells[i].fixed() && self.wheel() {
                     self.select(i, false);
                 }
             }
@@ -1390,12 +1455,16 @@ impl App {
 
     fn draw(&mut self, sync: bool) -> Result<()> {
         self.surf.dirty = false;
-        for c in self.l.cells.iter().filter(|c| c.fixed() || c.rect[1] + c.rect[3] > self.scroll.x - 60.0 && c.rect[1] < self.scroll.x + view::BODY + 60.0) {
+        for c in self.l.cells.iter().filter(|c| c.fixed() || c.rect[1] + c.rect[3] > self.scroll.x - 60.0 && c.rect[1] < self.scroll.x + view::TALL + 60.0) {
             self.want(&c.item.pic);
         }
+        if let Some(p) = &self.win.pane {
+            self.want(&p.item.pic);
+        }
         let hint = self.hint();
-        let (k, a) = pose(self.show.x, self.open);
-        let at = View { k, x: MARGIN + W / 2.0 * (1.0 - k), y: MARGIN + self.tall.x / 2.0 * (1.0 - k) };
+        // In the Windows look it comes from below.
+        let (k, a, down) = if self.cfg.windows_look { start::pose(self.show.x, self.open) } else { let (k, a) = pose(self.show.x, self.open); (k, a, 0.0) };
+        let at = View { k, x: MARGIN + W / 2.0 * (1.0 - k), y: MARGIN + down + self.tall.x / 2.0 * (1.0 - k) };
         let look = Look {
             sk: slovak(),
             field: &self.field,
@@ -1415,10 +1484,17 @@ impl App {
             over: self.over,
             view: at,
             empty: self.empty(),
+            start: self.cfg.windows_look,
+            tab: self.win.tab,
+            tab_over: self.win.tab_over,
+            hot: self.win.hot,
+            pane: self.win.pane.as_ref(),
+            part: self.win.part,
+            shown: self.win.shown.x,
         };
         let s = &self.surf;
         let pic = |p: &str| self.pics.get(p).and_then(|px| s.bitmap(p, 0, px));
-        s.frame(view::shape(k, self.tall.x, a), if self.cfg.glass { 1.0 } else { 0.0 }, sync, |i, light| {
+        s.frame(view::shape(k, self.tall.x, a, down), if self.cfg.glass { 1.0 } else { 0.0 }, sync, |i, light| {
             i.view(at);
             view::draw(i, &look, light, &pic);
         })
@@ -1523,6 +1599,7 @@ fn run() -> Result<()> {
             cfg: Config::load(),
             surf: Surface::new(hwnd),
             monitor: RECT { left: 0, top: 0, right: GetSystemMetrics(SM_CXSCREEN), bottom: GetSystemMetrics(SM_CYSCREEN) },
+            room: RECT { left: 0, top: 0, right: GetSystemMetrics(SM_CXSCREEN), bottom: GetSystemMetrics(SM_CYSCREEN) },
             open: false,
             waiting: None,
             before: HWND::default(),
@@ -1574,6 +1651,7 @@ fn run() -> Result<()> {
             pics: HashMap::new(),
             wanted: Default::default(),
             endings: HashMap::new(),
+            win: start::State::load(),
         };
         // The renderer is made ahead, so that the first opening is as quick as the others.
         a.surf.s = GetDpiForSystem() as f32 / 96.0;

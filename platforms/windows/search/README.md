@@ -30,8 +30,19 @@ In `island.cfg`, shared with the other parts, default first. After a change, bro
 | `search_files` | `1`, `0` (keeps the names of the user's files in memory) |
 | `search_web` | `1`, `0` (a last row that opens the web search in the browser) |
 | `search_clip` | `1`, `0` (remembers what was copied) |
+| `search_look` | `mac`, `windows` (see below) |
 
 `style` and `lang` are the island's.
+
+## The Windows look
+
+With `search_look=windows` the box stands above the dock like Start of Windows 11 and comes from below. Its height does not change. `start.rs` has its contents, `view.rs` draws both looks.
+
+- First page: the 14 most used programs, then all of them in groups or by name. The choice is kept in `search-view.txt`. `groups.rs` sorts by words in names and ids; what it does not know goes to Other.
+- Results: filters on top, the list on the left, details of the selected one with all that can be done on the right. A click on a row opens it; the arrow at its end or the right button only shows its details.
+- Keys: Ctrl+Tab goes to the next filter, the right arrow at the end of the text goes to the details and the left one back.
+- There are no web suggestions, because they would send every letter typed to a search engine.
+- The place of the dock is that of its window `Ultra Dock Row`; if it is not there, the work area counts.
 
 ## What can be typed
 
@@ -66,4 +77,4 @@ The Windows key opens and closes it, Esc clears, goes to the first page and then
 
 ## Not yet tried on real Windows
 
-Tried under Wine: the Windows key, the search button of the bar, typing, selection, opening and closing, the pages, copying and pasting back. Start's list, icons, glass, starting programs, settings pages, `winget`, services, power and taking the keyboard from other programs need a real Windows 11, and so do games with an anti-cheat.
+Tried under Wine: both looks, the Windows key, the search button of the bar, typing, selection, opening and closing, the pages, copying and pasting back. Start's list, icons, glass, starting programs, settings pages, `winget`, services, power and taking the keyboard from other programs need a real Windows 11, and so do games with an anti-cheat, the user's picture, previews of photos and the place above the dock.

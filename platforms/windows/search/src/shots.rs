@@ -71,8 +71,54 @@ pub fn run(dir: &str) -> Result<()> {
         f.insert(s);
         f
     };
-    let last = home.cells.len() - 1;
     let still = Morph::default();
+    let many = |a: usize, n: usize| Item { name: "Viac".into(), detail: String::new(), pic: Pic::Many((a..a + n).map(|n| n.to_string()).collect()), act: Do::Group(a) };
+    let four = |a: usize| (0..4).map(|n| if n == 3 { many(a + 3, 4 - a % 3) } else { program(a + n, names[(a + n) % 12]) }).collect::<Vec<_>>();
+    let groups = ["Hry", "Vývoj", "Hudba a video", "Internet a komunikácia", "Tvorba", "Práca a dokumenty", "Nástroje", "Ostatné"];
+    let sort = |s: &str| (Item { name: s.into(), detail: String::new(), pic: Pic::Line(""), act: Do::Sort }, 176.0);
+    let pinned = || (0..14).map(|n| program(n, names[n % 12])).collect::<Vec<_>>();
+    let below = |l: Layout, on: bool| {
+        let me = Item { name: "Fiuipko".into(), detail: String::new(), pic: Pic::Shell("user".into()), act: Do::Go(crate::Page::Home) };
+        let mut r = vec![page(icons::SETTINGS, "Nastavenia Windowsu")];
+        if on {
+            r.extend([power(icons::LOCK, "Zamknúť", Power::Lock), power(lucide::MOON, "Uspať", Power::Sleep), power(icons::RESTART, "Reštartovať", Power::Restart), power(icons::POWER, "Vypnúť", Power::Off), power(icons::LOG_OUT, "Odhlásiť sa", Power::Leave)]);
+        }
+        r.push(Item { name: "Napájanie".into(), detail: String::new(), pic: Pic::Line(if on { icons::CROSS } else { icons::POWER }), act: Do::Unfold });
+        l.footer((me, 110.0), r).still()
+    };
+    let wstart = below(Layout::start(pinned(), "Všetky aplikácie", sort("Zobraziť: Kategórie"), groups.iter().enumerate().map(|(n, s)| (s.to_string(), four(n * 3))).collect(), vec![]), false);
+    let wlist = below(Layout::start(pinned(), "Všetky aplikácie", sort("Zobraziť: Zoznam"), vec![], vec![("D".into(), vec![program(0, "Discord")]), ("K".into(), vec![program(8, "Kalkulačka")]), ("O".into(), vec![program(2, "Opera GX")]), ("P".into(), (3..8).map(|n| program(n, names[n])).collect())]), true);
+    let wgroup = below(Layout::default().panel("Hry", (0..9).map(|n| program(n, names[n])).collect()), false);
+    let wide = |s: &str| s.chars().count() as f32 * 7.2;
+    let tabs = ["Všetko", "Aplikácie", "Dokumenty", "Web", "Nastavenia", "Priečinky", "Fotky"];
+    let split = |p: Item| {
+        Layout::split(
+            ("Najlepšia zhoda", vec![p]),
+            vec![
+                ("Aplikácie", "4".into(), Some(1), (0..3).map(|n| program(n + 3, names[n + 3])).collect()),
+                ("Nastavenia", "2".into(), Some(4), vec![page(crate::icons::BATTERY, "Napájanie a spánok"), page(lucide::BLUETOOTH, "Bluetooth a zariadenia")]),
+                ("Dokumenty", "25+".into(), Some(2), (0..4).map(|n| file(n, ["spolu.docx", "Správa o projekte s veľmi dlhým názvom.docx", "sprievodca.pdf", "Správy"][n], "Dokumenty › Projekty")).collect()),
+                ("Web", String::new(), None, vec![Item { name: "sp".into(), detail: "Hľadať na webe".into(), pic: Pic::Line(icons::GLOBE), act: Do::Web("sp".into()) }]),
+            ],
+        )
+        .filters(&tabs, wide)
+        .still()
+    };
+    let wfound = split(program(1, "Spotify"));
+    let wphoto = split(file(5, "IMG_2041.jpg", "Pictures › Dovolenka"));
+    let wclip = clips.clone().still();
+    let does = |i, s: &str| (row(i, s, "", Do::Copy(s.into())), false);
+    let panes = [
+        Pane { item: program(1, "Spotify"), parts: vec![does(icons::OPEN, "Otvoriť"), does(icons::SHIELD, "Spustiť ako správca")], facts: vec![], photo: false },
+        Pane {
+            item: Item { pic: Pic::Shell("photo:1".into()), ..file(5, "IMG_2041.jpg", "Pictures › Dovolenka") },
+            parts: vec![does(icons::OPEN, "Otvoriť"), does(icons::FOLDER, "Ukázať v priečinku"), does(icons::COPY, "Kopírovať cestu")],
+            facts: vec![("Veľkosť".into(), "2,4 MB".into()), ("Zmenené".into(), "12. 8. 2026".into()), ("Umiestnenie".into(), "Pictures › Dovolenka".into())],
+            photo: true,
+        },
+    ];
+    let wway = Morph::new(&still, 1.0, &wstart, 0.0, &wfound, 0.0, 0.0);
+    let last = home.cells.len() - 1;
     let there = Morph::new(&still, 1.0, &home, 0.0, &clips, 0.0, 1.0);
     let found = Morph::new(&still, 1.0, &home, 0.0, &list, 0.0, 0.0);
     // Name, layout, text, selection, second button, asked once, glass, scrolled, way, chosen
@@ -86,9 +132,17 @@ pub fn run(dir: &str) -> Result<()> {
         ("clip", &clips, text(""), Some(1), false, false, true, 0.0, (&still, 1.0), Some(3), Some(3)),
         ("files", &files, text(""), Some(1), false, false, true, 0.0, (&still, 1.0), Some(1), None),
         ("load", &load, text(""), Some(0), false, false, true, 0.0, (&still, 1.0), None, None),
-        ("way1", &clips, text(""), None, false, false, true, 0.0, (&there, 0.2), Some(3), None),
-        ("way2", &clips, text(""), None, false, false, true, 0.0, (&there, 0.6), Some(3), None),
+        ("change1", &clips, text(""), None, false, false, true, 0.0, (&there, 0.2), Some(3), None),
+        ("change2", &clips, text(""), None, false, false, true, 0.0, (&there, 0.6), Some(3), None),
         ("found1", &list, text("sp"), None, false, false, true, 0.0, (&found, 0.2), None, None),
+        ("w-home", &wstart, text(""), Some(3), false, false, true, 0.0, (&still, 1.0), None, None),
+        ("w-more", &wstart, text(""), Some(18), false, false, true, 160.0, (&still, 1.0), None, None),
+        ("w-list", &wlist, text(""), None, false, false, true, 90.0, (&still, 1.0), None, None),
+        ("w-group", &wgroup, text(""), Some(1), false, false, true, 0.0, (&still, 1.0), None, None),
+        ("w-found", &wfound, text("sp"), Some(0), false, false, true, 0.0, (&still, 1.0), None, None),
+        ("w-photo", &wphoto, text("img"), Some(0), false, false, true, 0.0, (&still, 1.0), None, None),
+        ("w-way", &wfound, text("sp"), Some(0), false, false, true, 0.0, (&wway, 0.6), None, None),
+        ("w-clip", &wclip, text(""), Some(1), false, false, true, 0.0, (&still, 1.0), Some(3), None),
         ("found2", &list, text("sp"), None, false, false, true, 0.0, (&found, 0.6), None, None),
     ];
     for back in ["dark", "light"] {
@@ -104,13 +158,14 @@ pub fn run(dir: &str) -> Result<()> {
             let hint = match tool { Some(3) => "Hľadať v schránke", Some(_) => "Hľadať súbory a priečinky", _ => "Hľadať aplikácie, súbory…" };
             let empty = l.cells.is_empty().then_some("Nič sa nenašlo");
             let to = l.height(999.0);
-            let tall = if way.1 < 1.0 { home.height(999.0) + (to - home.height(999.0)) * way.1 } else { to };
-            let look = Look { sk: true, field, hint, caret: true, l, scroll: *scroll, sel: *sel, mark: (sel.map_or([0.0; 4], |s| l.cells[s].rect), sel.is_some() as u8 as f32), side: *side, armed: *armed, h: tall, most: 999.0, morph: way.0, fresh: way.1, empty, tools: &tools, over: *over, view };
+            let tall = if way.1 < 1.0 && !name.starts_with('w') { home.height(999.0) + (to - home.height(999.0)) * way.1 } else { to };
+            let look = Look { sk: true, field, hint, caret: true, l, scroll: *scroll, sel: *sel, mark: (sel.map_or([0.0; 4], |s| l.cells[s].rect), sel.is_some() as u8 as f32), side: *side, armed: *armed, h: tall, most: 999.0, morph: way.0, fresh: way.1, empty, tools: &tools, over: *over, view, start: name.starts_with('w'), tab: 0, tab_over: None, hot: l.split_up().then_some(3), pane: l.split_up().then(|| &panes[(*name == "w-photo") as usize]), part: Some(0), shown: 1.0 };
             let li = if *glass { light } else { 0.0 };
-            i.g.frame(consts(view::shape(1.0, tall, 1.0), S, *glass as u8 as f32, li), true, |_| {
+            i.g.frame(consts(view::shape(1.0, tall, 1.0, 0.0), S, *glass as u8 as f32, li), true, |_| {
                 i.view(view);
                 view::draw(&i, &look, li, &|p| {
-                    let (w, h, px) = if p.starts_with("clip") { (160, 90, [180u8, 120, 60, 255].repeat(160 * 90)) } else { app_icon(p.parse().unwrap()) };
+                    if p == "user" { return None; }
+                    let (w, h, px) = if p.starts_with("clip") || p.starts_with("photo") { (160, 90, [180u8, 120, 60, 255].repeat(160 * 90)) } else { app_icon(p.parse().unwrap()) };
                     i.g.bitmap(w, h, &px).ok()
                 })
             })?;
