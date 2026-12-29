@@ -69,7 +69,7 @@
     optRestart: ["Všetko sa prejaví po reštarte počítača.", "Everything takes effect after a restart."],
     optNoPoint: ["Bod obnovenia sa nepodarilo vytvoriť, lebo Ochrana systému je asi vypnutá. Zmeny sa dajú vrátiť aj bez neho.", "No restore point could be made, probably because System Protection is off. The changes can be undone without it."],
     optBroken: ["Windows to vrátil späť", "Windows changed it back"],
-    optTag: ["základ", "basic"],
+    optTag: ["Súčasť základnej optimalizácie", "Part of the basic optimization"],
     optApps: ["Predinštalované appky", "Preinstalled apps"],
     optAppsNote: ["Odstráni appku aj s jej údajmi. Nainštalovať sa dá znova, údaje sa už nevrátia.", "Removes the app and its data. It can be installed again, but the data is gone."],
     optRemove: ["Odstrániť", "Remove"],
@@ -143,8 +143,13 @@
     i.on = on;
     act("optimize_set", { ids: [i.id], on }, () => { restart ||= i.restart; });
   }
+  /** Marks the switches of the basic optimization. */
+  const basicIcon = () => el("button", {
+    class: "info basic", "aria-label": tr("optTag"), "data-tip": tr("optTag"),
+    onmouseenter: e => showTip(e.currentTarget), onmouseleave: hideTip, onfocus: e => showTip(e.currentTarget), onblur: hideTip, onclick: e => showTip(e.currentTarget),
+  }, svg(12, '<path d="M6.8 1 2.6 6.9h3L5.2 11l4.2-5.9h-3z"/>'));
   const item = i => row(key(i.id), tr(key(i.id)), TEXT[key(i.id) + "Note"] && tr(key(i.id) + "Note"),
-    i.broken ? el("span", { class: "v" }, tr("optBroken")) : i.basic ? el("span", { class: "tag" }, tr("optTag")) : null,
+    i.broken ? el("span", { class: "v" }, tr("optBroken")) : i.basic ? basicIcon() : null,
     toggle(tr(key(i.id)), i.on, on => flip(i, on), busy));
 
   const gb = mb => (mb / 1024).toLocaleString(sk() ? "sk" : "en", { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + " GB";
@@ -194,5 +199,6 @@
     .stat strong { display: block; font-size: 25px; font-weight: 660; letter-spacing: -.025em; line-height: 1.2; font-variant-numeric: tabular-nums; }
     .stat span { color: var(--dim); font-size: 12px; }
     .stat small { display: block; color: var(--dim); font-size: 11.5px; }
-    .tag { color: var(--dim); font-size: 11.5px; }`));
+    .info.basic { color: var(--accent); opacity: 1; }
+    .info.basic svg { width: 13px; height: 13px; fill: currentColor; stroke-linejoin: round; }`));
 }
