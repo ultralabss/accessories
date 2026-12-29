@@ -41,7 +41,7 @@ message `UltraAccessories.SettingsChanged`; the others then reread the file.
 | `placement` | `floating`, `attached` (to the top edge of the monitor) |
 | `visibility` | `always`, `edge` (hidden until the mouse reaches the top edge) |
 | `lang` | `auto`, `sk`, `en` |
-| `music`, `volume`, `power`, `headset` | `1`, `0`: what the island shows |
+| `music`, `volume`, `power`, `headset`, `mic`, `sharing` | `1`, `0`: what the island shows |
 | `sounds` | `glass`, `soft`, `off`; the island plays a sample when it changes |
 | `hover` | `1`, `0` (opens only with a click); no effect with `visibility=edge` |
 | `fullscreen_hide` | `1`, `0`: the island, dock and bar hide while a program fills the screen |
