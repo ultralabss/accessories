@@ -41,7 +41,7 @@ message `UltraAccessories.SettingsChanged`; the others then reread the file.
 | `music`, `volume`, `power`, `headset` | `1`, `0`: what the island shows |
 | `sounds` | `glass`, `soft`, `off`; the island plays a sample when it changes |
 | `hover` | `1`, `0` (opens only with a click); no effect with `visibility=edge` |
-| `fullscreen_hide` | `1`, `0` |
+| `fullscreen_hide` | `1`, `0`: the island, dock and bar hide while a program fills the screen |
 | `shelf_hotkey` | `Win+Shift+Z`; `Win`, `Ctrl`, `Alt`, `Shift` plus a letter, digit or F1 to F24; empty is off |
 | `alarms` | empty; up to four times such as `07:00,08:30` |
 | `dock`, `bar` | `1`, `0`: the dock and the top bar |

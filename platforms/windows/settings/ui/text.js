@@ -35,7 +35,7 @@ const TEXT = {
   about: ["O aplikácii", "About"],
 
   autostart: ["Spustiť s Windowsom", "Start with Windows"],
-  autostartNote: ["Island sa zobrazí hneď po prihlásení.", "The island appears as soon as you sign in."],
+  autostartNote: ["Island, dock a lišta sa zobrazia hneď po prihlásení.", "The island, dock and bar appear as soon as you sign in."],
   lang: ["Jazyk", "Language"],
   auto: ["Automaticky", "Automatic"],
 
@@ -95,6 +95,7 @@ const TEXT = {
   hover: ["Roztiahnuť pri prejdení myšou", "Expand when the pointer is over it"],
   hoverNote: ["Ak je vypnuté, island sa otvorí kliknutím.", "When off, the island opens with a click."],
   fullscreen: ["Skryť pri appke na celú obrazovku", "Hide while an app is full screen"],
+  fullscreenNote: ["Skryje island, dock aj lištu. Ukážu sa, keď podržíš Alt a prídeš k nim myšou. Kláves Windows appku minimalizuje.", "Hides the island, dock and bar. Hold Alt and move the mouse to them to show them. The Windows key minimizes the app."],
 
   newAlarm: ["Nový budík", "New alarm"],
   add: ["Pridať", "Add"],
