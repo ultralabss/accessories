@@ -84,7 +84,7 @@ fn push(e: Event) {
 extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     if h.0 as isize == INPUT.load(Ordering::Relaxed) {
         match m {
-            WM_MOUSEMOVE | WM_MOUSELEAVE | WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_RBUTTONUP | WM_MOUSEWHEEL | WM_DISPLAYCHANGE | WM_DPICHANGED | WM_POWERBROADCAST | WM_TIMECHANGE | WM_HOTKEY | WM_CLIPBOARDUPDATE | WM_BACKGROUND..=WM_LOAD => {
+            WM_MOUSEMOVE | WM_MOUSELEAVE | WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_RBUTTONUP | WM_MOUSEWHEEL | WM_CAPTURECHANGED | WM_DISPLAYCHANGE | WM_DPICHANGED | WM_POWERBROADCAST | WM_TIMECHANGE | WM_HOTKEY | WM_CLIPBOARDUPDATE | WM_BACKGROUND..=WM_LOAD => {
                 push(Event::Island(m, w, l));
                 return LRESULT((m == WM_POWERBROADCAST) as _);
             }
@@ -193,6 +193,10 @@ struct App {
     drag: Option<bool>,
     /// Pressed on a file: where, and what to drag out.
     grip: Option<((f32, f32), Action)>,
+    /// Pressed on the dots: where and when. Held or moved, it splits the island.
+    dots: Option<((f32, f32), Instant)>,
+    /// The page the island was split on.
+    pick: Option<Mode>,
     /// Seen by screen capture until then.
     exposed: Option<Instant>,
     minute: (u8, u8),
@@ -223,6 +227,10 @@ struct App {
     press: Spring,
     /// 0 the small island is inside the main one .. 100 beside it
     split: Spring,
+    /// 0 one island .. 100 a part for every page
+    spread: Spring,
+    /// How much each part is lit under the pointer.
+    lit: [Spring; 3],
 
     expanded: Option<Mode>,
     transient: Option<(Mode, Instant)>,
@@ -275,6 +283,8 @@ impl App {
             hold: None,
             drag: None,
             grip: None,
+            dots: None,
+            pick: None,
             exposed: None,
             minute: {
                 let t = unsafe { GetLocalTime() };
@@ -300,6 +310,8 @@ impl App {
             away: Spring::at(cfg_edge),
             press: Spring::at(0.0),
             split: Spring::at(0.0),
+            spread: Spring::at(0.0),
+            lit: [Spring::at(0.0); 3],
             expanded: None,
             transient: None,
             hover: false,
@@ -616,7 +628,8 @@ config::set("style", if glass { "glass" } else { "solid" });
     fn retarget(&mut self) {
         let m = self.wanted();
         if m != self.mode {
-            system::watch(m == Mode::System);
+            // From any page, so that the numbers are there before the user gets to them.
+            system::watch(view::expanded(m));
             self.prev = self.mode;
             self.mode = m;
             self.fade = 0.0;
@@ -634,6 +647,7 @@ config::set("style", if glass { "glass" } else { "solid" });
         }
         let side = view::side(m, &self.d);
         self.split.to = if side { 100.0 } else { 0.0 };
+        self.spread.to = if m == Mode::Pick { 100.0 } else { 0.0 };
         self.tint.to = view::expanded(m) as u8 as f32;
         self.attach.to = self.cfg.attached as u8 as f32;
         self.away.to = !self.shown() as u8 as f32;
@@ -682,6 +696,56 @@ config::set("style", if glass { "glass" } else { "solid" });
         self.hover_since = None;
         self.expanded = Some(Mode::Main);
         self.retarget();
+    }
+
+    /// Splits the island into its pages, to let go of the mouse over one of them.
+    fn split_pages(&mut self) {
+        self.dots = None;
+        self.pick = self.expanded;
+        self.press.to = 0.0;
+        self.go(Mode::Pick);
+        self.aim();
+    }
+
+    /// Changes the page; the pointer keeps its place although the island is sized anew.
+    fn go(&mut self, m: Mode) {
+        let from = view::size(self.mode, &self.d).0;
+        self.act(Action::Page(m));
+        self.pointer.0 += (view::size(self.mode, &self.d).0 - from) / 2.0;
+    }
+
+    /// Lights the part under the pointer.
+    fn aim(&mut self) {
+        let at = view::part_at(&self.d, self.pointer).filter(|_| self.mode == Mode::Pick);
+        for (i, s) in self.lit.iter_mut().enumerate() {
+            let to = (at == Some(i)) as u8 as f32;
+            self.dirty |= s.to != to;
+            s.to = to;
+        }
+    }
+
+    /// Joins the parts again, into the page the mouse was let go over or, without one, the former.
+    fn join_pages(&mut self, chosen: bool) {
+        let Some(from) = self.pick.take() else { return };
+        if self.expanded != Some(Mode::Pick) {
+            return;
+        }
+        let at = view::part_at(&self.d, self.pointer).filter(|_| chosen && self.mode == Mode::Pick);
+        self.go(at.map_or(from, |i| view::PAGES[i]));
+        // The pointer can now be beside the smaller island, which should not close it at once.
+        self.hold = Some(Instant::now() + Duration::from_secs(2));
+        self.hover_since = None;
+        let mut p = POINT::default();
+        self.hover = unsafe { GetCursorPos(&mut p).is_ok() && WindowFromPoint(p) == self.input };
+        if self.hover {
+            self.track();
+        }
+    }
+
+    /// Asks to be told when the pointer leaves.
+    fn track(&self) {
+        let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: self.input, dwHoverTime: 0 };
+        let _ = unsafe { TrackMouseEvent(&mut t) };
     }
 
     /// Hands files over to another program; returns when the user lets go.
@@ -793,8 +857,7 @@ config::set("style", if glass { "glass" } else { "solid" });
                 if !self.hover {
                     self.hover = true;
                     self.hover_since = Some(Instant::now());
-                    let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: self.input, dwHoverTime: 0 };
-                    unsafe { TrackMouseEvent(&mut t)? };
+                    self.track();
                     if self.cfg.edge {
                         self.retarget();
                     }
@@ -802,6 +865,11 @@ config::set("style", if glass { "glass" } else { "solid" });
                 self.dirty |= before != self.hot();
                 if w.0 & 1 == 0 {
                     self.grip = None;
+                }
+                if self.dots.is_some_and(|(p, _)| (p.0 - self.pointer.0).hypot(p.1 - self.pointer.1) > 5.0) {
+                    self.split_pages();
+                } else if self.pick.is_some() {
+                    self.aim();
                 }
                 if let Some((_, a)) = self.grip.filter(|g| (g.0 .0 - self.pointer.0).hypot(g.0 .1 - self.pointer.1) > 5.0) {
                     self.grip = None;
@@ -813,6 +881,14 @@ config::set("style", if glass { "glass" } else { "solid" });
                     self.drag_out(&list);
                 }
             }
+            // The mouse is held and everything it does still arrives here.
+            WM_MOUSELEAVE if self.dots.is_some() || self.pick.is_some() => {}
+            WM_CAPTURECHANGED => {
+                // Taken away by something else; letting go normally has already finished this.
+                self.dots = None;
+                self.press.to = 0.0;
+                self.join_pages(false);
+            }
             WM_MOUSELEAVE => {
                 self.hover = false;
                 self.press.to = 0.0;
@@ -823,6 +899,10 @@ config::set("style", if glass { "glass" } else { "solid" });
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
                 self.press.to = 1.0;
                 self.dirty = true;
+                if self.expanded.is_some() && view::on_dots(self.mode, &self.d, self.pointer) {
+                    self.dots = Some((self.pointer, Instant::now()));
+                    unsafe { SetCapture(self.input) };
+                }
                 self.grip = self.hot().filter(|a| matches!(a, Action::File(_) | Action::AllFiles)).map(|a| (self.pointer, a));
                 if let (WM_LBUTTONDBLCLK, Some(Action::File(i))) = (m, self.hot()) {
                     if let Some(i) = self.d.shelf.items.get(i) {
@@ -833,6 +913,15 @@ config::set("style", if glass { "glass" } else { "solid" });
             WM_LBUTTONUP => {
                 self.press.to = 0.0;
                 self.grip = None;
+                if self.pick.is_some() {
+                    self.join_pages(true);
+                    let _ = unsafe { ReleaseCapture() };
+                    return Ok(());
+                }
+                if self.dots.take().is_some() {
+                    let _ = unsafe { ReleaseCapture() };
+                    self.track();
+                }
                 if self.expanded.is_none() {
                     if self.mode == Mode::Ring {
                         self.silence();
@@ -872,7 +961,7 @@ config::set("style", if glass { "glass" } else { "solid" });
             WM_MEDIA => self.take_media(),
             WM_LOAD => {
                 self.d.load = system::latest();
-                self.dirty = true;
+                self.dirty |= self.mode == Mode::System;
             }
             WM_THUMB => {
                 self.d.shelf.take_thumbs();
@@ -1070,6 +1159,9 @@ config::set("style", if glass { "glass" } else { "solid" });
             }
         }
         self.follow_drag();
+        if self.dots.is_some_and(|(_, t)| now - t >= HOLD) {
+            self.split_pages();
+        }
         if let Some(until) = self.exposed {
             if snap::tool_in_front() {
                 self.exposed = Some(now + Duration::from_millis(1500));
@@ -1106,7 +1198,7 @@ config::set("style", if glass { "glass" } else { "solid" });
 
         let mut moving = false;
         if self.reduced {
-            for s in self.size.iter_mut().chain(&mut self.art).chain([&mut self.glass, &mut self.light, &mut self.tint, &mut self.attach, &mut self.away, &mut self.press, &mut self.split]) {
+            for s in self.size.iter_mut().chain(&mut self.art).chain([&mut self.glass, &mut self.light, &mut self.tint, &mut self.attach, &mut self.away, &mut self.press, &mut self.split, &mut self.spread]).chain(&mut self.lit) {
                 self.dirty |= s.x != s.to;
                 *s = Spring::at(s.to);
             }
@@ -1117,10 +1209,11 @@ config::set("style", if glass { "glass" } else { "solid" });
             // Loose enough to swing past its rest once or twice.
             moving |= self.press.step(dt, 620.0, 17.0);
             moving |= self.split.step(dt, 190.0, 19.0);
+            moving |= self.spread.step(dt, 260.0, 23.0);
             for s in &mut self.art {
                 moving |= s.step(dt, 330.0, 30.0);
             }
-            for s in [&mut self.glass, &mut self.light, &mut self.tint, &mut self.attach, &mut self.away] {
+            for s in [&mut self.glass, &mut self.light, &mut self.tint, &mut self.attach, &mut self.away].into_iter().chain(&mut self.lit) {
                 // Unit range, so settle on a finer threshold than sizes do.
                 let d = (s.to - s.x) * (1.0 - (-dt * 11.0).exp());
                 s.x += d;
@@ -1190,6 +1283,9 @@ config::set("style", if glass { "glass" } else { "solid" });
         if self.drag.is_some() {
             wait = wait.min(Duration::from_millis(30));
         }
+        if let Some((_, t)) = self.dots {
+            wait = wait.min((t + HOLD).saturating_duration_since(now));
+        }
         if self.exposed.is_some() {
             wait = wait.min(Duration::from_millis(300));
         }
@@ -1214,14 +1310,19 @@ config::set("style", if glass { "glass" } else { "solid" });
         draw_island(
             &self.gfx,
             &self.d,
-            Look { scale: self.scale, w, h, r, glass: self.glass.x, light: self.light.x * self.glass.x, tint: self.tint.x, attach: self.attach.x, away: self.away.x, press: self.press.x, split: self.split.x, art: self.art.map(|s| s.x), mode: self.mode, prev: self.prev, fade: self.fade, hot },
+            Look { scale: self.scale, w, h, r, glass: self.glass.x, light: self.light.x * self.glass.x, tint: self.tint.x, attach: self.attach.x, away: self.away.x, press: self.press.x, split: self.split.x, spread: self.spread.x, lit: self.lit.map(|s| s.x), art: self.art.map(|s| s.x), mode: self.mode, prev: self.prev, fade: self.fade, hot },
             true,
         )
     }
 }
 
+/// Holding the mouse this long on the dots splits the island; anything shorter is a click.
+const HOLD: Duration = Duration::from_millis(180);
+
 pub struct Look {
     scale: f32,
+    spread: f32,
+    lit: [f32; 3],
     split: f32,
     attach: f32,
     away: f32,
@@ -1258,13 +1359,18 @@ pub fn draw_island(gfx: &Gfx, d: &Model, k: Look, sync: bool) -> Result<()> {
     let side_x = cx + k.w / 2.0 - side_w + (side_w + side_gap(k.attach)) * split;
     let side_y = y + (k.h - view::SIDE_H).max(0.0) / 2.0 * (1.0 - k.attach);
     let grown = if split > 0.01 { 0.7 + 0.3 * split.min(1.0) } else { 0.0 };
-    let c = Consts {
+    // Split into pages, the middle part draws back and leaves its ends to the outer two.
+    let apart = k.spread / 100.0;
+    let part_w = (view::size(Mode::Pick, d).0 - 2.0 * side_gap(k.attach)) / 3.0;
+    let part_x = k.w / 2.0 - part_w / 2.0;
+    let mid_w = k.w + (part_w - k.w) * apart;
+    let mut c = Consts {
         c2: [(cx + (side_x + side_w / 2.0 - cx) * zoom) * s, (pivot + (side_y + (view::SIDE_H - up) / 2.0 - pivot) * zoom) * s],
         h2: [side_w / 2.0 * s * zoom * grown, (view::SIDE_H + up) / 2.0 * s * zoom * grown],
         r2: view::SIDE_H / 2.0 * s * zoom * grown,
         blend: (6.0 + 12.0 * (1.0 - split).clamp(0.0, 1.0)) * (split * 4.0).clamp(0.0, 1.0) * s,
         c: [cx * s, (pivot + (y + (k.h - up) / 2.0 - pivot) * zoom) * s],
-        h: [k.w / 2.0 * s * zoom, (k.h + up) / 2.0 * s * zoom],
+        h: [mid_w / 2.0 * s * zoom, (k.h + up) / 2.0 * s * zoom],
         fillet: k.attach * (1.0 - k.away) * 9.0 * s,
         r: k.r.min(k.h / 2.0).min(k.w / 2.0) * s * zoom,
         s,
@@ -1273,6 +1379,13 @@ pub fn draw_island(gfx: &Gfx, d: &Model, k: Look, sync: bool) -> Result<()> {
         tint: k.tint,
         ..Default::default()
     };
+    if apart > 0.01 {
+        c.mirror = 1.0;
+        c.c2 = [(cx + part_x * zoom) * s, c.c[1]];
+        c.h2 = [part_w / 2.0 * s * zoom, c.h[1]];
+        c.r2 = c.r;
+        c.blend = 24.0 * (apart * (1.0 - apart)).max(0.0) * s;
+    }
     gfx.frame(c, sync, |g| {
         g.zoom(s, zoom, (cx, pivot));
         // The old content leaves quickly, the new one follows; the artwork glides between them.
@@ -1282,6 +1395,26 @@ pub fn draw_island(gfx: &Gfx, d: &Model, k: Look, sync: bool) -> Result<()> {
             pen(k.prev, out).draw(k.prev, d, None);
         }
         pen(k.mode, inn).draw(k.mode, d, k.hot);
+        let weight = |f: &dyn Fn(Mode) -> bool| match (f(k.prev), f(k.mode)) {
+            (true, true) => 1.0,
+            (_, true) => inn,
+            (true, _) => out,
+            _ => 0.0,
+        };
+        let row = |a: f32| Pen { g, x: cx, y, a, light: k.light };
+        let a = weight(&|m| m == Mode::Pick);
+        if a > 0.0 {
+            row(a).parts(part_x, part_w, d, k.lit);
+        }
+        let a = weight(&view::expanded);
+        if a > 0.0 {
+            // The dots ride on the parts.
+            let step = 16.0 + (part_x - 16.0) * apart;
+            row(a).dots(step, std::array::from_fn(|i| {
+                let on = |m: Mode| if m == Mode::Pick { k.lit[i] } else { (m == view::PAGES[i]) as u8 as f32 };
+                on(k.prev) + (on(k.mode) - on(k.prev)) * k.fade
+            }));
+        }
         let (from, to) = (view::art_rect(k.prev, d).is_some(), view::art_rect(k.mode, d).is_some());
         let a = match (from, to) {
             (true, true) => 1.0,

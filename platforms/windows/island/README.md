@@ -56,6 +56,8 @@ The graphics card reports its temperature the way Task Manager shows it. Windows
 
 AirPods and Beats: the level comes from their Bluetooth broadcast while the same model is connected to the computer. Not tested on real ones yet.
 
+The wheel, a click on a dot, or holding the mouse on the dots changes the page. Held, the dots move apart and the island splits into one part per page (`Mode::Pick`); the page under the pointer opens when the mouse is let go. Letting go far below keeps the page.
+
 ## Headphones
 
 Supported over a USB receiver: Razer Barracuda, Barracuda Pro, Barracuda X (2022), Barracuda X Chroma; SteelSeries Arctis 1, 7, 7+, Pro, Nova 3P, 5, 7 and Nova Pro Wireless; HyperX Cloud II and III S Wireless; Corsair Void and HS70; Logitech headsets with HID++. Over Bluetooth: any headset whose level Windows shows.

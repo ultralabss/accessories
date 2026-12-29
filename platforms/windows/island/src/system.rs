@@ -1,4 +1,4 @@
-//! Load and temperatures, sampled by a background thread only while they are on screen.
+//! Load and temperatures, sampled by a background thread once at the start and then only while the island is open.
 use std::{
     collections::HashMap,
     sync::{Condvar, Mutex},
@@ -56,20 +56,23 @@ pub fn start(hwnd: HWND, msg: u32) {
     let hwnd = hwnd.0 as isize;
     std::thread::spawn(move || {
         let mut zones = Zones::default();
+        // The first sample is taken right away, so that the page never starts empty.
+        let mut first = true;
         loop {
-            drop(WAKE.wait_while(WANTED.lock().unwrap(), |on| !*on).unwrap());
+            drop(WAKE.wait_while(WANTED.lock().unwrap(), |on| !*on && !first).unwrap());
             // Opened anew each time, so that nothing runs or stays open in the meantime.
             let mut s = Sampler::new();
             let mut pause = Duration::from_millis(250);
             loop {
-                let (on, _) = WAKE.wait_timeout_while(WANTED.lock().unwrap(), pause, |on| *on).unwrap();
-                if !*on {
+                let (on, _) = WAKE.wait_timeout_while(WANTED.lock().unwrap(), pause, |on| *on || first).unwrap();
+                if !*on && !first {
                     break;
                 }
                 drop(on);
                 *LAST.lock().unwrap() = Some(s.sample(&mut zones));
                 let _ = unsafe { PostMessageW(Some(HWND(hwnd as _)), msg, WPARAM(0), LPARAM(0)) };
                 pause = Duration::from_secs(1);
+                first = false;
             }
         }
     });
