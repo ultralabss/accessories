@@ -440,6 +440,10 @@ struct App {
     real_taskbar: isize,
     refresh_at: Option<Instant>,
     push_at: Option<(Instant, isize)>,
+    /// What was free before the dock went to another edge, and when to look again, how often.
+    room_for: Option<(RECT, Instant, u8)>,
+    /// Windows that were minimized then.
+    room_later: (RECT, Vec<isize>),
     /// The display mode has changed; looked at once it has settled.
     screen_at: Option<Instant>,
     /// Item of the bar the panel belongs to.
@@ -563,6 +567,8 @@ impl App {
             real_taskbar: 0,
             refresh_at: None,
             push_at: None,
+            room_for: None,
+            room_later: (RECT::default(), vec![]),
             screen_at: None,
             panel_at: Hit::Control,
             vpn_seen: false,
@@ -710,15 +716,21 @@ impl App {
         let reach = self.dock_reach().max(if let Form::Column(t) = self.form() { dock::GAP + t } else { 0.0 }) + 4.0;
         self.screen.along(self.cfg.edge, reach)
     }
-    /// Makes room for a dock that has come to another edge. Later, windows may go under it.
-    fn clear_dock(&self) {
-        if !self.cfg.dock || !self.cfg.block || self.full() {
+    /// Makes room for a dock that has come to another edge, once Windows has moved the free part
+    /// of the screen. Later, windows may go under it.
+    fn clear_dock(&mut self, now: Instant) {
+        let Some((old, at, tries)) = self.room_for.filter(|r| r.1 <= now) else { return };
+        if self.full() || block::animated() || tries > 0 && block::work(self.screen.m) == old {
+            self.room_for = Some((old, at + Duration::from_millis(120), tries.saturating_sub(1)));
             return;
         }
-        let strip = self.dock_strip();
-        for h in self.apps.list.iter().flat_map(|a| &a.windows) {
-            block::make_room(HWND(*h as _), strip, self.cfg.edge, self.free(), self.screen.m);
-        }
+        self.room_for = None;
+        let all: Vec<isize> = self.apps.list.iter().flat_map(|a| a.windows.clone()).collect();
+        self.room_later = (old, all.into_iter().filter(|h| !self.give_room(*h, old)).collect());
+    }
+    fn give_room(&self, h: isize, old: RECT) -> bool {
+        let strip = (self.cfg.dock && self.cfg.block).then(|| self.dock_strip());
+        block::make_room(HWND(h as _), strip, self.cfg.edge, self.free(), self.screen.m, old)
     }
 
     /// Screen without the strips.
@@ -933,7 +945,7 @@ impl App {
         }
         set_language(&new.lang);
         self.d.sk = slovak();
-            self.d.vpn.sk = slovak();
+        self.d.vpn.sk = slovak();
         if self.d.open != new.tray_open && !self.d.tray.is_empty() {
             // Filled by the layout that follows.
             let none = || Layout { size: (0.0, 0.0), items: vec![] };
@@ -948,9 +960,12 @@ impl App {
         if moved {
             self.tip.close();
             self.panel.close();
-            if (new.place == Place::Dock) != (old.place == Place::Dock) || new.edge != old.edge {
-                // Grows again at its new place.
+            // What comes to another place grows again there, the other one stays as it is.
+            let beside = (new.place == Place::Dock) != (old.place == Place::Dock);
+            if beside || new.edge != old.edge && new.place == Place::Dock {
                 self.bar_show = Spring::at(0.0);
+            }
+            if beside || new.edge != old.edge {
                 self.dock_show = Spring::at(0.0);
             }
         }
@@ -958,10 +973,12 @@ impl App {
             self.taskbar_mode();
         }
         self.sync_cells(false);
-        self.arrange_all()?;
-        if new.dock && (new.edge != old.edge || !old.dock) {
-            self.clear_dock();
+        if (new.edge, new.dock) != (old.edge, old.dock) {
+            // From the first of several quick changes on.
+            let was = self.room_for.map_or_else(|| block::work(self.screen.m), |r| r.0);
+            self.room_for = Some((was, Instant::now() + Duration::from_millis(120), 8));
         }
+        self.arrange_all()?;
         if moved || new.glass != old.glass || new.fullscreen_hide != old.fullscreen_hide {
             self.apply_style();
         }
@@ -2661,6 +2678,9 @@ impl App {
             self.refresh_at = None;
             watch::at("windows", 0);
             self.refresh_apps();
+            // Windows that were minimized when the dock moved, now that they are back.
+            let (old, late) = std::mem::take(&mut self.room_later);
+            self.room_later = (old, late.into_iter().filter(|h| !self.give_room(*h, old)).collect());
             watch::at("tick", 1);
         }
         if self.full() {
@@ -2694,6 +2714,10 @@ impl App {
                 tray::keys(&[VK_ESCAPE]);
                 Some((now + Duration::from_millis(90), true))
             };
+        }
+        if let Some(r) = self.room_for {
+            self.clear_dock(now);
+            wait = wait.min(due(self.room_for.map_or(r.1, |r| r.1)));
         }
         if let Some((_, h)) = self.push_at.filter(|p| p.0 <= now) {
             self.push_at = None;
@@ -2951,7 +2975,7 @@ impl App {
         if busy {
             return Ok(Duration::from_millis(4).saturating_sub(now.elapsed()));
         }
-        for t in [self.refresh_at, self.screen_at, self.quick.filter(|q| q.1).map(|q| q.0), self.push_at.map(|p| p.0)].into_iter().flatten() {
+        for t in [self.refresh_at, self.screen_at, self.room_for.map(|r| r.1), self.quick.filter(|q| q.1).map(|q| q.0), self.push_at.map(|p| p.0)].into_iter().flatten() {
             wait = wait.min(due(t) + Duration::from_millis(1));
         }
         Ok(wait)
