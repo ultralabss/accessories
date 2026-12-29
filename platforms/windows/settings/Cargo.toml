@@ -1,6 +1,6 @@
 [package]
 name = "ultra-accessories"
-version = "11.0.0"
+version = "12.0.0"
 edition = "2021"
 
 [[bin]]
@@ -12,9 +12,11 @@ serde = { version = "1", features = ["derive"] }
 tauri = { version = "2", default-features = false, features = ["wry", "custom-protocol"] }
 tauri-plugin-single-instance = "2"
 ultra-optimize = { path = "../optimize" }
+ultra-vpn = { path = "../vpn" }
 
 [target.'cfg(windows)'.dependencies]
 ultra-bar = { path = "../bar", default-features = false }
+ultra-desktop = { path = "../desktop", default-features = false }
 ultra-frames = { path = "../frames", default-features = false }
 ultra-island = { path = "../island", default-features = false }
 ultra-search = { path = "../search", default-features = false }
@@ -26,6 +28,9 @@ windows-version = "0.1"
 tauri-build = { version = "2", default-features = false }
 
 [profile.release.package.ultra-bar]
+opt-level = 3
+
+[profile.release.package.ultra-desktop]
 opt-level = 3
 
 [profile.release.package.ultra-frames]

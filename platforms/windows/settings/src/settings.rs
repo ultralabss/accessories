@@ -101,8 +101,9 @@ fn look(window: WebviewWindow, theme: String) -> Result<(), String> {
 
 /// Texts that must be shipped with the program.
 #[tauri::command]
-fn licenses() -> &'static str {
-    concat!(include_str!("../../optimize/THIRD-PARTY.md"), "\n## Lucide\n\nhttps://lucide.dev\n\n", include_str!("../../bar/assets/LUCIDE.txt"), "\n## MET Norway\n\nWeather data from MET Norway, CC BY 4.0, https://api.met.no\n\n## Inter\n\nhttps://github.com/rsms/inter\n\n", include_str!("../ui/font/LICENSE.txt"))
+fn licenses() -> String {
+    let ours = concat!(include_str!("../../optimize/THIRD-PARTY.md"), "\n## Lucide\n\nhttps://lucide.dev\n\n", include_str!("../../bar/assets/LUCIDE.txt"), "\n## MET Norway\n\nWeather data from MET Norway, CC BY 4.0, https://api.met.no\n\n## Inter\n\nhttps://github.com/rsms/inter\n\n", include_str!("../ui/font/LICENSE.txt"));
+    format!("{ours}\n## WireGuardNT\n\nhttps://git.zx2c4.com/wireguard-nt/\n\n{}", ultra_vpn::LICENSE)
 }
 
 // The optimization page. These wait for Windows and the user, so they run beside the window's thread.
