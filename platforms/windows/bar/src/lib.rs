@@ -41,6 +41,7 @@ mod taskbar;
 mod tray;
 mod traymenu;
 mod vpn;
+mod wants;
 mod watch;
 #[path = "../../ui/field.rs"]
 mod field;
@@ -66,6 +67,7 @@ use std::{
     time::{Duration, Instant},
 };
 use wlan::Network;
+use wants::What;
 use surface::{height, width, Shape, Surface};
 use windows::{
     core::*,
@@ -404,6 +406,10 @@ struct App {
     sound_tx: Sender<sound::Cmd>,
     status_slot: status::Slot,
     status_tx: Sender<status::Cmd>,
+    /// Switches clicked and not yet carried out.
+    wants: wants::Wants,
+    /// Sound switched on or off by a click, and when.
+    muted: Option<(bool, Instant)>,
     bright_tx: Sender<brightness::Cmd>,
     peek_slot: peek::Slot,
     peek_tx: Sender<(Vec<isize>, i32)>,
@@ -520,6 +526,8 @@ impl App {
             icon_slot,
             asked: vec![],
             sound_tx: sound::start(bar_in, WM_VOLUME, WM_AUDIODEV),
+            wants: Default::default(),
+            muted: None,
             status_tx: status::start(bar_in, WM_STATUS, status_slot.clone()),
             status_slot,
             bright_tx: brightness::start(bar_in, WM_BRIGHT),
@@ -1823,36 +1831,23 @@ impl App {
         let st = self.d.status.clone();
         let mut order = None;
         match a {
-            Act::Wifi => match st.wifi {
-                Some(on) => {
-                    self.d.status.wifi = Some(!on);
-                    order = Some(status::Cmd::Wifi(!on));
-                    if self.panel.content == Content::Network {
-                        let _ = self.status_tx.send(status::Cmd::Networks);
-                    }
-                }
-                None => apps::open("ms-settings:network"),
-            },
-            Act::Bluetooth => {
-                if let Some(on) = st.bluetooth {
-                    self.d.status.bluetooth = Some(!on);
-                    order = Some(status::Cmd::Bluetooth(!on));
+            Act::Wifi => {
+                if !self.wants.flip(What::Wifi, &mut self.d.status, Instant::now()) {
+                    apps::open("ms-settings:network");
+                } else if self.panel.content == Content::Network {
+                    let _ = self.status_tx.send(status::Cmd::Networks);
                 }
             }
-            Act::Mic => {
-                if let Some(off) = st.mic_muted {
-                    self.d.status.mic_muted = Some(!off);
-                    order = Some(status::Cmd::MicMute(!off));
-                }
-            }
-            Act::Dark => {
-                self.d.status.dark = !st.dark;
-                order = Some(status::Cmd::Dark(!st.dark));
-            }
+            Act::Bluetooth => _ = self.wants.flip(What::Bluetooth, &mut self.d.status, Instant::now()),
+            Act::Mic => _ = self.wants.flip(What::Mic, &mut self.d.status, Instant::now()),
+            Act::Dark => _ = self.wants.flip(What::Dark, &mut self.d.status, Instant::now()),
             Act::Volume | Act::Bright => {}
             Act::Mute => {
-                if let Some((_, off)) = self.d.volume {
-                    let _ = self.sound_tx.send(sound::Cmd::Mute(!off));
+                if let Some((_, off)) = &mut self.d.volume {
+                    *off = !*off;
+                    let off = *off;
+                    self.muted = Some((off, Instant::now()));
+                    let _ = self.sound_tx.send(sound::Cmd::Mute(off));
                 }
             }
             Act::Network => self.open_panel(self.panel_at, Content::Network),
@@ -1871,20 +1866,18 @@ impl App {
             Act::Outputs => self.open_panel(self.panel_at, Content::Outputs),
             Act::Back => self.open_panel(Hit::Control, Content::Control),
             // Without a VPN of its own there is nothing to switch.
-            Act::Vpn if ultra_vpn::client::toggle() => {}
+            Act::Vpn if ultra_vpn::client::view().busy || ultra_vpn::client::toggle() => {}
             Act::Vpn | Act::VpnMenu => self.open_panel(self.panel_at, Content::Vpn),
             Act::InVpn(a) => {
                 let (h, x) = (self.panel.input, self.panel.pointer.0);
                 let then = self.d.vpn.act(a, self.panel.surface.ink.as_ref(), h, x);
                 self.vpn_then(then);
             }
-            Act::Airplane => match st.airplane {
-                Some(off) => {
-                    self.d.status.airplane = Some(!off);
-                    order = Some(status::Cmd::Airplane(!off));
+            Act::Airplane => {
+                if !self.wants.flip(What::Airplane, &mut self.d.status, Instant::now()) {
+                    apps::open("ms-settings:network-airplanemode");
                 }
-                None => apps::open("ms-settings:network-airplanemode"),
-            },
+            }
             Act::Night => apps::open("ms-settings:nightlight"),
             Act::Access => apps::open("ms-settings:easeofaccess"),
             Act::Share => apps::open("ms-settings:crossdevice"),
@@ -2227,29 +2220,31 @@ impl App {
                     match w.0 {
                         0 => {
                             let r = self.bar_rect(self.bar_x.to, self.bar_len.to);
-                            self.bar.take_background(r);
+                            self.bar.take_near(r);
                         }
                         1 => {
                             let r = self.stand().glass(&Lens { cells: vec![], from: -self.dock_len.to / 2.0, to: self.dock_len.to / 2.0 });
-                            self.dock.take_background(r);
+                            self.dock.take_near(r);
                         }
                         2 => {
                             let r = self.tip.target();
-                            self.tip.surface.take_background(r);
+                            self.tip.surface.take_near(r);
                         }
                         3 => {
                             let r = self.panel.target();
-                            self.panel.surface.take_background(r);
+                            self.panel.surface.take_near(r);
                         }
                         _ => {
                             let r = self.side.target();
-                            self.side.surface.take_background(r);
+                            self.side.surface.take_near(r);
                         }
                     }
                 }
             }
             WM_VOLUME => {
-                self.d.volume = (w.0 != sound::NONE).then_some((w.0 as f32 / 1000.0, l.0 != 0));
+                // Answers to the clicks before the last one do not count any more.
+                let off = self.muted.filter(|m| m.1.elapsed() < Duration::from_millis(600)).map_or(l.0 != 0, |m| m.0);
+                self.d.volume = (w.0 != sound::NONE).then_some((w.0 as f32 / 1000.0, off));
                 self.bar.dirty = true;
                 self.panel.surface.dirty = true;
             }
@@ -2317,6 +2312,7 @@ impl App {
             }
             WM_STATUS => {
                 self.d.status = self.status_slot.lock().unwrap().clone();
+                self.wants.cover(&mut self.d.status, Instant::now());
                 if let Some(c) = self.d.status.accent {
                     draw::set_accent(c);
                     self.dirty_all();
@@ -2723,11 +2719,26 @@ impl App {
         if let Some(w) = self.submenu(now) {
             wait = wait.min(w);
         }
+        if let Some(c) = self.wants.step(now) {
+            let _ = self.status_tx.send(c);
+        } else if self.wants.late(now) {
+            self.d.status = self.status_slot.lock().unwrap().clone();
+            self.wants.cover(&mut self.d.status, now);
+            self.dirty_all();
+        }
+        if let Some(w) = self.wants.wait(now) {
+            wait = wait.min(w);
+        }
         self.away.step(now);
         if let Some(w) = self.away.wait(now) {
             wait = wait.min(w);
         }
 
+        for s in [&mut self.bar, &mut self.dock, &mut self.tip.surface, &mut self.panel.surface, &mut self.side.surface] {
+            if let Some(w) = s.settle() {
+                wait = wait.min(w);
+            }
+        }
         let mut moving = [false; 5];
         let r = self.reduced;
         let go = |s: &mut Spring, k: f32, d: f32, eps: f32| {
@@ -2821,6 +2832,7 @@ impl App {
         }
         for (n, i) in draw.iter().enumerate() {
             // Only the last one waits for the display.
+            watch::drew(*i);
             watch::at("picture", *i as u32);
             if let Err(e) = self.draw(*i, n + 1 == draw.len()) {
                 log(&format!("render {i}: {e}, restarting graphics"));

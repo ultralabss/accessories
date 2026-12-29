@@ -51,10 +51,11 @@ pointer is past the middle (`Pop::press`, `step` and `release`).
 
 ## Rules
 
-- Colour: `draw::accent()`, which follows Windows, and `draw::on_accent()` on top of it. No fixed blue.
+- Colour: `draw::accent()`, which follows Windows, and `draw::on_accent()` on top of it. What is switched on takes `draw::active()` and `draw::on_active()`: the same, but blue where Windows is set to a grey, as grey looks switched off.
 - Tiles have a radius of `ROUND` (18) and `GAP` (8) between them; panels have 24 to 28 and 12 of padding.
 - A click presses in and springs back past its size (stiffness 620, damping 17), as on the island.
 - Switching on: the accent colour is poured into the glass, which stays clear enough to see through. Arrows only on hover, fading slowly.
 - An icon that switches and a tile that opens are two buttons; the smaller one comes first in the
   list of places.
 - With animations off in Windows pass `reduced`, everything then jumps to its end.
+- Switches that Windows carries out slowly go through `bar/src/wants.rs`: the last click shows at once, Windows is asked after a pause of 300 ms, for one change at a time.

@@ -19,7 +19,7 @@ pub fn run(dir: &str) -> Result<()> {
         let mut g = Gfx::new(Target::Offscreen, w, h)?;
         g.set_background(&px);
         let media = Media { title: "Midnight City Lights".into(), artist: "Aurora Lane".into(), playing: true, duration: 214.0, position: 83.0, stamp: crate::media::unix_like_now(), ..Default::default() };
-        let mut d = Model { sk: true, time: "20:51".into(), date: "pondelok, 28. december".into(), battery: Some((76, false)), headset: None, mic: vec![], voice: 0.0, tip: false, tip_w: 0.0, roll: 0.0, sharing: false, vpn: vec![], vpn_tip: false, vpn_tip_w: 0.0, devices: vec![], shelf: Shelf::default(), volume: 0.62, muted: false, media: None, art: None, bars: [0.5, 0.9, 0.65, 1.0, 0.4], timer: None, glass: true, stopwatch: None, load: crate::system::Load { cpu: 0.27, gpu: Some(0.82), cpu_temp: Some(54.0), gpu_temp: Some(78.0), ghz: Some(4.24), ram: 0.61, ram_used: 10_300_000_000, disk: 0.43, disk_free: 530_000_000_000, down: 3_400_000.0, up: 182_000.0 }, alarms: vec![], setting: (7, 0), ring: "Budík 07:00".into() };
+        let mut d = Model { sk: true, time: "20:51".into(), date: "pondelok, 28. december".into(), battery: Some((76, false)), headset: None, mic: vec![], voice: 0.0, tip: false, tip_w: 0.0, roll: 0.0, sharing: false, vpn: vec![], vpn_time: vec![], vpn_turn: 0.0, vpn_tip: false, vpn_tip_w: 0.0, devices: vec![], shelf: Shelf::default(), volume: 0.62, muted: false, media: None, art: None, bars: [0.5, 0.9, 0.65, 1.0, 0.4], timer: None, glass: true, stopwatch: None, load: crate::system::Load { cpu: 0.27, gpu: Some(0.82), cpu_temp: Some(54.0), gpu_temp: Some(78.0), ghz: Some(4.24), ram: 0.61, ram_used: 10_300_000_000, disk: 0.43, disk_free: 530_000_000_000, down: 3_400_000.0, up: 182_000.0 }, alarms: vec![], setting: (7, 0), ring: "Budík 07:00".into() };
         let cases = [
             ("idle", Mode::Compact, false, false),
             ("music", Mode::Compact, true, false),
@@ -75,6 +75,8 @@ pub fn run(dir: &str) -> Result<()> {
             ("vpn-mic-hs", Mode::Compact, true, false),
             ("vpn-half", Mode::Compact, true, false),
             ("vpn-vtip", Mode::Compact, true, false),
+            ("vpn-vtip-share", Mode::Compact, true, false),
+            ("share-timer", Mode::Compact, true, true),
             ("att-vpn-share-mic", Mode::Compact, true, false),
             ("vpn-share-mic-main", Mode::Main, true, false),
             ("many-vpn-mic", Mode::Main, true, false),
@@ -121,7 +123,9 @@ pub fn run(dir: &str) -> Result<()> {
             d.voice = name.contains("mic-on") as u8 as f32;
             (d.tip, d.sharing) = (name.contains("tip"), name.contains("share"));
             d.tip_w = tip_width(&g, &d);
-            d.vpn = if name.contains("vpn") { vec!["Praca".into()] } else { vec![] };
+            d.vpn = if name.contains("vpn") { if name.contains("vtip") || name.starts_with("many") { vec!["ultralabs-mgmt".into(), "Domov".into()] } else { vec!["Praca".into()] } } else { vec![] };
+            d.vpn_time = d.vpn.iter().enumerate().map(|(i, _)| ["23 h 48 min", "12 min"][i].into()).collect();
+            d.vpn_turn = if name == "many-vpn-mic-end" { 1.0 } else { 0.0 };
             d.vpn_tip = name.contains("vtip");
             d.tip &= !d.vpn_tip;
             d.vpn_tip_w = vpn_tip_width(&g, &d);
