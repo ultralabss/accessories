@@ -93,7 +93,8 @@ fn locate() -> Result<(f64, f64)> {
         return Err(E_ACCESSDENIED.into());
     }
     let g = Geolocator::new()?;
-    g.SetDesiredAccuracyInMeters(&windows::Foundation::PropertyValue::CreateUInt32(5000)?.cast()?)?;
+    let near: windows::Foundation::IReference<u32> = windows::Foundation::PropertyValue::CreateUInt32(5000)?.cast()?;
+    g.SetDesiredAccuracyInMeters(&near)?;
     let p = g.GetGeopositionAsync()?.join()?.Coordinate()?.Point()?.Position()?;
     Ok((p.Latitude, p.Longitude))
 }

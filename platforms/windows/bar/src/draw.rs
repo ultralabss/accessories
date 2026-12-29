@@ -93,8 +93,6 @@ enum Seg {
     Move(f32, f32),
     Line(f32, f32),
     Cubic([f32; 6]),
-    /// radii, large arc, sweep, end
-    Arc(f32, f32, bool, bool, f32, f32),
     Close,
 }
 
@@ -176,8 +174,9 @@ fn parse(d: &str) -> Vec<Seg> {
             b'A' => {
                 let (rx, ry, _) = (num(b, &mut i), num(b, &mut i), num(b, &mut i));
                 let (large, sweep) = (flag(b, &mut i), flag(b, &mut i));
-                p = (o.0 + num(b, &mut i), o.1 + num(b, &mut i));
-                out.push(Seg::Arc(rx, ry, large, sweep, p.0, p.1));
+                let to = (o.0 + num(b, &mut i), o.1 + num(b, &mut i));
+                arc(p, (rx, ry), large, sweep, to, &mut out);
+                p = to;
             }
             b'Z' => {
                 p = start;
@@ -189,6 +188,36 @@ fn parse(d: &str) -> Vec<Seg> {
             out.push(Seg::Line(p.0, p.1));
         }
         ctrl = next;
+    }
+}
+
+/// An SVG arc without rotation as curves of at most a quarter turn each.
+fn arc(p: (f32, f32), r: (f32, f32), large: bool, sweep: bool, to: (f32, f32), out: &mut Vec<Seg>) {
+    let (hx, hy) = ((p.0 - to.0) / 2.0, (p.1 - to.1) / 2.0);
+    // Radii too small for the distance grow until they fit.
+    let l = ((hx / r.0).powi(2) + (hy / r.1).powi(2)).sqrt().max(1.0);
+    let (rx, ry) = (r.0 * l, r.1 * l);
+    let q = (hx / rx).powi(2) + (hy / ry).powi(2);
+    let k = ((1.0 - q).max(0.0) / q.max(1e-9)).sqrt() * if large == sweep { -1.0 } else { 1.0 };
+    let (ux, uy) = (k * rx * hy / ry, -k * ry * hx / rx);
+    let c = (ux + (p.0 + to.0) / 2.0, uy + (p.1 + to.1) / 2.0);
+    let angle = |x: f32, y: f32| ((y - c.1) / ry).atan2((x - c.0) / rx);
+    let (from, mut turn) = (angle(p.0, p.1), angle(to.0, to.1) - angle(p.0, p.1));
+    let full = std::f32::consts::TAU;
+    if sweep && turn < 0.0 {
+        turn += full;
+    } else if !sweep && turn > 0.0 {
+        turn -= full;
+    }
+    let n = (turn.abs() / std::f32::consts::FRAC_PI_2 - 0.001).ceil().max(1.0);
+    let d = turn / n;
+    let h = 4.0 / 3.0 * (d / 4.0).tan();
+    for i in 0..n as u32 {
+        let (a, b) = (from + d * i as f32, from + d * (i + 1) as f32);
+        let at = |t: f32, u: f32| (c.0 + rx * (t.cos() - u * t.sin()), c.1 + ry * (t.sin() + u * t.cos()));
+        let (one, two) = (at(a, h), at(b, -h));
+        let end = if i as f32 + 1.0 == n { to } else { at(b, 0.0) };
+        out.push(Seg::Cubic([one.0, one.1, two.0, two.1, end.0, end.1]));
     }
 }
 
@@ -209,13 +238,6 @@ fn geometry(d2d: &ID2D1DeviceContext, d: &str) -> Result<ID2D1PathGeometry> {
                 }
                 Seg::Line(x, y) => s.AddLine(v(x, y)),
                 Seg::Cubic(c) => s.AddBezier(&D2D1_BEZIER_SEGMENT { point1: v(c[0], c[1]), point2: v(c[2], c[3]), point3: v(c[4], c[5]) }),
-                Seg::Arc(rx, ry, large, sweep, x, y) => s.AddArc(&D2D1_ARC_SEGMENT {
-                    point: v(x, y),
-                    size: D2D_SIZE_F { width: rx, height: ry },
-                    rotationAngle: 0.0,
-                    sweepDirection: if sweep { D2D1_SWEEP_DIRECTION_CLOCKWISE } else { D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE },
-                    arcSize: if large { D2D1_ARC_SIZE_LARGE } else { D2D1_ARC_SIZE_SMALL },
-                }),
                 Seg::Close => {
                     if open {
                         s.EndFigure(D2D1_FIGURE_END_CLOSED);
@@ -276,7 +298,12 @@ mod tests {
     fn paths() {
         assert_eq!(parse("m2 2 20 20"), [Seg::Move(2.0, 2.0), Seg::Line(22.0, 22.0)]);
         // Packed numbers and arc flags.
-        assert_eq!(parse("M14 17a2 2 0 013-1.5"), [Seg::Move(14.0, 17.0), Seg::Arc(2.0, 2.0, false, true, 17.0, 15.5)]);
+        assert!(matches!(parse("M14 17a2 2 0 013-1.5")[..], [Seg::Move(..), .., Seg::Cubic([.., x, y])] if (x, y) == (17.0, 15.5)));
+        // Half a circle over the top: its middle is the highest point.
+        match parse("M4 12a8 8 0 0 1 16 0")[..] {
+            [_, Seg::Cubic(a), Seg::Cubic(b)] => assert!((a[4] - 12.0).abs() < 0.01 && (a[5] - 4.0).abs() < 0.01 && b[4] == 20.0),
+            _ => panic!(),
+        }
         assert_eq!(parse("M1.5.5-1 2"), [Seg::Move(1.5, 0.5), Seg::Line(-1.0, 2.0)]);
         assert_eq!(parse("M1 1h2v2z"), [Seg::Move(1.0, 1.0), Seg::Line(3.0, 1.0), Seg::Line(3.0, 3.0), Seg::Close]);
         assert_eq!(parse("M0 0c1 0 2 1 2 2s1 2 2 2")[2], Seg::Cubic([2.0, 3.0, 3.0, 4.0, 4.0, 4.0]));

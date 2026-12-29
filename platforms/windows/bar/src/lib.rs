@@ -1,0 +1,1880 @@
+//! Ultra Bar: a dock and a top bar for Windows 11 in the style of the Ultra Island.
+#![allow(clippy::too_many_arguments)]
+
+mod apps;
+#[allow(dead_code)]
+#[path = "../../island/src/audio.rs"]
+mod audio;
+mod bar;
+mod block;
+#[path = "../../island/src/capture.rs"]
+mod capture;
+mod config;
+mod dock;
+mod draw;
+#[allow(dead_code)]
+#[path = "../../island/src/gfx.rs"]
+mod gfx;
+mod icons;
+mod pop;
+#[cfg(feature = "shots")]
+mod shots;
+#[path = "../../island/src/snap.rs"]
+mod snap;
+mod status;
+mod surface;
+mod taskbar;
+mod tray;
+mod weather;
+
+use apps::Apps;
+use bar::{Form, Hit, Layout};
+use config::{Config, Edge, Place};
+use dock::{Cell, Kind, Lens, Stand};
+use draw::Spring;
+use pop::{Act, Content, Dir, Pop};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, VecDeque},
+    io::Write,
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc::Sender,
+    },
+    time::{Duration, Instant},
+};
+use surface::{height, width, Shape, Surface};
+use windows::{
+    core::*,
+    Win32::{
+        Foundation::*,
+        Globalization::*,
+        Graphics::{Dwm::DwmFlush, Gdi::*},
+        System::{LibraryLoader::GetModuleHandleW, Ole::OleInitialize, Shutdown::LockWorkStation, Threading::*},
+        UI::{Accessibility::*, Controls::WM_MOUSELEAVE, HiDpi::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
+    },
+};
+
+/// `WM_CLOSE` to a window of this class quits the program and brings the taskbar back.
+pub const CLASS: PCWSTR = w!("UltraBarInput");
+
+const WM_BACKGROUND: u32 = WM_APP + 1;
+const WM_VOLUME: u32 = WM_APP + 2;
+const WM_AUDIODEV: u32 = WM_APP + 3;
+const WM_TRAYICONS: u32 = WM_APP + 4;
+const WM_ICON: u32 = WM_APP + 5;
+const WM_STATUS: u32 = WM_APP + 6;
+const WM_WEATHER: u32 = WM_APP + 7;
+const WM_APPBAR: u32 = WM_APP + 8;
+
+pub fn data_dir() -> PathBuf {
+    let d = PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("Ultra Accessories");
+    let _ = std::fs::create_dir_all(&d);
+    d
+}
+pub fn log(s: &str) {
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(data_dir().join("bar.log")) {
+        let _ = writeln!(f, "{s}");
+    }
+}
+pub fn taskbar_created() -> u32 {
+    static ID: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *ID.get_or_init(|| unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) })
+}
+
+static SLOVAK: AtomicBool = AtomicBool::new(false);
+pub fn slovak() -> bool {
+    SLOVAK.load(Ordering::Relaxed)
+}
+fn set_language(lang: &str) {
+    let mut b = [0u16; 85];
+    unsafe { GetUserDefaultLocaleName(&mut b) };
+    let sk = match lang {
+        "sk" => true,
+        "en" => false,
+        _ => b[0] == b's' as u16 && b[1] == b'k' as u16,
+    };
+    SLOVAK.store(sk, Ordering::Relaxed);
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Win {
+    Bar,
+    Dock,
+    Tip,
+    Panel,
+}
+// Window procedures only queue; the main loop owns all state, so nested messages never re-enter it.
+enum Event {
+    Input(Win, u32, WPARAM, LPARAM),
+    Thumb(isize, u32, LPARAM),
+    Window(u32, isize),
+    Shot,
+}
+thread_local! {
+    static EVENTS: RefCell<VecDeque<Event>> = const { RefCell::new(VecDeque::new()) };
+    static INPUTS: RefCell<Vec<(isize, Win)>> = const { RefCell::new(vec![]) };
+}
+fn push(e: Event) {
+    EVENTS.with_borrow_mut(|q| q.push_back(e));
+}
+
+extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if let Some(win) = INPUTS.with_borrow(|i| i.iter().find(|i| i.0 == h.0 as isize).map(|i| i.1)) {
+        match m {
+            WM_MOUSEMOVE | WM_MOUSELEAVE | WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP | WM_MOUSEWHEEL | WM_DISPLAYCHANGE | WM_DPICHANGED | WM_TIMECHANGE | WM_BACKGROUND..=WM_APPBAR => {
+                push(Event::Input(win, m, w, l));
+                return LRESULT(0);
+            }
+            WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as _),
+            WM_INPUT => {
+                if snap::is_shot(l) {
+                    push(Event::Shot);
+                }
+            }
+            WM_CLOSE => {
+                unsafe { PostQuitMessage(0) };
+                return LRESULT(0);
+            }
+            WM_ENDSESSION if w.0 != 0 => {
+                // The process ends when this returns, so the taskbar has to be back by then.
+                if win == Win::Bar {
+                    tray::stop();
+                    taskbar::restore();
+                }
+                return LRESULT(0);
+            }
+            _ if win == Win::Bar && (m == taskbar_created() || m == config::changed_message()) => push(Event::Input(win, m, w, l)),
+            _ => {}
+        }
+    }
+    unsafe { DefWindowProcW(h, m, w, l) }
+}
+extern "system" fn thumbproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    match m {
+        WM_MOUSEMOVE | WM_MOUSELEAVE | WM_LBUTTONUP | WM_MBUTTONUP => {
+            push(Event::Thumb(h.0 as isize, m, l));
+            LRESULT(0)
+        }
+        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as _),
+        WM_CLOSE => LRESULT(0),
+        _ => unsafe { DefWindowProcW(h, m, w, l) },
+    }
+}
+extern "system" fn winevent(_: HWINEVENTHOOK, e: u32, h: HWND, object: i32, child: i32, _: u32, _: u32) {
+    if object != OBJID_WINDOW.0 || child != 0 || h.is_invalid() {
+        return;
+    }
+    // Controls inside windows come and go all the time.
+    if e >= EVENT_OBJECT_CREATE && unsafe { GetWindowLongW(h, GWL_STYLE) } as u32 & WS_CHILD.0 != 0 {
+        return;
+    }
+    push(Event::Window(e, h.0 as isize));
+}
+
+fn date_time(format: &str) -> (String, String) {
+    let mut b = [0u16; 96];
+    let text = |b: &[u16], n: i32| String::from_utf16_lossy(&b[..(n - 1).max(0) as usize]);
+    unsafe {
+        let locale = if slovak() { w!("sk-SK") } else { w!("en-GB") };
+        let n = GetDateFormatEx(locale, ENUM_DATE_FORMATS_FLAGS(0), None, &HSTRING::from(format), Some(&mut b), PCWSTR::null());
+        let d = text(&b, n);
+        let n = GetTimeFormatEx(locale, TIME_FORMAT_FLAGS(0), None, w!("HH:mm"), Some(&mut b));
+        let mut c = d.chars();
+        // Day names start in lower case in Slovak, a label does not.
+        (c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect()), text(&b, n))
+    }
+}
+
+/// The primary monitor.
+#[derive(Clone, Copy, PartialEq)]
+struct Screen {
+    m: RECT,
+    s: f32,
+}
+impl Screen {
+    fn read() -> Screen {
+        unsafe {
+            let mon = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
+            let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+            let _ = GetMonitorInfoW(mon, &mut mi);
+            let (mut x, mut y) = (96, 96);
+            let _ = GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut x, &mut y);
+            Screen { m: mi.rcMonitor, s: x as f32 / 96.0 }
+        }
+    }
+    fn w(&self) -> f32 {
+        width(self.m) as f32 / self.s
+    }
+    fn h(&self) -> f32 {
+        height(self.m) as f32 / self.s
+    }
+    /// A strip `depth` dips deep along one edge.
+    fn along(&self, e: Edge, depth: f32) -> RECT {
+        let d = (depth * self.s).ceil() as i32;
+        match e {
+            Edge::Bottom => RECT { top: self.m.bottom - d.min(height(self.m)), ..self.m },
+            Edge::Left => RECT { right: self.m.left + d, ..self.m },
+            Edge::Right => RECT { left: self.m.right - d, ..self.m },
+        }
+    }
+    fn top(&self, from: f32, depth: f32) -> RECT {
+        RECT { left: self.m.left + (from * self.s) as i32, bottom: self.m.top + (depth * self.s).ceil() as i32, ..self.m }
+    }
+}
+
+/// Space between the upper edge and a floating bubble; the island uses the same.
+const TOP: f32 = 8.0;
+/// Where the part of the bar's window begins, right of the middle of the screen.
+const HALF: f32 = 40.0;
+
+/// What the pointer holds.
+enum Hold {
+    None,
+    Cell { i: usize, from: (f32, f32), moved: bool },
+    /// Resizing by the divider: size and pointer distance at the start.
+    Divider { size: f32, from: f32 },
+}
+
+struct App {
+    cfg: Config,
+    screen: Screen,
+    bar: Surface,
+    bar_in: HWND,
+    dock: Surface,
+    dock_in: HWND,
+    /// Names and previews at the dock, panels at the bar.
+    tip: Pop,
+    panel: Pop,
+    d: bar::Model,
+    layout: Layout,
+    bar_x: Spring,
+    bar_len: Spring,
+    bar_show: Spring,
+    hot: Option<(Hit, Spring)>,
+    pressed: Option<Hit>,
+    bar_since: Option<Instant>,
+
+    apps: Apps,
+    cells: Vec<Cell>,
+    size: f32,
+    dock_len: Spring,
+    dock_mid: Spring,
+    dock_show: Spring,
+    zoom: Spring,
+    pointer: (f32, f32),
+    over_dock: bool,
+    over: Option<(String, Instant)>,
+    left_at: Option<Instant>,
+    hold: Hold,
+    started: HashMap<String, Instant>,
+    recent: Vec<isize>,
+    icons: HashMap<String, apps::Pixels>,
+    icon_slot: apps::IconSlot,
+    icon_tx: Sender<String>,
+    asked: Vec<String>,
+
+    audio: Option<audio::Audio>,
+    status_slot: status::Slot,
+    status_tx: Sender<status::Cmd>,
+    weather_slot: weather::Slot,
+    weather_tx: Sender<weather::Order>,
+    strips: [taskbar::Strip; 2],
+    hooks: Vec<HWINEVENTHOOK>,
+    island: Option<(isize, HWINEVENTHOOK)>,
+    real_taskbar: isize,
+    refresh_at: Option<Instant>,
+    push_at: Option<(Instant, isize, bool)>,
+    fullscreen: bool,
+    exposed: Option<Instant>,
+    reduced: bool,
+    slow: Instant,
+    last: Instant,
+}
+
+impl App {
+    fn new(w: [HWND; 8]) -> Result<App> {
+        let [bar, bar_in, dock, dock_in, tip, tip_in, panel, panel_in] = w;
+        let cfg = Config::load();
+        set_language(&cfg.lang);
+        let mut anim = BOOL(1);
+        let _ = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut anim as *mut _ as _), Default::default()) };
+        let icon_slot = apps::IconSlot::default();
+        let status_slot = status::Slot::default();
+        let weather_slot = weather::Slot::default();
+        let mut a = App {
+            screen: Screen::read(),
+            bar: Surface::new(bar),
+            bar_in,
+            dock: Surface::new(dock),
+            dock_in,
+            tip: Pop::new(tip, tip_in),
+            panel: Pop::new(panel, panel_in),
+            d: bar::Model { sk: slovak(), open: cfg.tray_open, battery: status::battery(), lang: status::language(), ..Default::default() },
+            layout: Layout { size: (0.0, bar::LINE), items: vec![] },
+            bar_x: Spring::at(0.0),
+            bar_len: Spring::at(0.0),
+            bar_show: Spring::at(0.0),
+            hot: None,
+            pressed: None,
+            bar_since: None,
+            apps: Apps::load(),
+            cells: vec![],
+            size: cfg.size,
+            dock_len: Spring::at(0.0),
+            dock_mid: Spring::at(0.0),
+            dock_show: Spring::at(0.0),
+            zoom: Spring::at(0.0),
+            pointer: (0.0, 0.0),
+            over_dock: false,
+            over: None,
+            left_at: None,
+            hold: Hold::None,
+            started: Default::default(),
+            recent: vec![],
+            icons: Default::default(),
+            icon_tx: apps::icon_loader(bar_in, WM_ICON, icon_slot.clone()),
+            icon_slot,
+            asked: vec![],
+            audio: audio::Audio::new(bar_in, WM_VOLUME, WM_AUDIODEV).map_err(|e| log(&format!("audio: {e}"))).ok(),
+            status_tx: status::start(bar_in, WM_STATUS, status_slot.clone()),
+            status_slot,
+            weather_tx: weather::start(bar_in, WM_WEATHER, weather_slot.clone()),
+            weather_slot,
+            strips: [taskbar::Strip::new(bar_in, WM_APPBAR), taskbar::Strip::new(dock_in, WM_APPBAR)],
+            hooks: vec![],
+            island: None,
+            real_taskbar: 0,
+            refresh_at: None,
+            push_at: None,
+            fullscreen: false,
+            exposed: None,
+            reduced: !anim.as_bool(),
+            slow: Instant::now(),
+            last: Instant::now(),
+            cfg,
+        };
+        a.d.volume = a.audio.as_ref().and_then(|a| a.volume());
+        a.order_weather();
+        a.watch_windows();
+        a.apps.refresh();
+        a.sync_cells(true);
+        a.taskbar_mode();
+        a.arrange_all()?;
+        a.apply_style();
+        Ok(a)
+    }
+
+    // --- settings and layout
+
+    fn hidden(&self) -> bool {
+        self.fullscreen && self.cfg.fullscreen_hide
+    }
+    fn bar_on(&self) -> bool {
+        self.cfg.bar && !self.hidden()
+    }
+    fn dock_on(&self) -> bool {
+        self.cfg.dock && !self.hidden()
+    }
+    fn form(&self) -> Form {
+        match (self.cfg.place, self.cfg.edge) {
+            (Place::Dock, Edge::Bottom) => Form::Row(self.size + dock::PAD * 2.0),
+            (Place::Dock, _) => Form::Column((self.size + dock::PAD * 2.0).max(58.0)),
+            _ => Form::Line,
+        }
+    }
+    fn vertical(&self) -> bool {
+        self.cfg.edge != Edge::Bottom
+    }
+    /// Length of the screen edge the dock stands on.
+    fn edge_len(&self) -> f32 {
+        if self.vertical() { self.screen.h() } else { self.screen.w() }
+    }
+    fn top(&self) -> f32 {
+        if self.cfg.attached { 0.0 } else { TOP }
+    }
+    fn dock_reach(&self) -> f32 {
+        dock::GAP + self.size + dock::PAD * 2.0
+    }
+    fn dock_depth(&self) -> f32 {
+        // Enough for the largest size, so dragging the divider needs no new window.
+        dock::GAP + dock::PAD * 2.0 + config::SIZES.1 * (1.0 + dock::GROW) + 24.0
+    }
+    fn stand(&self) -> Stand {
+        Stand { edge: self.cfg.edge, mid: self.dock_mid.x, depth: self.dock_depth(), size: self.size }
+    }
+
+    /// Windows, reserved strips and capture, after anything that changes where things are.
+    fn arrange_all(&mut self) -> Result<()> {
+        let sc = self.screen;
+        self.fit();
+        let depth = self.dock_depth();
+        let pop_room = 340.0 + Pop::margin();
+        let (bar_area, panel_area) = if self.cfg.place == Place::Dock {
+            (sc.along(self.cfg.edge, depth), sc.along(self.cfg.edge, depth + pop_room))
+        } else {
+            (sc.top(sc.w() / 2.0 + HALF, TOP + bar::LINE + 24.0), sc.top(sc.w() / 2.0 + HALF, TOP + bar::LINE + pop_room))
+        };
+        if self.cfg.bar {
+            self.bar.place(bar_area, sc.s)?;
+            self.panel.surface.place(panel_area, sc.s)?;
+        }
+        if self.cfg.dock {
+            self.dock.place(sc.along(self.cfg.edge, depth), sc.s)?;
+            self.tip.surface.place(sc.along(self.cfg.edge, depth + 170.0 + if self.vertical() { 740.0 } else { 0.0 }), sc.s)?;
+        }
+        self.relayout();
+        self.show_windows();
+        self.reserve();
+        self.follow_island();
+        Ok(())
+    }
+
+    fn reserve(&mut self) {
+        let sc = self.screen;
+        // A game in full screen does not need the strips moved, so they stay as they are.
+        let top = (self.cfg.bar && self.cfg.place != Place::Dock).then(|| (ABE_TOP, sc.top(0.0, self.top() + bar::LINE + 4.0)));
+        let reach = self.dock_reach().max(if let Form::Column(t) = self.form() { dock::GAP + t } else { 0.0 }) + 4.0;
+        let edge = match self.cfg.edge {
+            Edge::Bottom => ABE_BOTTOM,
+            Edge::Left => ABE_LEFT,
+            Edge::Right => ABE_RIGHT,
+        };
+        let side = self.cfg.dock.then(|| (edge, sc.along(self.cfg.edge, reach)));
+        self.strips[0].set(top);
+        self.strips[1].set(side);
+    }
+
+    /// Screen without the strips.
+    fn free(&self) -> RECT {
+        let mut r = self.screen.m;
+        let px = |d: f32| (d * self.screen.s).ceil() as i32;
+        if self.cfg.bar && self.cfg.place != Place::Dock {
+            r.top += px(self.top() + bar::LINE + 4.0);
+        }
+        // Beside a dock on the left or right only maximized windows keep their distance.
+        if self.cfg.dock && self.cfg.edge == Edge::Bottom {
+            r.bottom -= px(self.dock_reach() + 4.0);
+        }
+        r
+    }
+
+    fn show_windows(&mut self) {
+        let on = [(self.bar.hwnd, self.bar_on()), (self.bar_in, self.bar_on()), (self.dock.hwnd, self.dock_on()), (self.dock_in, self.dock_on()), (self.tip.surface.hwnd, self.dock_on()), (self.panel.surface.hwnd, self.bar_on())];
+        for (h, on) in on {
+            let _ = unsafe { ShowWindow(h, if on { SW_SHOWNOACTIVATE } else { SW_HIDE }) };
+        }
+        if self.hidden() {
+            self.tip.close();
+            self.panel.close();
+        }
+        self.bar_show.aim(self.bar_on() as u8 as f32, 2.0);
+        self.dock_show.aim(self.dock_on() as u8 as f32, 2.0);
+    }
+
+    /// Glass reads the desktop, so its own windows must be left out of the picture.
+    fn apply_style(&mut self) {
+        self.exposed = None;
+        capture::stop();
+        let mode = if self.cfg.glass { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE };
+        let ok = self.affinity(mode);
+        if !self.cfg.glass {
+            for s in [&mut self.bar, &mut self.dock, &mut self.tip.surface, &mut self.panel.surface] {
+                s.light.to = 0.0;
+            }
+        } else if !ok {
+            log("windows cannot be excluded from capture, glass runs without refraction");
+        } else if !self.hidden() && (self.cfg.bar || self.cfg.dock) {
+            for _ in 0..2 {
+                let _ = unsafe { DwmFlush() };
+            }
+            let all = [&self.bar, &self.dock, &self.tip.surface, &self.panel.surface];
+            // Unused ones have no size; a harmless corner stands in, their bit is never set.
+            let spare = RECT { left: self.screen.m.left, top: self.screen.m.top, right: self.screen.m.left + 1, bottom: self.screen.m.top + 1 };
+            let areas = all.iter().map(|s| (if s.ink.is_some() { s.area } else { spare }, s.slot.clone())).collect();
+            self.capture_mask();
+            capture::start(self.bar_in, WM_BACKGROUND, areas);
+        }
+        self.dirty_all();
+    }
+    fn affinity(&self, mode: WINDOW_DISPLAY_AFFINITY) -> bool {
+        [self.bar.hwnd, self.dock.hwnd, self.tip.surface.hwnd, self.panel.surface.hwnd].into_iter().all(|h| unsafe { SetWindowDisplayAffinity(h, mode) }.is_ok())
+    }
+    fn capture_mask(&self) {
+        let on = [self.bar_on(), self.dock_on(), self.dock_on() && self.tip.visible(), self.bar_on() && self.panel.visible()];
+        capture::set_active(on.iter().enumerate().map(|(i, b)| (*b as u32) << i).sum());
+    }
+    /// A screenshot is being taken: be visible in it.
+    fn expose(&mut self) {
+        if self.cfg.glass && !self.hidden() {
+            capture::stop();
+            self.affinity(WDA_NONE);
+            self.exposed = Some(Instant::now() + Duration::from_secs_f32(snap::SECONDS));
+        }
+    }
+    fn dirty_all(&mut self) {
+        for s in [&mut self.bar, &mut self.dock, &mut self.tip.surface, &mut self.panel.surface] {
+            s.dirty = true;
+        }
+    }
+
+    fn reload(&mut self) -> Result<()> {
+        let new = Config::load();
+        let old = std::mem::replace(&mut self.cfg, new.clone());
+        if new == old {
+            return Ok(());
+        }
+        set_language(&new.lang);
+        self.d.sk = slovak();
+        self.d.open = new.tray_open;
+        self.size = new.size;
+        if (new.weather, new.weather_place) != (old.weather, old.weather_place) {
+            self.order_weather();
+        }
+        let moved = (new.edge, new.place, new.dock, new.bar, new.attached) != (old.edge, old.place, old.dock, old.bar, old.attached);
+        if moved {
+            self.tip.close();
+            self.panel.close();
+            if (new.place == Place::Dock) != (old.place == Place::Dock) || new.edge != old.edge {
+                // Grows again at its new place.
+                self.bar_show = Spring::at(0.0);
+                self.dock_show = Spring::at(0.0);
+            }
+        }
+        if (new.hide_taskbar, new.dock) != (old.hide_taskbar, old.dock) {
+            self.taskbar_mode();
+        }
+        self.sync_cells(false);
+        self.arrange_all()?;
+        if moved || new.glass != old.glass || new.fullscreen_hide != old.fullscreen_hide {
+            self.apply_style();
+        }
+        self.dirty_all();
+        Ok(())
+    }
+
+    /// The Windows taskbar may go only while there is a dock to replace it.
+    fn taskbar_mode(&mut self) {
+        if self.cfg.dock && self.cfg.hide_taskbar {
+            taskbar::hide();
+        } else {
+            taskbar::restore();
+        }
+        self.real_taskbar = taskbar::real().map_or(0, |h| h.0 as isize);
+    }
+
+    fn order_weather(&mut self) {
+        self.d.weather = self.cfg.weather.then(|| self.weather_slot.lock().unwrap().clone());
+        let _ = self.weather_tx.send(self.cfg.weather.then_some(self.cfg.weather_place));
+    }
+
+    /// Follows the island only while the bar stands next to it.
+    fn follow_island(&mut self) {
+        let want = (self.cfg.bar && self.cfg.place == Place::Island).then(|| unsafe { FindWindowW(w!("UltraIslandInput"), None) }.ok()).flatten().map(|h| h.0 as isize);
+        if self.island.map(|i| i.0) != want {
+            unsafe {
+                if let Some((_, k)) = self.island.take() {
+                    let _ = UnhookWinEvent(k);
+                }
+                if let Some(h) = want {
+                    let mut pid = 0;
+                    let tid = GetWindowThreadProcessId(HWND(h as _), Some(&mut pid));
+                    let k = SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, None, Some(winevent), pid, tid, WINEVENT_OUTOFCONTEXT);
+                    self.island = Some((h, k));
+                }
+            }
+            self.relayout();
+        }
+    }
+
+    fn fit(&mut self) {
+        let icons = self.cells.iter().filter(|c| c.grow.to > 0.0 && c.kind != Kind::Divider).count();
+        let dividers = self.cells.iter().filter(|c| c.kind == Kind::Divider).count();
+        let bar = if self.cfg.bar && self.cfg.place == Place::Dock { self.bar_len.to + dock::GAP } else { 0.0 };
+        // A vertical dock keeps clear of the bar at the top.
+        let corner = if self.vertical() && self.cfg.place != Place::Dock { 2.0 * (TOP + bar::LINE + 8.0) } else { 0.0 };
+        let want = if let Hold::Divider { .. } = self.hold { self.size } else { self.cfg.size };
+        self.size = dock::fit(want, icons, dividers, self.edge_len() - bar - corner - 24.0 - if self.cfg.zoom { dock::swell(want) } else { 0.0 });
+    }
+
+    /// Resting places of the dock and the bar.
+    fn relayout(&mut self) {
+        let size = self.size;
+        self.relayout_once();
+        // Beside the dock, the bar's shape depends on the icon size and the other way round.
+        if size != self.size && self.cfg.place == Place::Dock {
+            self.relayout_once();
+        }
+    }
+
+    fn relayout_once(&mut self) {
+        let form = self.form();
+        let half = self.screen.w() / 2.0;
+        let max = match form {
+            // The resting island with its side bubble stays free; an open one lies above.
+            Form::Line if self.cfg.place == Place::Corner => half - 150.0,
+            Form::Line => half - HALF - 60.0,
+            Form::Row(_) => half * 0.9,
+            Form::Column(_) => self.screen.h() * 0.5,
+        };
+        if let Some(ink) = &self.bar.ink {
+            self.layout = bar::layout(&self.d, form, max, |s, z, b| ink.g.text_width(s, z, b));
+        }
+        let long = if let Form::Column(_) = form { self.layout.size.1 } else { self.layout.size.0 };
+        let first = self.bar_len.x == 0.0 || self.bar_show.x == 0.0;
+        self.bar_len.to = long;
+        self.fit();
+        let len = dock::arrange(&mut self.cells, self.size, self.dock_len.x == 0.0);
+        let mid = self.edge_len() / 2.0;
+        let beside = self.cfg.bar && self.cfg.place == Place::Dock;
+        self.dock_len.to = len;
+        self.dock_mid.to = if beside { mid - (long + dock::GAP) / 2.0 } else { mid };
+        let snap_dock = self.dock_show.x == 0.0;
+        if snap_dock {
+            self.dock_len = Spring::at(self.dock_len.to);
+            self.dock_mid = Spring::at(self.dock_mid.to);
+        }
+        // Along the edge at the dock, else from the left side of the bar's window.
+        self.bar_x.to = match self.cfg.place {
+            Place::Dock => self.dock_mid.to + len / 2.0 + dock::GAP,
+            Place::Corner => half - HALF - 8.0 - long,
+            Place::Island => {
+                let right = self.island.and_then(|(h, _)| {
+                    let mut r = RECT::default();
+                    unsafe { GetWindowRect(HWND(h as _), &mut r) }.ok()?;
+                    Some((r.right - self.screen.m.left) as f32 / self.screen.s - half)
+                });
+                (right.unwrap_or(46.0) - HALF + 8.0).clamp(4.0, half - HALF - 8.0 - long)
+            }
+        };
+        if first {
+            self.bar_len = Spring::at(self.bar_len.to);
+            self.bar_x = Spring::at(self.bar_x.to);
+        }
+        self.bar.dirty = true;
+        self.dock.dirty = true;
+    }
+
+    /// Rectangle of the bar's bubble in its window.
+    fn bar_rect(&self, x: f32, len: f32) -> [f32; 4] {
+        match self.form() {
+            Form::Line => [x, self.top(), len, bar::LINE],
+            _ => {
+                let st = self.stand();
+                let thick = if let Form::Column(t) = self.form() { t } else { st.thick() };
+                let r = st.rect(x, x + len, dock::GAP, dock::GAP + thick);
+                // `rect` counts from the middle of the dock, `x` from the start of the edge.
+                if self.vertical() { [r[0], r[1] - st.mid, r[2], r[3]] } else { [r[0] - st.mid, r[1], r[2], r[3]] }
+            }
+        }
+    }
+
+    // --- programs
+
+    fn watch_windows(&mut self) {
+        let groups = [(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND), (EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND), (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND), (EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE), (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED)];
+        self.hooks = groups.iter().map(|(a, b)| unsafe { SetWinEventHook(*a, *b, None, Some(winevent), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS) }).collect();
+    }
+
+    /// Brings the places of the dock in line with the programs, keeping those that exist.
+    fn sync_cells(&mut self, first: bool) {
+        let front = self.front();
+        let mut old: Vec<Cell> = std::mem::take(&mut self.cells);
+        let mut want = vec![(Kind::Start, "start".to_string(), String::new())];
+        want.extend(self.apps.list.iter().enumerate().map(|(i, a)| (Kind::App(i), format!("{}|{}", a.id.aumid.as_deref().unwrap_or(""), a.id.exe).to_lowercase(), a.open.clone())));
+        want.push((Kind::Divider, "divider".into(), String::new()));
+        want.push((Kind::Bin, "bin".into(), "shell:RecycleBinFolder".into()));
+        let keys: Vec<String> = want.iter().map(|w| w.1.clone()).collect();
+        let mut out: Vec<Cell> = vec![];
+        for (kind, key, icon) in want {
+            // What disappears shrinks at its old place before the next one that stays.
+            while old.first().is_some_and(|c| !keys.contains(&c.key)) {
+                out.push(old.remove(0));
+            }
+            let mut c = match old.iter().position(|c| c.key == key) {
+                Some(i) => old.remove(i),
+                None => Cell::new(kind.clone(), key, icon.clone()),
+            };
+            c.kind = kind;
+            c.icon = icon;
+            c.grow.to = 1.0;
+            if first {
+                c.grow = Spring::at(1.0);
+            }
+            if let Kind::App(i) = c.kind {
+                let a = &self.apps.list[i];
+                if c.running == 0 && !a.windows.is_empty() {
+                    self.started.remove(&c.key);
+                }
+                c.running = a.windows.len();
+                c.active = a.windows.contains(&front);
+            }
+            if !c.icon.is_empty() && !self.asked.contains(&c.icon) {
+                self.asked.push(c.icon.clone());
+                let _ = self.icon_tx.send(c.icon.clone());
+            }
+            out.push(c);
+        }
+        for mut c in old {
+            c.grow.to = 0.0;
+            out.push(c);
+        }
+        for c in out.iter_mut().filter(|c| !keys.contains(&c.key)) {
+            c.grow.to = 0.0;
+            c.running = 0;
+        }
+        self.cells = out;
+        self.dock.dirty = true;
+    }
+
+    /// The window in front, as it appears in the list of programs.
+    fn front(&self) -> isize {
+        unsafe {
+            let h = GetForegroundWindow();
+            let r = GetAncestor(h, GA_ROOTOWNER);
+            if self.apps.list.iter().any(|a| a.windows.contains(&(h.0 as isize))) { h.0 as isize } else { r.0 as isize }
+        }
+    }
+
+    fn refresh_apps(&mut self) {
+        self.apps.refresh();
+        self.sync_cells(false);
+        self.relayout();
+    }
+
+    fn launch(&mut self, i: usize) {
+        apps::open(&self.apps.list[i].open);
+        if let Some(c) = self.cells.iter().find(|c| c.kind == Kind::App(i)) {
+            self.started.insert(c.key.clone(), Instant::now());
+        }
+    }
+
+    fn click(&mut self, i: usize) {
+        self.tip.close();
+        self.over = None;
+        match self.cells[i].kind {
+            Kind::Start => tray::keys(&[VK_LWIN]),
+            Kind::Bin => apps::open("shell:RecycleBinFolder"),
+            Kind::Divider => {}
+            Kind::App(n) => {
+                let w = self.apps.list[n].windows.clone();
+                let front = self.front();
+                match w.iter().position(|h| *h == front) {
+                    _ if w.is_empty() => self.launch(n),
+                    Some(_) if w.len() == 1 && !unsafe { IsIconic(HWND(w[0] as _)) }.as_bool() => apps::minimize(w[0]),
+                    // Several windows take turns.
+                    Some(k) => apps::activate(w[(k + 1) % w.len()]),
+                    None => {
+                        let last = self.recent.iter().find(|h| w.contains(h)).copied().unwrap_or(w[0]);
+                        apps::activate(last);
+                    }
+                }
+            }
+        }
+    }
+
+    // --- pointer
+
+    /// Pointer along the dock, measured from its middle, and distance from the screen edge.
+    fn along(&self) -> (f32, f32) {
+        let (x, y) = self.pointer;
+        match self.cfg.edge {
+            Edge::Bottom => (x - self.dock_mid.x, self.dock_depth() - y),
+            Edge::Left => (y - self.dock_mid.x, x),
+            Edge::Right => (y - self.dock_mid.x, self.dock_depth() - x),
+        }
+    }
+    fn lens(&self) -> Lens {
+        let holding = !matches!(self.hold, Hold::None);
+        dock::lens(&self.cells, self.size, self.dock_len.x, self.along().0, if holding { 0.0 } else { self.zoom.x.max(0.0) })
+    }
+    fn cell_at(&self, l: &Lens) -> Option<usize> {
+        let (p, far) = self.along();
+        self.cells.iter().enumerate().position(|(i, c)| {
+            let (at, k) = l.cells[i];
+            let half = if c.kind == Kind::Divider { 7.0 } else { self.size * k / 2.0 + 4.0 };
+            c.grow.to > 0.0 && (p - at).abs() <= half && far <= dock::GAP + dock::PAD + self.size * k + 6.0
+        })
+    }
+
+    fn dock_event(&mut self, m: u32, w: WPARAM) -> Result<()> {
+        match m {
+            WM_MOUSEMOVE => {
+                self.track(self.dock_in);
+                self.over_dock = true;
+                self.left_at = None;
+                self.zoom.aim(self.cfg.zoom as u8 as f32, 0.0);
+                let (p, far) = self.along();
+                match &mut self.hold {
+                    Hold::Cell { i, from, moved } => {
+                        let i = *i;
+                        let d = (self.pointer.0 - from.0).hypot(self.pointer.1 - from.1);
+                        if d > 7.0 && matches!(self.cells[i].kind, Kind::App(_)) {
+                            *moved = true;
+                        }
+                        if *moved {
+                            self.tip.close();
+                            self.drag_to(i, p);
+                        }
+                    }
+                    Hold::Divider { size, from } => {
+                        self.size = (*size + (far - *from)).clamp(config::SIZES.0, config::SIZES.1);
+                        self.relayout();
+                    }
+                    Hold::None => self.hover_dock(),
+                }
+                self.dock.dirty = true;
+            }
+            WM_MOUSELEAVE => {
+                self.over_dock = false;
+                self.over = None;
+                self.left_at = Some(Instant::now());
+                if matches!(self.hold, Hold::None) {
+                    self.zoom.aim(0.0, 0.0);
+                }
+                self.dock.dirty = true;
+            }
+            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+                if let Some(i) = self.cell_at(&self.lens()) {
+                    let far = self.along().1;
+                    self.hold = if self.cells[i].kind == Kind::Divider { Hold::Divider { size: self.size, from: far } } else { Hold::Cell { i, from: self.pointer, moved: false } };
+                    self.cells[i].press.aim(1.0, 0.0);
+                    unsafe { SetCapture(self.dock_in) };
+                    self.dock.dirty = true;
+                }
+            }
+            WM_LBUTTONUP => {
+                let _ = unsafe { ReleaseCapture() };
+                for c in &mut self.cells {
+                    // Swells past its size on release.
+                    c.press.aim(0.0, 0.0);
+                }
+                match std::mem::replace(&mut self.hold, Hold::None) {
+                    Hold::Cell { i, moved: false, .. } => {
+                        if self.cell_at(&self.lens()) == Some(i) {
+                            self.click(i);
+                        }
+                    }
+                    Hold::Cell { i, .. } => self.drop_cell(i),
+                    Hold::Divider { .. } => config::set("dock_size", &format!("{}", self.size.round())),
+                    Hold::None => {}
+                }
+                if !self.over_dock {
+                    self.zoom.aim(0.0, 0.0);
+                }
+                self.relayout();
+            }
+            WM_MBUTTONUP => {
+                if let Some(Kind::App(n)) = self.cell_at(&self.lens()).map(|i| self.cells[i].kind.clone()) {
+                    self.launch(n);
+                }
+            }
+            WM_MOUSEWHEEL if unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0 => {
+                let up = ((w.0 >> 16) as i16) > 0;
+                config::set("dock_size", &format!("{}", (self.cfg.size + if up { 4.0 } else { -4.0 }).clamp(config::SIZES.0, config::SIZES.1)));
+            }
+            WM_RBUTTONUP => {
+                self.tip.close();
+                self.over = None;
+                match self.cell_at(&self.lens()) {
+                    Some(i) if matches!(self.cells[i].kind, Kind::App(_)) => self.app_menu(i),
+                    _ => self.menu(),
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn drag_to(&mut self, i: usize, p: f32) {
+        let Kind::App(n) = self.cells[i].kind else { return };
+        let to = dock::slot(&self.cells, i, p);
+        if to != n {
+            let a = self.apps.list.remove(n);
+            self.apps.list.insert(to.min(self.apps.list.len()), a);
+            let key = self.cells[i].key.clone();
+            self.sync_cells(false);
+            self.relayout();
+            if let Hold::Cell { i, .. } = &mut self.hold {
+                *i = self.cells.iter().position(|c| c.key == key).unwrap_or(0);
+            }
+        }
+    }
+
+    fn drop_cell(&mut self, i: usize) {
+        let Kind::App(n) = self.cells[i].kind else { return };
+        let far = self.along().1;
+        if far > self.dock_reach() + self.size * 0.9 {
+            // Pulled out of the dock, as on a Mac.
+            self.apps.list[n].pinned = false;
+        } else if self.apps.list.iter().skip(n + 1).any(|a| a.pinned) {
+            // Put among the kept ones, so it is kept too.
+            self.apps.list[n].pinned = true;
+        }
+        self.keep_order();
+    }
+
+    /// Kept programs first, then the others, and saves.
+    fn keep_order(&mut self) {
+        self.apps.list.sort_by_key(|a| !a.pinned);
+        self.apps.save();
+        self.refresh_apps();
+    }
+
+    fn hover_dock(&mut self) {
+        let l = self.lens();
+        let at = self.cell_at(&l);
+        let shape = if at.is_some_and(|i| self.cells[i].kind == Kind::Divider) { if self.vertical() { IDC_SIZEWE } else { IDC_SIZENS } } else { IDC_ARROW };
+        unsafe { SetCursor(LoadCursorW(None, shape).ok()) };
+        let key = at.filter(|i| self.cells[*i].kind != Kind::Divider).map(|i| self.cells[i].key.clone());
+        if self.over.as_ref().map(|o| &o.0) != key.as_ref() {
+            self.over = key.map(|k| (k, Instant::now()));
+            if self.over.is_none() {
+                self.tip.close();
+            } else if self.tip.open() {
+                self.show_name();
+            }
+        }
+    }
+
+    fn over_index(&self) -> Option<usize> {
+        let (k, _) = self.over.as_ref()?;
+        self.cells.iter().position(|c| c.key == *k)
+    }
+    /// Point just outside the dock beside an icon, in the window of the names.
+    fn tip_at(&self, i: usize) -> ((f32, f32), Dir) {
+        let l = self.lens();
+        let (at, k) = l.cells[i];
+        let far = dock::GAP + dock::PAD + self.size * k + 12.0;
+        let depth = height(self.tip.surface.area) as f32 / self.screen.s;
+        let wide = width(self.tip.surface.area) as f32 / self.screen.s;
+        let p = self.dock_mid.x + at;
+        match self.cfg.edge {
+            Edge::Bottom => ((p, depth - far), Dir::Up),
+            Edge::Left => ((far, p), Dir::Right),
+            Edge::Right => ((wide - far, p), Dir::Left),
+        }
+    }
+    fn name(&self, i: usize) -> String {
+        match self.cells[i].kind {
+            Kind::Start => "Štart".into(),
+            Kind::Bin => if self.d.sk { "Kôš" } else { "Recycle Bin" }.into(),
+            Kind::App(n) => self.apps.list[n].name.clone(),
+            Kind::Divider => String::new(),
+        }
+    }
+    fn show_name(&mut self) {
+        let Some(i) = self.over_index() else { return };
+        let (at, dir) = self.tip_at(i);
+        let name = self.name(i);
+        // Going from preview to preview needs no name in between.
+        if self.cfg.preview && matches!(self.tip.content, Content::Preview(..)) && self.has_windows(i) {
+            return self.show_preview();
+        }
+        self.tip.open_at(Content::Label(name), &self.d, at, dir, true);
+        self.capture_mask();
+    }
+    fn has_windows(&self, i: usize) -> bool {
+        matches!(self.cells[i].kind, Kind::App(n) if !self.apps.list[n].windows.is_empty())
+    }
+    fn show_preview(&mut self) {
+        let Some(i) = self.over_index() else { return };
+        let Kind::App(n) = self.cells[i].kind else { return };
+        let a = &self.apps.list[n];
+        let list = a.windows.iter().take(4).map(|h| {
+            let r = block::frame(HWND(*h as _));
+            let minimized = unsafe { IsIconic(HWND(*h as _)) }.as_bool();
+            let k = if minimized || height(r) <= 0 { 1.6 } else { width(r) as f32 / height(r) as f32 };
+            (*h, apps::title(*h), k)
+        });
+        let c = Content::Preview(list.collect(), a.name.clone());
+        let (at, dir) = self.tip_at(i);
+        self.tip.open_at(c, &self.d, at, dir, true);
+        self.capture_mask();
+    }
+
+    fn track(&self, h: HWND) {
+        let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
+        let _ = unsafe { TrackMouseEvent(&mut t) };
+    }
+
+    fn bar_hit(&self) -> Option<Hit> {
+        let r = self.bar_rect(self.bar_x.x, self.bar_len.x);
+        let (x, y) = (self.pointer.0 - r[0], self.pointer.1 - r[1]);
+        let line = self.form() == Form::Line;
+        // The whole height of a line counts, up to the edge of the screen.
+        self.layout.items.iter().find(|(_, r)| x >= r[0] && x < r[0] + r[2] && (line || (y >= r[1] && y < r[1] + r[3]))).map(|i| i.0)
+    }
+    fn anchor(&self, h: Hit) -> ((f32, f32), Dir) {
+        let r = self.bar_rect(self.bar_x.to, self.bar_len.to);
+        let i = self.layout.items.iter().find(|i| i.0 == h).map_or([0.0; 4], |i| i.1);
+        let mid = (r[0] + i[0] + i[2] / 2.0, r[1] + i[1] + i[3] / 2.0);
+        let a = self.panel.surface.area;
+        let (w, h) = (width(a) as f32 / self.screen.s, height(a) as f32 / self.screen.s);
+        let far = self.dock_reach() + 10.0;
+        match (self.form(), self.cfg.edge) {
+            (Form::Line, _) => ((mid.0, self.top() + bar::LINE + 8.0), Dir::Down),
+            (_, Edge::Bottom) => ((mid.0, h - far), Dir::Up),
+            (_, Edge::Left) => ((far, mid.1), Dir::Right),
+            (_, Edge::Right) => ((w - far, mid.1), Dir::Left),
+        }
+    }
+
+    fn bar_event(&mut self, m: u32, w: WPARAM) {
+        match m {
+            WM_MOUSEMOVE => {
+                self.track(self.bar_in);
+                let h = self.bar_hit();
+                if self.hot.map(|h| h.0) != h {
+                    self.hot = h.map(|h| (h, Spring { x: 0.0, v: 0.0, to: 1.0 }));
+                    self.bar_since = h.map(|_| Instant::now());
+                    if !self.panel.content.is_panel() || !self.panel.open() {
+                        if self.panel.open() && h.is_some() {
+                            self.show_bar_label();
+                        } else {
+                            self.panel.close();
+                        }
+                    }
+                    self.bar.dirty = true;
+                }
+            }
+            WM_MOUSELEAVE => {
+                self.hot = None;
+                self.bar_since = None;
+                if !self.panel.content.is_panel() {
+                    self.panel.close();
+                }
+                self.bar.dirty = true;
+            }
+            WM_LBUTTONDOWN => self.pressed = self.bar_hit(),
+            WM_LBUTTONDBLCLK => {
+                if let Some(Hit::Tray(i)) = self.bar_hit() {
+                    if let Some(i) = self.d.tray.get(i) {
+                        tray::click(i, false, true);
+                    }
+                }
+            }
+            WM_LBUTTONUP => {
+                let h = self.bar_hit();
+                if h.is_some() && self.pressed.take() == h {
+                    self.bar_click(h.unwrap());
+                }
+            }
+            WM_RBUTTONUP => match self.bar_hit() {
+                Some(Hit::Tray(i)) if self.d.tray.len() > i => {
+                    self.panel.close();
+                    tray::click(&self.d.tray[i], true, false);
+                }
+                _ => self.menu(),
+            },
+            WM_MOUSEWHEEL if self.bar_hit() == Some(Hit::Volume) => {
+                let step = ((w.0 >> 16) as i16) as f32 / 120.0 * 0.02;
+                self.set_volume(self.d.volume.map_or(0.5, |v| v.0) + step);
+            }
+            _ => {}
+        }
+    }
+
+    fn show_bar_label(&mut self) {
+        let Some((h, _)) = self.hot else { return };
+        let s = self.d.label(h);
+        if s.is_empty() {
+            return self.panel.close();
+        }
+        let (at, dir) = self.anchor(h);
+        self.panel.open_at(Content::Label(s), &self.d, at, dir, true);
+        self.capture_mask();
+    }
+
+    fn bar_click(&mut self, h: Hit) {
+        self.bar_since = None;
+        let toggle = |a: &mut App, c: Content| {
+            if a.panel.open() && a.panel.content == c {
+                return a.panel.close();
+            }
+            let _ = a.status_tx.send(status::Cmd::Look);
+            let (at, dir) = a.anchor(h);
+            a.panel.open_at(c, &a.d, at, dir, false);
+            a.capture_mask();
+        };
+        match h {
+            Hit::Control | Hit::Volume | Hit::Battery => toggle(self, Content::Control),
+            Hit::Bluetooth => toggle(self, Content::Bluetooth),
+            Hit::Weather => toggle(self, Content::Weather),
+            _ => self.panel.close(),
+        }
+        match h {
+            Hit::Chevron => config::set("bar_tray", if self.d.open { "closed" } else { "open" }),
+            Hit::Tray(i) => {
+                if let Some(i) = self.d.tray.get(i) {
+                    tray::click(i, false, false);
+                }
+            }
+            Hit::Lang => tray::keys(&[VK_LWIN, VK_SPACE]),
+            Hit::Net => apps::open("ms-availablenetworks:"),
+            Hit::Search => tray::keys(&[VK_LWIN, VK_S]),
+            Hit::Clock => tray::keys(&[VK_LWIN, VK_N]),
+            _ => {}
+        }
+    }
+
+    fn set_volume(&mut self, v: f32) {
+        if let Some(a) = &self.audio {
+            a.set_volume(v.clamp(0.0, 1.0));
+        }
+    }
+
+    fn pop_event(&mut self, win: Win, m: u32) {
+        let pop = if win == Win::Tip { &mut self.tip } else { &mut self.panel };
+        match m {
+            WM_MOUSEMOVE => {
+                pop.inside = true;
+                self.left_at = None;
+                let held = unsafe { GetKeyState(VK_LBUTTON.0 as i32) } < 0;
+                let (hot, v) = (pop.hot(&self.d).map(|h| h.0), pop.slider());
+                pop.surface.dirty = true;
+                let h = pop.input;
+                self.track(h);
+                if held && hot == Some(Act::Volume) {
+                    self.set_volume(v);
+                }
+            }
+            WM_MOUSELEAVE => {
+                pop.inside = false;
+                pop.surface.dirty = true;
+                if win == Win::Tip {
+                    self.left_at = Some(Instant::now());
+                }
+            }
+            WM_LBUTTONDOWN if pop.hot(&self.d).map(|h| h.0) == Some(Act::Volume) => {
+                let v = pop.slider();
+                self.set_volume(v);
+            }
+            WM_LBUTTONUP | WM_MBUTTONUP => {
+                let Some((mut act, _)) = pop.hot(&self.d) else { return };
+                if let (WM_MBUTTONUP, Act::Window(i)) = (m, act) {
+                    act = Act::Close(i);
+                }
+                self.act(act);
+            }
+            _ => {}
+        }
+    }
+
+    fn act(&mut self, a: Act) {
+        let window = |s: &App, i: usize| match &s.tip.content {
+            Content::Preview(l, _) => l.get(i).map(|w| w.0),
+            _ => None,
+        };
+        let st = self.d.status.clone();
+        let mut order = None;
+        match a {
+            Act::Wifi => match st.wifi {
+                Some(on) => {
+                    self.d.status.wifi = Some(!on);
+                    order = Some(status::Cmd::Wifi(!on));
+                }
+                None => apps::open("ms-settings:network"),
+            },
+            Act::Bluetooth => {
+                if let Some(on) = st.bluetooth {
+                    self.d.status.bluetooth = Some(!on);
+                    order = Some(status::Cmd::Bluetooth(!on));
+                }
+            }
+            Act::Mic => {
+                if let Some(off) = st.mic_muted {
+                    self.d.status.mic_muted = Some(!off);
+                    order = Some(status::Cmd::MicMute(!off));
+                }
+            }
+            Act::Dark => {
+                self.d.status.dark = !st.dark;
+                order = Some(status::Cmd::Dark(!st.dark));
+            }
+            Act::Volume => {}
+            Act::Settings => apps::open("ms-settings:"),
+            Act::Quick => tray::keys(&[VK_LWIN, VK_A]),
+            Act::Lock => {
+                let _ = unsafe { LockWorkStation() };
+            }
+            Act::BluetoothSettings => apps::open("ms-settings:bluetooth"),
+            Act::LocationSettings => apps::open("ms-settings:privacy-location"),
+            Act::Window(i) => {
+                if let Some(h) = window(self, i) {
+                    apps::activate(h);
+                }
+                self.tip.close();
+            }
+            Act::Close(i) => {
+                if let Some(h) = window(self, i) {
+                    apps::close(h);
+                }
+                self.tip.close();
+            }
+        }
+        if let Some(o) = order {
+            let _ = self.status_tx.send(o);
+        }
+        if matches!(a, Act::Settings | Act::Quick | Act::Lock | Act::BluetoothSettings | Act::LocationSettings) || (a == Act::Wifi && st.wifi.is_none()) {
+            self.panel.close();
+        }
+        self.panel.surface.dirty = true;
+        self.bar.dirty = true;
+    }
+
+    // --- menus
+
+    fn popup(&self, items: &[(u32, &str, bool)]) -> u32 {
+        unsafe {
+            let Ok(menu) = CreatePopupMenu() else { return 0 };
+            for (id, text, on) in items {
+                let _ = if text.is_empty() { AppendMenuW(menu, MF_SEPARATOR, 0, None) } else { AppendMenuW(menu, MF_STRING | if *on { MF_CHECKED } else { MF_UNCHECKED }, *id as usize, &HSTRING::from(*text)) };
+            }
+            let mut p = POINT::default();
+            let _ = GetCursorPos(&mut p);
+            // Without this the menu would not close on a click elsewhere.
+            let _ = SetForegroundWindow(self.dock_in);
+            let id = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, p.x, p.y, None, self.dock_in, None);
+            let _ = DestroyMenu(menu);
+            id.0 as u32
+        }
+    }
+
+    fn app_menu(&mut self, i: usize) {
+        let Kind::App(n) = self.cells[i].kind else { return };
+        let a = self.apps.list[n].clone();
+        let sk = self.d.sk;
+        let titles: Vec<String> = a.windows.iter().map(|h| apps::title(*h).chars().take(60).collect::<String>().replace('&', "&&")).collect();
+        let mut items: Vec<(u32, &str, bool)> = titles.iter().enumerate().map(|(k, t)| (100 + k as u32, if t.is_empty() { "–" } else { t.as_str() }, false)).collect();
+        if !items.is_empty() {
+            items.push((0, "", false));
+        }
+        items.push((1, if a.windows.is_empty() { if sk { "Otvoriť" } else { "Open" } } else if sk { "Nové okno" } else { "New window" }, false));
+        items.push((2, if sk { "Ponechať v docku" } else { "Keep in dock" }, a.pinned));
+        if !a.windows.is_empty() {
+            items.push((0, "", false));
+            items.push((3, if a.windows.len() > 1 { if sk { "Zavrieť všetky okná" } else { "Close all windows" } } else if sk { "Zavrieť" } else { "Close" }, false));
+        }
+        match self.popup(&items) {
+            1 => self.launch(n),
+            2 => {
+                self.apps.list[n].pinned = !a.pinned;
+                self.keep_order();
+            }
+            3 => a.windows.iter().for_each(|h| apps::close(*h)),
+            k if k >= 100 => apps::activate(a.windows[k as usize - 100]),
+            _ => {}
+        }
+    }
+
+    fn menu(&mut self) {
+        let c = self.cfg.clone();
+        let t = |s: &'static str, e: &'static str| if self.d.sk { s } else { e };
+        let settings = std::env::current_exe().ok();
+        let items = [
+            (1, "Liquid Glass", c.glass),
+            (2, "Solid", !c.glass),
+            (0, "", false),
+            (10, t("Lišta vpravo hore", "Bar in the top right corner"), c.place == Place::Corner),
+            (11, t("Lišta pri Dynamic Islande", "Bar next to the Dynamic Island"), c.place == Place::Island),
+            (12, t("Lišta pri docku", "Bar beside the dock"), c.place == Place::Dock),
+            (0, "", false),
+            (20, t("Dock dole", "Dock at the bottom"), c.edge == Edge::Bottom),
+            (21, t("Dock vľavo", "Dock on the left"), c.edge == Edge::Left),
+            (22, t("Dock vpravo", "Dock on the right"), c.edge == Edge::Right),
+            (0, "", false),
+            (3, t("Zväčšovať ikony pod myšou", "Magnify icons"), c.zoom),
+            (4, t("Náhľady okien", "Window previews"), c.preview),
+            (5, t("Nepúšťať okná na lištu a dock", "Keep windows off the bar and dock"), c.block),
+            (6, t("Skryť panel úloh Windowsu", "Hide the Windows taskbar"), c.hide_taskbar),
+            (0, "", false),
+            (7, t("Nastavenia…", "Settings…"), false),
+            (8, t("Ukončiť dock a lištu", "Quit the dock and bar"), false),
+        ];
+        let flag = |k: &str, on: bool| config::set(k, if on { "0" } else { "1" });
+        match self.popup(&items) {
+            1 => config::set("style", "glass"),
+            2 => config::set("style", "solid"),
+            3 => flag("dock_zoom", c.zoom),
+            4 => flag("dock_preview", c.preview),
+            5 => flag("block", c.block),
+            6 => config::set("taskbar", if c.hide_taskbar { "keep" } else { "hide" }),
+            7 => {
+                // The common program has the settings inside, the standalone one lies next to them.
+                let near = settings.as_ref().map(|p| p.with_file_name("UltraSettings.exe")).filter(|p| p.exists());
+                let r = match (near, settings) {
+                    (Some(p), _) => std::process::Command::new(p).spawn(),
+                    (_, Some(p)) => std::process::Command::new(p).arg("--settings").spawn(),
+                    _ => return,
+                };
+                if let Err(e) = r {
+                    log(&format!("settings window: {e}"));
+                }
+            }
+            8 => unsafe { PostQuitMessage(0) },
+            10 => config::set("bar_place", "corner"),
+            11 => config::set("bar_place", "island"),
+            12 => config::set("bar_place", "dock"),
+            20 => config::set("dock_pos", "bottom"),
+            21 => config::set("dock_pos", "left"),
+            22 => config::set("dock_pos", "right"),
+            _ => {}
+        }
+    }
+
+    // --- events
+
+    fn input(&mut self, win: Win, m: u32, w: WPARAM, l: LPARAM) -> Result<()> {
+        if matches!(m, WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP | WM_MOUSEWHEEL) {
+            // Input windows change their size all the time, so take the position on the screen.
+            let mut p = POINT::default();
+            let _ = unsafe { GetCursorPos(&mut p) };
+            let area = match win {
+                Win::Bar => self.bar.area,
+                Win::Dock => self.dock.area,
+                Win::Tip => self.tip.surface.area,
+                Win::Panel => self.panel.surface.area,
+            };
+            let at = ((p.x - area.left) as f32 / self.screen.s, (p.y - area.top) as f32 / self.screen.s);
+            match win {
+                Win::Tip | Win::Panel => {
+                    let pop = if win == Win::Tip { &mut self.tip } else { &mut self.panel };
+                    let r = pop.target();
+                    pop.pointer = (at.0 - r[0], at.1 - r[1]);
+                }
+                _ => self.pointer = at,
+            }
+        }
+        match m {
+            WM_BACKGROUND => {
+                if self.cfg.glass && self.exposed.is_none() {
+                    match w.0 {
+                        0 => {
+                            let r = self.bar_rect(self.bar_x.to, self.bar_len.to);
+                            self.bar.take_background(r);
+                        }
+                        1 => {
+                            let r = self.stand().glass(&Lens { cells: vec![], from: -self.dock_len.to / 2.0, to: self.dock_len.to / 2.0 });
+                            self.dock.take_background(r);
+                        }
+                        2 => {
+                            let r = self.tip.target();
+                            self.tip.surface.take_background(r);
+                        }
+                        _ => {
+                            let r = self.panel.target();
+                            self.panel.surface.take_background(r);
+                        }
+                    }
+                }
+            }
+            WM_VOLUME => {
+                self.d.volume = Some((w.0 as f32 / 1000.0, l.0 != 0));
+                self.bar.dirty = true;
+                self.panel.surface.dirty = true;
+            }
+            WM_AUDIODEV => {
+                if let Some(a) = &mut self.audio {
+                    a.reconnect();
+                    self.d.volume = a.volume();
+                }
+                self.bar.dirty = true;
+            }
+            WM_TRAYICONS => {
+                self.d.tray = tray::icons();
+                self.relayout();
+            }
+            WM_ICON => {
+                self.icons.extend(self.icon_slot.lock().unwrap().drain(..));
+                self.dock.dirty = true;
+            }
+            WM_STATUS => {
+                self.d.status = self.status_slot.lock().unwrap().clone();
+                self.panel.surface.dirty = true;
+                self.relayout();
+            }
+            WM_WEATHER => {
+                if self.cfg.weather {
+                    self.d.weather = Some(self.weather_slot.lock().unwrap().clone());
+                    self.panel.surface.dirty = true;
+                    self.relayout();
+                }
+            }
+            WM_APPBAR if w.0 as u32 == ABN_FULLSCREENAPP => self.check_fullscreen(),
+            WM_APPBAR => {}
+            WM_DISPLAYCHANGE | WM_DPICHANGED if win == Win::Bar => {
+                self.screen = Screen::read();
+                self.bar_show = Spring::at(0.0);
+                self.dock_show = Spring::at(0.0);
+                self.arrange_all()?;
+                self.apply_style();
+            }
+            WM_DISPLAYCHANGE | WM_DPICHANGED => {}
+            _ if m == config::changed_message() => self.reload()?,
+            _ if m == taskbar_created() => {
+                // We send this message ourselves once, so look whether the taskbar is really a new one.
+                let now = taskbar::real().map_or(0, |h| h.0 as isize);
+                if now != 0 && now != self.real_taskbar {
+                    self.taskbar_mode();
+                    self.strips.iter_mut().for_each(|s| s.again());
+                }
+            }
+            _ => match win {
+                Win::Bar => self.bar_event(m, w),
+                Win::Dock => self.dock_event(m, w)?,
+                _ => self.pop_event(win, m),
+            },
+        }
+        Ok(())
+    }
+
+    fn check_fullscreen(&mut self) {
+        let full = unsafe {
+            let h = GetForegroundWindow();
+            let mut r = RECT::default();
+            let _ = GetWindowRect(h, &mut r);
+            let mut b = [0u16; 32];
+            let n = GetClassNameW(h, &mut b).max(0) as usize;
+            let class = String::from_utf16_lossy(&b[..n]);
+            let m = self.screen.m;
+            let framed = GetWindowLongW(h, GWL_STYLE) as u32 & WS_CAPTION.0 == WS_CAPTION.0;
+            r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom && !(framed && IsZoomed(h).as_bool()) && !matches!(class.as_str(), "Progman" | "WorkerW") && apps::is_app(h)
+        };
+        if full != self.fullscreen {
+            self.fullscreen = full;
+            self.show_windows();
+            self.apply_style();
+        }
+    }
+
+    fn window_event(&mut self, e: u32, h: isize) {
+        let now = Instant::now();
+        let hwnd = HWND(h as _);
+        match e {
+            EVENT_OBJECT_LOCATIONCHANGE => {
+                if self.island.is_some_and(|i| i.0 == h) {
+                    self.relayout();
+                }
+                return;
+            }
+            EVENT_SYSTEM_MOVESIZESTART if self.cfg.block && !self.hidden() => return block::begin(hwnd, self.free(), self.screen.m),
+            EVENT_SYSTEM_MOVESIZEEND => {
+                block::end();
+                // After Windows has finished snapping.
+                self.push_at = Some((now + Duration::from_millis(180), h, true));
+                return;
+            }
+            EVENT_SYSTEM_FOREGROUND => {
+                self.recent.retain(|r| *r != h);
+                self.recent.insert(0, h);
+                self.recent.truncate(64);
+                self.check_fullscreen();
+                if let Some(l) = status::language() {
+                    self.set_lang(Some(l));
+                }
+                self.push_at = Some((now + Duration::from_millis(250), h, false));
+                self.refresh_at = Some(now);
+                return;
+            }
+            _ => {}
+        }
+        if h == self.real_taskbar && self.cfg.dock && self.cfg.hide_taskbar {
+            taskbar::keep_hidden();
+        }
+        self.refresh_at.get_or_insert(now + Duration::from_millis(90));
+    }
+
+    fn set_lang(&mut self, l: Option<String>) {
+        // With a single layout there is nothing to tell.
+        let l = l.filter(|_| status::layouts() > 1);
+        if l != self.d.lang {
+            self.d.lang = l;
+            self.relayout();
+        }
+    }
+
+    // --- animation
+
+    /// Advances everything and draws what changed. Returns how long the loop may sleep.
+    fn tick(&mut self) -> Result<Duration> {
+        let now = Instant::now();
+        let dt = (now - self.last).as_secs_f32().min(0.05);
+        self.last = now;
+        let mut wait = Duration::from_secs(1);
+        let due = |t: Instant| t.saturating_duration_since(now);
+
+        let (date, time) = date_time(&self.cfg.date);
+        if date != self.d.date || time != self.d.time {
+            (self.d.date, self.d.time) = (date, time);
+            self.relayout();
+        }
+        if (now - self.slow).as_secs_f32() >= 1.0 {
+            self.slow = now;
+            if let l @ Some(_) = status::language() {
+                self.set_lang(l);
+            }
+            let b = status::battery();
+            if b != self.d.battery {
+                self.d.battery = b;
+                self.relayout();
+            }
+            if self.cfg.dock && self.cfg.hide_taskbar {
+                taskbar::keep_hidden();
+            }
+            self.check_fullscreen();
+            self.follow_island();
+        }
+        if self.refresh_at.is_some_and(|t| t <= now) {
+            self.refresh_at = None;
+            self.refresh_apps();
+        }
+        if let Some((t, h, bottom)) = self.push_at.filter(|p| p.0 <= now) {
+            let _ = t;
+            self.push_at = None;
+            if self.cfg.block && !self.hidden() {
+                block::push_out(HWND(h as _), self.free(), self.screen.m, bottom);
+            }
+        }
+        if block::check() {
+            wait = wait.min(Duration::from_millis(40));
+        }
+        if let Some(t) = self.exposed {
+            if snap::tool_in_front() {
+                self.exposed = Some(now + Duration::from_millis(1500));
+            } else if t <= now {
+                self.apply_style();
+            }
+            wait = wait.min(Duration::from_millis(150));
+        }
+
+        // The name comes after a moment, the preview after a longer rest.
+        if let (Some((_, since)), Some(i)) = (self.over.clone(), self.over_index()) {
+            let t = (now - since).as_secs_f32();
+            let preview = self.cfg.preview && self.has_windows(i);
+            let shown = self.tip.open() && matches!(self.tip.content, Content::Preview(..));
+            if !self.tip.open() && t >= 0.09 {
+                self.show_name();
+            }
+            if preview && !shown {
+                if t >= 0.6 { self.show_preview() } else { wait = wait.min(Duration::from_millis(16)) }
+            } else if !self.tip.open() {
+                wait = wait.min(Duration::from_millis(16));
+            }
+        } else if self.tip.open() && !self.over_dock && !self.tip.inside {
+            let grace = if matches!(self.tip.content, Content::Label(_)) { 0.05 } else { 0.3 };
+            if self.left_at.is_none_or(|t| (now - t).as_secs_f32() >= grace) { self.tip.close() } else { wait = wait.min(Duration::from_millis(20)) }
+        }
+        if let Some(since) = self.bar_since {
+            if (now - since).as_secs_f32() >= 0.45 {
+                self.bar_since = None;
+                if !self.panel.open() {
+                    self.show_bar_label();
+                }
+            } else {
+                wait = wait.min(Duration::from_millis(30));
+            }
+        }
+        if self.panel.open() && self.panel.content.is_panel() {
+            // Our windows never get the focus, so a click elsewhere has to be looked for.
+            let down = unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) < 0 || GetAsyncKeyState(VK_RBUTTON.0 as i32) < 0 || GetAsyncKeyState(VK_ESCAPE.0 as i32) < 0 };
+            let mut p = POINT::default();
+            let _ = unsafe { GetCursorPos(&mut p) };
+            let at = unsafe { WindowFromPoint(p) };
+            let escape = unsafe { GetAsyncKeyState(VK_ESCAPE.0 as i32) } < 0;
+            if down && (escape || (at != self.panel.input && at != self.bar_in)) {
+                self.panel.close();
+            }
+            wait = wait.min(Duration::from_millis(50));
+        }
+
+        let mut moving = [false; 4];
+        let r = self.reduced;
+        let go = |s: &mut Spring, k: f32, d: f32, eps: f32| {
+            if r {
+                let m = s.x != s.to;
+                *s = Spring::at(s.to);
+                m
+            } else {
+                s.step(dt, k, d, eps)
+            }
+        };
+        moving[0] |= go(&mut self.bar_x, 300.0, 28.0, 0.05);
+        moving[0] |= go(&mut self.bar_len, 300.0, 28.0, 0.05);
+        moving[0] |= go(&mut self.bar_show, 210.0, 21.0, 0.002);
+        moving[0] |= go(&mut self.bar.light, 120.0, 22.0, 0.004);
+        if let Some((_, s)) = &mut self.hot {
+            moving[0] |= go(s, 420.0, 38.0, 0.01);
+        }
+        moving[1] |= go(&mut self.dock_len, 300.0, 27.0, 0.05);
+        moving[1] |= go(&mut self.dock_mid, 300.0, 27.0, 0.05);
+        moving[1] |= go(&mut self.dock_show, 210.0, 21.0, 0.002);
+        moving[1] |= go(&mut self.zoom, 380.0, 34.0, 0.003);
+        moving[1] |= go(&mut self.dock.light, 120.0, 22.0, 0.004);
+        self.started.retain(|_, t| (now - *t).as_secs_f32() < 9.0);
+        for c in &mut self.cells {
+            moving[1] |= go(&mut c.grow, 280.0, 24.0, 0.003);
+            moving[1] |= go(&mut c.at, 330.0, 29.0, 0.05);
+            moving[1] |= go(&mut c.press, 700.0, 26.0, 0.004);
+            if let Some(t) = self.started.get(&c.key).filter(|_| !r) {
+                c.hop = Spring::at(hop((now - *t).as_secs_f32()));
+                moving[1] = true;
+            } else {
+                moving[1] |= go(&mut c.hop, 500.0, 40.0, 0.004);
+            }
+        }
+        let gone = self.cells.len();
+        self.cells.retain(|c| c.grow.to > 0.0 || c.grow.x > 0.02);
+        moving[1] |= gone != self.cells.len();
+        moving[2] = self.tip.step(dt, r, self.cfg.glass && self.exposed.is_none());
+        moving[3] = self.panel.step(dt, r, self.cfg.glass);
+        self.capture_mask();
+
+        let on = [self.bar_on(), self.dock_on(), self.dock_on() && (self.tip.visible() || moving[2]), self.bar_on() && (self.panel.visible() || moving[3])];
+        let dirty = [self.bar.dirty, self.dock.dirty, self.tip.surface.dirty, self.panel.surface.dirty];
+        let mut draw: Vec<usize> = (0..4).filter(|i| on[*i] && (moving[*i] || dirty[*i])).collect();
+        // Magnification moves the bubble beside the dock as well.
+        if draw.contains(&1) && self.cfg.place == Place::Dock && on[0] && !draw.contains(&0) {
+            draw.push(0);
+        }
+        self.place_inputs();
+        for (n, i) in draw.iter().enumerate() {
+            // Only the last one waits for the display.
+            if let Err(e) = self.draw(*i, n + 1 == draw.len()) {
+                log(&format!("render {i}: {e}, restarting graphics"));
+                std::thread::sleep(Duration::from_millis(300));
+                for s in [&mut self.bar, &mut self.dock, &mut self.tip.surface, &mut self.panel.surface] {
+                    if s.ink.is_some() {
+                        s.build()?;
+                    }
+                }
+                self.apply_style();
+                return Ok(Duration::ZERO);
+            }
+            match i {
+                0 => self.bar.dirty = false,
+                1 => self.dock.dirty = false,
+                2 => self.tip.surface.dirty = false,
+                _ => self.panel.surface.dirty = false,
+            }
+        }
+        if (0..4).any(|i| on[i] && moving[i]) {
+            return Ok(Duration::from_millis(4).saturating_sub(now.elapsed()));
+        }
+        for t in [self.refresh_at, self.push_at.map(|p| p.0)].into_iter().flatten() {
+            wait = wait.min(due(t) + Duration::from_millis(1));
+        }
+        Ok(wait)
+    }
+
+    /// The invisible windows that take the mouse are exactly as large as what is drawn.
+    fn place_inputs(&self) {
+        let (s, m) = (self.screen.s, self.screen.m);
+        let put = |h: HWND, a: RECT, r: [f32; 4]| unsafe {
+            let new = RECT { left: a.left + (r[0] * s) as i32, top: a.top + (r[1] * s) as i32, right: a.left + ((r[0] + r[2]) * s) as i32, bottom: a.top + ((r[1] + r[3]) * s) as i32 };
+            let mut old = RECT::default();
+            let _ = GetWindowRect(h, &mut old);
+            if old != new {
+                let _ = SetWindowPos(h, Some(HWND_TOPMOST), new.left, new.top, width(new), height(new), SWP_NOACTIVATE);
+            }
+        };
+        if self.bar_on() {
+            let mut r = self.bar_rect(self.bar_place(), self.bar_len.x);
+            if self.form() == Form::Line {
+                // Up to the edge of the screen, so the pointer need not be aimed.
+                r = [r[0], 0.0, r[2], r[1] + r[3]];
+            }
+            put(self.bar_in, self.bar.area, r);
+        }
+        if self.dock_on() {
+            let l = self.lens();
+            let st = self.stand();
+            let far = if self.over_dock && self.cfg.zoom { dock::GAP + dock::PAD + self.size * (1.0 + dock::GROW) + 4.0 } else { dock::GAP + st.thick() };
+            put(self.dock_in, self.dock.area, st.rect(l.from, l.to, 0.0, far));
+        }
+        let _ = m;
+    }
+
+    /// Start of the bar, pushed along by a magnified dock.
+    fn bar_place(&self) -> f32 {
+        if self.cfg.place == Place::Dock && self.dock_on() {
+            self.bar_x.x + (self.lens().to - self.dock_len.x / 2.0)
+        } else {
+            self.bar_x.x
+        }
+    }
+
+    fn draw(&self, i: usize, sync: bool) -> Result<()> {
+        let glass = self.cfg.glass as u8 as f32;
+        match i {
+            0 => {
+                let form = self.form();
+                let k = 0.6 + 0.4 * self.bar_show.x;
+                let r = self.bar_rect(self.bar_place(), self.bar_len.x);
+                // Comes in from its own edge of the screen.
+                let from = match (form, self.cfg.edge) {
+                    (Form::Line, _) => (r[0] + r[2] / 2.0, 0.0),
+                    (_, Edge::Bottom) => (r[0] + r[2] / 2.0, r[1] + r[3] + 8.0),
+                    (_, Edge::Left) => (0.0, r[1] + r[3] / 2.0),
+                    _ => (r[0] + r[2] + 8.0, r[1] + r[3] / 2.0),
+                };
+                let v = draw::View::around(k, from);
+                let shape = Shape { rect: [v.x + r[0] * k, v.y + r[1] * k, r[2] * k, r[3] * k], r: if form == Form::Line { bar::LINE / 2.0 } else { 20.0 } * k, attached: self.cfg.attached && form == Form::Line, alpha: self.bar_show.x, tint: 0.35 };
+                // While the length changes, everything stays put at the end that does not move.
+                let right = self.cfg.place == Place::Corner;
+                let slip = if right { self.bar_len.x - self.bar_len.to } else { 0.0 };
+                let at = if self.vertical() && form != Form::Line { (r[0], r[1]) } else { (r[0] + slip, r[1]) };
+                self.bar.frame(shape, glass, sync, |ink, light| {
+                    ink.view(v);
+                    bar::draw(&self.bar, ink, &self.d, &self.layout, form, at, self.hot.map(|h| (h.0, h.1.x)), light, 1.0);
+                })
+            }
+            1 => {
+                let lens = self.lens();
+                let stand = self.stand();
+                let r = stand.glass(&lens);
+                let k = 0.6 + 0.4 * self.dock_show.x;
+                let from = match self.cfg.edge {
+                    Edge::Bottom => (r[0] + r[2] / 2.0, stand.depth),
+                    Edge::Left => (0.0, r[1] + r[3] / 2.0),
+                    Edge::Right => (stand.depth, r[1] + r[3] / 2.0),
+                };
+                let v = draw::View::around(k, from);
+                let shape = Shape { rect: [v.x + r[0] * k, v.y + r[1] * k, r[2] * k, r[3] * k], r: (self.size * 0.24 + dock::PAD).max(20.0) * k, attached: false, alpha: self.dock_show.x, tint: 0.0 };
+                let drag = match self.hold {
+                    Hold::Cell { i, moved: true, .. } => Some((i, self.pointer)),
+                    _ => None,
+                };
+                self.dock.frame(shape, glass, sync, |ink, light| {
+                    ink.view(v);
+                    dock::draw(&self.dock, ink, &dock::Scene { cells: &self.cells, lens: &lens, stand, icons: &self.icons, drag }, light);
+                })
+            }
+            2 => self.tip.draw(&self.d, glass, self.d.status.dark, sync),
+            _ => self.panel.draw(&self.d, glass, self.d.status.dark, sync),
+        }
+    }
+}
+
+/// Jumps of an icon whose program is starting: up quickly, down and again, lower with time.
+fn hop(t: f32) -> f32 {
+    let (n, x) = ((t / 0.62).floor(), (t / 0.62).fract());
+    // A short crouch comes before every jump.
+    let y = if x < 0.12 { -0.05 * (x / 0.12 * std::f32::consts::PI).sin() } else { let q = (x - 0.12) / 0.88; 4.0 * q * (1.0 - q) };
+    y * 0.42 * if n < 4.0 { 1.0 } else { 0.0 }
+}
+
+fn run(prefix: &[&str]) -> Result<()> {
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        OleInitialize(None)?;
+        // A newly started copy takes over from the running one, so an update needs no manual quit.
+        let running = CreateMutexW(None, false, w!("UltraAccessories.Bar"))?;
+        if WaitForSingleObject(running, 0) == WAIT_TIMEOUT {
+            if let Ok(old) = FindWindowW(CLASS, None) {
+                let _ = PostMessageW(Some(old), WM_CLOSE, WPARAM(0), LPARAM(0));
+            }
+            if WaitForSingleObject(running, 9000) == WAIT_TIMEOUT {
+                return Ok(());
+            }
+        }
+        let _ = std::fs::remove_file(data_dir().join("bar.log"));
+        log(concat!("Ultra Bar ", env!("CARGO_PKG_VERSION")));
+        taskbar::start_guard(prefix);
+
+        let inst = GetModuleHandleW(None)?;
+        let class = w!("UltraBar");
+        for name in [class, CLASS] {
+            RegisterClassW(&WNDCLASSW { style: CS_DBLCLKS, lpfnWndProc: Some(wndproc), hInstance: inst.into(), lpszClassName: name, hCursor: LoadCursorW(None, IDC_ARROW)?, ..Default::default() });
+        }
+        pop::register_class(Some(thumbproc))?;
+        let base = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED;
+        let mut wins = [HWND::default(); 8];
+        // The input window of the bar comes first in the search for the class, see `CLASS`.
+        for (n, (win, name)) in [(Win::Bar, w!("Ultra Bar")), (Win::Dock, w!("Ultra Dock")), (Win::Tip, w!("Ultra Preview")), (Win::Panel, w!("Ultra Panel"))].into_iter().enumerate() {
+            // Drawing happens in a click-through window, an invisible one of the exact size takes the mouse.
+            let render = CreateWindowExW(base | WS_EX_TRANSPARENT | WS_EX_NOREDIRECTIONBITMAP, class, name, WS_POPUP, 0, 0, 1, 1, None, None, Some(inst.into()), None)?;
+            let input = CreateWindowExW(base, if win == Win::Bar { CLASS } else { class }, name, WS_POPUP, 0, 0, 1, 1, None, None, Some(inst.into()), None)?;
+            let _ = SetLayeredWindowAttributes(render, COLORREF(0), 255, LWA_ALPHA);
+            SetLayeredWindowAttributes(input, COLORREF(0), 1, LWA_ALPHA)?;
+            INPUTS.with_borrow_mut(|i| i.push((input.0 as isize, win)));
+            (wins[n * 2], wins[n * 2 + 1]) = (render, input);
+        }
+        if let Err(e) = snap::listen(wins[1]) {
+            log(&format!("screenshot keys: {e}"));
+        }
+
+        let mut app = App::new(wins)?;
+        // Only now, so that the taskbar and the strips were set up without a detour.
+        tray::start(wins[1], WM_TRAYICONS);
+        let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let _ = GetMonitorInfoW(MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY), &mut mi);
+        log(&format!("screen {:?}, free for windows {:?}, scale {}", mi.rcMonitor, mi.rcWork, app.screen.s));
+
+        let result = (|| -> Result<()> {
+            loop {
+                let mut msg = MSG::default();
+                while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                    if msg.message == WM_QUIT {
+                        return Ok(());
+                    }
+                    DispatchMessageW(&msg);
+                }
+                while let Some(e) = EVENTS.with_borrow_mut(|e| e.pop_front()) {
+                    match e {
+                        Event::Input(win, m, w, l) => app.input(win, m, w, l)?,
+                        Event::Window(e, h) => app.window_event(e, h),
+                        Event::Shot => app.expose(),
+                        Event::Thumb(h, m, l) => {
+                            if m == WM_MOUSEMOVE {
+                                app.track(HWND(h as _));
+                            }
+                            app.input(Win::Tip, m, WPARAM(0), l)?;
+                        }
+                    }
+                }
+                let wait = app.tick()?;
+                if !wait.is_zero() {
+                    MsgWaitForMultipleObjectsEx(None, wait.as_millis() as u32, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+                }
+            }
+        })();
+        // The taskbar first: whatever fails after this, the user has it back.
+        block::end();
+        tray::stop();
+        taskbar::restore();
+        capture::stop();
+        app.strips.iter_mut().for_each(|s| s.set(None));
+        for h in app.hooks.drain(..).chain(app.island.take().map(|i| i.1)) {
+            let _ = UnhookWinEvent(h);
+        }
+        result
+    }
+}
+
+/// Starts the dock and the bar. `prefix` are the arguments with which the running program
+/// gets here again, `args` what follows them.
+pub fn main(prefix: &[&str], args: &[String]) {
+    match args.iter().map(|a| a.as_str()).collect::<Vec<_>>()[..] {
+        ["--guard", pid] => return taskbar::guard(pid.parse().unwrap_or(0)),
+        ["--restore"] => return taskbar::restore(),
+        #[cfg(feature = "shots")]
+        ["--shots", dir] => return shots::run(dir).unwrap(),
+        _ => {}
+    }
+    std::panic::set_hook(Box::new(|p| log(&format!("crash: {p}"))));
+    if let Err(e) = run(prefix) {
+        log(&format!("stopped: {e}"));
+        let m = HSTRING::from(format!("Ultra Bar: {e}"));
+        unsafe { MessageBoxW(None, &m, w!("Ultra Bar"), MB_ICONERROR) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn hops_end_on_the_ground() {
+        assert!(super::hop(0.35) > 0.35 && super::hop(0.04) < 0.0 && super::hop(3.0) == 0.0);
+    }
+}

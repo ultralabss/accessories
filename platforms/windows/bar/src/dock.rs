@@ -44,6 +44,11 @@ impl Cell {
     }
 }
 
+/// Room a dock needs beyond its resting length when it magnifies.
+pub fn swell(size: f32) -> f32 {
+    GROW * (size + BETWEEN) * 2.6
+}
+
 /// Icon size that fits `room`, at most `size`.
 pub fn fit(size: f32, icons: usize, dividers: usize, room: f32) -> f32 {
     let free = room - PAD * 2.0 - dividers as f32 * DIVIDER;
@@ -174,7 +179,7 @@ pub fn draw(s: &Surface, i: &Ink, d: &Scene, light: f32) {
         if cell.running > 0 {
             // A dot per program, longer for the one in front.
             let w = if cell.active { 7.0 } else { 2.0 };
-            i.g.rrect(st.rect(at - w, at + w, GAP + 2.6, GAP + 5.8).map(|v| v), 1.6, if cell.active { BLUE } else { c }, if cell.active { 1.0 } else { 0.55 } * a);
+            i.g.rrect(st.rect(at - w, at + w, GAP + 2.6, GAP + 5.8), 1.6, if cell.active { BLUE } else { c }, if cell.active { 1.0 } else { 0.55 } * a);
         }
     }
 }

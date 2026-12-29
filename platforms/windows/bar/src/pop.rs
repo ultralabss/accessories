@@ -105,8 +105,6 @@ fn thumb_width(aspect: f32) -> f32 {
 struct Thumb {
     host: HWND,
     id: isize,
-    /// Relative to the bubble.
-    rect: [f32; 4],
 }
 impl Drop for Thumb {
     fn drop(&mut self) {
@@ -220,9 +218,8 @@ impl Pop {
         let mut x = 10.0;
         for (h, _, aspect) in list {
             let tw = thumb_width(*aspect);
-            let rect = [x, 10.0, tw, THUMB];
+            let r = self.px([self.rect[0].to + x, self.rect[1].to + 10.0, tw, THUMB]);
             x += tw + 10.0;
-            let r = self.px([self.rect[0].to + rect[0], self.rect[1].to + rect[1], tw, THUMB]);
             let make = || unsafe {
                 let inst = GetModuleHandleW(None)?;
                 let host = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, THUMB_CLASS, None, WS_POPUP, r[0], r[1], r[2], r[3], None, None, Some(inst.into()), None)?;
@@ -236,7 +233,7 @@ impl Pop {
                     let _ = SetWindowDisplayAffinity(host, WDA_EXCLUDEFROMCAPTURE);
                 }
                 match DwmRegisterThumbnail(host, HWND(*h as _)) {
-                    Ok(id) => Result::Ok(Thumb { host, id, rect }),
+                    Ok(id) => Result::Ok(Thumb { host, id }),
                     Err(e) => {
                         let _ = DestroyWindow(host);
                         Err(e)
@@ -260,11 +257,6 @@ impl Pop {
                 Err(e) => crate::log(&format!("preview: {e}")),
             }
         }
-    }
-
-    /// Pointer position for a message that a preview picture received.
-    pub fn from_thumb(&self, h: HWND, p: (f32, f32)) -> Option<(f32, f32)> {
-        self.thumbs.iter().find(|t| t.host == h).map(|t| (t.rect[0] + p.0, t.rect[1] + p.1))
     }
 
     /// Advances the animation; true while something moves.

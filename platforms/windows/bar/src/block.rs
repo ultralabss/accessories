@@ -11,8 +11,6 @@ use windows::Win32::{
 
 struct Drag {
     hwnd: HWND,
-    /// Free part of the screen and the whole monitor.
-    free: RECT,
     screen: RECT,
     /// Where the pointer may go, top and bottom.
     limit: (i32, i32),
@@ -96,7 +94,7 @@ pub fn begin(h: HWND, free: RECT, screen: RECT) {
         // A maximized window shrinks under the pointer when it is pulled down, so only the pointer counts.
         let limit = if IsZoomed(h).as_bool() { (free.top.max(screen.top), screen.bottom - 1) } else { limits(win, p, free, screen) };
         let hook = SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, None, Some(moved), pid, tid, WINEVENT_OUTOFCONTEXT);
-        let d = Drag { hwnd: h, free, screen, limit, hook };
+        let d = Drag { hwnd: h, screen, limit, hook };
         clip(&d);
         DRAG.set(Some(d));
     }
