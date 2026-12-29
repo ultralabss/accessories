@@ -7,10 +7,16 @@
 </head>
 <body>
 <aside id="side" data-tauri-drag-region>
+  <div id="lights">
+    <button id="redlight" type="button"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="m3.6 3.6 4.8 4.8M8.4 3.6 3.6 8.4"/></svg></button>
+    <button id="yellowlight" type="button"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 6h6"/></svg></button>
+    <i></i>
+  </div>
   <div id="search">
     <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.6"/><path d="M10.5 10.5 14 14"/></svg>
     <input id="q" type="text" autocomplete="off" spellcheck="false">
   </div>
+  <button id="account" type="button"></button>
   <nav id="nav"></nav>
 </aside>
 <main>

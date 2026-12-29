@@ -65,6 +65,6 @@ message `UltraAccessories.SettingsChanged`; the others then reread the file.
 | `win_buttons` | `left`, `right`, `off`: Mac-style buttons |
 | `win_grow` | `1`, `0`: own animation of the yellow and green buttons |
 | `settings_theme` | `auto`, `light`, `dark`: this window only |
-| `accent` | `blue`, `purple`, `pink`, `red`, `orange`, `yellow`, `green`, `gray`, `windows` (the Windows accent color): this window only |
+| `accent` | `windows` (the Windows accent color), `blue`, `purple`, `pink`, `red`, `orange`, `yellow`, `green`, `gray`: this window only |
 
 The island is found by its window class `UltraIslandInput`; `WM_CLOSE` quits it.

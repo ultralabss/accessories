@@ -26,7 +26,8 @@ pub fn broadcast() {
 }
 
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM, _: usize, window: usize) -> LRESULT {
-    if m == changed() {
+    // Also when the accent color or transparency of Windows changes.
+    if m == changed() || m == WM_SETTINGCHANGE || m == WM_DWMCOLORIZATIONCOLORCHANGED {
         // The box lives as long as the program, which ends with this window.
         let _ = unsafe { &*(window as *const WebviewWindow) }.emit("changed", ());
     }
@@ -111,9 +112,10 @@ pub fn hotkey_free(m: u32, k: u32) -> bool {
     }
 }
 
-/// The system backdrop needs Windows 11 22H2; the older blur makes moving the window slow.
+/// Off when transparency is off in Windows. The system backdrop needs Windows 11 22H2; the older blur makes moving the window slow.
 pub fn glass() -> bool {
-    windows_version::OsVersion::current().build >= 22621
+    let on = CURRENT_USER.open(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize").and_then(|k| k.get_u32("EnableTransparency"));
+    windows_version::OsVersion::current().build >= 22621 && on.unwrap_or(1) != 0
 }
 
 pub fn accent() -> Option<String> {

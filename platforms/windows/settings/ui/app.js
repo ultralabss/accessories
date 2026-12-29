@@ -1,5 +1,5 @@
 "use strict";
-const DEFAULTS = { style: "glass", lang: "auto", settings_theme: "auto", accent: "blue", music: "1", volume: "1", power: "1", headset: "1", sounds: "glass", dock: "1", dock_pos: "bottom", dock_size: "48", dock_zoom: "1", dock_preview: "1", dock_desktop: "1", bar: "1", bar_place: "corner", bar_date: "ddd dd MM", weather: "1", taskbar: "hide", block: "1", control_center: "own", tray_menus: "1", win_mac: "1", win_round: "1", win_buttons: "left", win_grow: "1", hover: "1", fullscreen_hide: "1", placement: "floating", visibility: "always", shelf_hotkey: "Win+Shift+Z", alarms: "" };
+const DEFAULTS = { style: "glass", lang: "auto", settings_theme: "auto", accent: "windows", music: "1", volume: "1", power: "1", headset: "1", sounds: "glass", dock: "1", dock_pos: "bottom", dock_size: "48", dock_zoom: "1", dock_preview: "1", dock_desktop: "1", bar: "1", bar_place: "corner", bar_date: "ddd dd MM", weather: "1", taskbar: "hide", block: "1", control_center: "own", tray_menus: "1", win_mac: "1", win_round: "1", win_buttons: "left", win_grow: "1", hover: "1", fullscreen_hide: "1", placement: "floating", visibility: "always", shelf_hotkey: "Win+Shift+Z", alarms: "" };
 const $ = id => document.getElementById(id);
 const systemDark = matchMedia("(prefers-color-scheme: dark)");
 let state, page = "general", recording = false;
@@ -300,7 +300,18 @@ const desktop = t => el("span", { class: "pic mini" }, ...(t === "auto" ? ["ligh
 /** Label on the left, small pictures on the right. */
 const pictures = (id, key, options) => el("div", { class: "row top", "data-id": id }, el("div", { class: "l" }, el("span", {}, tr(id)), TEXT[id + "Note"] ? info(tr(id), tr(id + "Note")) : null), choice("tiles", "tile", tr(id), key, options));
 
+/** Nobody can sign in yet. Later the program sends `account` with a name and a picture. */
+const avatar = () => state.account?.picture
+  ? el("img", { class: "avatar", src: state.account.picture, alt: "" })
+  : el("span", { class: "avatar" }, svg(16, '<circle cx="8" cy="6.1" r="2.7"/><path d="M2.9 14.2a5.2 5.2 0 0 1 10.2 0z"/>'));
+const accountText = () => el("span", {}, el("strong", {}, state.account?.name ?? tr("signedOut")), el("small", {}, "Ultra Account"));
+
 const PAGES = {
+  account: {
+    hidden: true,
+    finds: [],
+    body: () => [card(el("div", { class: "intro", "data-id": "who" }, avatar(), accountText()), state.account ? null : row("signIn", tr("signIn"), null, el("span", { class: "v" }, tr("signInSoon"))))],
+  },
   general: {
     color: "#8e8e93",
     icon: '<circle cx="8" cy="8" r="5.5" stroke-dasharray="1.2 1.68" stroke-width="1.5" stroke-linecap="butt"/><circle cx="8" cy="8" r="4.5" stroke-width="1"/><path stroke-width="1" d="M8 8h4.4M8 8l-2.2 3.8M8 8 5.8 4.2"/>',
@@ -440,6 +451,7 @@ function renderNav() {
   const items = [];
   // Other files add pages too; About stays last.
   for (const p of Object.keys(PAGES).sort((a, b) => (a === "about") - (b === "about"))) {
+    if (PAGES[p].hidden) continue;
     if (!q) {
       if (PAGES[p].gap) items.push(el("div", { class: "gap" }));
       items.push(el("button", { "aria-current": p === page && "page", "data-id": p, onclick: () => go(p) }, icon(p), tr(p)));
@@ -459,13 +471,14 @@ function render() {
   root.lang = sk() ? "sk" : "en";
   root.dataset.theme = theme === "auto" ? (systemDark.matches ? "dark" : "light") : theme;
   root.toggleAttribute("data-glass", state.glass);
-  if (render.look !== theme) {
-    render.look = theme;
+  // The program sets the blur too, or takes it away.
+  if (render.look !== theme + state.glass) {
+    render.look = theme + state.glass;
     backend.call("look", { theme }).catch(e => toast(String(e)));
   }
   $("q").placeholder = tr("search");
   $("q").setAttribute("aria-label", tr("search"));
-  for (const [id, k] of [["min", "minimize"], ["close", "close"], ["back", "back"], ["forward", "forward"]]) {
+  for (const [id, k] of [["min", "minimize"], ["close", "close"], ["yellowlight", "minimize"], ["redlight", "close"], ["back", "back"], ["forward", "forward"]]) {
     $(id).title = tr(k);
     $(id).setAttribute("aria-label", tr(k));
   }
@@ -475,6 +488,13 @@ function render() {
   $("forward").disabled = !future.length;
   root.style.setProperty("--accent", accent(val("accent")));
   root.style.setProperty("--on", inkOn(accent(val("accent"))));
+
+  // Mac buttons, as in the windows of other programs.
+  const lights = val("win_mac") === "1" ? val("win_buttons") : "off";
+  root.dataset.lights = lights;
+  if (lights === "right") $("winbuttons").after($("lights"));
+  else $("side").prepend($("lights"));
+  morph($("account"), el("button", { id: "account", type: "button", "aria-current": page === "account" && "page" }, avatar(), accountText()));
 
   renderNav();
   const old = $("page").firstElementChild;
@@ -544,8 +564,10 @@ $("forward").addEventListener("click", () => step(future, past));
 addEventListener("mouseup", e => e.button === 3 ? step(past, future) : e.button === 4 && step(future, past));
 // The island updates the headphones without a message.
 setInterval(() => document.visibilityState === "visible" && page === "island" && state.running && reload().catch(() => {}), 3000);
-$("min").addEventListener("click", () => backend.minimize());
-$("close").addEventListener("click", () => backend.close());
+for (const id of ["min", "yellowlight"]) $(id).addEventListener("click", () => backend.minimize());
+for (const id of ["close", "redlight"]) $(id).addEventListener("click", () => backend.close());
+$("account").addEventListener("click", () => go("account"));
+for (const e of ["focus", "blur"]) addEventListener(e, () => document.documentElement.toggleAttribute("data-back", !document.hasFocus()));
 document.fonts.ready.then(() => state && placeThumbs());
 $("page").addEventListener("scroll", hideTip);
 systemDark.addEventListener("change", () => state && render());
