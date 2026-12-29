@@ -1,0 +1,97 @@
+//! Undoes what was changed on other programs' windows, also after a crash.
+//!
+//! What we draw belongs to our process and vanishes with it. Only two attributes live on in the
+//! other windows, the corner preference and a switched off transition. Their handles are noted in
+//! `frames.restore`; a second small process waits for this one to end and resets them.
+use std::{collections::BTreeSet, path::PathBuf, time::Duration};
+use windows::{
+    core::BOOL,
+    Win32::{Foundation::*, Graphics::Dwm::*, System::Threading::*, UI::WindowsAndMessaging::*},
+};
+
+fn marker() -> PathBuf {
+    crate::data_dir().join("frames.restore")
+}
+
+#[derive(Default)]
+pub struct Rounded(BTreeSet<isize>);
+
+fn prefer(h: HWND, p: DWM_WINDOW_CORNER_PREFERENCE) -> windows::core::Result<()> {
+    unsafe { DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, &p as *const _ as _, 4) }
+}
+pub fn transitions(h: HWND, on: bool) -> bool {
+    let off = BOOL::from(!on);
+    unsafe { DwmSetWindowAttribute(h, DWMWA_TRANSITIONS_FORCEDISABLED, &off as *const _ as _, 4) }.is_ok()
+}
+
+impl Rounded {
+    fn note(&self) -> bool {
+        std::fs::write(marker(), self.0.iter().map(|h| format!("{h}\n")).collect::<String>()).map_err(|e| crate::log(&format!("no note, corners stay: {e}"))).is_ok()
+    }
+    /// Asks Windows to round windows it would leave square. Noted first, so it can always be undone.
+    /// Without `round` they are only noted, for the animation.
+    pub fn add(&mut self, windows: &[HWND], round: bool) {
+        let new: Vec<_> = windows.iter().filter(|h| !self.0.contains(&(h.0 as isize))).collect();
+        if new.is_empty() {
+            return;
+        }
+        self.0.retain(|h| unsafe { IsWindow(Some(HWND(*h as _))) }.as_bool());
+        self.0.extend(new.iter().map(|h| h.0 as isize));
+        if self.note() && round {
+            for h in new {
+                let _ = prefer(*h, DWMWCP_ROUND);
+            }
+        }
+    }
+    pub fn undo(&mut self) {
+        self.0.clear();
+        restore();
+    }
+}
+
+pub fn restore() {
+    let Ok(s) = std::fs::read_to_string(marker()) else { return };
+    for h in s.lines().filter_map(|l| l.parse::<isize>().ok()).map(|h| HWND(h as _)) {
+        let _ = prefer(h, DWMWCP_DEFAULT);
+        transitions(h, true);
+    }
+    let _ = std::fs::remove_file(marker());
+}
+
+pub fn start_guard(prefix: &[&str]) {
+    let run = || {
+        use std::os::windows::process::CommandExt;
+        let pid = std::process::id().to_string();
+        std::process::Command::new(std::env::current_exe()?).args(prefix).args(["--guard", &pid]).creation_flags(CREATE_NO_WINDOW.0).spawn()
+    };
+    if let Err(e) = run() {
+        crate::log(&format!("guard: {e}"));
+    }
+}
+
+/// Body of the guard process. A hung copy is stopped too, because its pictures would stay in place.
+pub fn guard(pid: u32) {
+    unsafe {
+        let Ok(p) = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_TERMINATE, false, pid) else { return restore() };
+        let mut hung = 0;
+        while WaitForSingleObject(p, 1000) == WAIT_TIMEOUT {
+            let mut owner = 0;
+            let w = FindWindowW(crate::INPUT, None).unwrap_or_default();
+            GetWindowThreadProcessId(w, Some(&mut owner));
+            let frozen = owner == pid && SendMessageTimeoutW(w, WM_NULL, WPARAM(0), LPARAM(0), SMTO_BLOCK, 1000, None).0 == 0;
+            hung = if frozen { hung + 1 } else { 0 };
+            if hung >= 3 {
+                crate::log("not responding, stopped by the guard");
+                let _ = TerminateProcess(p, 1);
+                WaitForSingleObject(p, 3000);
+                break;
+            }
+        }
+        let _ = CloseHandle(p);
+    }
+    // A new copy that has taken over keeps its own note.
+    std::thread::sleep(Duration::from_millis(300));
+    if unsafe { FindWindowW(crate::INPUT, None) }.is_err() {
+        restore();
+    }
+}
