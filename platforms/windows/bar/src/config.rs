@@ -63,6 +63,10 @@ pub struct Config {
     pub app_menu: bool,
     /// Our own file manager in place of the Explorer.
     pub files: bool,
+    /// Badges on the icons of programs with something new.
+    pub badges: bool,
+    /// Whether other windows stay out of the row of the island at the top.
+    pub top: bool,
 }
 
 pub const SIZES: (f32, f32) = (28.0, 80.0);
@@ -125,6 +129,9 @@ impl Config {
             win_panel: get("control_look") == Some("windows"),
             app_menu: on("app_menu"),
             files: on("files"),
+            badges: on("dock_badges"),
+            // Like in Windows itself, windows go up to the edge there unless told otherwise.
+            top: get("block_top").map_or(get("dock_look") != Some("full"), |v| v != "0"),
         }
     }
 }
@@ -180,6 +187,13 @@ mod tests {
         assert_eq!((c.bin, c.downloads, c.full, c.tray_menu, c.win_panel), (true, true, false, false, false));
         let c = Config::parse("dock_bin=0\ndock_downloads=0\ndock_look=full\ntray_icons=menu\ncontrol_look=windows");
         assert_eq!((c.bin, c.downloads, c.full, c.tray_menu, c.win_panel), (false, false, true, true, true));
+    }
+
+    #[test]
+    fn top_edge_and_badges() {
+        let top = |s| Config::parse(s).top;
+        assert_eq!([top(""), top("dock_look=full"), top("dock_look=full\nblock_top=1"), top("block_top=0")], [true, false, true, false]);
+        assert!(Config::parse("").badges && !Config::parse("dock_badges=0").badges);
     }
 
     #[test]

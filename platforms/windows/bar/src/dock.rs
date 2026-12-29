@@ -1,5 +1,5 @@
 //! The dock: order, magnification and drawing. Works along one axis, so it can stand on any side.
-use crate::{bar::fg, config::Edge, draw::*, icons, surface::Surface};
+use crate::{badge::Badge, bar::fg, config::Edge, draw::*, icons, surface::Surface};
 use std::collections::HashMap;
 
 /// Distance from the screen edge, inner margin and space between icons.
@@ -41,12 +41,15 @@ pub struct Cell {
     /// Height of the jump while a program starts, in icon sizes.
     pub hop: Spring,
     pub press: Spring,
+    /// The last badge, which stays while it leaves (`pop` 0..1).
+    pub badge: Option<Badge>,
+    pub pop: Spring,
     /// 0 at rest .. 1 enlarged under the pointer
     pub mag: Spring,
 }
 impl Cell {
     pub fn new(kind: Kind, key: String, icon: String) -> Cell {
-        Cell { kind, key, icon, was: String::new(), swap: Spring::at(1.0), running: 0, active: false, grow: Spring::at(0.0), at: Spring::at(0.0), hop: Spring::at(0.0), press: Spring::at(0.0), mag: Spring::at(0.0) }
+        Cell { kind, key, icon, was: String::new(), swap: Spring::at(1.0), running: 0, active: false, grow: Spring::at(0.0), at: Spring::at(0.0), hop: Spring::at(0.0), press: Spring::at(0.0), badge: None, pop: Spring::at(0.0), mag: Spring::at(0.0) }
     }
     pub fn show(&mut self, icon: String) {
         if icon != self.icon {
@@ -58,6 +61,16 @@ impl Cell {
                 }
                 self.swap = Spring::at(0.0);
             }
+        }
+    }
+    pub fn mark(&mut self, b: Option<Badge>) {
+        self.pop.aim(b.is_some() as u8 as f32, 5.0);
+        if b.is_some() && b != self.badge {
+            if self.badge.is_some() && self.pop.x > 0.5 {
+                // One more: it swells for a moment.
+                self.pop.v += 7.0;
+            }
+            self.badge = b;
         }
     }
     fn width(&self, size: f32) -> f32 {
@@ -203,10 +216,46 @@ pub fn draw(s: &Surface, i: &Ink, d: &Scene, light: f32) {
         } else {
             i.g.rrect(r, size * 0.24, c, 0.16 * a);
         }
+        if let Some(b) = cell.badge.as_ref().filter(|_| cell.pop.x > 0.02) {
+            badge(s, i, b, r, cell.pop.x, a);
+        }
         if cell.running > 0 {
             // A dot per program, longer for the one in front.
             let w = if cell.active { 7.0 } else { 2.0 };
             i.g.rrect(st.rect(at - w, at + w, st.gap + 2.6, st.gap + 5.8), 1.6, c, 0.55 * a);
+        }
+    }
+}
+
+/// On the upper right corner of an icon at `r`; `k` is how much of it is there.
+fn badge(s: &Surface, i: &Ink, b: &Badge, r: [f32; 4], k: f32, a: f32) {
+    let a = a * (k * 2.0).min(1.0);
+    let high = (r[2] * 0.4).clamp(13.0, 24.0);
+    let (mx, my) = (r[0] + r[2] - high * 0.26, r[1] + high * 0.26);
+    let at = |w: f32, h: f32| [mx - w * k / 2.0, my - h * k / 2.0, w * k, h * k];
+    const RED: [f32; 3] = [1.0, 0.23, 0.19];
+    match b {
+        Badge::Dot => {
+            let d = high * 0.68;
+            i.g.rrect(at(d + 1.6, d + 1.6), (d + 1.6) * k / 2.0, [0.0; 3], 0.22 * a);
+            i.g.rrect(at(d, d), d * k / 2.0, RED, a);
+        }
+        Badge::Count(n) => {
+            let t = if *n > 99 { "99+".to_string() } else { n.to_string() };
+            let size = high * 0.66;
+            // Grows to the left, so that it does not reach over the next icon.
+            let w = (i.g.text_width(&t, size, 700) + high * 0.52).max(high);
+            let left = (w - high) / 2.0 * 0.8;
+            let mut p = at(w, high);
+            p[0] -= left * k;
+            i.g.rrect([p[0] - 0.8, p[1] - 0.8, p[2] + 1.6, p[3] + 1.6], (p[3] + 1.6) / 2.0, [0.0; 3], 0.22 * a);
+            i.g.rrect(p, p[3] / 2.0, RED, a);
+            i.g.text(&t, p, size * k.clamp(0.3, 1.2), 700, 0, WHITE, a);
+        }
+        Badge::Picture(rev, px) => {
+            if let Some(b) = s.bitmap(&format!("badge:{rev}"), 0, px) {
+                i.picture(&b, at(high * 1.08, high * 1.08), a);
+            }
         }
     }
 }

@@ -38,6 +38,8 @@ pub struct Icon {
 static ICONS: Mutex<Vec<Icon>> = Mutex::new(vec![]);
 static OWNER: AtomicIsize = AtomicIsize::new(0);
 static NOTE: AtomicU32 = AtomicU32::new(0);
+/// Programs give the badges for their taskbar button to us.
+pub static TASKS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static THREAD: AtomicU32 = AtomicU32::new(0);
 
 /// Icons Explorer keeps for itself; the bar shows its own volume, network and power.
@@ -176,6 +178,7 @@ extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
         };
         match m {
             WM_TIMER => {
+                crate::badge::offer(h, TASKS.load(Ordering::Relaxed));
                 let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
                 // Programs that ended without removing their icon.
                 let mut list = ICONS.lock().unwrap();
@@ -223,14 +226,15 @@ extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
 }
 
 /// Starts listening; `msg` is posted to `owner` after every visible change.
-pub fn start(owner: HWND, msg: u32) {
+/// `badge` when a program has changed its badge.
+pub fn start(owner: HWND, msg: u32, badge: u32) {
     OWNER.store(owner.0 as isize, Ordering::Relaxed);
     NOTE.store(msg, Ordering::Relaxed);
     if THREAD.load(Ordering::Relaxed) != 0 {
         return;
     }
     // Its own thread, so a busy dock never blocks a program that changes its icon.
-    std::thread::spawn(|| {
+    std::thread::spawn(move || {
         let run = || -> Result<()> {
             unsafe {
                 let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
@@ -241,13 +245,17 @@ pub fn start(owner: HWND, msg: u32) {
                 let h = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, class, None, WS_POPUP, 0, 0, 0, 0, None, None, Some(inst.into()), None)?;
                 SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)?;
                 SetTimer(Some(h), 1, 250, None);
+                crate::badge::listen(OWNER.load(Ordering::Relaxed), badge);
+                crate::badge::offer(h, TASKS.load(Ordering::Relaxed));
                 // Well-behaved programs add their icon again after this, as after an Explorer restart.
                 SendNotifyMessageW(HWND_BROADCAST, crate::taskbar_created(), WPARAM(0), LPARAM(0))?;
                 let mut msg = MSG::default();
                 while GetMessageW(&mut msg, None, 0, 0).as_bool() {
                     DispatchMessageW(&msg);
                 }
+                crate::badge::offer(h, false);
                 let _ = DestroyWindow(h);
+                crate::badge::close();
                 Ok(())
             }
         };

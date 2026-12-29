@@ -84,7 +84,8 @@ impl Edges {
         if edge != Edge::Bottom && unsafe { GetMonitorInfoW(MonitorFromRect(&free, MONITOR_DEFAULTTOPRIMARY), &mut mi) }.as_bool() {
             (self.free.left, self.free.right) = (mi.rcWork.left, mi.rcWork.right);
         }
-        self.ours = (free.top > screen.top, !windows_snaps());
+        // Windows' own is off during a drag, also where windows may go up to the edge.
+        self.ours = (true, !windows_snaps());
         (self.ready, self.away, self.held, self.on) = (true, false, None, None);
     }
 

@@ -64,6 +64,8 @@ pub type NoteSlot = Arc<Mutex<Notes>>;
 pub enum Tell {
     /// The panel is open, or no longer.
     Watch(bool),
+    /// The dock shows how many there are, which may take a little longer.
+    Count(bool),
     Remove(u32),
     Clear,
     /// Ask the user for the permission.
@@ -96,11 +98,11 @@ pub fn notes(owner: HWND, msg: u32, slot: NoteSlot) -> Sender<Tell> {
     let owner = owner.0 as isize;
     std::thread::spawn(move || {
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-        let mut watched = false;
+        let (mut watched, mut counted) = (false, false);
         let mut said = String::new();
         loop {
             // The event of new ones is refused to programs without a package, so they are looked for.
-            match rx.recv_timeout(Duration::from_millis(if watched { 1200 } else { 86_400_000 })) {
+            match rx.recv_timeout(Duration::from_millis(if watched { 1200 } else if counted { 4000 } else { 86_400_000 })) {
                 Err(RecvTimeoutError::Disconnected) => return,
                 Err(_) => {}
                 Ok(c) => {
@@ -108,6 +110,10 @@ pub fn notes(owner: HWND, msg: u32, slot: NoteSlot) -> Sender<Tell> {
                     let r = match (c, l) {
                         (Tell::Watch(on), _) => {
                             watched = on;
+                            Ok(())
+                        }
+                        (Tell::Count(on), _) => {
+                            counted = on;
                             Ok(())
                         }
                         (Tell::Remove(id), Ok(l)) => l.RemoveNotification(id),
@@ -120,7 +126,7 @@ pub fn notes(owner: HWND, msg: u32, slot: NoteSlot) -> Sender<Tell> {
                     }
                 }
             }
-            if !watched {
+            if !watched && !counted {
                 continue;
             }
             let new = match UserNotificationListener::Current().and_then(|l| Ok((l.GetAccessStatus()?, l))) {

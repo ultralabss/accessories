@@ -1,5 +1,5 @@
 //! Puts the bar, dock and panels over a picture of a desktop, for visual review.
-use crate::{bar, config::Edge, dock::*, draw::*, gfx::*, pop::*, status::*, surface::*, tray::Icon, weather::*};
+use crate::{badge::Badge, bar, config::Edge, dock::*, draw::*, gfx::*, pop::*, status::*, surface::*, tray::Icon, weather::*};
 use std::collections::HashMap;
 use windows::{core::Result, Win32::Foundation::*};
 
@@ -330,6 +330,9 @@ pub fn run(dir: &str) -> Result<()> {
                 cells[i].running = 1;
             }
             cells[2].active = true;
+            for (i, b) in [(2, Badge::Count(3)), (3, Badge::Count(128)), (5, Badge::Dot), (6, Badge::Count(12))] {
+                (cells[i].badge, cells[i].pop) = (Some(b), Spring::at(1.0));
+            }
             let size = fit(size, 10, 1, long - if *beside { bl + GAP } else { 0.0 } - 24.0 - swell(size));
             if !upright {
                 t = size + PAD * 2.0;

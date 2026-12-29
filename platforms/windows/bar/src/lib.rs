@@ -13,6 +13,7 @@ mod adapters;
 #[allow(dead_code)]
 #[path = "../../island/src/audio.rs"]
 mod audio;
+mod badge;
 mod bar;
 mod block;
 mod brightness;
@@ -122,6 +123,7 @@ const WM_STACK: u32 = WM_APP + 14;
 const WM_MEDIA: u32 = WM_APP + 15;
 const WM_NOTES: u32 = WM_APP + 16;
 const WM_DAYS: u32 = WM_APP + 17;
+const WM_BADGE: u32 = WM_APP + 18;
 
 pub fn data_dir() -> PathBuf {
     let d = PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("Ultra Accessories");
@@ -144,6 +146,12 @@ fn tray_menu_message() -> u32 {
     static ID: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     *ID.get_or_init(|| unsafe { RegisterWindowMessageW(w!("UltraAccessories.TrayMenu")) })
 }
+/// What the shell tells windows that ask for it; `HSHELL_FLASH` is a redraw with the top bit set.
+fn shell_message() -> u32 {
+    static ID: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *ID.get_or_init(|| unsafe { RegisterWindowMessageW(w!("SHELLHOOK")) })
+}
+const HSHELL_FLASH: usize = 0x8006;
 pub fn taskbar_created() -> u32 {
     static ID: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     *ID.get_or_init(|| unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) })
@@ -246,7 +254,7 @@ extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                 let p = ICONS.with_borrow(|i| i.iter().find(|i| i.0 == w.0 as isize).copied());
                 return LRESULT(p.map_or(0, |(_, x, y)| 1 << 32 | (y as u16 as isize) << 16 | x as u16 as isize));
             }
-            _ if win == Win::Bar && (m == taskbar_created() || m == config::changed_message() || m == microphone_message() || m == tray_menu_message()) => push(Event::Input(win, m, w, l)),
+            _ if win == Win::Bar && (m == taskbar_created() || m == config::changed_message() || m == microphone_message() || m == tray_menu_message() || m == shell_message() && w.0 == HSHELL_FLASH) => push(Event::Input(win, m, w, l)),
             _ => {}
         }
     }
@@ -451,6 +459,9 @@ struct App {
     left_at: Option<Instant>,
     hold: Hold,
     started: HashMap<String, Instant>,
+    badges: badge::Badges,
+    /// Whether notifications are read for the badges.
+    counting: bool,
     /// When Windows' bar of layouts gets its place back after a drag.
     bar_back: Option<Instant>,
     recent: Vec<isize>,
@@ -611,6 +622,8 @@ impl App {
             left_at: None,
             hold: Hold::None,
             started: Default::default(),
+            badges: Default::default(),
+            counting: false,
             bar_back: None,
             recent: vec![],
             icons: Default::default(),
@@ -801,7 +814,7 @@ impl App {
         let sc = self.screen;
         // A game in full screen does not need the strips moved, so they stay as they are.
         // As deep as the island, which stays there wherever the bar goes.
-        let top = (self.cfg.bar || self.cfg.dock).then(|| (ABE_TOP, sc.top(0.0, self.top() + bar::LINE + 4.0)));
+        let top = (self.cfg.top && (self.cfg.bar || self.cfg.dock)).then(|| (ABE_TOP, sc.top(0.0, self.top() + bar::LINE + 4.0)));
         let edge = match self.cfg.edge {
             Edge::Bottom => ABE_BOTTOM,
             Edge::Left => ABE_LEFT,
@@ -837,7 +850,7 @@ impl App {
     fn free(&self) -> RECT {
         let mut r = self.screen.m;
         let px = |d: f32| (d * self.screen.s).ceil() as i32;
-        if self.cfg.bar || self.cfg.dock {
+        if self.cfg.top && (self.cfg.bar || self.cfg.dock) {
             r.top += px(self.top() + bar::LINE + 4.0);
         }
         // Beside a dock on the left or right only maximized windows keep their distance.
@@ -1090,7 +1103,7 @@ impl App {
             self.taskbar_mode();
         }
         self.sync_cells(false);
-        if (new.edge, new.dock, new.full) != (old.edge, old.dock, old.full) {
+        if (new.edge, new.dock, new.full, new.top) != (old.edge, old.dock, old.full, old.top) {
             // From the first of several quick changes on.
             let was = self.room_for.map_or_else(|| block::work(self.screen.m), |r| r.0);
             self.room_for = Some((was, Instant::now() + Duration::from_millis(120), 8));
@@ -1136,6 +1149,25 @@ impl App {
         }
     }
 
+    /// Puts the badges on the icons.
+    fn mark(&mut self) {
+        let front = self.front();
+        let all = if self.cfg.badges { self.badges.look(&self.apps.list, front) } else { Default::default() };
+        for c in &mut self.cells {
+            let new = if let Kind::App(i) = c.kind { all.get(&i).cloned() } else { None };
+            if new.is_some() as u8 as f32 != c.pop.to || new.is_some() && new != c.badge {
+                c.mark(new);
+                self.dock.dirty = true;
+            }
+        }
+        // A game needs nobody asking Windows all the time.
+        let count = self.cfg.dock && self.cfg.badges && !self.full();
+        if count != self.counting {
+            self.counting = count;
+            let _ = self.notes_tx.send(agenda::Tell::Count(count));
+        }
+    }
+
     /// The Windows taskbar may go only while there is a dock to replace it.
     fn taskbar_mode(&mut self) {
         if self.cfg.dock && self.cfg.hide_taskbar {
@@ -1143,6 +1175,7 @@ impl App {
         } else {
             aside::run(taskbar::restore);
         }
+        tray::TASKS.store(self.cfg.dock && self.cfg.hide_taskbar, Ordering::Relaxed);
         if self.cfg.block { snapbar::hide() } else { snapbar::restore(false) }
         self.real_taskbar = taskbar::real().map_or(0, |h| h.0 as isize);
     }
@@ -1401,6 +1434,7 @@ impl App {
     fn refresh_apps(&mut self) {
         self.apps.refresh();
         self.sync_cells(false);
+        self.mark();
         self.relayout();
         let apps = &self.apps.list;
         self.tip.forget(|h| apps.iter().any(|a| a.windows.contains(&h)));
@@ -2878,6 +2912,10 @@ impl App {
             }
             WM_NOTES => {
                 let new = self.notes_slot.lock().unwrap().clone();
+                if let agenda::Notes::Ready(n) = &new {
+                    self.badges.notes(n.clone());
+                    self.mark();
+                }
                 self.d.day.update_notes(new);
                 self.day_icons();
                 self.panel.surface.dirty = true;
@@ -2942,6 +2980,11 @@ impl App {
             }
             WM_DISPLAYCHANGE | WM_DPICHANGED => {}
             _ if m == config::changed_message() => self.reload()?,
+            _ if m == shell_message() => {
+                self.badges.flash(l.0);
+                self.mark();
+            }
+            WM_BADGE => self.mark(),
             _ if m == taskbar_created() => {
                 // We send this message ourselves once, so look whether the taskbar is really a new one.
                 let now = taskbar::real().map_or(0, |h| h.0 as isize);
@@ -3206,6 +3249,7 @@ impl App {
             self.game = self.d.bright.is_some_and(|v| v < shade::LOW) && shade::game();
             self.keep_shown();
             self.check_strips();
+            self.mark();
             let front = unsafe { GetForegroundWindow() }.0 as isize;
             if !self.fresh.iter().any(|f| f.1 == front) {
                 self.keep_off(front, false);
@@ -3472,6 +3516,8 @@ impl App {
             moving[1] |= go(&mut c.grow, 280.0, 24.0, 0.003);
             moving[1] |= go(&mut c.at, 330.0, 29.0, 0.05);
             moving[1] |= go(&mut c.press, 700.0, 26.0, 0.004);
+            // A little too large before it settles.
+            moving[1] |= go(&mut c.pop, 420.0, 24.0, 0.004);
             if self.icons.contains_key(&c.icon) {
                 c.swap.to = 1.0;
             }
@@ -3916,7 +3962,9 @@ fn run(prefix: &[&str]) -> Result<()> {
         app.row = row;
         app.place_row();
         // Only now, so that the taskbar and the strips were set up without a detour.
-        tray::start(wins[1], WM_TRAYICONS);
+        tray::start(wins[1], WM_TRAYICONS, WM_BADGE);
+        // Tells of windows that ask for attention.
+        let _ = RegisterShellHookWindow(wins[1]);
         let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
         let _ = GetMonitorInfoW(MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY), &mut mi);
         log(&format!("screen {:?}, free for windows {:?}, scale {}", mi.rcMonitor, mi.rcWork, app.screen.s));
