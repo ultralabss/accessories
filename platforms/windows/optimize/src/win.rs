@@ -73,7 +73,7 @@ impl Windows {
     fn store(&self, part: Part, key: &str) -> (&'static Key, String) {
         match part {
             Part::User => (CURRENT_USER, STORE.into()),
-            Part::Admin if key.starts_with("policy") => (LOCAL_MACHINE, format!(r"{STORE}\{}", self.sid)),
+            Part::Admin if key.starts_with("policy") || key.contains("{user}") => (LOCAL_MACHINE, format!(r"{STORE}\{}", self.sid)),
             Part::Admin => (LOCAL_MACHINE, STORE.into()),
         }
     }
@@ -87,9 +87,28 @@ impl Windows {
             })
             .as_ref()
     }
+    fn for_user(&self, path: &str) -> Res<String> {
+        if !path.contains("{user}") {
+            return Ok(path.into());
+        }
+        unsafe {
+            let mut sid = PSID::default();
+            ConvertStringSidToSidW(&HSTRING::from(&self.sid), &mut sid).map_err(text)?;
+            let (mut name, mut domain, mut kind) = ([0u16; 257], [0u16; 257], SID_NAME_USE::default());
+            let (mut n, mut d) = (name.len() as u32, domain.len() as u32);
+            let r = LookupAccountSidW(None, sid, Some(PWSTR(name.as_mut_ptr())), &mut n, Some(PWSTR(domain.as_mut_ptr())), &mut d, &mut kind);
+            LocalFree(Some(HLOCAL(sid.0)));
+            r.map_err(text)?;
+            Ok(path.replace("{user}", &String::from_utf16_lossy(&name[..n as usize])))
+        }
+    }
     fn find_task(&self, path: &str) -> Option<IRegisteredTask> {
         unsafe { self.scheduler()?.GetFolder(&BSTR::from(r"\")).ok()?.GetTask(&BSTR::from(path)).ok() }
     }
+}
+
+fn copy_key(path: &str) -> String {
+    format!("copy:{path}")
 }
 
 /// Deletes keys left without content, but never the first three levels.
@@ -160,11 +179,40 @@ impl System for Windows {
         done.or_else(|_: windows::core::Error| LOCAL_MACHINE.options().write().open(format!(r"SYSTEM\CurrentControlSet\Services\{name}"))?.set_u32("Start", start)).map_err(text)
     }
     fn task(&self, path: &str) -> Res<Option<bool>> {
-        Ok(self.find_task(path).and_then(|t| unsafe { t.Enabled() }.ok()).map(|b| b.as_bool()))
+        let now = self.find_task(&self.for_user(path)?).and_then(|t| unsafe { t.Enabled() }.ok()).map(|b| b.as_bool());
+        // The program has deleted what we turned off. We can still give it back.
+        Ok(now.or_else(|| self.saved(Part::Admin, &copy_key(path)).map(|_| false)))
     }
     fn set_task(&self, path: &str, enabled: bool) -> Res<()> {
-        let t = self.find_task(path).ok_or("the task is gone")?;
-        unsafe { t.SetEnabled(VARIANT_BOOL::from(enabled)) }.map_err(text)
+        let real = self.for_user(path)?;
+        let copy = copy_key(path);
+        match self.find_task(&real) {
+            Some(t) => unsafe {
+                if !enabled && real != path {
+                    let xml = t.Xml().map_err(text)?.to_string();
+                    // 4: only the access list, so that the program may still change its task.
+                    let access = t.GetSecurityDescriptor(4).map_err(text)?.to_string();
+                    self.save(Part::Admin, &copy, Some(&format!("{access}\n{xml}")))?;
+                }
+                t.SetEnabled(VARIANT_BOOL::from(enabled)).map_err(text)?;
+            },
+            None if enabled => {
+                let saved = self.saved(Part::Admin, &copy).ok_or("the task is gone")?;
+                let (access, xml) = saved.split_once('\n').ok_or("damaged backup")?;
+                let exe = xml.split_once("<Command>").and_then(|x| x.1.split_once("</Command>")).map(|x| x.0.replace("&amp;", "&")).unwrap_or_default();
+                // Uninstalled meanwhile: then there is nothing to start.
+                if std::path::Path::new(exe.trim_matches('"')).is_file() {
+                    let none = VARIANT::default();
+                    let s = self.scheduler().ok_or("the task scheduler does not answer")?;
+                    unsafe {
+                        let f = s.GetFolder(&BSTR::from(r"\")).map_err(text)?;
+                        f.RegisterTask(&BSTR::from(&real), &BSTR::from(xml), TASK_CREATE_OR_UPDATE.0, &none, &none, TASK_LOGON_INTERACTIVE_TOKEN, &VARIANT::from(BSTR::from(access))).map_err(text)?;
+                    }
+                }
+            }
+            None => return Err("the task is gone".into()),
+        }
+        if enabled && real != path { self.save(Part::Admin, &copy, None) } else { Ok(()) }
     }
     fn font(&self) -> Res<bool> {
         let Ok(k) = LOCAL_MACHINE.open(FONTS) else { return Ok(false) };
@@ -710,6 +758,7 @@ mod tests {
         }
         let user = system().unwrap();
         let admin = Windows { sid: sid().unwrap(), elevated: true, tasks: OnceCell::new() };
+        assert!(user.for_user("a {user}").is_ok_and(|p| p.len() > 2 && !p.contains('{')));
         let ids: Vec<&str> = TWEAKS.iter().map(|t| t.id).collect();
         let look = || TWEAKS.iter().flat_map(|t| t.actions).map(|a| match a {
             crate::tweaks::Action::Reg { root, path, name, .. } => format!("{:?}", user.get(*root, path, name)),

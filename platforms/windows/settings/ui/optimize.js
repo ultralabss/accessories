@@ -30,6 +30,7 @@
     edgebackground: ["Edge len keď je otvorený", "Edge only while it is open", "Nespustí sa dopredu a po zavretí skončí. Píše potom, že ho spravuje organizácia.", "It does not start early and quits when closed. It then says it is managed by your organization."],
     delivery: ["Neposielať aktualizácie iným počítačom", "Do not send updates to other PCs", "Aktualizácie sa sťahujú ďalej, len priamo od Microsoftu.", "Updates still arrive, only directly from Microsoft."],
     maps: ["Nespúšťať službu máp", "Do not start the maps service"],
+    powertoys: ["Nespúšťať PowerToys", "Do not start PowerToys", "PowerToys ostanú nainštalované. Kým ich neotvoríš, nepôjde Awake, FancyZones, Command Palette ani ich skratky. V ich nastaveniach bude písať, že spúšťanie riadi organizácia. To je v poriadku.", "PowerToys stays installed. Until you open it, Awake, FancyZones, Command Palette and its shortcuts do not work. Its settings then say that startup is managed by your organization. That is expected."],
     startupdelay: ["Spúšťať appky hneď po prihlásení", "Start apps right after sign-in", "Windows inak pred nimi chvíľu čaká.", "Windows otherwise waits a moment first."],
     storeapps: ["Appky z obchodu nenechať na pozadí", "No Store apps in the background", "Neprídu ti oznámenia zo zavretých appiek, napríklad z WhatsAppu.", "Closed apps such as WhatsApp no longer notify you."],
     gamedvr: ["Vypnúť nahrávanie hier", "Turn off game recording", "Vypne nahrávanie a klipy cez Xbox Game Bar.", "Turns off recording and clips with Xbox Game Bar."],
@@ -266,6 +267,12 @@
     if (id && !on) before.set(id, some.map(e => e.id));
     if (id && on) some = some.filter(e => !before.has(id) || before.get(id).includes(e.id));
     for (const e of some) e.on = on;
+    // PowerToys has a switch of its own, which also keeps it from adding itself again. That one has to go first.
+    const own = data.items.find(i => i.id === "powertoys");
+    if (on && own?.on && some.length === 1 && /\\PowerToys\\/.test(some[0].key)) {
+      act("optimize_set", { ids: [own.id], on: false }, null, async () => { await load(); await askStartup(); });
+      return;
+    }
     act("optimize_set_startup", { ids: some.map(e => e.id), on }, null, askStartup);
   }
   const usage = parts => {
@@ -342,7 +349,7 @@
     [/^Claude_/, "Claude", "Claude", "Kým ho neotvoríš, Claude nevie pracovať na tomto počítači.", "Until you open it, Claude cannot work on this PC."],
     [/NVIDIA Broadcast/, "NVIDIA Broadcast", "NVIDIA Broadcast", "Čistí zvuk mikrofónu. Kým ho neotvoríš, mikrofón cez Broadcast nepôjde.", "Cleans the sound of the microphone. Until you open it, the Broadcast microphone does not work."],
     [/^Universal Control$/, "PreSonus Universal Control", "PreSonus Universal Control", "Ovláda zvukovú kartu PreSonus.", "Controls the PreSonus audio interface."],
-    [/PowerToys/, "PowerToys", "PowerToys", "Nástroje od Microsoftu, napríklad Command Palette. Skratky nepôjdu, kým ich neotvoríš.", "Tools by Microsoft, such as Command Palette. Their shortcuts do not work until you open them."],
+    [/PowerToys/, "PowerToys", "PowerToys", "Nástroje od Microsoftu, napríklad Command Palette. Skratky nepôjdu, kým ich neotvoríš.", "Tools by Microsoft, such as Command Palette. Their shortcuts do not work until you open them.", true],
     [/CommandPalette/, "Command Palette", "Command Palette"],
     [/^Microsoft\.Todos/, null, null, null, null, true],
     [/^Microsoft\.GamingApp/, "Xbox", "Xbox", null, null, true],
