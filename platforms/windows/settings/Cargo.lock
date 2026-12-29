@@ -3415,7 +3415,7 @@ dependencies = [
 
 [[package]]
 name = "ultra-accessories"
-version = "8.0.0"
+version = "9.0.0"
 dependencies = [
  "serde",
  "tauri",
@@ -3425,6 +3425,7 @@ dependencies = [
  "ultra-frames",
  "ultra-island",
  "ultra-optimize",
+ "ultra-search",
  "windows",
  "windows-registry",
  "windows-version",
@@ -3468,6 +3469,17 @@ dependencies = [
  "windows",
  "windows-registry",
  "windows-version",
+]
+
+[[package]]
+name = "ultra-search"
+version = "0.1.0"
+dependencies = [
+ "windows",
+ "windows-core",
+ "windows-numerics",
+ "windows-registry",
+ "winresource",
 ]
 
 [[package]]
