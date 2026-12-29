@@ -71,7 +71,7 @@ pub fn start() {
             if Instant::now() >= count_at {
                 count_at = Instant::now() + Duration::from_secs(120);
                 let n = threads();
-                if n > most + 40 {
+                if most == 0 || n > most + 40 {
                     crate::log(&format!("{n} threads"));
                     most = n;
                 }

@@ -25,6 +25,8 @@ pub struct Away {
     gone: Vec<Gone>,
     monitor: isize,
     since: Option<Instant>,
+    /// Windows still there after the first request get one more, the other way.
+    again: bool,
     /// Program to end up on top.
     top: Option<isize>,
     /// Start or our search was open just now, so an Esc was meant for it.
@@ -97,19 +99,19 @@ impl Away {
                 let _ = SetForegroundWindow(d);
             }
             for g in self.gone.iter().rev() {
-                let _ = ShowWindowAsync(HWND(g.h as _), SW_SHOWMINNOACTIVE);
+                apps::show(HWND(g.h as _), SW_SHOWMINNOACTIVE);
             }
         }
         // Forgets an Esc from before.
         let _ = unsafe { GetAsyncKeyState(VK_ESCAPE.0 as i32) };
-        self.since = Some(Instant::now());
+        (self.since, self.again) = (Some(Instant::now()), true);
     }
 
     pub fn bring_back(&mut self, top: Option<isize>) {
         (self.since, self.top) = (None, top);
         let list: Vec<Gone> = self.gone.drain(..).filter(|g| alive(g.h) && iconic(g.h)).collect();
         for g in list.iter().rev() {
-            let _ = unsafe { ShowWindowAsync(HWND(g.h as _), if g.zoomed { SW_SHOWMAXIMIZED } else { SW_SHOWNOACTIVATE }) };
+            apps::show(HWND(g.h as _), if g.zoomed { SW_SHOWMAXIMIZED } else { SW_SHOWNOACTIVATE });
         }
         self.back = Some((list, Instant::now() + Duration::from_millis(300), 0));
     }
@@ -123,6 +125,13 @@ impl Away {
     pub fn step(&mut self, now: Instant) {
         if let Some(t) = self.since {
             self.gone.retain(|g| alive(g.h));
+            if self.again && now - t > Duration::from_millis(400) {
+                self.again = false;
+                for g in self.gone.iter().filter(|g| !iconic(g.h)) {
+                    crate::log(&format!("stays in front of the desktop: {}", apps::program(g.h)));
+                    apps::ask(HWND(g.h as _), SW_MINIMIZE);
+                }
+            }
             let front = unsafe { GetAncestor(GetForegroundWindow(), GA_ROOTOWNER) };
             // Minimizing takes a moment, in which the old window may still be in front.
             // They may close before we look, so what was open at the last look counts as well.

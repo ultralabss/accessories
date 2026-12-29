@@ -542,7 +542,7 @@ pub fn status(phase: Phase, seconds: Option<u64>, sk: bool) -> String {
 
 pub fn draw(k: &Kit, m: &Menu, feel: impl Fn(Act) -> Feel) {
     let t = |s: &'static str, e: &'static str| if m.sk { s } else { e };
-    let (i, c, a, tint) = (k.i, k.c, k.a, accent());
+    let (i, c, a, tint) = (k.i, k.c, k.a, active());
     let (g, all) = (&i.g, m.places());
     let at = |act: Act| all.iter().find(|b| b.0 == act).map_or([0.0; 4], |b| b.1);
     let round = |act: Act, icon: &'static str| k.round(at(act), icon, &feel(act), false);

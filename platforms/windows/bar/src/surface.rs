@@ -168,7 +168,7 @@ impl Surface {
     pub fn frame_tiles(&self, p: Shape, glass: f32, boxed: f32, list: &[Tile], sync: bool, draw: impl FnOnce(&Ink, f32)) -> Result<()> {
         let Some(ink) = &self.ink else { return Ok(()) };
         let light = self.light.x * glass;
-        let mut t = Tiles { accent: accent(), boxed, count: list.len().min(32) as f32, ..Default::default() };
+        let mut t = Tiles { accent: active(), boxed, count: list.len().min(32) as f32, ..Default::default() };
         for (n, x) in list.iter().take(32).enumerate() {
             let ([l, u, w, h], s) = (x.rect, self.s);
             t.at[n] = [(l + w / 2.0) * s, (u + h / 2.0) * s, w / 2.0 * s, h / 2.0 * s];
