@@ -16,6 +16,11 @@ const TRACK_Y: f32 = 42.0;
 /// Note of a row that is the chosen one.
 pub const TICK: &str = "\u{2713}";
 
+/// How much of the accent colour is poured into glass that is switched on; the rest stays clear.
+pub const POUR: f32 = 0.74;
+/// Size of a switch; a button of this size can also be dragged.
+pub const SWITCH: (f32, f32) = (44.0, 26.0);
+
 /// How one button feels right now, all 0..1.
 #[derive(Clone, Copy, Debug)]
 pub struct Feel {
@@ -33,6 +38,12 @@ impl<K> Default for Feels<K> {
     }
 }
 impl<K: Copy + PartialEq> Feels<K> {
+    /// Puts a switch that is dragged where the pointer has it, 0..1.
+    pub fn pull(&mut self, k: K, on: f32) {
+        if let Some(f) = self.0.iter_mut().find(|f| f.0 == k) {
+            f.1.on = Spring { x: f.1.on.x + (on - f.1.on.x) * 0.5, v: 0.0, to: on };
+        }
+    }
     pub fn get(&self, k: K) -> Feel {
         let none = Spring::at(0.0);
         self.0.iter().find(|f| f.0 == k).map_or(Feel { press: none, on: none, hover: none }, |f| f.1)
@@ -90,7 +101,7 @@ fn moved(r: [f32; 4], v: View) -> [f32; 4] {
 /// The glass of a tile; `view` is what its panel is drawn with.
 pub fn glass(r: [f32; 4], f: &Feel, fill: f32, view: View, alpha: f32) -> Tile {
     let v = pressed(r, f).within(view);
-    Tile { rect: moved(r, v), r: ROUND * v.k, fill, alpha, glow: f.hover.x }
+    Tile { rect: moved(r, v), r: ROUND * v.k, fill: fill * POUR, alpha, glow: f.hover.x }
 }
 /// The colour between two.
 pub fn mix(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
@@ -128,17 +139,26 @@ impl Kit<'_> {
         let both = Feel { press: Spring::at(body.press.x * 0.4 + icon.press.x * 1.6), ..*icon };
         self.bounce(d, &both, || {
             let (x, y) = (d[0] + 17.0, d[1] + 17.0);
-            i.g.rrect(d, 17.0, c, (0.13 + 0.07 * icon.hover.x) * a);
-            self.pour((x, y), 17.0, icon.on.x);
+            self.piece(d, icon, icon.on.x);
             i.icon(picture, (x, y), 16.0, 1.7, mix(c, on_accent(), icon.on.x), a);
         });
     }
-    /// The accent colour grows out of the middle and swings a little past its size.
-    fn pour(&self, (x, y): (f32, f32), r: f32, on: f32) {
-        if on > 0.01 {
-            let k = r * (0.35 + 0.65 * on);
-            self.i.g.rrect([x - k, y - k, 2.0 * k, 2.0 * k], k, accent(), (on * 1.7).min(1.0) * self.a);
+    /// Round glass with the accent colour poured in by `on`, which may swing a little past 1.
+    fn piece(&self, r: [f32; 4], f: &Feel, on: f32) {
+        let k = 1.0 + 0.6 * (on - on.clamp(0.0, 1.0));
+        let (w, h) = (r[2] * k, r[3] * k);
+        self.i.g.piece([r[0] + (r[2] - w) / 2.0, r[1] + (r[3] - h) / 2.0, w, h], h / 2.0, accent(), on * POUR, f.hover.x, self.a);
+    }
+    /// White, and a larger bubble of glass while it is held (`press`).
+    fn knob(&self, (x, y): (f32, f32), (w, h): (f32, f32), press: f32) {
+        let p = press.clamp(0.0, 1.0);
+        if p < 1.0 {
+            self.i.g.rrect([x - w / 2.0, y - h / 2.0 + 0.7, w, h], h / 2.0, [0.0; 3], 0.16 * (1.0 - p) * self.a);
+            self.i.g.rrect([x - w / 2.0, y - h / 2.0, w, h], h / 2.0, WHITE, (1.0 - p) * self.a);
         }
+        // Springs, so it wobbles a little when it is let go.
+        let (w, h) = (w + 14.0 * press, h + 9.0 * press);
+        self.i.g.bubble([x - w / 2.0, y - h / 2.0, w, h], h / 2.0, p * self.a);
     }
     /// Icon over a name. Its glass takes the accent colour (`fill` = `f.on.x`).
     pub fn small(&self, r: [f32; 4], picture: &'static str, name: &str, f: &Feel) {
@@ -164,34 +184,30 @@ impl Kit<'_> {
         let (x, len) = track(r);
         i.g.rrect([x, y - 3.5, len, 7.0], 3.5, c, 0.18 * a);
         i.g.rrect([x, y - 3.5, (len * v).max(7.0), 7.0], 3.5, accent(), a);
-        let k = 8.0 + 1.5 * f.hover.x + 1.5 * f.press.x;
-        let m = x + (len - 8.0) * v + 4.0;
-        i.g.rrect([m - k, y - k + 0.5, 2.0 * k, 2.0 * k], k, [0.0; 3], 0.20 * a);
-        i.g.rrect([m - k + 1.0, y - k + 1.0, 2.0 * k - 2.0, 2.0 * k - 2.0], k, WHITE, a);
+        let k = 16.0 + 2.0 * f.hover.x;
+        self.knob((x + (len - 8.0) * v + 4.0, y), (k + 4.0 * f.press.x.max(0.0), k), f.press.x);
     }
-    /// 44 x 26.
+    /// `SWITCH` large. The knob turns into a bubble while it is held.
     pub fn switch(&self, r: [f32; 4], f: &Feel) {
-        self.bounce(r, f, || {
-            let on = f.on.x;
-            self.i.g.rrect(r, 13.0, self.c, 0.22 * (1.0 - on.clamp(0.0, 1.0)) * self.a);
-            self.i.g.rrect(r, 13.0, accent(), on.clamp(0.0, 1.0) * self.a);
-            // Longer on its way, as if it were pulled.
-            let w = 22.0 + 5.0 * (1.0 - (2.0 * on.clamp(0.0, 1.0) - 1.0).abs());
-            let x = r[0] + 2.0 + (r[2] - 4.0 - w) * on.clamp(-0.05, 1.05);
-            self.i.g.rrect([x, r[1] + 2.0, w, r[3] - 4.0], 11.0, WHITE, self.a);
-        });
+        let on = f.on.x.clamp(0.0, 1.0);
+        self.i.g.rrect(r, 13.0, self.c, 0.22 * (1.0 - on) * self.a);
+        self.i.g.rrect(r, 13.0, accent(), on * self.a);
+        // Longer on its way, as if it were pulled.
+        let w = 22.0 + 5.0 * (1.0 - (2.0 * on - 1.0).abs());
+        let x = r[0] + 2.0 + w / 2.0 + (r[2] - 4.0 - w) * f.on.x.clamp(-0.05, 1.05);
+        self.knob((x, r[1] + r[3] / 2.0), (w, r[3] - 4.0), f.press.x);
     }
-    /// A plain button inside a box of glass.
+    /// A button of clear glass inside a box of glass.
     pub fn button(&self, r: [f32; 4], name: &str, f: &Feel) {
         self.bounce(r, f, || {
-            self.i.g.rrect(r, r[3] / 2.0, self.c, (0.10 + 0.08 * f.hover.x) * self.a);
+            self.piece(r, f, 0.0);
             self.i.g.text(name, [r[0] + 6.0, r[1], r[2] - 12.0, r[3]], 12.0, 600, 0, self.c, 0.92 * self.a);
         });
     }
-    /// The same in the accent colour, for the one that matters.
+    /// The same tinted with the accent colour, for the one that matters.
     pub fn main_button(&self, r: [f32; 4], name: &str, f: &Feel) {
         self.bounce(r, f, || {
-            self.i.g.rrect(r, r[3] / 2.0, mix(accent(), WHITE, 0.12 * f.hover.x), self.a);
+            self.piece(r, f, 1.0);
             self.i.g.text(name, [r[0] + 6.0, r[1], r[2] - 12.0, r[3]], 12.0, 600, 0, on_accent(), self.a);
         });
     }
@@ -200,19 +216,16 @@ impl Kit<'_> {
     pub fn round(&self, r: [f32; 4], picture: &'static str, f: &Feel, off: bool) {
         let (i, rad) = (self.i, r[3] / 2.0);
         let a = self.a * if off { 0.38 } else { 1.0 };
-        let hover = if off { 0.0 } else { f.hover.x };
+        let feel = if off { Feel { hover: Spring::at(0.0), ..*f } } else { *f };
         self.bounce(r, f, || {
-            i.g.rrect(r, rad, self.c, (0.09 + 0.08 * hover) * a);
-            self.pour((r[0] + r[2] / 2.0, r[1] + rad), rad, f.on.x);
-            // The rim that catches the light.
-            i.g.rrect_line([r[0] + 0.5, r[1] + 0.5, r[2] - 1.0, r[3] - 1.0], rad - 0.5, 1.0, WHITE, (0.22 + 0.18 * hover) * a);
+            self.piece(r, &feel, f.on.x);
             i.icon(picture, (r[0] + r[2] / 2.0, r[1] + rad), r[3] * 0.5, 1.7, mix(self.c, on_accent(), f.on.x), 0.95 * a);
         });
     }
     /// The round arrow back, 28 x 28.
     pub fn back(&self, r: [f32; 4], f: &Feel) {
         self.bounce(r, f, || {
-            self.i.g.rrect(r, 14.0, self.c, (0.05 + 0.12 * f.hover.x) * self.a);
+            self.piece(r, f, 0.0);
             self.i.icon(icons::CHEVRON_LEFT, (r[0] + r[2] / 2.0 - 1.0, r[1] + r[3] / 2.0), 16.0, 1.8, self.c, 0.9 * self.a);
         });
     }
