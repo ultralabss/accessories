@@ -277,6 +277,52 @@ impl Gfx {
         }
     }
 
+    /// Whether Windows can move the finished picture itself, see `slide.rs`.
+    #[allow(dead_code)]
+    pub fn slides(&self) -> bool {
+        // Wine cannot, but a test may want to see everything around it.
+        self.dcomp.is_some() || cfg!(feature = "shots") && std::env::var_os("ULTRA_TEST_SLIDE").is_some()
+    }
+    /// Puts the picture `d` pixels beside its place in the window.
+    #[allow(dead_code)]
+    pub fn offset(&self, vertical: bool, d: f32) {
+        if let Some((dev, _, v)) = &self.dcomp {
+            unsafe {
+                let _ = if vertical { v.SetOffsetY2(d) } else { v.SetOffsetX2(d) };
+                let _ = dev.Commit();
+            }
+        }
+    }
+    /// Lets Windows move the picture, without any more work here.
+    #[allow(dead_code)]
+    pub fn glide(&self, vertical: bool, pieces: &[crate::slide::Piece]) {
+        let Some((dev, _, v)) = &self.dcomp else { return };
+        let go = || -> Result<()> {
+            unsafe {
+                let a = dev.CreateAnimation()?;
+                for p in pieces {
+                    a.AddCubic(p.from as f64, p.k[0], p.k[1], p.k[2], p.k[3])?;
+                }
+                let e = pieces.last().ok_or(Error::from(E_FAIL))?;
+                let t = e.secs;
+                a.End((e.from + t) as f64, e.k[0] + t * (e.k[1] + t * (e.k[2] + t * e.k[3])))?;
+                if vertical { v.SetOffsetY(&a)? } else { v.SetOffsetX(&a)? }
+                dev.Commit()
+            }
+        };
+        if let Err(e) = go() {
+            crate::log(&format!("slide: {e}"));
+            self.offset(vertical, 0.0);
+        }
+    }
+    /// Number of our last picture that reached the screen, and the refresh it did so in.
+    #[allow(dead_code)]
+    pub fn shown(&self) -> Option<(u32, u32)> {
+        let mut s = DXGI_FRAME_STATISTICS::default();
+        unsafe { self.swap.as_ref()?.GetFrameStatistics(&mut s) }.ok()?;
+        Some((s.PresentCount, s.PresentRefreshCount))
+    }
+
     /// Frees the window's composition target and swap chain ahead of a rebuild.
     pub fn release(&mut self) {
         self.dcomp = None;

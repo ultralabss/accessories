@@ -21,6 +21,8 @@ mod icons;
 mod pop;
 #[cfg(feature = "shots")]
 mod shots;
+#[path = "../../island/src/slide.rs"]
+mod slide;
 #[path = "../../island/src/snap.rs"]
 mod snap;
 mod status;
@@ -294,6 +296,8 @@ struct App {
     watch: [fullscreen::Watch; 2],
     watched: Instant,
     pace: Pace,
+    /// In charge of the bar and the dock while they are out over a program in full screen.
+    slide: [slide::Slide; 2],
     /// Whether the windows of the bar and the dock are on screen, also while they leave.
     up: [bool; 2],
     exposed: Option<Instant>,
@@ -361,6 +365,7 @@ impl App {
             watch: Default::default(),
             watched: Instant::now(),
             pace: Pace::default(),
+            slide: Default::default(),
             up: [false; 2],
             exposed: None,
             reduced: !anim.as_bool(),
@@ -477,11 +482,79 @@ impl App {
         r
     }
 
+    /// Whether Windows itself moves the bar (0) or the dock (1) in and out just now.
+    fn slides(&self, n: usize) -> bool {
+        let s = [&self.bar, &self.dock][n];
+        // What is still leaving in the usual way does so to the end.
+        self.full() && self.cfg.fullscreen_hide && !self.reduced && (self.slide[n].active() || !self.up[n]) && s.ink.as_ref().is_some_and(|i| i.g.slides())
+    }
+
+    /// Before the graphics are made anew: what was sliding goes and may be called again.
+    fn end_slides(&mut self) {
+        for (n, h) in [self.bar.hwnd, self.dock.hwnd].into_iter().enumerate() {
+            if self.slide[n].active() {
+                self.slide[n].end(None);
+                self.up[n] = false;
+                *[&mut self.bar_show, &mut self.dock_show][n] = Spring::at(0.0);
+                let _ = unsafe { ShowWindow(h, SW_HIDE) };
+            }
+        }
+    }
+
+    /// Slides over a program in full screen, or ends them once it is gone.
+    fn step_slides(&mut self, now: Instant) -> Result<()> {
+        for n in 0..2 {
+            if !self.slides(n) {
+                if self.slide[n].active() {
+                    let s = [&self.bar, &self.dock][n];
+                    let here = self.slide[n].end(s.ink.as_ref().map(|i| &i.g));
+                    let on = [self.bar_on(), self.dock_on()][n];
+                    let show = if n == 0 { &mut self.bar_show } else { &mut self.dock_show };
+                    *show = Spring::at((here && on) as u8 as f32);
+                    show.aim(on as u8 as f32, 2.0);
+                    [&mut self.bar, &mut self.dock][n].dirty = true;
+                }
+                continue;
+            }
+            let on = [self.bar_on(), self.dock_on()][n];
+            let form = self.form();
+            let s = [&self.bar, &self.dock][n];
+            let (w, h) = (width(s.area) as f32, height(s.area) as f32);
+            // Two rows stay inside, so that Windows keeps composing the window.
+            let way = match (n, form, self.cfg.edge) {
+                (0, Form::Line, _) => slide::Way { vertical: true, far: 2.0 - h },
+                (_, _, Edge::Bottom) => slide::Way { vertical: true, far: h - 2.0 },
+                (_, _, Edge::Left) => slide::Way { vertical: false, far: 2.0 - w },
+                (_, _, Edge::Right) => slide::Way { vertical: false, far: w - 2.0 },
+            };
+            let (g, hwnd) = (&s.ink.as_ref().unwrap().g, s.hwnd);
+            let ready = self.watch[n].ready() && [self.cfg.bar, self.cfg.dock][n];
+            match self.slide[n].step(g, way, on, ready, now) {
+                slide::Act::Show => {
+                    *[&mut self.bar_show, &mut self.dock_show][n] = Spring::at(1.0);
+                    self.up[n] = true;
+                    [&mut self.bar, &mut self.dock][n].plain();
+                    self.draw(n, false)?;
+                    unsafe { SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW)? };
+                }
+                slide::Act::Hide => {
+                    self.up[n] = false;
+                    *[&mut self.bar_show, &mut self.dock_show][n] = Spring::at(0.0);
+                    let _ = unsafe { ShowWindow(hwnd, SW_HIDE) };
+                }
+                slide::Act::Keep => {}
+            }
+        }
+        Ok(())
+    }
+
     fn show_windows(&mut self) {
         let on = [self.bar_on(), self.dock_on()];
         for (n, (h, input)) in [(self.bar.hwnd, self.bar_in), (self.dock.hwnd, self.dock_in)].into_iter().enumerate() {
             unsafe {
-                if on[n] {
+                if on[n] && self.slides(n) {
+                    let _ = SetWindowPos(input, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                } else if on[n] {
                     for h in [h, input] {
                         // A game may have put itself above everything else in the meantime.
                         let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
@@ -499,8 +572,11 @@ impl App {
         if !on[1] {
             self.tip.close();
         }
-        self.bar_show.aim(self.bar_on() as u8 as f32, 2.0);
-        self.dock_show.aim(self.dock_on() as u8 as f32, 2.0);
+        for (n, show) in [&mut self.bar_show, &mut self.dock_show].into_iter().enumerate() {
+            if !self.slide[n].active() {
+                show.aim(on[n] as u8 as f32, 2.0);
+            }
+        }
     }
 
     /// Glass reads the desktop, so its own windows must be left out of the picture.
@@ -721,6 +797,7 @@ impl App {
     /// Brings the places of the dock in line with the programs, keeping those that exist.
     fn sync_cells(&mut self, first: bool) {
         let front = self.front();
+        let held = if let Hold::Cell { i, .. } = self.hold { self.cells.get(i).map(|c| c.key.clone()) } else { None };
         let mut old: Vec<Cell> = std::mem::take(&mut self.cells);
         let mut want = vec![(Kind::Start, "start".to_string(), String::new())];
         want.extend(self.apps.list.iter().enumerate().map(|(i, a)| (Kind::App(i), format!("{}|{}", a.id.aumid.as_deref().unwrap_or(""), a.id.exe).to_lowercase(), a.open.clone())));
@@ -766,6 +843,13 @@ impl App {
             c.running = 0;
         }
         self.cells = out;
+        if let Hold::Cell { i, .. } = &mut self.hold {
+            // The held icon may have moved, or its program may have ended.
+            match self.cells.iter().position(|c| Some(&c.key) == held.as_ref() && c.grow.to > 0.0) {
+                Some(n) => *i = n,
+                None => self.hold = Hold::None,
+            }
+        }
         self.dock.dirty = true;
     }
 
@@ -832,7 +916,9 @@ impl App {
     /// Magnified under the pointer, but not while something is dragged. A mere press changes nothing.
     fn aim_zoom(&mut self) {
         let drags = matches!(self.hold, Hold::Divider { .. } | Hold::Cell { moved: true, .. });
-        let on = self.cfg.zoom && !drags && (self.over_dock || matches!(self.hold, Hold::Cell { .. }));
+        // Drawing waits until the slide is over.
+        let sliding = self.sliding();
+        let on = self.cfg.zoom && !drags && !sliding && (self.over_dock || matches!(self.hold, Hold::Cell { .. }));
         self.zoom.aim(on as u8 as f32, 0.0);
     }
     fn cell_at(&self, l: &Lens) -> Option<usize> {
@@ -965,7 +1051,15 @@ impl App {
         self.refresh_apps();
     }
 
+    /// The dock is on its way in or out over a program in full screen.
+    fn sliding(&self) -> bool {
+        self.slide[1].active() && !self.slide[1].here()
+    }
+
     fn hover_dock(&mut self) {
+        if self.sliding() {
+            return;
+        }
         let l = self.lens();
         let at = self.cell_at(&l);
         let shape = if at.is_some_and(|i| self.cells[i].kind == Kind::Divider) { if self.vertical() { IDC_SIZEWE } else { IDC_SIZENS } } else { IDC_ARROW };
@@ -983,7 +1077,8 @@ impl App {
 
     fn over_index(&self) -> Option<usize> {
         let (k, _) = self.over.as_ref()?;
-        self.cells.iter().position(|c| c.key == *k)
+        // One that is just leaving no longer has a program behind it.
+        self.cells.iter().position(|c| c.key == *k && c.grow.to > 0.0)
     }
     /// Point just outside the dock beside an icon, in the window of the names.
     fn tip_at(&self, i: usize) -> ((f32, f32), Dir) {
@@ -1448,6 +1543,7 @@ impl App {
             WM_APPBAR if w.0 as u32 == ABN_FULLSCREENAPP => self.check_fullscreen(),
             WM_APPBAR => {}
             WM_DISPLAYCHANGE | WM_DPICHANGED if win == Win::Bar => {
+                self.end_slides();
                 self.screen = Screen::read();
                 self.bar_show = Spring::at(0.0);
                 self.dock_show = Spring::at(0.0);
@@ -1598,6 +1694,13 @@ impl App {
             }
             wait = wait.min(fullscreen::POLL);
         }
+        if self.full() || self.slide.iter().any(|s| s.active()) {
+            self.step_slides(now)?;
+            self.aim_zoom();
+            for w in self.slide.iter().filter_map(|s| s.wait(now)) {
+                wait = wait.min(w);
+            }
+        }
         if let Some((t, h, bottom)) = self.push_at.filter(|p| p.0 <= now) {
             let _ = t;
             self.push_at = None;
@@ -1693,7 +1796,11 @@ impl App {
             }
         }
         let gone = self.cells.len();
-        self.cells.retain(|c| c.grow.to > 0.0 || c.grow.x > 0.02);
+        let stays = |c: &Cell| c.grow.to > 0.0 || c.grow.x > 0.02;
+        if let Hold::Cell { i, .. } = &mut self.hold {
+            *i -= self.cells.iter().take(*i).filter(|c| !stays(c)).count();
+        }
+        self.cells.retain(stays);
         moving[1] |= gone != self.cells.len();
         moving[2] = self.tip.step(dt, r, self.cfg.glass && self.exposed.is_none());
         moving[3] = self.panel.step(dt, r, self.cfg.glass);
@@ -1703,6 +1810,10 @@ impl App {
         self.tip.show_window(out[1]);
         for (n, (h, show)) in [(self.bar.hwnd, self.bar_show.x), (self.dock.hwnd, self.dock_show.x)].into_iter().enumerate() {
             out[n] |= self.up[n] && show > 0.01;
+            if self.slide[n].active() {
+                out[n] = self.up[n];
+                continue;
+            }
             if self.up[n] && !out[n] {
                 self.up[n] = false;
                 let _ = unsafe { ShowWindow(h, SW_HIDE) };
@@ -1721,6 +1832,7 @@ impl App {
             // Only the last one waits for the display.
             if let Err(e) = self.draw(*i, n + 1 == draw.len()) {
                 log(&format!("render {i}: {e}, restarting graphics"));
+                self.end_slides();
                 std::thread::sleep(Duration::from_millis(300));
                 for s in [&mut self.bar, &mut self.dock, &mut self.tip.surface, &mut self.panel.surface] {
                     if s.ink.is_some() {
@@ -1739,7 +1851,8 @@ impl App {
         }
         let busy = (0..4).any(|i| on[i] && moving[i]);
         if self.room.contains(&State::Called) {
-            self.pace.frame(busy);
+            let shown = self.dock.ink.as_ref().and_then(|i| i.g.shown());
+            self.pace.frame(moving[1], shown);
         }
         if busy {
             return Ok(Duration::from_millis(4).saturating_sub(now.elapsed()));
@@ -1850,20 +1963,35 @@ struct Pace {
     n: u32,
     sum: f32,
     worst: f32,
+    /// Last picture on screen and its refresh; then pictures, refreshes and the longest standstill.
+    seen: Option<(u32, u32)>,
+    shown: (u32, u32, u32),
 }
 impl Pace {
-    fn frame(&mut self, moving: bool) {
+    fn frame(&mut self, moving: bool, shown: Option<(u32, u32)>) {
         let now = Instant::now();
         if let Some(t) = self.last {
             let ms = (now - t).as_secs_f32() * 1000.0;
             (self.n, self.sum, self.worst) = (self.n + 1, self.sum + ms, self.worst.max(ms));
+            if let (Some(a), Some(b)) = (self.seen, shown) {
+                let (p, r) = (b.0.wrapping_sub(a.0), b.1.wrapping_sub(a.1));
+                // Counters start again after a mode change.
+                if p > 0 && r < 10_000 {
+                    self.shown = (self.shown.0 + 1, self.shown.1 + r, self.shown.2.max(r));
+                }
+            }
+        }
+        if !moving {
+            self.seen = None;
+        } else if self.seen.map(|s| s.0) != shown.map(|s| s.0) {
+            self.seen = shown;
         }
         self.last = moving.then_some(now);
     }
     fn report(&mut self) {
         let p = std::mem::take(self);
         if p.n > 10 {
-            log(&format!("over full screen: {} frames, {:.1} ms each, slowest {:.1} ms", p.n, p.sum / p.n as f32, p.worst));
+            log(&format!("over full screen: {} frames, {:.1} ms each, slowest {:.1} ms; on screen {} in {} refreshes, longest {}", p.n, p.sum / p.n as f32, p.worst, p.shown.0, p.shown.1, p.shown.2));
         }
     }
 }
@@ -1890,7 +2018,8 @@ fn run(prefix: &[&str]) -> Result<()> {
                 return Ok(());
             }
         }
-        let _ = std::fs::remove_file(data_dir().join("bar.log"));
+        // The previous run stays readable after a restart.
+        let _ = std::fs::rename(data_dir().join("bar.log"), data_dir().join("bar.old.log"));
         log(concat!("Ultra Bar ", env!("CARGO_PKG_VERSION")));
         taskbar::start_guard(prefix);
         // Little work, but a game must not keep it waiting.

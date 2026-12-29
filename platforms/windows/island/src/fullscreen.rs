@@ -41,6 +41,7 @@ pub struct Watch {
     /// Last window that filled the screen and what it was, so its program is looked up once.
     seen: Option<(isize, Kind)>,
     out: Option<Instant>,
+    ready: bool,
     /// Program that was in full screen when Start opened.
     leaving: Option<isize>,
 }
@@ -74,6 +75,7 @@ impl Watch {
             self.leaving = self.game;
         }
         let (alt, at) = if game.is_some() { (unsafe { GetAsyncKeyState(VK_MENU.0 as i32) } < 0, pointer()) } else { (false, None) };
+        self.ready = alt && at.is_some();
         let inside = at.is_some_and(|p| p.x >= zone.left && p.x < zone.right && p.y >= zone.top && p.y < zone.bottom);
         self.step(game, alt, inside, hold, Instant::now())
     }
@@ -85,6 +87,12 @@ impl Watch {
             // Without waiting for the program, and Start keeps the keyboard.
             let _ = unsafe { ShowWindowAsync(h, SW_SHOWMINNOACTIVE) };
         }
+    }
+
+    /// Alt is held over a program in full screen and the pointer is free: something may be called.
+    #[allow(dead_code)]
+    pub fn ready(&self) -> bool {
+        self.ready
     }
 
     fn step(&mut self, game: Option<isize>, alt: bool, inside: bool, hold: bool, now: Instant) -> State {
