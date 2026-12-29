@@ -1,6 +1,6 @@
 [package]
 name = "ultra-accessories"
-version = "1.0.0"
+version = "2.0.0"
 edition = "2021"
 
 [[bin]]
@@ -15,6 +15,7 @@ bar = []
 serde = { version = "1", features = ["derive"] }
 tauri = { version = "2", default-features = false, features = ["wry", "custom-protocol"] }
 tauri-plugin-single-instance = "2"
+ultra-optimize = { path = "../optimize" }
 
 [target.'cfg(windows)'.dependencies]
 ultra-island = { path = "../island", default-features = false }

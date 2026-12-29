@@ -113,6 +113,8 @@ const TEXT = {
 
   version: ["Verzia", "Version"],
   data: ["Nastavenia a záznamy", "Settings and logs"],
+  licenses: ["Licencie tretích strán", "Third-party licenses"],
+  show_: ["Zobraziť", "Show"],
   open: ["Otvoriť priečinok", "Open folder"],
   failed: ["Nepodarilo sa uložiť: ", "Could not save: "],
 };

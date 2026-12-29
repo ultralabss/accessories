@@ -3390,13 +3390,14 @@ dependencies = [
 
 [[package]]
 name = "ultra-accessories"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "serde",
  "tauri",
  "tauri-build",
  "tauri-plugin-single-instance",
  "ultra-island",
+ "ultra-optimize",
  "windows",
  "windows-registry",
  "windows-version",
@@ -3410,6 +3411,16 @@ dependencies = [
  "windows-core",
  "windows-numerics",
  "winresource",
+]
+
+[[package]]
+name = "ultra-optimize"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "windows",
+ "windows-registry",
+ "windows-version",
 ]
 
 [[package]]

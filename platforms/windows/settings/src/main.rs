@@ -24,6 +24,10 @@ fn start(part: &str) -> std::io::Result<()> {
 }
 
 fn main() {
+    // The process with administrator rights for the optimization page; it opens nothing.
+    if let Some(code) = ultra_optimize::elevated() {
+        std::process::exit(code);
+    }
     match std::env::args().nth(1).as_deref() {
         Some("--settings") => settings::main(),
         #[cfg(all(windows, feature = "bar"))]

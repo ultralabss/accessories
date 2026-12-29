@@ -102,6 +102,38 @@ fn look(window: WebviewWindow, theme: String) -> Result<(), String> {
     window.set_effects(fx).map_err(|e| e.to_string())
 }
 
+/// Texts that must be shipped with the program.
+#[tauri::command]
+fn licenses() -> &'static str {
+    concat!(include_str!("../../optimize/THIRD-PARTY.md"), "\n## Inter\n\nhttps://github.com/rsms/inter\n\n", include_str!("../ui/font/LICENSE.txt"))
+}
+
+// The optimization page. These wait for Windows and the user, so they run beside the window's thread.
+#[tauri::command(async)]
+fn optimize_state() -> Result<ultra_optimize::State, String> {
+    ultra_optimize::state()
+}
+#[tauri::command(async)]
+fn optimize_set(ids: Vec<String>, on: bool) -> Result<(), String> {
+    ultra_optimize::set(&ids, on)
+}
+#[tauri::command(async)]
+fn optimize_basic() -> Result<(), String> {
+    ultra_optimize::basic()
+}
+#[tauri::command(async)]
+fn optimize_undo() -> Result<(), String> {
+    ultra_optimize::undo()
+}
+#[tauri::command(async)]
+fn optimize_remove_app(package: String) -> Result<(), String> {
+    ultra_optimize::remove_app(&package)
+}
+#[tauri::command(async)]
+fn optimize_restore_app(package: String) -> Result<bool, String> {
+    ultra_optimize::restore_app(&package)
+}
+
 pub fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
@@ -117,7 +149,7 @@ pub fn main() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![state, set, set_running, set_autostart, hotkey_free, headset_report, open_data, look])
+        .invoke_handler(tauri::generate_handler![state, set, set_running, set_autostart, hotkey_free, headset_report, open_data, look, licenses, optimize_state, optimize_set, optimize_basic, optimize_undo, optimize_remove_app, optimize_restore_app])
         .run(tauri::generate_context!())
         .expect("the settings window could not start");
 }

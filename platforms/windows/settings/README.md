@@ -9,6 +9,9 @@ libraries from the neighbouring folders. Each part runs as its own process of th
 | `--island` | Dynamic Island |
 | `--bar` | dock and top bar (feature `bar`, off until that folder is in the repository) |
 | `--settings` | the settings window, only while it is open |
+| `--optimize …` | started by the settings window with administrator rights for one change, see `../optimize` |
+
+The major version is the number of the folder a build is given out in (`v2`).
 
 ## Build
 

@@ -52,7 +52,7 @@
   Object.assign(TEXT, {
     optimize: ["Optimalizácia", "Optimization"],
     optBasic: ["Základná optimalizácia", "Basic optimization"],
-    optBasicNote: ["Vypne sledovanie, reklamy, Copilot a zbytočnosti na pozadí. Aktualizácií, Defendera ani ochrany pre anticheat sa nedotkne.", "Turns off tracking, ads, Copilot and needless background work. It does not touch updates, Defender or what anticheat needs."],
+    optBasicNote: ["Vypne sledovanie, reklamy, Copilot a zbytočnosti na pozadí. Aktualizácií, Defendera ani ochrany pre anticheat sa nedotkne. Snímky, ktoré už uložil Recall, sa zmažú natrvalo.", "Turns off tracking, ads, Copilot and needless background work. It does not touch updates, Defender or what anticheat needs. Pictures already saved by Recall are deleted for good."],
     optRun: ["Zapnúť", "Turn on"],
     optAllOn: ["Zapnutá", "On"],
     optLeft: ["Zapne ešte", "Still to turn on:"],

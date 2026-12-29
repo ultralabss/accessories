@@ -383,13 +383,25 @@ const PAGES = {
     gap: true,
     color: "#8e8e93",
     icon: '<circle cx="8" cy="8" r="5.8"/><path d="M8 7.4v3.4M8 5.1v.1"/>',
-    finds: ["version", "data"],
+    finds: ["version", "data", "licenses"],
     body: () => [
       card(el("div", { class: "about", "data-id": "version" }, el("img", { src: "icon.png", alt: "" }), el("strong", {}, "Ultra Accessories"), el("span", {}, `${tr("version")} ${state.version}`))),
-      card(row("data", tr("data"), "%APPDATA%\\Ultra Accessories", el("button", { class: "btn", onclick: () => change("open_data") }, tr("open")))),
+      card(row("data", tr("data"), "%APPDATA%\\Ultra Accessories", el("button", { class: "btn", onclick: () => change("open_data") }, tr("open"))),
+        row("licenses", tr("licenses"), null, el("button", { class: "btn", "aria-expanded": String(!!licenses), onclick: showLicenses }, tr(licenses ? "hide" : "show_"))),
+        licenses ? el("div", { class: "row report", "data-id": "licenseText" }, el("pre", { tabindex: "0", "aria-label": tr("licenses") }, licenses)) : null),
     ],
   },
 };
+
+let licenses = "";
+async function showLicenses() {
+  try {
+    licenses = licenses ? "" : await backend.call("licenses");
+    render();
+  } catch (e) {
+    toast(String(e));
+  }
+}
 
 /** The island needs a moment to open or close, so wait until it has. */
 async function running(on) {
@@ -412,7 +424,8 @@ function renderNav() {
   const q = fold($("q").value.trim());
   const icon = pageIcon;
   const items = [];
-  for (const p of Object.keys(PAGES)) {
+  // Other files add pages too; About stays last.
+  for (const p of Object.keys(PAGES).sort((a, b) => (a === "about") - (b === "about"))) {
     if (p === "desk" && !state.bar) continue;
     if (!q) {
       if (PAGES[p].gap) items.push(el("div", { class: "gap" }));

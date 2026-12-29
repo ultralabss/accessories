@@ -6,5 +6,6 @@ Small, fast tools that improve the desktop. One repository for all platforms.
 | --- | --- |
 | `platforms/windows/island` | Ultra Island, a Dynamic Island for Windows 11 (Rust, prototype) |
 | `platforms/windows/settings` | the settings window and the single exe with all parts (Rust, Tauri 2) |
+| `platforms/windows/optimize` | reversible switches for Copilot, telemetry, ads and background work (Rust library) |
 | `platforms/linux` | not started |
 | `platforms/mac` | not started |
