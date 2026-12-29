@@ -52,6 +52,8 @@ pub struct DeskPop {
     hit: Option<Instant>,
     /// The menu of Windows has closed because of a click on ours. It comes again when needed.
     alone: bool,
+    /// The pointer is a hand.
+    hand: bool,
 }
 
 /// Left button, right button and Esc: down now, and pressed since the last call.
@@ -78,7 +80,7 @@ fn part(m: RECT, size: (i32, i32), p: (i32, i32), edge: i32) -> RECT {
 impl DeskPop {
     /// Render and input window of the menu, then of its submenu.
     pub fn new(w: [HWND; 4], owner: HWND, msg: u32, area: usize) -> DeskPop {
-        DeskPop { desk: None, slot: Default::default(), owner, msg, menu: Pop::new(w[0], w[1]), side: Pop::new(w[2], w[3]), area, main: Screen::read(), seen: false, coming: None, levels: vec![], of: None, next: None, down: None, hit: None, alone: false }
+        DeskPop { desk: None, slot: Default::default(), owner, msg, menu: Pop::new(w[0], w[1]), side: Pop::new(w[2], w[3]), area, main: Screen::read(), seen: false, coming: None, levels: vec![], of: None, next: None, down: None, hit: None, alone: false, hand: false }
     }
     fn size(s: &Screen) -> (i32, i32) {
         (((ROOM.0 * s.s) as i32).min(width(s.m)), ((ROOM.1 * s.s) as i32).min(height(s.m)))
@@ -385,6 +387,10 @@ impl DeskPop {
         }
         if self.menu.is_menu() {
             self.follow(m);
+        }
+        let hand = self.menu.is_menu() && (self.menu.hot(m).is_some() || self.side.hot(m).is_some());
+        if hand != std::mem::replace(&mut self.hand, hand) {
+            crate::pointer::shape(if hand { IDC_HAND } else { IDC_ARROW });
         }
         if !self.menu.is_menu() {
             return None;

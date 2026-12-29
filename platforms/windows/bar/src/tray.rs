@@ -31,6 +31,8 @@ pub struct Icon {
     pub px: Option<(u32, u32, Vec<u8>)>,
     /// Changes with every new picture.
     pub rev: u32,
+    /// Further icons of the same program with the same picture; this one stands for them all.
+    pub also: Vec<Icon>,
 }
 
 static ICONS: Mutex<Vec<Icon>> = Mutex::new(vec![]);
@@ -283,10 +285,66 @@ pub fn owner(i: &Icon) -> String {
     crate::traymenu::name_of(pid)
 }
 
-/// The icons for the bar.
-pub fn icons() -> Vec<Icon> {
+/// The icons for the bar; `one` makes a single one of those that cannot be told apart.
+pub fn icons(one: bool) -> Vec<Icon> {
     let now = ELSEWHERE.load(Ordering::Relaxed);
-    all().into_iter().filter(|i| !is_elsewhere(i, now, owner)).collect()
+    let list = all().into_iter().filter(|i| !is_elsewhere(i, now, owner));
+    if one { merge(list, file) } else { list.collect() }
+}
+/// The program of an icon, looked up once for every window.
+fn file(i: &Icon) -> String {
+    static KNOWN: Mutex<Vec<(isize, u32, String)>> = Mutex::new(vec![]);
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(HWND(i.hwnd as _), Some(&mut pid)) };
+    let mut known = KNOWN.lock().unwrap();
+    if let Some(k) = known.iter().find(|k| (k.0, k.1) == (i.hwnd, pid)) {
+        return k.2.clone();
+    }
+    known.retain(|k| k.0 != i.hwnd && unsafe { IsWindow(Some(HWND(k.0 as _))) }.as_bool());
+    let f = crate::traymenu::file_of(pid);
+    known.push((i.hwnd, pid, f.clone()));
+    f
+}
+/// The same program, or another one that came with it in its folder. Those that run programs of
+/// others say nothing about whose icon it is.
+fn akin(a: &str, b: &str) -> bool {
+    let (da, na) = a.rsplit_once('\\').unwrap_or(("", a));
+    let (db, nb) = b.rsplit_once('\\').unwrap_or(("", b));
+    let host = |n: &str| ["java", "python", "rundll32", "explorer", "svchost", "dllhost", "powershell", "wscript", "node."].iter().any(|h| n.starts_with(h));
+    !host(na) && !host(nb) && !na.is_empty() && (na == nb || (da == db && !da.is_empty() && !da.contains(r"\windows\")))
+}
+/// Whether two pictures look the same, also in different sizes.
+fn alike(a: &Icon, b: &Icon) -> bool {
+    const N: u32 = 8;
+    let small = |i: &Icon| -> Option<Vec<i32>> {
+        let (w, h, px) = i.px.as_ref().filter(|p| p.0 >= N && p.1 >= N)?;
+        let mut v = vec![];
+        for (y, x) in (0..N).flat_map(|y| (0..N).map(move |x| (y, x))) {
+            let (x0, x1, y0, y1) = (x * w / N, (x + 1) * w / N, y * h / N, (y + 1) * h / N);
+            for c in 0..4 {
+                let sum: u32 = (y0..y1).flat_map(|y| (x0..x1).map(move |x| (y * w + x) * 4 + c)).map(|at| px[at as usize] as u32).sum();
+                v.push((sum / ((x1 - x0) * (y1 - y0))) as i32);
+            }
+        }
+        v.iter().any(|c| *c > 0).then_some(v)
+    };
+    if a.px == b.px {
+        return a.px.as_ref().is_some_and(|p| p.2.iter().any(|c| *c > 0));
+    }
+    let (Some(x), Some(y)) = (small(a), small(b)) else { return false };
+    let far = x.iter().zip(&y).map(|(a, b)| (a - b).abs());
+    // A dot for something new is small but strong.
+    far.clone().max().unwrap_or(0) < 80 && far.sum::<i32>() < 12 * x.len() as i32
+}
+fn merge(list: impl Iterator<Item = Icon>, file: impl Fn(&Icon) -> String) -> Vec<Icon> {
+    let mut out: Vec<Icon> = vec![];
+    for i in list {
+        match out.iter_mut().find(|o| alike(o, &i) && akin(&file(o), &file(&i))) {
+            Some(o) => o.also.push(i),
+            None => out.push(i),
+        }
+    }
+    out
 }
 /// Also those the island stands in for.
 pub fn all() -> Vec<Icon> {
@@ -385,6 +443,20 @@ mod tests {
         assert!(!of(&mic, 0, "explorer.exe") && of(&mic, 1, "explorer.exe") && !of(&mic, 2, "explorer.exe"));
         let chat = Icon::default();
         assert!(!of(&chat, 1, "discord.exe") && of(&chat, 3, "discord.exe") && !of(&chat, 3, "steam.exe"));
+    }
+
+    #[test]
+    fn makes_one_of_two_that_look_the_same() {
+        let pic = |side: u32, f: &dyn Fn(u32, u32) -> u8| Some((side, side, (0..side * side).flat_map(|n| [f(n % side * 32 / side, n / side * 32 / side); 4]).collect::<Vec<_>>()));
+        let ring = |x: u32, y: u32| if (x as i32 - 16).pow(2) + (y as i32 - 16).pow(2) < 150 { 230 } else { 0 };
+        let dot = |x: u32, y: u32| if x > 22 && y > 22 { 255 } else { ring(x, y) };
+        let icon = |uid, px| Icon { hwnd: uid as isize, uid, px, ..Default::default() };
+        let list = [icon(1, pic(32, &ring)), icon(2, pic(16, &ring)), icon(3, pic(32, &dot)), icon(4, pic(32, &ring)), icon(5, pic(32, &ring)), icon(6, pic(32, &|_, _| 0)), icon(7, pic(32, &|_, _| 0))];
+        let file = |i: &Icon| [r"c:\apps\chat\chat.exe", r"c:\apps\chat\chat.exe", r"c:\apps\chat\chat.exe", r"c:\apps\chat\helper.exe", r"c:\apps\other\other.exe", "blank.exe", "blank.exe"][i.uid as usize - 1].to_string();
+        let out = merge(list.into_iter(), file);
+        assert_eq!(out.iter().map(|i| (i.uid, i.also.iter().map(|a| a.uid).collect())).collect::<Vec<_>>(), [(1, vec![2, 4]), (3, vec![]), (5, vec![]), (6, vec![]), (7, vec![])]);
+        assert!(!akin(r"c:\java\bin\javaw.exe", r"c:\java\bin\javaw.exe") && !akin("", ""));
+        assert!(!akin(r"c:\windows\system32\a.exe", r"c:\windows\system32\b.exe"));
     }
 
     #[test]

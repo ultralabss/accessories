@@ -44,6 +44,7 @@ mod snap;
 mod status;
 mod surface;
 mod taskbar;
+mod steam;
 mod tray;
 mod traymenu;
 mod vpn;
@@ -366,6 +367,7 @@ enum Menu {
     Keys(Vec<isize>),
     /// Stands in for a menu that cannot be read.
     Short(tray::Icon),
+    Bin,
 }
 struct OpenMenu {
     menu: Menu,
@@ -973,6 +975,9 @@ impl App {
         }
         self.d.open = new.tray_open;
         self.size = new.size;
+        if new.tray_glass != old.tray_glass {
+            self.d.tray = tray::icons(new.tray_glass);
+        }
         if (new.weather, new.weather_place) != (old.weather, old.weather_place) {
             self.order_weather();
         }
@@ -1487,6 +1492,13 @@ impl App {
                 self.over = None;
                 match self.cell_at(&self.lens()) {
                     Some(i) if matches!(self.cells[i].kind, Kind::App(_)) => self.app_menu(i),
+                    Some(i) if matches!(self.cells[i].kind, Kind::Bin) => {
+                        let sk = self.d.sk;
+                        let items = vec![Item::new(1, if sk { "Otvoriť" } else { "Open" }, false), Item::default(), Item::new(2, if sk { "Vyprázdniť Kôš…" } else { "Empty Recycle Bin…" }, false)];
+                        let at = self.tip_at(i);
+                        self.tip_of = Some(self.cells[i].key.clone());
+                        self.popup(Win::Tip, at, items, Menu::Bin);
+                    }
                     _ => self.menu(Win::Tip),
                 }
             }
@@ -2183,7 +2195,7 @@ impl App {
         self.choose(m);
     }
     /// Does what the item at the end of the path stands for.
-    fn choose(&mut self, m: OpenMenu) {
+    fn choose(&mut self, mut m: OpenMenu) {
         let mut at = (&m.items, None);
         for i in &m.path {
             let Some(x) = at.0.get(*i) else { return };
@@ -2192,8 +2204,24 @@ impl App {
         let id = at.1.unwrap_or(0);
         self.close_side();
         if m.win == Win::Tip { self.tip.close() } else { self.panel.close() }
+        if let (Menu::Tray(icon, _) | Menu::Short(icon), [n]) = (&m.menu, &m.path[..]) {
+            // The last entries belong to the icons this one stands for.
+            if let Some(i) = (n + icon.also.len()).checked_sub(m.items.len()).and_then(|k| icon.also.get(k)) {
+                return tray::click(i, false, false);
+            }
+        }
         match m.menu {
+            Menu::Bin if id == 1 => apps::open("shell:RecycleBinFolder"),
+            // It asks before anything is deleted.
+            Menu::Bin => {
+                if let Err(e) = std::env::current_exe().and_then(|e| std::process::Command::new(e).arg("--empty-bin").spawn()) {
+                    log(&format!("empty the bin: {e}"));
+                }
+            }
             Menu::Tray(icon, left) => {
+                if !icon.also.is_empty() {
+                    m.items.truncate(m.items.len() - icon.also.len() - 1);
+                }
                 let _ = self.tray_tx.send(traymenu::Cmd::Choose(icon, left, m.items, m.path));
             }
             Menu::Short(icon) if id == 2 => tray::click(&icon, true, false),
@@ -2376,7 +2404,7 @@ impl App {
                 }
             }
             _ if m == WM_TRAYICONS || m == microphone_message() => {
-                self.d.tray = tray::icons();
+                self.d.tray = tray::icons(self.cfg.tray_glass);
                 self.relayout();
             }
             WM_TRAYMENU => {
@@ -2393,16 +2421,27 @@ impl App {
                         tray::all().iter().any(same).then_some((((p.x - a.left) as f32 / self.screen.s, self.top() + bar::LINE + 8.0), Dir::Down))
                     });
                     if let Some(at) = at {
+                        let sk = self.d.sk;
+                        let more = |mut items: Vec<Item>| {
+                            if !icon.also.is_empty() {
+                                items.push(Item::default());
+                            }
+                            for a in &icon.also {
+                                let tip = a.tip.lines().next().unwrap_or("").trim();
+                                let new = !tip.is_empty() && Some(tip) != icon.tip.lines().next().map(str::trim);
+                                items.push(Item::new(0, if new { tip } else if sk { "Otvoriť druhú ikonku" } else { "Open the second icon" }, false));
+                            }
+                            items
+                        };
                         match items {
-                            Some(items) => self.popup(Win::Panel, at, items, Menu::Tray(icon, left)),
+                            Some(items) => self.popup(Win::Panel, at, more(items), Menu::Tray(icon, left)),
                             None => {
-                                let sk = self.d.sk;
                                 let name = icon.tip.lines().next().unwrap_or("").trim().to_string();
                                 let mut items = vec![Item::new(1, if sk { "Otvoriť" } else { "Open" }, false), Item::new(2, if sk { "Pôvodné menu programu" } else { "The program's own menu" }, false)];
                                 if !name.is_empty() {
                                     items.splice(0..0, [Item { off: true, ..Item::new(0, &name, false) }, Item::default()]);
                                 }
-                                self.popup(Win::Panel, at, items, Menu::Short(icon));
+                                self.popup(Win::Panel, at, more(items), Menu::Short(icon));
                             }
                         }
                     }
@@ -2691,7 +2730,7 @@ impl App {
                 self.apply_style();
             }
             if tray::look_elsewhere() {
-                self.d.tray = tray::icons();
+                self.d.tray = tray::icons(self.cfg.tray_glass);
                 self.relayout();
             }
             self.follow_island();
@@ -2851,11 +2890,11 @@ impl App {
         if let Some(w) = self.shade.step(self.d.bright, self.screen.m, self.game, self.reduced, dt, now) {
             wait = wait.min(w);
         }
-        if let Some(w) = self.moved.take() {
-            self.point(w);
-        }
         if let Some(w) = self.desk.tick(now, &self.d) {
             wait = wait.min(w);
+        }
+        if let Some(w) = self.moved.take() {
+            self.point(w);
         }
         if let Some(c) = self.wants.step(now) {
             let _ = self.status_tx.send(c);

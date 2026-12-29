@@ -370,6 +370,13 @@ pub fn name_of(pid: u32) -> String {
         if more { String::from_utf16_lossy(&e.szExeFile[..n]).to_lowercase() } else { String::new() }
     }
 }
+/// Path of a program's file in small letters, only its name where Windows does not tell more.
+pub fn file_of(pid: u32) -> String {
+    let Ok(p) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }) else { return name_of(pid) };
+    let path = path_of(p);
+    let _ = unsafe { CloseHandle(p) };
+    if path.is_empty() { name_of(pid) } else { path }
+}
 fn path_of(p: HANDLE) -> String {
     let (mut b, mut n) = ([0u16; 1024], 1024);
     let r = unsafe { QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(b.as_mut_ptr()), &mut n) };
@@ -646,6 +653,9 @@ fn cancel(o: &Open) -> bool {
 }
 
 fn choose_again(q: &mut Queue, icon: tray::Icon, left: bool, shown: Vec<Item>, path: Vec<usize>) {
+    if crate::steam::owns(&icon) {
+        return path.first().and_then(|i| shown.get(*i)).into_iter().for_each(|i| crate::steam::choose(i.id));
+    }
     // The menu may still be waiting.
     if let Some((_, _, items, o)) = q.kept.take_if(|k| same(&k.0, &icon) && k.1 == left && k.2 == shown && unsafe { IsWindowVisible(k.3.h) }.as_bool()) {
         match choose(&o, &items, &path) {
@@ -681,6 +691,15 @@ pub fn start(owner: HWND, msg: u32, slot: Slot) -> Sender<Cmd> {
                     continue;
                 }
             };
+            let own = if crate::steam::owns(&icon) { crate::steam::menu() } else { None };
+            if own.is_some() {
+                // Its left click opens a window of its own.
+                if !left && !q.overtaken(&icon) {
+                    *slot.lock().unwrap() = Some((icon, false, own));
+                    let _ = unsafe { PostMessageW(Some(HWND(owner as _)), msg, WPARAM(0), LPARAM(0)) };
+                }
+                continue;
+            }
             let items = match open(&icon, &mut q, ask) {
                 Answer::Menu(items, o) => {
                     let closed = cancel(&o);
