@@ -8,7 +8,8 @@ fn main() {
     let mut a = std::env::args().skip(1).map(PathBuf::from);
     let dir = a.next().expect("a folder");
     let files: Vec<PathBuf> = a.collect();
-    let e = Engine::start(&dir, dir.join("in"), "Skúška".into(), 0, Box::new(|| {})).unwrap();
+    ultra_drop::device::rename_in(&dir, "Skúška").unwrap();
+    let e = Engine::start(&dir, dir.join("in"), 0, Box::new(|| {})).unwrap();
     e.looking.store(true, SeqCst);
     let ip = std::env::var("IP").ok().map_or_else(|| addresses()[0], |i| i.parse().unwrap());
     let w = Web::start(e.clone(), ip, collect(&files).unwrap_or_default()).unwrap();

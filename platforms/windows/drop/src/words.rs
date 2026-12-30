@@ -29,7 +29,6 @@ pub fn short(s: &Stage, sk: bool) -> &'static str {
         Stage::Refused => ("Odmietnuté", "Declined"),
         Stage::Stopped => ("Zrušené", "Cancelled"),
         Stage::Failed("busy") => ("Má inú prácu", "Busy"),
-        Stage::Failed("pin") => ("Chce PIN", "Needs a PIN"),
         Stage::Failed("empty") => ("Prázdny priečinok", "Empty folder"),
         Stage::Failed(_) => ("Nepodarilo sa", "Failed"),
     };
@@ -41,7 +40,6 @@ pub fn why(s: &Stage, sk: bool) -> &'static str {
         Stage::Refused => ("Druhá strana to odmietla.", "The other side declined."),
         Stage::Stopped => ("Druhá strana to zrušila.", "The other side cancelled."),
         Stage::Failed("busy") => ("Druhé zariadenie práve prijíma niečo iné.", "The other device is busy receiving."),
-        Stage::Failed("pin") => ("Druhé zariadenie chce PIN. Vypni ho tam.", "The other device wants a PIN."),
         Stage::Failed("changed") => ("Súbor prišiel poškodený alebo sa zmenil.", "The file changed or came damaged."),
         Stage::Failed("empty") => ("Nie je v tom žiadny súbor.", "There is no file in it."),
         Stage::Failed("many") => ("Je v tom priveľa súborov.", "There are too many files in it."),

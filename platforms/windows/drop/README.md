@@ -8,14 +8,18 @@ Who can be reached:
 
 | Device | How |
 | --- | --- |
-| Windows with our app | shows up by itself |
-| anything with the free app LocalSend (Mac, iPhone, Android, Linux, Windows) | shows up by itself while LocalSend is open |
-| a phone or computer without any app | "QR pre telefón": the camera opens a page in the browser, both directions |
+| any device with our app (today Windows) | shows up by itself |
+| a phone or Mac, until our app exists there | "QR pre telefón": the camera opens a page in the browser, both directions |
+
+Real AirDrop is not offered. It runs over Apple's own radio link (AWDL), which Windows cannot speak. The way around it
+over the ordinary network (`BrowseAllInterfaces` on the Mac) is closed: the project Veer (MIT,
+github.com/TheLastOxygen/veer, `docs/PROTOCOL.md`) tried it with macOS 26.2, where the Mac finds the computer and then
+drops everything that did not come over that link, and offers nothing on the network itself. An iPhone never did.
 
 ## Rules
 
 - Nothing is received without a yes on this computer. There is no setting for "always".
-- Everything is encrypted. Between apps it is TLS with a certificate made on first use (`drop.pem`); the browser page
+- Everything is encrypted. Between apps it is TLS 1.3 with the keys of both devices; the browser page
   is plain HTTP, as nobody can vouch for a local address, so its contents are ChaCha20-Poly1305 with a key that is only
   in the QR code, behind `#`, which browsers do not send.
 - Files go to Downloads, never over another file, and carry the mark of a download, so Windows warns before a program.
@@ -24,15 +28,60 @@ Who can be reached:
 
 ## How it works
 
-- `src/wire.rs`, `src/engine.rs`: the open protocol of LocalSend, version 2 (multicast 224.0.0.167:53317, HTTPS on 53317),
-  written from its description. No code of LocalSend is used. Addresses of the network are asked one by one if nobody
+- `src/device.rs`, `src/account.rs`: this computer as a device, and the account it may belong to (below).
+- `src/wire.rs`, `src/engine.rs`: our own protocol (below). Addresses of the network are asked one by one if nobody
   answers for 3 seconds, and only while the window is open.
 - `src/web.rs`, `web/page.html`: the page for phones. It exists only while the QR page is open or something is moving.
 - `src/tls.rs`: certificates are not signed by anybody; a device is its fingerprint, checked on each connection.
 - `src/names.rs`: names from others become safe file names.
 - `src/panel.rs`, `src/view.rs`: the window. The renderer is let go while it is hidden.
 
-LocalSend that runs on the same computer holds the port; ours then takes another one, which others learn from our hello.
+### Between two devices
+
+Everything is JSON. A device says hello over multicast (239.255.76.85, UDP 45177) with
+`{"ultra":1,"id","name","kind","port"}`; `kind` is `desktop`, `laptop`, `mac` or `phone`. Whoever hears it calls back at
+that port. From there on it is HTTPS where both sides must show a certificate, and a device is the SHA-256 of its own:
+
+| `POST /ultra/1/…` | Body | Answer |
+| --- | --- | --- |
+| `hello` | the same as over multicast | the same about the other one |
+| `offer` | `{"from": hello, "files": {key: {"name","size"}}}` | after the user's yes `{"session","files": {key: token}}`; 403 no, 409 busy |
+| `file?session=&file=&token=` | the bytes | 200 |
+| `stop?session=` | | 200 |
+
+If port 45177 is taken, another one is used, which others learn from the hello. A change that older versions would not
+understand gets a new number in `ultra` and in the path.
+
+## The device and the account
+
+After the install this computer becomes a device: `device::me()` makes it once, everybody else only reads it.
+
+| Function | |
+| --- | --- |
+| `device::look()` | name and kind, also before the device exists; writes nothing |
+| `device::me()` | the device, made if missing |
+| `device::rename(name)` | other name (up to 40 characters); tells the parts that run |
+| `device::prove(challenge)` | certificate and signature for a server |
+| `account::state()` | the account with its devices, `None` while nobody is signed in |
+| `account::save(account)` | what the server answered |
+
+In `%APPDATA%\Ultra Accessories`: `device.json` (`id`, `name`, `kind`, `created`), `device.key` (certificate and key,
+tied to the Windows account by DPAPI, so a copied folder is not the same device), `account.json`.
+
+Sending works without an account. With one, devices of the account come first and are marked "Tvoje zariadenie"; what
+counts is the proven `id`, not the name. They still ask before they receive.
+
+Signing in is not here yet, as there is no server for it. It has to offer, for a signed-in user:
+
+1. a challenge: random, for one use, valid for some minutes
+2. adding a device: `{"certificate","signature","name","kind"}`. It checks the signature (ECDSA P-256 with SHA-256, ASN.1,
+   hexadecimal) over `Ultra Accessories device`, a line feed and the challenge, with the key in the certificate; `id` is
+   the SHA-256 of the certificate (DER), hexadecimal in capitals
+3. the list of devices with name and picture of the account, in the form of `account.json`:
+   `{"name","picture","devices":[{"id","name","kind"}]}`
+4. renaming and removing a device
+
+The private key never leaves the computer, so the same keys can later encrypt what the user owns.
 
 ## Build and checks
 
@@ -44,7 +93,7 @@ As the other parts: `cargo build --release`, from Linux with `--target x86_64-pc
 - Feature `shots`, `--shots <folder>`: draws all pages over `dark.png` and `light.png` of the folder.
 - Wine 9 runs the window with a stand-in `magnification.dll` and `LANG=C.UTF-8`.
 
-Not tried: real Windows, real LocalSend, Safari. `drop.log` in `%APPDATA%\Ultra Accessories` never has names of files or
+Not tried: real Windows, two real computers, Safari. `drop.log` in `%APPDATA%\Ultra Accessories` never has names of files or
 devices.
 
 Windows asks once whether to let the program through its firewall. Without that others cannot reach this computer, but
