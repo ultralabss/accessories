@@ -68,3 +68,4 @@ pointer is past the middle (`Pop::press`, `step` and `release`).
 - With animations off in Windows pass `reduced`, everything then jumps to its end.
 - Switches that Windows carries out slowly go through `bar/src/wants.rs`: the last click shows at once, Windows is asked after a pause of 300 ms, for one change at a time.
 - Pointer: `ui/pointer.rs` (`shape` and `answer` for `WM_SETCURSOR`), a hand over everything that can be clicked, a text cursor over text fields.
+- Our own programs: names and icons in `own.rs` and `apps/` (drawn by `apps/make.mjs`). Use these for a new window, never the name of the exe.

@@ -46,7 +46,7 @@ In `%APPDATA%\Ultra Accessories\island.cfg`, shared with the island, default fir
 | `control_center` | `own`, `windows` (what opens in place of Windows' quick settings, also with Win+A) |
 | `control_look` | `mac`, `windows` (how our own control centre is laid out; `windows` also shows what plays) |
 | `app_menu` | `1`, `0` (the logo of Windows, the program in front and its menus at the top left; needs the bar) |
-| `files` | `1`, `0` (folders and the icon of the Explorer open in our own file manager, `../files`, whose windows stand at that icon; the bin and Windows' own windows stay with the Explorer) |
+| `files` | `1`, `0` (folders open in our own file manager, `../files`, which takes the place of the Explorer in the dock; the bin and Windows' own windows stay with the Explorer, which then has an icon of its own while they are open) |
 | `tasks` | `1`, `0` ("Task Manager" in the dock's right-click menu and in the control center opens our own, `--tasks` of the single exe; with `0` or without the key it is Windows' own) |
 | `bar_date` | `ddd dd MM` |
 | `bar_tray` | `open`, `closed` |
@@ -107,6 +107,7 @@ In `%APPDATA%\Ultra Accessories\island.cfg`, shared with the island, default fir
 - `mixer.rs` is the list of programs on the sound page: volume and silence through the sessions of Windows' own volume mixer (all sessions of a program on all devices as one), and the device a program plays on through `AudioPolicyConfig`, which is not documented (method known from EarTrumpet, MIT). Where that interface is missing, the arrow opens the page of Windows' settings. It works on a thread of its own and reads only while the page is open, twice a second. Windows remembers both choices, also after we quit. Wine cannot list sessions: `ULTRA_TEST_MIX` (feature `shots`) stands in with two programs, and the ignored test `turns_a_program_down` needs real Windows.
 - The tile "Keep awake" asks Windows with `SetThreadExecutionState` to leave the PC and the screen on. It ends with the program and is not remembered.
 - `weather.rs` asks MET Norway (CC BY 4.0, credited in the panel) with the position rounded to two decimals.
+- All our programs run from one exe. `apps.rs` asks a process of ours for its command line and gives each part its own place, name and icon (`own:tasks`, from `../ui/own.rs`), also in `../switch` and the app menu. `own:<key>` works wherever a program's path does: `apps::open`, the icon loader, `dock.txt`. A new part with a window needs a line in `own.rs` and an icon from `../ui/apps/make.mjs`. Wine does not tell the command line; with `shots` a window titled `own:tasks` stands for it.
 - `icons.rs` are Lucide icons (ISC, `assets/LUCIDE.txt`).
 
 ## App menu
