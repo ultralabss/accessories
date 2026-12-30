@@ -18,7 +18,7 @@ Kto funkciu dokončí alebo zmení, upraví tu jej riadok. Číslo verzie dopĺ�
 | Odkladanie súborov (File shelf) | Súbory si odložíš do islandu a vytiahneš ich, keď ich potrebuješ. | island, Win + Shift + Z | v1 | nie | |
 | Budíky, časovač a stopky (Alarms, timer, stopwatch) | Zazvonia a odpočítavajú priamo v islande. | island | v1 | nie | zvonia, len keď je počítač zapnutý |
 | Kto počúva mikrofón (Microphone indicator) | Island ukáže, keď niektorý program používa mikrofón alebo zdieľa obrazovku. | island | v13 | nie | |
-| Stlmenie mikrofónu jedným klikom (One-click microphone mute) | Klikni na mikrofón v Dynamic Islande a stlmíš ho naraz pre všetky appky, preškrtnutá ikonka ti stále ukazuje, že ťa nikto nepočuje. | island, skratka v Správanie › Zvuk a mikrofón | pripravuje sa | nie | |
+| Stlmenie mikrofónu jedným klikom (One-click microphone mute) | Klikni na mikrofón v Dynamic Islande a stlmíš ho naraz pre všetky appky, preškrtnutá ikonka ti stále ukazuje, že ťa nikto nepočuje. | island (v36), skratka v Správanie › Zvuk a mikrofón pripravuje sa | v36 | nie | |
 
 ## Dock a horná lišta
 
@@ -56,6 +56,7 @@ Kto funkciu dokončí alebo zmení, upraví tu jej riadok. Číslo verzie dopĺ�
 
 | Funkcia | Jednou vetou | Kde | Stav | Overené | Nesľubovať |
 | --- | --- | --- | --- | --- | --- |
+| Úvodné nastavenie (First setup) | Appka ťa na začiatku prevedie nastavením a hneď ukáže, ako bude plocha vyzerať. | pri prvom spustení | v36 | nie | |
 | Optimalizácia (Optimization) | Vypneš Copilot, reklamy a sledovanie, a všetko vieš vrátiť späť. | Optimalizácia | v2 | nie | bez čísel o zrýchlení |
 | Appky po štarte (Startup apps) | Vidíš, čo sa spúšťa s Windowsom a koľko to stojí. | Optimalizácia | v15 | nie | |
 | VPN (VPN) | WireGuard priamo v lište bez ďalšej appky. | horná lišta | v12 | nie | server si prinesieš |
@@ -90,4 +91,4 @@ Kto funkciu dokončí alebo zmení, upraví tu jej riadok. Číslo verzie dopĺ�
 | Zvyšky po odinštalovaní | prieskumník, Aplikácie |
 | Mapa disku | prieskumník, Počítač |
 | Aktualizovať všetky appky | prieskumník, Aplikácie |
-| Úvodné nastavenie, widgety | vlastné vlákna projektu |
+| Widgety | vlastné vlákno projektu |

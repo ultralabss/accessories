@@ -6,16 +6,24 @@ pub struct Field {
     pub caret: usize,
     /// The other end of the selection.
     pub anchor: usize,
+    /// For a longer text: ends of lines and tabs stay, shown as signs.
+    pub long: bool,
 }
+/// How they are shown.
+const SIGNS: [(char, char); 2] = [('\n', '↵'), ('\t', '⇥')];
 impl Field {
     pub fn string(&self) -> String {
         self.text.iter().collect()
+    }
+    /// The text with its lines and tabs.
+    pub fn whole(&self) -> String {
+        self.string().replace('↵', "\r\n").replace('⇥', "\t")
     }
     pub fn range(&self) -> (usize, usize) {
         (self.caret.min(self.anchor), self.caret.max(self.anchor))
     }
     pub fn clear(&mut self) {
-        *self = Field::default();
+        *self = Field { long: self.long, ..Default::default() };
     }
     pub fn selected(&self) -> String {
         let (a, b) = self.range();
@@ -23,7 +31,9 @@ impl Field {
     }
     pub fn insert(&mut self, s: &str) {
         let (a, b) = self.range();
-        let new: Vec<char> = s.chars().map(|c| if c == '\n' || c == '\t' { ' ' } else { c }).filter(|c| !c.is_control()).take(300usize.saturating_sub(self.text.len())).collect();
+        let sign = |c: char| SIGNS.iter().find(|s| s.0 == c).map_or(c, |s| if self.long { s.1 } else { ' ' });
+        let most = if self.long { crate::snips::LONG } else { 300 };
+        let new: Vec<char> = s.chars().map(sign).filter(|c| !c.is_control()).take(most.saturating_sub(self.text.len())).collect();
         let n = new.len();
         self.text.splice(a..b, new);
         self.caret = a + n;
@@ -103,5 +113,8 @@ mod tests {
         f.delete(true, true);
         f.insert(&"x".repeat(1000));
         assert_eq!(f.text.len(), 300);
+        let mut f = Field { long: true, ..Default::default() };
+        f.insert("a\r\n\tb");
+        assert_eq!((f.string().as_str(), f.whole().as_str()), ("a↵⇥b", "a\r\n\tb"));
     }
 }

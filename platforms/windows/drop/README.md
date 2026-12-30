@@ -48,9 +48,24 @@ that port. From there on it is HTTPS where both sides must show a certificate, a
 | `offer` | `{"from": hello, "files": {key: {"name","size"}}}` | after the user's yes `{"session","files": {key: token}}`; 403 no, 409 busy |
 | `file?session=&file=&token=` | the bytes | 200 |
 | `stop?session=` | | 200 |
+| `pair` | `{"from": hello, "msg"}` | `{"msg","proof"}`; 404 when no code is shown |
+| `paired` | `{"proof"}` | 200, both trust each other now |
+| `forget` | | 200, the other one is no longer trusted here |
 
 If port 45177 is taken, another one is used, which others learn from the hello. A change that older versions would not
 understand gets a new number in `ultra` and in the path.
+
+### Trust by a code
+
+"+" in the window: one device shows six digits ("Zobraziť môj kód"), the user writes them on the other ("Pridať podľa
+kódu"). `src/engine/pair.rs`. Whoever shows a code says so in its hello (`"code": true`), so the other one finds it by
+itself. The digits are never sent: both sides run SPAKE2 (crate `spake2`, Ed25519 group) with them and with the
+fingerprints of both certificates, and each proves the result with HMAC-SHA256 over `shows` or `writes`. So somebody on
+the network has one guess for each attempt and cannot stand in between. A code is good once, for 2 minutes and 5
+attempts, and only while the window shows it. The crate says of itself that nobody has audited it.
+
+Trusted devices are kept in `trusted.json`, come first and are marked "Dôveryhodné" whenever they are on the same
+network; no account or server is needed. They still ask before they receive.
 
 ## The device and the account
 
@@ -68,8 +83,8 @@ After the install this computer becomes a device: `device::me()` makes it once, 
 In `%APPDATA%\Ultra Accessories`: `device.json` (`id`, `name`, `kind`, `created`), `device.key` (certificate and key,
 tied to the Windows account by DPAPI, so a copied folder is not the same device), `account.json`.
 
-Sending works without an account. With one, devices of the account come first and are marked "Tvoje zariadenie"; what
-counts is the proven `id`, not the name. They still ask before they receive.
+Sending works without an account. With one, devices of the account are trusted too, without a code; what counts is
+the proven `id`, not the name.
 
 Signing in is not here yet, as there is no server for it. It has to offer, for a signed-in user:
 
@@ -90,6 +105,7 @@ As the other parts: `cargo build --release`, from Linux with `--target x86_64-pc
 - `cargo test`: two engines send to each other over the loopback, strangers, names, HTTP, the page's side of the server.
 - `node tests/page.mjs` (with `LANG=C.UTF-8`): the page in Chromium, both directions.
 - `cargo run --example try -- <folder> [files…]`: the engine without a window, to try against the window or a phone.
+  `CODE=show` shows a code, `CODE=123456` writes one.
 - Feature `shots`, `--shots <folder>`: draws all pages over `dark.png` and `light.png` of the folder.
 - Wine 9 runs the window with a stand-in `magnification.dll` and `LANG=C.UTF-8`.
 

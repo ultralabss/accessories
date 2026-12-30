@@ -17,7 +17,7 @@ The crate is a library: `ultra_search::main(args)`. The feature `standalone` (de
 
 The window has the class `UltraSearch`; `WM_CLOSE` on it quits the program. To open or close the box, send (not post) the registered message `UltraAccessories.Search` to it, after `AllowSetForegroundWindow` for its process. The answer is 1, or 0 while the search is switched off.
 
-In `%APPDATA%\Ultra Accessories`: `search.log`, and `search.txt` with how often things were opened from here. What was typed is not kept. The clipboard's history is in `%LOCALAPPDATA%\Ultra Accessories\clipboard`.
+In `%APPDATA%\Ultra Accessories`: `search.log`, and `search.txt` with how often things were opened from here. What was typed is not kept. The clipboard's history is in `%LOCALAPPDATA%\Ultra Accessories\clipboard`, the text shortcuts in `shortcuts` beside it.
 
 ## Settings
 
@@ -58,13 +58,15 @@ With `search_look=windows` the box stands above the dock like Start of Windows 1
 | `HKCU\...`, `HKLM\...` | the registry, read only |
 | `rdp name` | Remote Desktop |
 | `čas`, `dátum`, `týždeň` | time, date, week, to copy |
+| name of a text shortcut | pastes its text into the window that was in front |
+| `skratky` | text shortcuts: new, change, delete |
 | `služby`, `výkon`, `schránka`, `obchod`, `súbory` | the pages inside |
 
 Left out from Command Palette: extensions of others, its dock, switches of PowerToys modules, own bookmarks.
 
 ## Keys
 
-The Windows key opens and closes it, Esc clears, goes to the first page and then closes. Ctrl+1, 2 and 4 are the buttons beside the field. Backspace in an empty field goes back. Delete takes a copied thing out of the history. Arrows, Tab, Page Up and Page Down select, Enter opens. Ctrl+Enter, the right mouse button or the small button in the row run a program as administrator or show a file in its folder. Ctrl+Esc still opens Start, Win+S the search of Windows.
+The Windows key opens and closes it, Esc clears, goes to the first page and then closes. Ctrl+1, 2 and 4 are the buttons beside the field. Backspace in an empty field goes back. Delete takes a copied thing out of the history, Ctrl+S makes a text shortcut of it. Shift+Enter begins a new line in a shortcut's text. Arrows, Tab, Page Up and Page Down select, Enter opens. Ctrl+Enter, the right mouse button or the small button in the row run a program as administrator or show a file in its folder. Ctrl+Esc still opens Start, Win+S the search of Windows.
 
 ## How it works
 
@@ -73,6 +75,7 @@ The Windows key opens and closes it, Esc clears, goes to the first page and then
 - `files.rs` reads the names on built-in disks into memory, at most 400 000, at background priority. At an opening more than 20 seconds later it asks each folder for its time of change and reads only those that differ. Windows' own index is not used, so the service `WSearch` may be off. Hidden folders, those of Windows and programs, `AppData`, `node_modules` and cloud folders not on the disk are left out. Contents are not searched.
 - `clips.rs` remembers everything that is copied, without a limit, also after a restart. What a program marks as not for history (`ExcludeClipboardContentFromMonitorProcessing`, `CanIncludeInClipboardHistory` = 0, `Clipboard Viewer Ignore`), as password managers do, is not taken. A password copied from elsewhere without such a mark is remembered; Delete or the bin in its row removes it. Enter puts a thing back and presses Ctrl+V in the window that was in front.
 - `vault.rs` keeps that history in `%LOCALAPPDATA%\Ultra Accessories\clipboard`, encrypted with AES-256-GCM under a key that Windows locks for the account (DPAPI). Programs of the same account could still read it, as with every such store. Things up to 4 kB lie in `history`, larger ones in compressed files of their own that are read only when needed, pictures with a small preview. A removed thing is overwritten or its file deleted; Clear all deletes the key too. If Windows no longer unlocks the key, the old folder is set aside as `clipboard.unreadable` and a new history begins. One thing may have 256 MB, and large ones stay only in memory while the disk has less than 1 GB left. With `search_clip=0` nothing is remembered or shown, but what is stored stays.
+- `snips.rs` has the text shortcuts. They work only from the box: no keyboard is watched elsewhere, because of anti-cheats. The text is put on the clipboard with the mark that keeps it out of histories, then Ctrl+V is pressed; it replaces what was on the clipboard. `{dátum}`/`{date}` and `{čas}`/`{time}` become the present ones. A text has at most 5000 characters. The file is `%LOCALAPPDATA%\Ultra Accessories\shortcuts\list`, encrypted like the history but under a key of its own, so Clear all leaves it. If Windows no longer unlocks it, the folder is set aside as `shortcuts.unreadable-<time>`. An uninstaller has to delete these folders.
 - `tools.rs` has the rest: windows, services (changing one asks for an administrator), `winget`, Terminal profiles, registry, load. `pages.rs` turns them into contents.
 - `view.rs`: `Morph` leads from one content to the next. What is in both glides to its new place, the rest fades.
 - Nothing is sent anywhere, except when the web row is opened, and what is typed on the Store page, which `winget` looks up in Microsoft's catalogue.

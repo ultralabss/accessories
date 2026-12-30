@@ -22,6 +22,9 @@ mod capture;
 #[path = "../../settings/src/config.rs"]
 mod config;
 #[cfg(windows)]
+#[path = "../../ui/accent.rs"]
+mod accent;
+#[cfg(windows)]
 #[path = "../../ui/controls.rs"]
 mod controls;
 #[cfg(windows)]

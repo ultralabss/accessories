@@ -101,12 +101,12 @@ impl Key {
         }
         Ok(out)
     }
-    fn lock(&self, b: &[u8]) -> Result<Vec<u8>> {
+    pub fn lock(&self, b: &[u8]) -> Result<Vec<u8>> {
         let (nonce, mut tag) = (random::<12>()?, [0; 16]);
         let c = self.crypt(&nonce, &mut tag, b, true)?;
         Ok([&nonce[..], &tag, &c].concat())
     }
-    fn unlock(&self, b: &[u8]) -> Result<Vec<u8>> {
+    pub fn unlock(&self, b: &[u8]) -> Result<Vec<u8>> {
         if b.len() < 28 {
             return Err(Error::other("too short"));
         }
@@ -197,7 +197,8 @@ fn unpack(b: &[u8]) -> Option<Entry> {
     Some(Entry { id, time, kind, format, hash, first, hay, n, data: (!b.is_empty()).then(|| b.to_vec().into()) })
 }
 
-fn unlocked(dir: &Path) -> Result<Key> {
+/// The key kept in this folder, or a new one.
+pub fn unlocked(dir: &Path) -> Result<Key> {
     let file = dir.join("key");
     let key = match fs::read(&file) {
         // Told apart from a file that is only busy.

@@ -174,7 +174,7 @@ const TEXT = {
   soundSoft: ["Jemné", "Soft"],
   soundOff: ["Vypnuté", "Off"],
   mic: ["Mikrofón", "Microphone"],
-  micNote: ["Ukáže sa, keď ho niektorý program používa.", "Shows while a program uses it."],
+  micNote: ["Kto používa mikrofón a či je stlmený. Kliknutím ho stlmíš.", "Who uses the microphone and whether it is muted. A click mutes it."],
   sharing: ["Zdieľanie obrazovky", "Screen sharing"],
   vpn: ["VPN", "VPN"],
   vpnNote: ["Kým je pripojená VPN, vedľa islandu je bublinka s jej názvom.", "While a VPN is connected, a bubble beside the island shows its name."],

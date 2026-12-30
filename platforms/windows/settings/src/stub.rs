@@ -35,3 +35,6 @@ pub fn account() -> Option<serde_json::Value> {
 pub fn accent() -> Option<String> {
     None
 }
+pub fn make_device(_: Option<&str>) -> Result<(), String> {
+    Ok(())
+}

@@ -45,6 +45,27 @@ companies, Store apps) and turn it off the way Task Manager does, in `StartupApp
 is no backup and "undo everything" does not touch it. Windows, drivers, antivirus and anticheat have no switch, and the
 administrator process refuses them too. The load comes from one question about all processes, asked twice a second apart.
 
+## Same view for all folders
+
+`sameview` moves aside only `Bags\<number>\Shell` of File Explorer (`src/win_views.rs`), never `BagMRU` or the rest of a bag,
+and gives it back when turned off.
+
+## What keeps the PC awake
+
+Windows tells only administrators, so `--optimize awake` runs `powercfg /requests` and leaves its answer in our HKLM key;
+`src/awake.rs` reads it. The page asks only on a click.
+
+## Folders from OneDrive
+
+`src/onedrive.rs` copies Desktop, Documents, Pictures, Music and Videos back to the disk when they lie in OneDrive's folder.
+
+- Nothing is deleted or overwritten. A different file with the same name stays, and the copy gets "(OneDrive)" in its name.
+- Windows gets the new place only when every file has a copy. Until then a stop, an error or a power cut changes nothing,
+  and the next try goes on where the last one ended.
+- The preview reads names, sizes and times only, so that it downloads nothing.
+- Links to other places are counted, not followed.
+- Not tested: the last step, `SHSetKnownFolderPath`, which Wine does not have, and files that are only in the cloud.
+
 ## Windowed games
 
 `windowedgames` is Windows' own "Optimizations for windowed games". It is one item of a text that holds other graphics

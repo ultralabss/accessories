@@ -32,6 +32,7 @@
     maps: ["Nespúšťať službu máp", "Do not start the maps service"],
     powertoys: ["Nespúšťať PowerToys", "Do not start PowerToys", "PowerToys ostanú nainštalované. Kým ich neotvoríš, nepôjde Awake, FancyZones, Command Palette ani ich skratky. V ich nastaveniach bude písať, že spúšťanie riadi organizácia. To je v poriadku.", "PowerToys stays installed. Until you open it, Awake, FancyZones, Command Palette and its shortcuts do not work. Its settings then say that startup is managed by your organization. That is expected."],
     startupdelay: ["Spúšťať appky hneď po prihlásení", "Start apps right after sign-in", "Windows inak pred nimi chvíľu čaká.", "Windows otherwise waits a moment first."],
+    onedrivefolders: ["OneDrive nech neberie Plochu a Dokumenty", "Keep OneDrive away from Desktop and Documents", "OneDrive prestane ponúkať, že si vezme Plochu, Dokumenty a Obrázky. Jeho vlastný priečinok sa synchronizuje ďalej. Priečinky, ktoré už má, vrátiš na stránke Priečinky z OneDrivu.", "OneDrive no longer offers to take over Desktop, Documents and Pictures. Its own folder still syncs. Folders it already has can be brought back on the page Folders from OneDrive."],
     storeapps: ["Appky z obchodu nenechať na pozadí", "No Store apps in the background", "Neprídu ti oznámenia zo zavretých appiek, napríklad z WhatsAppu.", "Closed apps such as WhatsApp no longer notify you."],
     gamedvr: ["Vypnúť nahrávanie hier", "Turn off game recording", "Vypne nahrávanie a klipy cez Xbox Game Bar.", "Turns off recording and clips with Xbox Game Bar."],
     calmindex: ["Skrotiť indexovanie", "Calm the indexing", "Windows bude indexovať s nízkou prioritou a vynechá priečinky programátorov ako node_modules a .git. Súbory v nich potom hľadanie vo Windowse nenájde.", "Windows indexes at low priority and leaves out developer folders such as node_modules and .git. Windows search then does not find files in them."],
@@ -42,6 +43,8 @@
     transparency: ["Bez priehľadnosti", "No transparency", "Len okná a ponuky Windowsu. Island a dock ostanú sklenené.", "Only windows and menus of Windows. The island and dock stay glass."],
     animations: ["Bez animácií okien", "No window animations"],
     extensions: ["Zobraziť prípony súborov", "Show file extensions"],
+    sameview: ["Rovnaký vzhľad všetkých priečinkov", "Same view for all folders", "Prieskumník Windowsu prestane meniť vzhľad podľa toho, čo je v priečinku, a Stiahnuté nerozdelí podľa dátumu. Uložené vzhľady sa odložia, všetky priečinky začnú ako zoznam s podrobnosťami. Keď niektorý zmeníš, zapamätá si ho. Vypnutie vráti pôvodné.", "File Explorer stops changing the view by what is in a folder and does not group Downloads by date. Saved views are put aside, and every folder starts as a list with details. One you change is remembered. Turning this off brings the old views back."],
+    alttab: ["Alt+Tab bez kariet prehliadača", "Alt+Tab without browser tabs", "Alt+Tab ukáže len okná, nie jednotlivé karty z Edgu.", "Alt+Tab shows only windows, not single tabs of Edge."],
     classicmenu: ["Staré menu pravého tlačidla", "Classic context menu", "Hneď celé, bez Zobraziť ďalšie možnosti.", "Complete at once, without Show more options."],
     endtask: ["Ukončiť úlohu z lišty", "End task from the taskbar", "Pribudne po kliknutí pravým tlačidlom na appku na lište Windowsu.", "Appears when you right-click an app on the Windows taskbar."],
     stickykeys: ["Shift päťkrát nič nespustí", "Pressing Shift five times does nothing", "Vypne skratku, ktorá ponúka funkciu Sticky Keys.", "Turns off the shortcut for Sticky Keys."],
@@ -112,6 +115,46 @@
     optLocked: ["Necháva sa zapnuté", "Kept on"],
     optLockedNote: ["Patrí Windowsu, ovládačom, antivírusu, ochrane hier alebo aktualizáciám.", "Belongs to Windows, drivers, antivirus, the protection of games or updates."],
     optNotRunning: ["nebeží", "not running"],
+    optSleep: ["Uspávanie počítača", "Sleep"],
+    optSleepNote: ["Windows prezradí len správcovi, čo počítač drží hore. Preto si vypýta povolenie. Nič sa pri tom nezmení.", "Windows tells only an administrator what keeps the PC awake, so it asks for permission. Nothing is changed."],
+    optSleepNever: ["Vo Windowse je vypnuté", "Turned off in Windows"],
+    optSleepNeverNote: ["Počítač sám nezaspí nikdy. Zapneš to v Nastaveniach Windowsu, Systém, Napájanie.", "The PC never sleeps by itself. Turn it on in Windows Settings, System, Power."],
+    optSleepAfter: ["Po", "After"],
+    optAwakeRun: ["Zistiť, čo ho drží hore", "Find what keeps it awake"],
+    optAwakeNone: ["Teraz ho nič nedrží hore", "Nothing keeps it awake now"],
+    optAwakeNoneNote: ["Skús to znova, keď nebude chcieť zaspať.", "Try again when it does not want to sleep."],
+    optAwakeScreen: ["Drží obrazovku", "Keeps the screen on"],
+    optAwakeSleep: ["Drží počítač", "Keeps the PC awake"],
+    optAwakeBoth: ["Drží počítač aj obrazovku", "Keeps the PC and screen on"],
+    optAwakeSound: ["Niečo prehráva zvuk alebo má otvorený mikrofón.", "Something plays sound or has the microphone open."],
+    optAwakeKernel: ["Ovládač Windowsu", "A Windows driver"],
+    optAwakeService: ["Služba Windowsu", "Windows service"],
+    optimize_onedrive: ["Priečinky z OneDrivu", "Folders from OneDrive"],
+    optOneHere: ["Na disku", "On the disk"],
+    optOneThere: ["V OneDrive", "In OneDrive"],
+    optOneFine: ["Tvoje priečinky sú na disku", "Your folders are on the disk"],
+    optOneFineNote: ["Plocha, Dokumenty ani Obrázky neležia v OneDrive.", "Desktop, Documents and Pictures are not in OneDrive."],
+    optOneList: ["Čo sa vráti na disk", "What comes back to the disk"],
+    optOneListNote: ["Súbory sa skopírujú a Windows začne používať priečinky na disku. V OneDrive všetko ostane, nič sa nezmaže ani neprepíše.", "Files are copied and Windows starts using the folders on the disk. Everything stays in OneDrive; nothing is deleted or overwritten."],
+    optOneRun: ["Vrátiť na disk", "Bring back"],
+    optOneTotal: ["Treba miesta", "Space needed"],
+    optOneFree: ["Voľné na disku:", "Free on the disk:"],
+    optOneSpace: ["Na disku nie je dosť miesta. Windowsu treba nechať ešte 2 GB navyše.", "There is not enough room on the disk. Windows needs 2 GB more on top."],
+    optOneManaged: ["Priečinky do OneDrivu presúva tvoja organizácia, preto sa odtiaľto vrátiť nedajú.", "Your organization puts the folders into OneDrive, so they cannot be brought back here."],
+    optOneCloud: ["Najprv treba stiahnuť z internetu, súborov:", "To be downloaded first, files:"],
+    optOneDown: ["Najprv sa stiahne z internetu", "Downloaded from the internet first"],
+    optOneCloudHint: ["OneDrive musí byť spustený a prihlásený.", "OneDrive has to be running and signed in."],
+    optOneRenamed: ["Na disku je iný súbor s rovnakým menom, preto dostane v názve OneDrive, súborov:", "A different file with the same name is on the disk, so OneDrive is added to the name, files:"],
+    optOneLinks: ["Odkazy na iné miesta ostanú len v OneDrive, počet:", "Links to other places stay only in OneDrive, count:"],
+    optOneFiles: ["Súborov:", "Files:"],
+    optOneMoving: ["Kopírujem", "Copying"],
+    optOneMovingNote: ["Toto okno nechaj otvorené. Keď sa kopírovanie preruší, nič sa nestratí a nabudúce bude pokračovať.", "Keep this window open. If copying is interrupted, nothing is lost and it goes on the next time."],
+    optOneStop: ["Zastaviť", "Stop"],
+    optOneStopped: ["Zastavené. Priečinky ostali v OneDrive.", "Stopped. The folders are still in OneDrive."],
+    optOneChanging: ["Súbory sa počas kopírovania stále menia. Zavri programy, ktoré do nich píšu, a skús to znova.", "The files keep changing while they are copied. Close the programs that write to them and try again."],
+    optOneDone: ["Priečinky sú späť na disku. Reštartuj počítač, aby to vedeli všetky appky.", "The folders are back on the disk. Restart the PC so that every app knows."],
+    optOneFailed: ["Nepodarilo sa všetko: ", "Not everything worked: "],
+    one_desktop: ["Plocha", "Desktop"], one_documents: ["Dokumenty", "Documents"], one_pictures: ["Obrázky", "Pictures"], one_music: ["Hudba", "Music"], one_videos: ["Videá", "Videos"], one_screenshots: ["Snímky obrazovky", "Screenshots"], one_camera: ["Fotky z fotoaparátu", "Camera Roll"],
     optApps: ["Predinštalované appky", "Preinstalled apps"],
     optAppsNote: ["Odstráni appku aj s jej údajmi. Nainštalovať sa dá znova, údaje sa už nevrátia.", "Removes the app and its data. It can be installed again, but the data is gone."],
     optRemove: ["Odstrániť", "Remove"],
@@ -124,7 +167,7 @@
 
   // In a plain browser the page works on sample data, as in backend.js.
   const call = window.__TAURI__ ? backend.call : (() => {
-    const extra = ["appai", "browserai", "speech", "errors", "location", "edgeads", "storeapps", "gamedvr", "calmindex", "indexing", "vendorapps", "sleepnetwork"];
+    const extra = ["appai", "browserai", "speech", "errors", "location", "edgeads", "storeapps", "gamedvr", "calmindex", "indexing", "vendorapps", "sleepnetwork", "onedrivefolders"];
     const items = Object.keys(ITEMS).map(id => ({ id, group: GROUP[id], on: id === "extensions", broken: false, basic: GROUP[id] !== "comfort" && !extra.includes(id), admin: true, restart: true }));
     const apps = ["Copilot", "Clipchamp", "Solitaire & Casual Games", "Teams"].map(name => ({ name, package: name, installed: true }));
     const index = { status: "working", items: 412380, waiting: 18250 };
@@ -140,7 +183,22 @@
       ["machine:egui", "ESET command line interface", "ecmds.exe", 1, 0, 0, null, { locked: true }],
     ].map(([id, name, file, on, cpu, memory_mb, group = null, more]) => ({ id, key: id.slice(id.indexOf(":") + 1), name, file, group, on: !!on, locked: false, missing: false, also: false, admin: false, running: memory_mb > 0, cpu, memory_mb, ...more }));
     const put = (ids, on) => { for (const i of items) if (ids.includes(i.id)) i.on = on; s.changed = items.filter(i => i.on).length; };
+    // Desktop and Documents in OneDrive, as many people have them.
+    const one = { free: 212e9, need: 9.4e9, managed: false, progress: null, folders: [
+      { id: "desktop", from: "C:\\Users\\ja\\OneDrive\\Desktop", to: "C:\\Users\\ja\\Desktop", files: 214, bytes: 1.2e9, cloud: 0, cloud_bytes: 0, renamed: 2, links: 0 },
+      { id: "documents", from: "C:\\Users\\ja\\OneDrive\\Documents", to: "C:\\Users\\ja\\Documents", files: 3860, bytes: 5.1e9, cloud: 640, cloud_bytes: 3.1e9, renamed: 0, links: 0 }] };
     const sample = {
+      optimize_sleep: () => ({ screen_after: 600, sleep_after: 1800 }),
+      optimize_awake: () => [{ kind: "process", name: "chrome.exe", why: "Video Wake Lock", screen: true, sleep: true }, { kind: "driver", name: "Realtek High Definition Audio", why: "An audio stream is currently in use.", screen: false, sleep: true }],
+      optimize_onedrive: () => structuredClone(one),
+      optimize_onedrive_stop: () => { one.stop = true; },
+      optimize_onedrive_back: async () => {
+        one.stop = false;
+        for (let n = 0; n <= 20; n++) { one.progress = { done: 6.3e9 * n / 20, bytes: 6.3e9 }; await new Promise(r => setTimeout(r, 150)); if (one.stop) break; }
+        one.progress = null;
+        if (one.stop) throw "stopped";
+        one.folders = [];
+      },
       optimize_startup: () => structuredClone({ entries, cpu: 22.8, memory_mb: 32681, memory_free_mb: 16835, busy: [["Memory Compression", 5.2, 760], ["audiodg.exe", 2.1, 65], ["Discord.exe", .9, 1075], ["UltraAccessories.exe", 1.9, 320], ["SearchIndexer.exe", 0.8, 60]].map(([name, cpu, memory_mb]) => ({ name, cpu, memory_mb })) }),
       optimize_set_startup: a => { for (const e of entries) if (a.ids.includes(e.id)) e.on = a.on; },
       optimize_index: () => items.find(i => i.id === "indexing").on ? null : { ...index },
@@ -205,6 +263,7 @@
     if (!data) await load();
     if (!index && !asked) await askIndex();
     if (!startup && !startupAsked) await askStartup();
+    if (!one) await askOne();
     // What failed here is asked again when its page opens.
     if (!page.startsWith("optimize")) { error = startupError = ""; if (!startup) startupAsked = 0; }
   }
@@ -214,7 +273,7 @@
     system: ["Jadro Windowsu a ovládače", "Windows kernel and drivers"], audiodg: ["Zvuk Windowsu", "Windows audio"], dwm: ["Vykresľovanie okien", "Drawing of windows"], svchost: ["Služby Windowsu", "Windows services"], explorer: ["Prieskumník", "File Explorer"],
     searchindexer: ["Indexovanie súborov", "File indexing"], searchprotocolhost: ["Indexovanie súborov", "File indexing"], searchfilterhost: ["Indexovanie súborov", "File indexing"], msmpeng: ["Antivírus Defender", "Defender antivirus"], ekrn: ["Antivírus ESET", "ESET antivirus"],
     tiworker: ["Aktualizácie Windowsu", "Windows updates"], trustedinstaller: ["Aktualizácie Windowsu", "Windows updates"], wmiprvse: ["Správa Windowsu (WMI)", "Windows management (WMI)"], ultraaccessories: ["Ultra Accessories", "Ultra Accessories"],
-    taskmgr: ["Správca úloh", "Task Manager"], "memory compression": ["Zmenšovanie pamäte", "Memory compression"], vmmem: ["Virtuálny počítač", "Virtual machine"], lightingservice: ["Svetlá ASUS", "ASUS lights"], asus_framework: ["ASUS Armoury Crate", "ASUS Armoury Crate"], robloxplayerbeta: ["Roblox", "Roblox"], steamwebhelper: ["Steam", "Steam"],
+    taskmgr: ["Správca úloh", "Task Manager"], "memory compression": ["Zmenšovanie pamäte", "Memory compression"], vmmem: ["Virtuálny počítač", "Virtual machine"], lightingservice: ["Svetlá ASUS", "ASUS lights"], asus_framework: ["ASUS Armoury Crate", "ASUS Armoury Crate"], robloxplayerbeta: ["Roblox", "Roblox"], steamwebhelper: ["Steam", "Steam"], chrome: ["Google Chrome", "Google Chrome"], msedge: ["Microsoft Edge", "Microsoft Edge"], opera: ["Opera", "Opera"], firefox: ["Firefox", "Firefox"],
   };
   const programName = file => { const n = file.replace(/\.exe$/i, ""), k = KNOWN[n.toLowerCase()]; return k ? k[sk() ? 0 : 1] : n; };
   const percent = n => n.toLocaleString(sk() ? "sk" : "en", { maximumFractionDigits: 1 }) + " %";
@@ -242,6 +301,7 @@
     const section = (title, note, all) => all.length ? [head(title, note), card(...all.flatMap(pack))] : [];
     return [
       loadCard(),
+      sleepCard(),
       ...section("optStartOn", "optStartupNote", list.filter(p => p.on)),
       ...section("optStartOff", null, list.filter(p => !p.on)),
       ...(locked.length ? [head("optLocked", "optLockedNote"), card(...locked.map(e => row("start_" + e.id, said(e).name, said(e).note, usage([e]))))] : []),
@@ -308,6 +368,89 @@
       ...busiest.map(b => el("div", { class: "row busy", "data-id": "busy_" + b.name },
         el("div", { class: "l" }, el("span", {}, programName(b.name)), /^memory compression$/i.test(b.name) ? info(programName(b.name), tr("optCompressNote")) : null, el("i", {}, el("b", { style: `width:${b.cpu / top * 100}%` }))),
         el("span", { class: "v" }, b.memory_mb ? size(b.memory_mb) : ""), el("span", { class: "n" }, percent(b.cpu)))));
+  }
+
+  // What keeps the PC awake. Asked only on a click, because Windows wants permission for it.
+  let sleep = null, awake = null;
+  function sleepCard() {
+    if (!sleep) { sleep = {}; call("optimize_sleep").then(s => { sleep = s; if (page === "optimize_startup") render(); }).catch(() => {}); }
+    const never = sleep.sleep_after === 0, minutes = Math.round(sleep.sleep_after / 60);
+    const after = sleep.sleep_after ? `${tr("optSleepAfter")} ${minutes >= 60 ? (minutes / 60).toLocaleString(sk() ? "sk" : "en", { maximumFractionDigits: 1 }) + " h" : Math.max(1, minutes) + " min"}` : never ? tr("optSleepNever") : "";
+    const ask = el("button", { class: "btn", disabled: busy, onclick: () => act("optimize_awake", {}, found => { awake = found; }, async () => {}) }, tr("optAwakeRun"));
+    return card(
+      row("optSleep", tr("optSleep"), [never ? tr("optSleepNeverNote") : "", tr("optSleepNote")].join(" ").trim(), el("span", { class: "v" }, after), ask),
+      ...(!awake ? [] : !awake.length ? [row("optAwakeNone", tr("optAwakeNone"), tr("optAwakeNoneNote"))] : awake.map(a => {
+        const sound = a.kind === "driver" && /audio/i.test(a.name + a.why), kernel = a.name === "Legacy Kernel Caller";
+        const note = sound ? tr("optAwakeSound") : [a.kind === "service" ? tr("optAwakeService") : "", a.why].filter(Boolean).join(". ");
+        return row(`awake_${a.kind}_${a.name}`, kernel ? tr("optAwakeKernel") : a.kind === "process" ? programName(a.name) : a.name, note || null, el("span", { class: "v" }, tr(a.screen && a.sleep ? "optAwakeBoth" : a.screen ? "optAwakeScreen" : "optAwakeSleep")));
+      })));
+  }
+
+  // Folders that OneDrive has taken. Copying goes on outside `act`, so that the rest of the window can be used.
+  let one = null, oneError = "", oneAsked = 0, oneBusy = false, oneMoving = false;
+  async function askOne() {
+    if (oneBusy) return;
+    oneBusy = true;
+    try {
+      one = await call("optimize_onedrive");
+      oneError = "";
+    } catch (e) {
+      oneError = String(e);
+    }
+    oneBusy = false;
+    oneAsked = Date.now();
+    if (state && page.startsWith("optimize")) render();
+    // Also when the window was opened again while the copying went on.
+    if (one?.progress) setTimeout(askOne, 700);
+  }
+  async function bringBack() {
+    oneMoving = true;
+    one.progress = { done: 0, bytes: one.folders.reduce((n, f) => n + f.bytes, 0) };
+    render();
+    setTimeout(askOne, 300);
+    let failed = null;
+    try {
+      await call("optimize_onedrive_back");
+    } catch (e) {
+      failed = String(e);
+    }
+    // An answer that was on its way still says that it is copying.
+    while (oneBusy) await new Promise(r => setTimeout(r, 50));
+    one.progress = null;
+    await askOne();
+    oneMoving = false;
+    render();
+    if (failed) return toast({ stopped: tr("optOneStopped"), space: tr("optOneSpace"), managed: tr("optOneManaged"), files: tr("optOneChanging") }[failed] ?? tr("optOneFailed") + failed);
+    restart = true;
+    toast(tr("optOneDone"));
+    // Otherwise OneDrive would offer to take them again.
+    const own = data?.items.find(i => i.id === "onedrivefolders");
+    if (own && !own.on) flip(own, true);
+  }
+  // As Windows counts them.
+  const bytes = n => { const mb = n / 1048576; return mb >= 1000 ? gb(mb) : mb >= 1 || !n ? count(Math.round(mb)) + " MB" : "< 1 MB"; };
+  function onePage() {
+    const wait = waiting();
+    if (wait) return wait;
+    const opened = $("page").firstElementChild?.dataset.id !== page;
+    if (!oneBusy && !oneMoving && !one?.progress && Date.now() - oneAsked > (opened ? 3000 : 60000)) askOne();
+    if (!one) return [loading(page, oneError, () => { oneError = ""; oneAsked = 0; render(); })];
+    const own = data.items.find(i => i.id === "onedrivefolders"), keep = own ? [card(item(own))] : [];
+    if (!one.folders.length) return [card(row("optOneFine", tr("optOneFine"), null, el("span", { class: "v" }, tr("optOneHere")))), ...keep];
+    const p = one.progress, tight = one.free < one.need + 2 * 1024 ** 3;
+    const files = one.folders.map(f => {
+      const notes = [`${f.from} → ${f.to}`, f.cloud ? `${tr("optOneCloud")} ${count(f.cloud)}.` : "", f.renamed ? `${tr("optOneRenamed")} ${count(f.renamed)}.` : "", f.links ? `${tr("optOneLinks")} ${count(f.links)}.` : ""];
+      return row("one_" + f.id, tr("one_" + f.id), notes.filter(Boolean).join(" "), el("span", { class: "v" }, `${tr("optOneFiles")} ${count(f.files)} · ${bytes(f.bytes)}`));
+    });
+    const sum = k => one.folders.reduce((n, f) => n + f[k], 0);
+    const down = sum("cloud") && !p ? row("optOneDown", tr("optOneDown"), tr("optOneCloudHint"), el("span", { class: "v" }, `${tr("optOneFiles")} ${count(sum("cloud"))} · ${bytes(sum("cloud_bytes"))}`)) : null;
+    const last = p ? el("div", { class: "row busy", "data-id": "optOneMoving" },
+      el("div", { class: "l" }, el("span", { role: "status" }, tr("optOneMoving")), info(tr("optOneMoving"), tr("optOneMovingNote")), el("i", {}, el("b", { style: `width:${p.bytes ? p.done / p.bytes * 100 : 100}%` }))),
+      el("span", { class: "v" }, `${bytes(p.done)} ${tr("optOf")} ${bytes(p.bytes)}`), el("button", { class: "btn", onclick: () => call("optimize_onedrive_stop") }, tr("optOneStop")))
+      : row("optOneTotal", tr("optOneTotal"), null, el("span", { class: "v" }, `${bytes(one.need)} · ${tr("optOneFree")} ${bytes(one.free)}`),
+        el("button", { class: "btn main", disabled: busy || tight || one.managed, onclick: () => { if (sure === "one") { sure = ""; bringBack(); } else { sure = "one"; render(); } }, onblur: () => { if (sure === "one") { sure = ""; render(); } } }, tr(sure === "one" ? "optSure" : "optOneRun")));
+    const problem = one.managed ? "optOneManaged" : tight && !p ? "optOneSpace" : null;
+    return [head("optOneList", "optOneListNote"), card(...files, down, last, problem ? row("optOneProblem", el("span", { class: "v" }, tr(problem))) : null), ...keep];
   }
 
   // What we know about programs: [part of the key or file, Slovak name, English name, Slovak note, English note, whether it can be off without trouble].
@@ -479,7 +622,7 @@
       card(...Object.keys(GROUPS).map(g => {
         const list = data.items.filter(i => i.group === g);
         return list.length ? link("optimize_" + g, `${list.filter(i => i.on).length} ${tr("optOf")} ${list.length}`) : null;
-      }), link("optimize_startup"), data.apps.length ? link("optimize_apps") : null),
+      }), link("optimize_startup"), link("optimize_onedrive", one ? tr(one.progress ? "optOneMoving" : one.folders.length ? "optOneThere" : "optOneHere") : null), data.apps.length ? link("optimize_apps") : null),
     ];
   }
   const group = g => waiting() ?? [card(...data.items.filter(i => i.group === g).map(item), g === "background" ? indexRow() : null)];
@@ -505,7 +648,8 @@
   }
   PAGES.optimize_apps = { parent: "optimize", color: "#8e8e93", icon: '<path d="M8 2 13.2 4.8v6.4L8 14l-5.2-2.8V4.8zM2.8 4.8 8 7.6l5.2-2.8M8 7.6V14"/>', finds: [], body: apps };
 
-  PAGES.optimize_startup = { parent: "optimize", color: "#ff3b30", icon: '<path d="M8 2.4v5.4"/><path d="M11.4 4.6a5 5 0 1 1-6.8 0"/>', finds: ["optStartup", "optTotal"], body: startupPage };
+  PAGES.optimize_startup = { parent: "optimize", color: "#ff3b30", icon: '<path d="M8 2.4v5.4"/><path d="M11.4 4.6a5 5 0 1 1-6.8 0"/>', finds: ["optStartup", "optTotal", "optSleep"], body: startupPage };
+  PAGES.optimize_onedrive = { parent: "optimize", color: "#0a84ff", icon: '<path d="M4.6 12h6.6a2.6 2.6 0 0 0 .5-5.1 3.9 3.9 0 0 0-7.4-.7A2.9 2.9 0 0 0 4.6 12z"/>', finds: ["optOneList"], body: onePage };
 
   // On sample data the first drawing comes before this file.
   if (state) render();

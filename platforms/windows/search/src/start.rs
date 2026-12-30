@@ -177,7 +177,7 @@ impl App {
         }
     }
     #[allow(clippy::type_complexity)]
-    pub fn split_results(&self, first: Vec<Item>, mut list: Vec<(i32, Item)>, mut wins: Vec<(i32, Item)>, mut pages: Vec<(i32, Item)>, mut others: Vec<(i32, Item)>, docs: Vec<(i32, Item)>, mut web: Vec<Item>) -> Layout {
+    pub fn split_results(&self, first: Vec<Item>, mut snips: Vec<(i32, Item)>, mut list: Vec<(i32, Item)>, mut wins: Vec<(i32, Item)>, mut pages: Vec<(i32, Item)>, mut others: Vec<(i32, Item)>, docs: Vec<(i32, Item)>, mut web: Vec<Item>) -> Layout {
         let tab = self.win.tab;
         let mut files: [Vec<(i32, Item)>; 3] = Default::default();
         for d in docs {
@@ -187,7 +187,7 @@ impl App {
             files[if dir { 1 } else if files::photo(&p.to_string_lossy().to_lowercase()) { 2 } else { 0 }].push(d);
         }
         let [mut docs, mut dirs, mut photos] = files;
-        for (n, l) in [(1, &mut list), (0, &mut wins), (4, &mut pages), (0, &mut others), (2, &mut docs), (5, &mut dirs), (6, &mut photos)] {
+        for (n, l) in [(1, &mut list), (0, &mut wins), (4, &mut pages), (0, &mut others), (0, &mut snips), (2, &mut docs), (5, &mut dirs), (6, &mut photos)] {
             if tab != 0 && tab != n {
                 l.clear();
             }
@@ -200,7 +200,7 @@ impl App {
             first.retain(|i| matches!(i.act, Do::Link(_)));
         }
         let mut top = None;
-        if let Some(l) = [&mut list, &mut wins, &mut pages, &mut others, &mut docs, &mut dirs, &mut photos].into_iter().filter(|l| !l.is_empty()).max_by_key(|l| l[0].0) {
+        if let Some(l) = [&mut list, &mut wins, &mut pages, &mut others, &mut snips, &mut docs, &mut dirs, &mut photos].into_iter().filter(|l| !l.is_empty()).max_by_key(|l| l[0].0) {
             top = Some(l.remove(0).1);
         }
         first.extend(top);
@@ -217,6 +217,7 @@ impl App {
         let parts = vec![
             ("", String::new(), None, rest),
             part(TABS[1], 1, 4, list, 999),
+            part(("Textové skratky", "Text shortcuts"), 0, 3, snips, 999),
             part(("Okná", "Windows"), 0, 3, wins, 999),
             part(TABS[4], 4, 3, pages, 999),
             part(("Pripojenia", "Connections"), 0, 3, others, 999),
@@ -278,6 +279,7 @@ impl App {
             }
             Do::Window(_) => vec![again(t("Prejsť do okna", "Switch to it"), icons::OPEN, false), again(t("Zavrieť okno", "Close it"), icons::CROSS, true)],
             Do::Web(_) => vec![again(t("Hľadať v prehliadači", "Search in the browser"), icons::OPEN, false)],
+            Do::Snip(_) => vec![again(t("Vložiť", "Paste"), icons::OPEN, false), again(t("Upraviť", "Edit"), lucide::PENCIL, true)],
             Do::Copy(_) => vec![again(t("Kopírovať", "Copy"), icons::COPY, false)],
             Do::Power(_) | Do::Service(..) | Do::EmptyBin => vec![again(&item.name, icons::OPEN, false)],
             _ => vec![again(t("Otvoriť", "Open"), icons::OPEN, false)],

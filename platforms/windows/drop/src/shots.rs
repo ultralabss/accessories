@@ -27,6 +27,12 @@ pub fn run(dir: &str) -> Result<()> {
         ("8-own", card(Stage::Ask, "Notebook"), true),
         ("9-qr", Page::Phone { code, files: 3, state: None }, true),
         ("a-off", Page::Near { on: false, me: "Herny-PC".into(), files: None, peers: vec![], late: false }, true),
+        ("c-add", Page::Add { trusted: vec![(1, "Notebook".into(), Kind::Laptop), (2, "Obývačka".into(), Kind::Desktop)] }, true),
+        ("d-enter", Page::Enter { digits: ['4', '0', '7', '0', '0', '0'], count: 3, state: Try::Write }, true),
+        ("e-nobody", Page::Enter { digits: ['4', '0', '7', '1', '9', '2'], count: 6, state: Try::Nobody }, true),
+        ("f-mine", Page::Mine { digits: ['4', '0', '7', '1', '9', '2'], left: Some(83) }, true),
+        ("g-expired", Page::Mine { digits: ['4', '0', '7', '1', '9', '2'], left: None }, true),
+        ("h-added", Page::Added { name: "Notebook".into(), kind: Kind::Laptop }, true),
         ("b-late", near(None, vec![], true), false),
     ];
     for back in ["dark", "light"] {
@@ -37,9 +43,9 @@ pub fn run(dir: &str) -> Result<()> {
             g.set_background(&px);
             let i = Ink::new(g, S);
             let mut feels = Feels::default();
-            feels.step(0.0, true, p.buttons(0.0).into_iter().map(|b| (b.0, b.0 == Button::Visible && name != &"a-off")), (name == &"2-near").then_some(Button::Device(2)));
+            feels.step(0.0, true, p.buttons(0.0).into_iter().map(|b| (b.0, b.0 == Button::Visible && name != &"a-off")).chain(p.fields()), if name == &"2-near" { Some(Button::Device(2)) } else { (name == &"c-add").then_some(Button::Enter) });
             let view = View { k: 1.0, x: MARGIN, y: MARGIN };
-            let m = Motion { time: 5.0, bar: if let Page::Card { job, .. } = p { job.share() } else { 0.0 }, row: 0.0 };
+            let m = Motion { time: 5.0, bar: if let Page::Card { job, .. } = p { job.share() } else { 0.69 }, row: 0.0, at: if let Page::Enter { count, .. } = p { *count as f32 } else { 0.0 }, shake: 0.0 };
             i.g.frame(consts(shape(1.0, p.height(), 1.0), S, 1.0, light), true, |_| {
                 i.view(view);
                 draw(&i, p, *sk, light, m, &feels, view, 1.0);
