@@ -92,6 +92,13 @@ Kto funkciu dokončí alebo zmení, upraví tu jej riadok. Číslo verzie dopĺ�
 | Aktualizovať appky (App updates) | Nové verzie appiek na jednom mieste. | Prieskumník, Aplikácie | v38 | nie | len appky, ktoré pozná winget |
 | Úvodné nastavenie (First setup) | Po prvom spustení si appku nastavíš krok za krokom. | prvé spustenie | v36 | nie | |
 
+## Nové vo verzii v39
+
+| Funkcia | Jednou vetou | Kde | Stav | Overené | Nesľubovať |
+| --- | --- | --- | --- | --- | --- |
+| Správca úloh (Task Manager) | Vidíš, čo zaťažuje počítač, a jedným klikom to ukončíš. | pravé tlačidlo na docku, ovládacie centrum | v39 | nie | bez práv správcu nevidí všetko |
+| Nastavenia Windowsu (Windows settings) | Zvuk, obrazovky, sieť a ďalšie nastavenia Windowsu v jednom peknom okne. | nastavenia, Windows | v39 | nie | nie všetky nastavenia Windowsu |
+
 ## Objednané, názov ešte príde
 
 | Funkcia | Kde bude |

@@ -139,10 +139,10 @@ const PAGES = {
   general: {
     color: "#8e8e93",
     icon: '<circle cx="8" cy="8" r="5.5" stroke-dasharray="1.2 1.68" stroke-width="1.5" stroke-linecap="butt"/><circle cx="8" cy="8" r="4.5" stroke-width="1"/><path stroke-width="1" d="M8 8h4.4M8 8l-2.2 3.8M8 8 5.8 4.2"/>',
-    finds: ["autostart", "fullscreen", "lang", "setup"],
+    finds: ["autostart", "fullscreen", "tasks", "lang", "setup"],
     intro: true,
     body: () => [
-      card(row("autostart", tr("autostart"), tr("autostartNote"), toggle(tr("autostart"), state.autostart, on => change("set_autostart", { on }))), flag("fullscreen_hide", "fullscreen", "fullscreenNote")),
+      card(row("autostart", tr("autostart"), tr("autostartNote"), toggle(tr("autostart"), state.autostart, on => change("set_autostart", { on }))), flag("fullscreen_hide", "fullscreen", "fullscreenNote"), flag("tasks", "tasks", "tasksNote")),
       card(row("lang", tr("lang"), null, segments("lang", tr("lang"), [["auto", tr("auto")], ["sk", "Slovenčina"], ["en", "English"]]))),
       card(row("setup", tr("setup"), tr("setupNote"), el("button", { class: "btn", onclick: openSetup }, tr("openIt"))), row("quitAll", tr("quitAll"), tr("quitAllNote"), el("button", { class: "btn", onclick: () => change("quit") }, tr("quitIt")))),
     ],

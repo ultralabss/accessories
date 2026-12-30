@@ -16,6 +16,8 @@ pub struct Config {
     pub windows_look: bool,
     /// Folders open in our own file manager.
     pub own_files: bool,
+    /// Our own Task Manager opens instead of the one of Windows.
+    pub own_tasks: bool,
 }
 
 /// Broadcast by whoever changed the file.
@@ -31,7 +33,7 @@ impl Config {
     pub fn parse(s: &str) -> Config {
         let get = |k: &str| s.trim_start_matches('\u{feff}').lines().filter_map(|l| l.split_once('=')).filter(|(n, _)| n.trim() == k).map(|(_, v)| v.trim()).last();
         let on = |k: &str| get(k) != Some("0");
-        Config { glass: get("style") != Some("solid"), lang: get("lang").unwrap_or("auto").into(), on: on("search"), key: on("search_key"), files: on("search_files"), web: on("search_web"), clip: on("search_clip"), windows_look: get("search_look") == Some("windows"), own_files: on("files") && !cfg!(feature = "standalone") }
+        Config { glass: get("style") != Some("solid"), lang: get("lang").unwrap_or("auto").into(), on: on("search"), key: on("search_key"), files: on("search_files"), web: on("search_web"), clip: on("search_clip"), windows_look: get("search_look") == Some("windows"), own_files: on("files") && !cfg!(feature = "standalone"), own_tasks: on("tasks") && !cfg!(feature = "standalone") }
     }
 }
 

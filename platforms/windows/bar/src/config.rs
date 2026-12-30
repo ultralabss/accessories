@@ -137,7 +137,7 @@ impl Config {
             win_panel: get("control_look") == Some("windows"),
             app_menu: on("app_menu"),
             files: on("files"),
-            tasks: get("tasks") == Some("1"),
+            tasks: on("tasks"),
             badges: on("dock_badges"),
             // Like in Windows itself, windows go up to the edge there unless told otherwise.
             top: get("block_top").map_or(get("dock_look") != Some("full"), |v| v != "0"),

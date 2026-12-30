@@ -111,6 +111,8 @@ const TEXT = {
   files_use: ["Používať namiesto Prieskumníka Windowsu", "Use instead of File Explorer"],
   files_useNote: ["Otvorí ho ikonka Prieskumníka v docku a priečinky zo Stiahnutých. Pôvodný Prieskumník ostane v ponuke tej ikonky na pravé tlačidlo.", "The Explorer icon in the dock and folders from Downloads open it. The original stays in the right-click menu of that icon."],
   files_open: ["Okno prieskumníka", "File manager window"],
+  tasks: ["Vlastný správca úloh", "Our own Task Manager"],
+  tasksNote: ["Otvorí sa z docku, z ovládacieho centra a z widgetov. Keď ho vypneš, otvorí sa ten z Windowsu.", "Opens from the dock, the control center and widgets. When off, the one of Windows opens."],
   widgets: ["Widgety", "Widgets"],
   widgets_on: ["Widgety na ploche", "Widgets on the desktop"],
   widgets_onNote: ["Počasie, hodiny, kalendár, vyťaženie počítača a ďalšie. Veľkosť zmeníš pravým tlačidlom, miesto potiahnutím.", "Weather, clock, calendar, load of the computer and more. Right-click to change the size, drag to move."],

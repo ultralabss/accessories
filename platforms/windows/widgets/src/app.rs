@@ -933,7 +933,13 @@ impl App {
                     open("https://www.yr.no");
                 }
             }
-            "tasks" => open("taskmgr.exe"),
+            "tasks" => {
+                let whole = self.prefix.first().is_some_and(|p| p == "--widgets");
+                let ours = || std::process::Command::new(std::env::current_exe()?).arg("--tasks").spawn();
+                if !(whole && self.cfg.tasks && ours().is_ok()) {
+                    open("taskmgr.exe");
+                }
+            }
             "network" => open("ms-settings:network-status"),
             "power" => open("ms-settings:powersleep"),
             "files" => {
