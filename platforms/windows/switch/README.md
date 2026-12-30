@@ -26,7 +26,7 @@ In `island.cfg`, shared with the other parts, default first. After a change, bro
 | `switch` | `1`, `0` (Alt+Tab of Windows) |
 | `switch_windows` | `1`, `0` (Alt with the key above Tab goes through the windows of one program) |
 
-`style` and `lang` are the island's.
+`style` and `lang` are the island's, `accent` is that of the settings.
 
 ## Keys, while Alt is held
 

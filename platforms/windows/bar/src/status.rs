@@ -151,10 +151,14 @@ fn mic() -> Result<IAudioEndpointVolume> {
     }
 }
 
-/// The accent colour from the shades Windows has made of it, four bytes each: three lighter ones
+/// The colour chosen in our settings, or the accent colour of Windows.
+pub fn accent() -> Option<[u8; 3]> {
+    crate::config::chosen_accent().or_else(windows_accent)
+}
+/// From the shades Windows has made of it, four bytes each: three lighter ones
 /// first, then the colour itself. Read from the registry, because asking Windows' own settings
 /// object again and again costs a thread or more every time.
-pub fn accent() -> Option<[u8; 3]> {
+fn windows_accent() -> Option<[u8; 3]> {
     let mut b = [0u8; 32];
     let mut n = b.len() as u32;
     let r = unsafe { RegGetValueW(HKEY_CURRENT_USER, w!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Accent"), w!("AccentPalette"), RRF_RT_REG_BINARY, None, Some(b.as_mut_ptr() as _), Some(&mut n)) };

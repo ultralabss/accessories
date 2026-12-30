@@ -175,6 +175,52 @@ fn own_devices_are_told_apart_and_still_ask() {
         b.1.st().quiet.clear();
     }
 }
+#[test]
+fn a_code_makes_trust() {
+    let (a, b, c) = (engine("pair-a"), engine("pair-b"), engine("pair-c"));
+    for e in [&b, &c] {
+        assert!(e.1.greet(addr(&a.1), None));
+    }
+    let ends = |e: &Engine| until(|| Some(e.pairing()).filter(|p| *p != Pairing::Trying));
+    // Only this one, as other tests may show codes at the same time.
+    let try_on_a = |e: &Engine, code: &str| {
+        let d = e.devices().into_iter().find(|d| d.name.starts_with("pair-a")).unwrap();
+        let n = e.st().attempt;
+        e.try_code(&d, code, n)
+    };
+    let id = |e: &Engine| e.me.fingerprint.clone();
+    assert!(try_on_a(&b.1, "123456").is_err(), "no code is shown");
+    a.1.show_code();
+    let code = a.1.code().unwrap().0;
+    assert!(code.len() == pair::DIGITS && a.1.info().code);
+    let other = if code == "000000" { "000001" } else { "000000" };
+    assert!(!try_on_a(&b.1, other).unwrap());
+    assert!(a.1.trusted().is_empty() && !b.1.is_own(&id(&a.1)));
+    // The whole way, with looking for it
+    b.1.enter_code(code.clone());
+    assert!(matches!(ends(&b.1), Pairing::Added(o) if o.name == "pair-a"));
+    assert!(matches!(a.1.pairing(), Pairing::Added(o) if o.name == "pair-b"));
+    assert!(a.1.is_own(&id(&b.1)) && b.1.is_own(&id(&a.1)));
+    assert_eq!(pair::read(&a.0), a.1.trusted());
+    // Once and no more
+    assert!(a.1.code().is_none() && try_on_a(&c.1, &code).is_err());
+    // A new name is learned, and taking the trust back reaches the other side.
+    a.1.rename("pair-a2".into());
+    assert!(b.1.greet(addr(&a.1), None));
+    assert_eq!(b.1.trusted()[0].name, "pair-a2");
+    assert!(a.1.greet(addr(&b.1), None));
+    a.1.untrust(&id(&b.1));
+    until(|| (a.1.trusted().is_empty() && b.1.trusted().is_empty()).then_some(()));
+    // Guessing ends soon, even when the right one comes after.
+    a.1.show_code();
+    let code = a.1.code().unwrap().0;
+    let other = if code == "000000" { "000001" } else { "000000" };
+    for _ in 0..5 {
+        assert!(!try_on_a(&c.1, other).unwrap());
+    }
+    assert!(try_on_a(&c.1, &code).is_err() && a.1.code().unwrap().1.is_none() && a.1.trusted().is_empty());
+}
+
 /// Over a real network interface, as the hellos do not go over the loopback.
 #[test]
 fn they_find_each_other() {

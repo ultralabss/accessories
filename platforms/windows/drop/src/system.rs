@@ -71,6 +71,9 @@ pub fn tell() {
 /// The same shade as in the search.
 pub fn accent_color() -> Option<[u8; 3]> {
     use windows::UI::ViewManagement::{UIColorType, UISettings};
+    if let Some(c) = crate::accent::chosen(&config::read(&data_dir().join("island.cfg")).unwrap_or_default()) {
+        return Some(c);
+    }
     let s = UISettings::new().ok()?;
     let get = |k| s.GetColorValue(k).ok().map(|c| [c.R, c.G, c.B]);
     let c = get(UIColorType::Accent)?;
@@ -139,6 +142,28 @@ unsafe fn SHParseDisplayNameSafe(p: &Path) -> Result<*const Common::ITEMIDLIST> 
     let mut id = std::ptr::null_mut();
     unsafe { SHParseDisplayName(&HSTRING::from(p.as_os_str()), None, &mut id, 0, None)? };
     Ok(id)
+}
+
+/// Text from the clipboard.
+pub fn paste(h: HWND) -> String {
+    use windows::Win32::System::{DataExchange::*, Memory::*, Ole::CF_UNICODETEXT};
+    unsafe {
+        if OpenClipboard(Some(h)).is_err() {
+            return String::new();
+        }
+        let mut s = String::new();
+        if let Ok(d) = GetClipboardData(CF_UNICODETEXT.0 as u32) {
+            let m = HGLOBAL(d.0);
+            let p = GlobalLock(m) as *const u16;
+            if !p.is_null() {
+                let b = std::slice::from_raw_parts(p, GlobalSize(m) / 2);
+                s = String::from_utf16_lossy(b.split(|c| *c == 0).next().unwrap_or(&[]));
+                let _ = GlobalUnlock(m);
+            }
+        }
+        let _ = CloseClipboard();
+        s
+    }
 }
 
 /// Lets the user choose files, in a window of Windows on its own thread. Nothing comes when it was cancelled.

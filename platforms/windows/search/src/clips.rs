@@ -48,7 +48,9 @@ impl Clips {
     /// Takes the content in and says what to write.
     fn add(&mut self, kind: Kind, format: u32, names: (String, String), n: (u32, u32), data: Vec<u8>) -> Op {
         let hash = vault::hash(format, &data);
-        let time = now();
+        // Never the same twice, so that the order holds after a restart.
+        let time = now().max(self.last + 1);
+        self.last = time;
         // The same again only moves up.
         if let Some(i) = self.list.iter().position(|c| c.hash == hash) {
             let mut c = self.list.remove(i);
@@ -57,8 +59,7 @@ impl Clips {
             self.list.insert(0, c);
             return Op::Touch(id, time);
         }
-        self.last = time.max(self.last + 1);
-        let e = Entry { id: self.last, time, kind, format, hash, first: names.0, hay: names.1, n, data: Some(Arc::new(data)) };
+        let e = Entry { id: time, time, kind, format, hash, first: names.0, hay: names.1, n, data: Some(Arc::new(data)) };
         self.list.insert(0, e.clone());
         let mut sum = 0;
         self.list.retain(|c| {
@@ -374,24 +375,35 @@ pub fn start(main: HWND, msg: u32, shelf: Shelf) {
     });
 }
 
-fn put(h: HWND, format: u32, data: &[u8]) -> bool {
+/// `quiet` asks histories, ours and that of Windows, not to remember it.
+fn put(h: HWND, format: u32, data: &[u8], quiet: bool) -> bool {
     let Some(_open) = Open::new(h) else { return false };
     unsafe {
         let _ = EmptyClipboard();
-        let Ok(m) = GlobalAlloc(GMEM_MOVEABLE, data.len()) else { return false };
-        let p = GlobalLock(m) as *mut u8;
-        if p.is_null() {
-            return false;
-        }
-        std::ptr::copy_nonoverlapping(data.as_ptr(), p, data.len());
-        let _ = GlobalUnlock(m);
-        // Windows owns the memory from here on.
-        SetClipboardData(format, Some(HANDLE(m.0))).is_ok()
+        let give = |format: u32, data: &[u8]| {
+            let Ok(m) = GlobalAlloc(GMEM_MOVEABLE, data.len()) else { return false };
+            let p = GlobalLock(m) as *mut u8;
+            if p.is_null() {
+                return false;
+            }
+            std::ptr::copy_nonoverlapping(data.as_ptr(), p, data.len());
+            let _ = GlobalUnlock(m);
+            // Windows owns the memory from here on.
+            SetClipboardData(format, Some(HANDLE(m.0))).is_ok()
+        };
+        // First, so that nobody sees the content without its mark.
+        (!quiet || give(RegisterClipboardFormatW(w!("ExcludeClipboardContentFromMonitorProcessing")), &[1, 0, 0, 0])) && give(format, data)
     }
 }
 pub fn copy(h: HWND, s: &str) {
-    let b: Vec<u8> = s.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect();
-    put(h, TEXT, &b);
+    put(h, TEXT, &wide(s), false);
+}
+fn wide(s: &str) -> Vec<u8> {
+    s.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect()
+}
+/// The whole of a copied text.
+pub fn text(shelf: &Shelf, id: u64) -> Option<String> {
+    data(shelf, id).filter(|d| d.0 == TEXT).map(|d| utf16(&d.1))
 }
 pub fn paste(h: HWND) -> Option<String> {
     let _open = Open::new(h)?;
@@ -399,13 +411,22 @@ pub fn paste(h: HWND) -> Option<String> {
 }
 /// Puts it back on the clipboard and, once `to` has the keyboard again, pastes it there.
 pub fn restore(shelf: &Shelf, id: u64, to: Option<HWND>) {
-    let (shelf, to) = (shelf.clone(), to.map(|t| t.0 as isize));
+    let shelf = shelf.clone();
+    // Reading a large picture takes a moment.
+    send(move || data(&shelf, id), false, to)
+}
+/// The same with a text that no history is to remember.
+pub fn insert(s: &str, to: Option<HWND>) {
+    let b = wide(s);
+    send(move || Some((TEXT, b.into())), true, to)
+}
+fn send(what: impl FnOnce() -> Option<(u32, Arc<Vec<u8>>)> + Send + 'static, quiet: bool, to: Option<HWND>) {
+    let to = to.map(|t| t.0 as isize);
     std::thread::spawn(move || unsafe {
-        // Reading a large picture takes a moment.
-        let Some((format, b)) = data(&shelf, id) else { return };
+        let Some((format, b)) = what() else { return };
         // The clipboard wants a window of the thread that fills it.
         let Ok(h) = CreateWindowExW(Default::default(), w!("STATIC"), None, Default::default(), 0, 0, 0, 0, Some(HWND_MESSAGE), None, None, None) else { return };
-        let done = put(h, format, &b);
+        let done = put(h, format, &b, quiet);
         let _ = DestroyWindow(h);
         if !done {
             return crate::log("the clipboard is held by another program");

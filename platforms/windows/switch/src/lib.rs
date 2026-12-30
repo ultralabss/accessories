@@ -2,6 +2,8 @@
 //! a glass box in the middle of the screen; the windows of a program with the arrow down, or with
 //! Alt and the key above Tab.
 
+#[path = "../../ui/accent.rs"]
+mod accent;
 #[allow(dead_code)]
 #[path = "../../bar/src/apps.rs"]
 mod apps;
@@ -614,10 +616,13 @@ impl Switch {
     }
 }
 
-/// The colour chosen in Windows, or its lighter shade when it would be lost on dark glass, as in
+/// The colour chosen in our settings, else that of Windows, or its lighter shade when it would be lost on dark glass, as in
 /// the bar.
 fn accent_color() -> Option<[u8; 3]> {
     use windows::UI::ViewManagement::{UIColorType, UISettings};
+    if let Some(c) = accent::chosen(&std::fs::read_to_string(data_dir().join("island.cfg")).unwrap_or_default()) {
+        return Some(c);
+    }
     let s = UISettings::new().ok()?;
     let get = |k| s.GetColorValue(k).ok().map(|c| [c.R, c.G, c.B]);
     let c = get(UIColorType::Accent)?;

@@ -6,6 +6,7 @@ use crate::{
     names, tls,
     wire::*,
 };
+use serde::{Deserialize, Serialize};
 use socket2::{Domain, Protocol, SockAddr, SockRef, Socket, Type};
 use std::{
     collections::{HashMap, HashSet},
@@ -19,6 +20,9 @@ use std::{
     },
     time::{Duration, Instant},
 };
+
+pub mod pair;
+pub use pair::Pairing;
 
 const SECOND: Duration = Duration::from_secs(1);
 /// How long a question waits for its answer.
@@ -39,6 +43,8 @@ pub struct Device {
     pub id: String,
     pub name: String,
     pub kind: Kind,
+    /// It shows a code just now.
+    code: bool,
     addr: SocketAddr,
     seen: Instant,
 }
@@ -68,7 +74,7 @@ pub struct Job {
     pub incoming: bool,
     pub peer: String,
     pub kind: Kind,
-    /// The other side is the user's too, by the account.
+    /// The other side is trusted: by a code or by the account.
     pub own: bool,
     /// Name of the first file, and how many there are.
     pub first: String,
@@ -109,6 +115,10 @@ struct State {
     wires: HashMap<u64, TcpStream>,
     quiet: HashMap<IpAddr, Instant>,
     next: u64,
+    code: Option<pair::Shown>,
+    pairing: Pairing,
+    /// Counts codes that were written, so that an old one cannot answer for a new one.
+    attempt: u64,
     /// How the last ones ended, for those who ask after they were forgotten.
     ended: Vec<(u64, Stage)>,
 }
@@ -117,7 +127,10 @@ pub struct Engine {
     me: tls::Me,
     pub(crate) name: Mutex<String>,
     kind: Kind,
-    /// Fingerprints of the user's own devices.
+    dir: PathBuf,
+    /// Added by a code.
+    trusted: Mutex<Vec<crate::account::Own>>,
+    /// Fingerprints of the devices in the user's account.
     pub own: Mutex<HashSet<String>>,
     port: u16,
     pub inbox: Mutex<PathBuf>,
@@ -146,6 +159,12 @@ impl Drop for Turn<'_> {
     }
 }
 
+/// What a device calls itself, fit to be shown.
+fn named(s: &str) -> String {
+    let s = shown(s, 60);
+    if s.is_empty() { "?".into() } else { s }
+}
+
 /// IPv4 addresses of this computer, without those that lead nowhere.
 pub fn addresses() -> Vec<Ipv4Addr> {
     let mut v: Vec<_> = if_addrs::get_if_addrs().unwrap_or_default().into_iter().filter_map(|i| if let IpAddr::V4(a) = i.ip() { (!a.is_loopback() && !a.is_link_local()).then_some(a) } else { None }).collect();
@@ -166,6 +185,8 @@ impl Engine {
             me,
             name: Mutex::new(device.name),
             kind: device.kind,
+            dir: dir.to_path_buf(),
+            trusted: Mutex::new(pair::read(dir)),
             own: Default::default(),
             port,
             inbox: Mutex::new(inbox),
@@ -214,7 +235,7 @@ impl Engine {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
     fn info(&self) -> Info {
-        Info { ultra: VERSION, id: self.me.fingerprint.clone(), name: self.name.lock().unwrap().clone(), kind: self.kind, port: self.port }
+        Info { ultra: VERSION, id: self.me.fingerprint.clone(), name: self.name.lock().unwrap().clone(), kind: self.kind, port: self.port, code: self.shows_code() }
     }
     /// The user gave this device another name; others hear it at once.
     pub fn rename(&self, name: String) {
@@ -233,8 +254,8 @@ impl Engine {
         self.st().jobs.retain(|j| j.id != id || !j.stage.over());
     }
 
-    fn is_own(&self, id: &str) -> bool {
-        self.own.lock().unwrap().contains(id)
+    pub fn is_own(&self, id: &str) -> bool {
+        self.own.lock().unwrap().contains(id) || self.trusted.lock().unwrap().iter().any(|t| t.id == id)
     }
 
     // Transfers in general
@@ -354,8 +375,8 @@ impl Engine {
         if who == self.me.fingerprint || addr.port() == 0 {
             return;
         }
-        let name = shown(&i.name, 60);
-        let d = Device { name: if name.is_empty() { "?".into() } else { name }, kind: i.kind, id: who, addr, seen: Instant::now() };
+        let d = Device { name: named(&i.name), kind: i.kind, id: who, code: i.code, addr, seen: Instant::now() };
+        let (id, name) = (d.id.clone(), d.name.clone());
         let mut s = self.st();
         let many = s.devices.len() >= 200;
         let new = match s.devices.iter_mut().find(|o| o.id == d.id) {
@@ -372,6 +393,7 @@ impl Engine {
         };
         drop(s);
         if new {
+            self.called(&id, &name);
             (self.wake)();
         }
     }
@@ -528,6 +550,18 @@ impl Engine {
                     }
                     w.respond(status, "text/plain", "", b"")?;
                 }
+                ("POST", "pair") => match self.hailed(&who, &w.whole(4 << 10)?) {
+                    Some(b) => w.respond(200, "application/json", "", &b)?,
+                    None => w.respond(404, "text/plain", "", b"")?,
+                },
+                ("POST", "paired") => {
+                    let good = self.proven(&who, &w.whole(4 << 10)?);
+                    w.respond(if good { 200 } else { 403 }, "text/plain", "", b"")?;
+                }
+                ("POST", "forget") => {
+                    self.forgotten(&who);
+                    w.respond(200, "text/plain", "", b"")?;
+                }
                 ("POST", "stop") => {
                     self.told_stop(&who, word("session"));
                     w.respond(200, "text/plain", "", b"")?;
@@ -578,7 +612,7 @@ impl Engine {
         let mut names: Vec<&String> = o.files.values().map(|f| &f.name).collect();
         names.sort();
         let first = names::clean(names[0]).pop().unwrap_or_default();
-        let (peer, own) = (shown(&o.from.name, 60), self.is_own(&who));
+        let (peer, own) = (named(&o.from.name), self.is_own(&who));
         let job = Job { id: 0, incoming: true, peer, kind: o.from.kind, own, first, count: o.files.len(), total, done: 0, stage: Stage::Ask, places: vec![] };
         let session = tls::secret();
         let files = o.files.iter().map(|(k, f)| (k.clone(), Wanted { file: f.clone(), token: tls::secret(), busy: false, done: false })).collect();
