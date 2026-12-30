@@ -101,6 +101,10 @@ fn ago(ms: u64) -> String {
 }
 use super::t as t_;
 
+pub fn letters(n: u32) -> String {
+    format!("{n} {}", if slovak() { match n { 1 => "znak", 2..=4 => "znaky", _ => "znakov" } } else if n == 1 { "character" } else { "characters" })
+}
+
 /// Asks the Store's catalogue once typing has stopped; of several questions the last one counts.
 pub fn shopper(owner: isize, rx: Receiver<String>, board: Board) {
     while let Ok(mut q) = rx.recv() {
@@ -120,9 +124,10 @@ pub fn line(name: &str, detail: &str, icon: &'static str, act: Do) -> Item {
     Item { name: name.into(), detail: detail.into(), pic: Pic::Line(icon), act }
 }
 /// Pages that can be found by typing.
-fn doors() -> [(Page, &'static str, &'static str, &'static str, &'static str); 5] {
+fn doors() -> [(Page, &'static str, &'static str, &'static str, &'static str); 6] {
     [
         (Page::Clip, icons::CLIPBOARD, "História schránky", "Clipboard history", "clipboard kopirovane skopirovane"),
+        (Page::Snips, icons::TEXT, "Textové skratky", "Text shortcuts", "snippets sablony skratka frazy nova skratka"),
         (Page::Store, icons::STORE, "Obchod", "Store", "microsoft store winget instalovat install"),
         (Page::Files(None), icons::FILES, "Súbory", "Files", "priecinky folders disky"),
         (Page::Services, icons::SERVER, "Služby Windowsu", "Windows services", "services"),
@@ -347,7 +352,7 @@ impl App {
                     Kind::Text => {
                         let link = address(&c.first).is_some();
                         let n = c.n.0;
-                        let what = if link { t("Odkaz", "Link").into() } else if slovak() { format!("Text · {n} {}", match n { 1 => "znak", 2..=4 => "znaky", _ => "znakov" }) } else { format!("Text · {n} characters") };
+                        let what = if link { t("Odkaz", "Link").into() } else { format!("Text · {}", letters(n)) };
                         (c.first.clone(), what, Pic::Line(if link { icons::LINK } else { icons::FILE }))
                     }
                     Kind::Picture => (t("Obrázok", "Picture").into(), format!("{} × {}", c.n.0, c.n.1), Pic::Shell(format!("clip:{}", c.id))),
@@ -357,13 +362,15 @@ impl App {
             })
             .collect();
         self.more = hits.next().is_some();
-        if items.is_empty() {
+        let (whole, more) = self.snip_items(&q);
+        let snips: Vec<Item> = whole.into_iter().chain(more.into_iter().map(|i| i.1)).take(5).collect();
+        if items.is_empty() && snips.is_empty() {
             return Layout::default();
         }
         let head = format!("{} · {} · {}", t("História schránky", "Clipboard history"), shelf.list.len(), size(shelf.size));
         drop(shelf);
-        let l = Layout::list(vec![(&head, items)]);
-        self.foot(l, line(t("Vymazať všetko", "Clear all"), "", icons::TRASH, Do::ClearClips), vec![])
+        let l = Layout::list(vec![(t("Textové skratky", "Text shortcuts"), snips), (&head, items)]);
+        self.foot(l, line(t("Vymazať všetko", "Clear all"), "", icons::TRASH, Do::ClearClips), vec![line(t("Textové skratky", "Text shortcuts"), "", icons::TEXT, Do::Go(Page::Snips))])
     }
 
     pub fn services_page(&self) -> Layout {
@@ -413,6 +420,10 @@ impl App {
             Page::Clip => t("Hľadať v schránke", "Search the clipboard").into(),
             Page::Files(None) => t("Hľadať súbory a priečinky", "Search files and folders").into(),
             Page::Files(Some(p)) => format!("{} {}", t("Hľadať v", "Search in"), title(p)),
+            Page::Snips => t("Hľadať skratku", "Search shortcuts").into(),
+            Page::Snip(_) => t("Upraviť skratku", "Edit the shortcut").into(),
+            Page::SnipText => t("Napíšte alebo prilepte text", "Type or paste the text").into(),
+            Page::SnipName => t("Názov skratky, napríklad iban", "Its name, for example iban").into(),
             Page::Services => t("Hľadať službu", "Search services").into(),
             _ => t("Hľadať aplikácie, súbory…", "Search apps, files…").into(),
         }

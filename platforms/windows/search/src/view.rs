@@ -66,6 +66,17 @@ pub enum Do {
     Window(isize),
     Clip(u64),
     ClearClips,
+    /// Pastes a text shortcut; the rest makes and changes them (`snips.rs`).
+    Snip(u64),
+    NewSnip,
+    /// Its name, or its text.
+    EditSnip(u64, bool),
+    /// The text as typed, or from the clipboard's history.
+    SnipText,
+    SnipFrom(u64),
+    /// True if another one gives way.
+    SaveSnip(bool),
+    DropSnip(u64),
     /// Starts it, or stops it when it runs.
     Service(String, bool),
     Install(String),
@@ -86,7 +97,8 @@ impl Do {
     pub fn risky(&self) -> bool {
         match self {
             Do::Power(p) => p.risky(),
-            Do::ClearClips => true,
+            Do::ClearClips | Do::DropSnip(_) => true,
+            Do::SaveSnip(over) => *over,
             Do::Service(_, running) => *running,
             // The common program has a panel that asks.
             Do::EmptyBin => cfg!(feature = "standalone"),
@@ -128,6 +140,7 @@ impl Item {
             Do::Run(..) => Some(icons::SHIELD),
             Do::Window(_) => Some(icons::CROSS),
             Do::Clip(_) => Some(icons::TRASH),
+            Do::Snip(_) => Some(crate::lucide::PENCIL),
             Do::Service(_, true) => Some(icons::RESTART),
             _ => None,
         }
