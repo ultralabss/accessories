@@ -1,0 +1,164 @@
+{
+  "format": 1,
+  "id": "weather",
+  "name": {"en": "Weather", "sk": "Počasie"},
+  "note": {"en": "Now, the next hours and the week", "sk": "Teraz, najbližšie hodiny a celý týždeň"},
+  "icon": "cloud-sun",
+  "click": "weather",
+  "sizes": {
+    "small": {
+      "stack": [
+        {
+          "column": [
+            {"text": "{weather.temp|round}°", "size": 44, "weight": 300, "height": 50},
+            {"space": true},
+            {"icon": "{weather.icon}", "size": 22, "height": 28},
+            {"text": "{weather.text}", "size": 13, "weight": 600},
+            {"text": "↑ {weather.high|round}°   ↓ {weather.low|round}°", "size": 12, "weight": 500, "color": "secondary"}
+          ],
+          "when": "weather.ready"
+        },
+        {
+          "column": [
+            {"icon": "cloud-sun", "size": 24, "color": "secondary"},
+            {"space": true},
+            {
+              "text": {"en": "{weather.note|or:Loading the forecast…}", "sk": "{weather.note|or:Načítavam predpoveď…}"},
+              "size": 12.5,
+              "weight": 500,
+              "color": "secondary",
+              "lines": 4
+            }
+          ],
+          "when": "weather.ready|not"
+        }
+      ]
+    },
+    "medium": {
+      "stack": [
+        {
+          "column": [
+            {
+              "row": [
+                {"column": [{"text": "{weather.temp|round}°", "size": 42, "weight": 300, "height": 46}], "grow": 1},
+                {
+                  "column": [
+                    {"row": [{"icon": "{weather.icon}", "size": 22}], "align": "right", "height": 26},
+                    {"text": "{weather.text}", "size": 13, "weight": 600, "align": "right"},
+                    {"text": "↑ {weather.high|round}°   ↓ {weather.low|round}°", "size": 12, "weight": 500, "color": "secondary", "align": "right"}
+                  ],
+                  "grow": 2
+                }
+              ],
+              "valign": "top"
+            },
+            {"space": true},
+            {
+              "row": [
+                {
+                  "column": [
+                    {"text": "{item.name}", "size": 11, "weight": 500, "color": "secondary", "align": "center"},
+                    {"icon": "{item.icon}", "size": 18, "align": "center"},
+                    {"text": "{item.temp|round}°", "size": 13, "weight": 600, "align": "center"}
+                  ],
+                  "gap": 5,
+                  "grow": 1
+                }
+              ],
+              "each": "weather.hours",
+              "take": 6
+            }
+          ],
+          "when": "weather.ready"
+        },
+        {
+          "column": [
+            {"icon": "cloud-sun", "size": 24, "color": "secondary"},
+            {"space": true},
+            {
+              "text": {"en": "{weather.note|or:Loading the forecast…}", "sk": "{weather.note|or:Načítavam predpoveď…}"},
+              "size": 12.5,
+              "weight": 500,
+              "color": "secondary",
+              "lines": 3
+            }
+          ],
+          "when": "weather.ready|not"
+        }
+      ]
+    },
+    "large": {
+      "stack": [
+        {
+          "column": [
+            {
+              "row": [
+                {"column": [{"text": "{weather.temp|round}°", "size": 42, "weight": 300, "height": 46}], "grow": 1},
+                {
+                  "column": [
+                    {"row": [{"icon": "{weather.icon}", "size": 22}], "align": "right", "height": 26},
+                    {"text": "{weather.text}", "size": 13, "weight": 600, "align": "right"},
+                    {"text": "↑ {weather.high|round}°   ↓ {weather.low|round}°", "size": 12, "weight": 500, "color": "secondary", "align": "right"}
+                  ],
+                  "grow": 2
+                }
+              ],
+              "valign": "top"
+            },
+            {"fill": "track", "height": 1, "space": true},
+            {
+              "row": [
+                {
+                  "column": [
+                    {"text": "{item.name}", "size": 11, "weight": 500, "color": "secondary", "align": "center"},
+                    {"icon": "{item.icon}", "size": 18, "align": "center"},
+                    {"text": "{item.temp|round}°", "size": 13, "weight": 600, "align": "center"}
+                  ],
+                  "gap": 5,
+                  "grow": 1
+                }
+              ],
+              "each": "weather.hours",
+              "take": 6
+            },
+            {"fill": "track", "height": 1, "space": true},
+            {
+              "column": [
+                {
+                  "row": [
+                    {"text": "{item.name}", "size": 13, "weight": 600, "width": 44},
+                    {"icon": "{item.icon}", "size": 17, "width": 30},
+                    {"text": "{item.low|round}°", "size": 12.5, "weight": 500, "color": "secondary", "width": 34, "align": "right"},
+                    {"bar": "item.to", "from": "item.from", "thick": 5, "color": "blue", "grow": 1},
+                    {"text": "{item.high|round}°", "size": 12.5, "weight": 600, "width": 30, "align": "right"}
+                  ],
+                  "gap": 6,
+                  "grow": 1
+                }
+              ],
+              "each": "weather.days",
+              "take": 5,
+              "grow": 1
+            }
+          ],
+          "gap": 10,
+          "when": "weather.ready"
+        },
+        {
+          "column": [
+            {"icon": "cloud-sun", "size": 24, "color": "secondary"},
+            {"space": true},
+            {
+              "text": {"en": "{weather.note|or:Loading the forecast…}", "sk": "{weather.note|or:Načítavam predpoveď…}"},
+              "size": 12.5,
+              "weight": 500,
+              "color": "secondary",
+              "lines": 4
+            }
+          ],
+          "when": "weather.ready|not"
+        }
+      ]
+    }
+  }
+}

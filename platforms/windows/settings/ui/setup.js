@@ -13,7 +13,7 @@ const either = (id, key, options, note) => row(id, tr(id), note && tr(note), seg
 const main = (id, on, f, ...rest) => card(named(id, el("div", { class: "row lead" }, el("div", { class: "l" }, tr(id)), toggle(tr(id), on, f))), ...(on ? rest.filter(Boolean) : []));
 const lead = (key, id, ...rest) => main(id, val(key) === "1", on => set(key, on ? "1" : "0"), ...rest);
 
-const COLORS = { files: "#0a84ff", drop: "#30b0c7", clip: "#ff375f", icons: "#ff9500", vpn: "#34c759", optimize: "#5e5ce6", calendar: "#ff3b30" };
+const COLORS = { files: "#0a84ff", drop: "#30b0c7", clip: "#ff375f", icons: "#ff9500", vpn: "#34c759", optimize: "#5e5ce6", calendar: "#ff3b30", widgets: "#30b0c7", switch: "#5e5ce6", win_return: "#0a84ff" };
 const feature = (id, icon, name, text, control) => el("div", { class: "row feat", "data-id": id }, el("span", { class: "ico", style: `--c:${COLORS[id]}` }, line(icon)), el("div", { class: "l" }, tr(name), el("small", {}, tr(text))), control);
 const featureSwitch = (id, icon, name, text, key) => feature(id, icon, name, text, toggle(tr(name), val(key) === "1", on => set(key, on ? "1" : "0")));
 
@@ -78,7 +78,11 @@ const STEPS = [
       featureSwitch("files", "folder", "files", "s_filesText", "files"),
       feature("drop", "update", "drop", "s_dropText", toggle(tr("drop"), val("drop") === "1", setDrop)),
       ...(val("drop") === "1" ? [row("device", tr("s_device"), tr("s_deviceNote"), deviceField()), el("div", { class: "row note", "data-id": "dropNote" }, tr("s_dropNote"))] : []),
-      featureSwitch("icons", "apps", "s_icons", "s_iconsText", "desktop")),
+      featureSwitch("icons", "apps", "s_icons", "s_iconsText", "desktop"),
+      featureSwitch("widgets", "clock", "widgets", "s_widgetsText", "widgets")),
+    card(
+      featureSwitch("switch", "windows", "s_switch", "s_switchText", "switch"),
+      featureSwitch("win_return", "screen", "s_return", "s_returnText", "win_return")),
     card(
       feature("vpn", "shield", "s_vpn", "s_vpnText", span("v", tr(val("bar") === "1" ? "s_inBar" : "s_needsBar"))),
       feature("calendar", "calendar", "s_calendar", "s_calendarText", span("v", tr(val("bar") === "1" ? "s_inBar" : "s_needsBar"))),

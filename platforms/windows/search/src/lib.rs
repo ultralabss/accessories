@@ -46,6 +46,7 @@ mod accent;
 mod controls;
 #[path = "../../ui/pointer.rs"]
 mod pointer;
+mod snips;
 mod start;
 #[allow(dead_code)]
 #[path = "../../bar/src/surface.rs"]
@@ -72,7 +73,7 @@ use std::{
     time::{Duration, Instant},
 };
 use surface::{height, width, Surface};
-use pages::{Mode, Places, Thing};
+use pages::{line, Mode, Places, Thing};
 use view::{Do, Item, Layout, Look, Morph, Pic, Power, MARGIN, W};
 use windows::{
     core::*,
@@ -316,6 +317,11 @@ pub enum Page {
     /// Quick places, or a folder.
     Files(Option<PathBuf>),
     Clip,
+    /// Text shortcuts, one of them, and where its text and name are typed.
+    Snips,
+    Snip(u64),
+    SnipText,
+    SnipName,
     Services,
     Load,
     /// Programs of one group, in the Windows look.
@@ -386,6 +392,8 @@ struct App {
     store: (String, Option<Vec<tools::Package>>),
     shop: Sender<String>,
     clips: clips::Shelf,
+    snips: snips::Snips,
+    draft: snips::Draft,
     /// How much of the clipboard's history is laid out, and whether there is more.
     shown: usize,
     more: bool,
@@ -567,7 +575,8 @@ impl App {
         } else if let Some(best) = [&mut list, &mut wins, &mut pages, &mut others, &mut docs].into_iter().filter(|l| !l.is_empty()).max_by_key(|l| l[0].0) {
             top.push(best.remove(0));
         }
-        let mut first: Vec<Item> = vec![];
+        let (whole, mut snips) = self.snip_items(&q);
+        let mut first: Vec<Item> = whole.into_iter().collect();
         first.extend(sum(&typed));
         first.extend(self.time_items(&q));
         if let Some(a) = pages::address(typed.trim()) {
@@ -580,9 +589,10 @@ impl App {
         first.extend(items(top));
         let web = web(typed.trim());
         if split {
-            return self.split_results(first, list, wins, pages, others, docs, web);
+            return self.split_results(first, snips, list, wins, pages, others, docs, web);
         }
-        Layout::list(vec![("", first), (t("Aplikácie", "Apps"), items(list)), (t("Okná", "Windows"), items(wins)), (t("Nastavenia a nástroje", "Settings and tools"), items(pages)), (t("Pripojenia", "Connections"), items(others)), (t("Súbory", "Files"), items(docs)), ("Web", web)])
+        snips.truncate(4);
+        Layout::list(vec![("", first), (t("Textové skratky", "Text shortcuts"), items(snips)), (t("Aplikácie", "Apps"), items(list)), (t("Okná", "Windows"), items(wins)), (t("Nastavenia a nástroje", "Settings and tools"), items(pages)), (t("Pripojenia", "Connections"), items(others)), (t("Súbory", "Files"), items(docs)), ("Web", web)])
     }
     /// A path, or a Windows tool typed by its file name that Start's list does not have.
     fn command(&mut self, s: &str) -> Option<Item> {
@@ -636,6 +646,10 @@ impl App {
             Page::Store => self.store_page(),
             Page::Files(p) => self.files_page(p),
             Page::Clip => self.clip_page(),
+            Page::Snips => self.snips_page(),
+            Page::Snip(id) => self.snip_page(id),
+            Page::SnipText => self.snip_text_page(),
+            Page::SnipName => self.snip_name_page(),
             Page::Services => self.services_page(),
             Page::Load => self.load_page(),
         };
@@ -682,6 +696,8 @@ impl App {
         Some(match &self.page {
             Page::Clip if !self.cfg.clip => t("História schránky je vypnutá v nastaveniach", "Clipboard history is off in settings"),
             Page::Clip if !typed => t("Čo skopírujete, objaví sa tu", "What you copy appears here"),
+            Page::SnipText => t("Text, ktorý sa vloží", "The text to be pasted"),
+            Page::SnipName => t("Tento názov potom napíšete do hľadania", "You will type this name in the search"),
             Page::Services if self.services.is_empty() => t("Načítavam…", "Loading…"),
             Page::Results if pages::mode(&self.field.string()).1.is_empty() => t("Píšte ďalej", "Keep typing"),
             _ => t("Nič sa nenašlo", "Nothing found"),
@@ -713,8 +729,11 @@ impl App {
         let place = |p: &Page| match p {
             Page::Home | Page::Results => 0,
             Page::Files(f) => 20 + f.as_ref().map_or(0, |f| f.components().count()),
+            Page::Snip(_) | Page::SnipText => 51,
+            Page::SnipName => 52,
             p => 10 * (p.tool().unwrap_or(4) + 1),
         };
+        self.field.long = page == Page::SnipText;
         self.dir = if place(&page) < place(&self.page) { -1.0 } else { 1.0 };
         if clear {
             self.field.clear();
@@ -749,6 +768,7 @@ impl App {
             Page::Home => return false,
             Page::Files(Some(p)) if self.places_hold(&p) => self.turn(Page::Files(None), true),
             Page::Files(Some(p)) => self.turn(Page::Files(p.parent().map(Path::to_path_buf)), true),
+            Page::Snip(_) | Page::SnipText | Page::SnipName => self.turn(Page::Snips, true),
             _ => self.turn(Page::Home, true),
         }
         true
@@ -811,7 +831,7 @@ impl App {
         }
         (self.open, self.page, self.waiting, self.side, self.armed) = (true, Page::Home, Some(Instant::now()), false, None);
         (self.win.tab, self.win.unfolded) = (0, false);
-        self.field.clear();
+        self.field = Field::default();
         self.typed = Instant::now();
         self.windows = tools::windows();
         if let Some(c) = accent_color() {
@@ -962,6 +982,17 @@ impl App {
                 self.close(true);
                 return clips::restore(&self.clips, id, to);
             }
+            Do::Snip(id) if side => {
+                self.draft = Default::default();
+                return self.turn(Page::Snip(id), true);
+            }
+            Do::Snip(id) => {
+                let to = Some(self.before).filter(|b| !b.is_invalid());
+                let s = self.snips.get(id).map(|s| snips::fill_in(&s.text, tools::now()));
+                self.close(true);
+                return s.into_iter().for_each(|s| clips::insert(&s, to));
+            }
+            a @ (Do::NewSnip | Do::EditSnip(..) | Do::SnipText | Do::SnipFrom(_) | Do::SaveSnip(_) | Do::DropSnip(_)) => return self.snip_act(a),
             Do::ClearClips => {
                 self.armed = None;
                 clips::clear(&self.clips);
@@ -1044,6 +1075,15 @@ impl App {
                 if let Some(Do::Clip(id)) = self.sel.and_then(|s| self.l.cells.get(s)).map(|c| c.item.act.clone()) {
                     self.forget(id);
                 }
+            }
+            VK_S if ctrl && self.page == Page::Clip => {
+                if let Some(Do::Clip(id)) = self.sel.and_then(|s| self.l.cells.get(s)).map(|c| c.item.act.clone()) {
+                    self.snip_from(id);
+                }
+            }
+            VK_RETURN if shift && self.field.long => {
+                self.field.insert("\n");
+                self.typing();
             }
             VK_RETURN => {
                 if let Some(s) = self.sel {
@@ -1706,6 +1746,8 @@ fn run() -> Result<()> {
             store: Default::default(),
             shop,
             clips: Default::default(),
+            snips: snips::Snips::open(snips::dir()),
+            draft: Default::default(),
             shown: SCREENFUL,
             more: false,
             meter: Default::default(),

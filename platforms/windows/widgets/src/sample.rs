@@ -1,0 +1,51 @@
+//! What the gallery shows where nothing real is known yet, and what pictures for review are made of.
+use crate::data::{day_of, weekday};
+use serde_json::{json, Value};
+
+/// The month around a day, as the calendar shows it. `busy`: days with something booked.
+/// `first` is the weekday the week begins with, Monday is 0.
+pub fn month(today: i64, busy: &dyn Fn(i64) -> bool, first: usize, sk: bool) -> (Value, Value) {
+    let (y, m, _) = crate::data::civil(today);
+    let start = day_of(y, m, 1);
+    let from = start - (weekday(start) + 7 - first) as i64 % 7;
+    let next = if m == 12 { day_of(y + 1, 1, 1) } else { day_of(y, m + 1, 1) };
+    let weeks: Vec<_> = (0..(next - from + 6) / 7)
+        .map(|w| {
+            let days: Vec<_> = (0..7)
+                .map(|d| {
+                    let day = from + w * 7 + d;
+                    let (_, mm, n) = crate::data::civil(day);
+                    let tone = if day == today { "on-accent" } else if mm != m { "faint" } else if weekday(day) >= 5 { "secondary" } else { "primary" };
+                    json!({"day": n, "today": day == today, "tone": tone, "busy": busy(day)})
+                })
+                .collect();
+            json!({"days": days})
+        })
+        .collect();
+    // 1970-01-05 was a Monday.
+    let names: Vec<_> = (0..7).map(|d| 4 + (first as i64 + d) % 7).map(|d| crate::data::date(d, "ddd", sk)).map(|n| json!({"name": if sk { n } else { n.chars().take(1).collect() }})).collect();
+    (json!(weeks), json!(names))
+}
+
+pub fn data(sk: bool) -> Value {
+    let t = |s: &str, e: &str| if sk { s.to_string() } else { e.to_string() };
+    let today = day_of(2026, 12, 30);
+    let wave = |a: f64, b: f64, k: f64| (0..60).map(|i| (a + b * (i as f64 * k).sin() * (i as f64 * 0.31).cos()).clamp(0.02, 1.0)).collect::<Vec<_>>();
+    let (weeks, names) = month(today, &|d| [2, 9, 16, 18, 23, 24, 30, 31].contains(&crate::data::civil(d).2), if sk { 0 } else { 6 }, sk);
+    let hour = |n: i64, i: &str, c: i64| json!({"name": if n == 0 { t("Teraz", "Now") } else { format!("{}:00", 10 + n) }, "icon": i, "temp": c});
+    let day = |sk_: &str, e: &str, i: &str, a: f64, b: f64| json!({"name": t(sk_, e), "icon": i, "low": a, "high": b, "from": (a + 6.0) / 13.0, "to": (b + 6.0) / 13.0});
+    let event = |s: &str, e: &str, w: String| json!({"title": t(s, e), "when": w});
+    let gb = 1_073_741_824u64;
+    json!({
+        "clock": {"now": today * 86_400 + 10 * 3600 + 9 * 60 + 36, "hour": 10, "minute": 9, "second": 36},
+        "weather": {"ready": true, "temp": 3, "icon": "cloud-sun", "text": t("Polooblačno", "Partly cloudy"), "high": 4, "low": -2,
+            "hours": [hour(0, "cloud-sun", 3), hour(1, "cloud-sun", 4), hour(2, "cloud", 3), hour(3, "cloud-drizzle", 2), hour(4, "cloud-moon", 0), hour(5, "moon", -1)],
+            "days": [day("Dnes", "Today", "cloud-sun", -2.0, 4.0), day("Št", "Thu", "sun", -4.0, 6.0), day("Pi", "Fri", "cloud-snow", -6.0, 1.0), day("So", "Sat", "cloud", -3.0, 3.0), day("Ne", "Sun", "cloud-rain", 1.0, 7.0)]},
+        "calendar": {"weeks": weeks, "names": names, "note": "",
+            "events": [event("Káva s Petrom", "Coffee with Peter", t("Dnes 13:00 – 14:00", "Today 13:00 – 14:00")), event("Zubár", "Dentist", t("Zajtra 9:30 – 10:00", "Tomorrow 9:30 – 10:00")), event("Silvester", "New Year's Eve", t("Zajtra celý deň", "Tomorrow, all day")), event("Porada tímu", "Team meeting", t("Pondelok 10:00 – 11:00", "Monday 10:00 – 11:00"))]},
+        "system": {"cpu": 0.23, "gpu": 0.41, "ram": 0.58, "disk": 0.67, "cpu_temp": 52, "gpu_temp": 47, "ghz": 4.2, "ram_used": 18 * gb, "disk_free": 312 * gb, "down": 3_400_000, "up": 420_000, "peak": 1.0,
+            "history": {"cpu": wave(0.3, 0.2, 0.7), "gpu": wave(0.42, 0.25, 0.43), "ram": wave(0.58, 0.03, 0.2), "down": wave(0.45, 0.4, 0.53), "up": wave(0.12, 0.1, 0.9)}},
+        "disks": {"list": [{"letter": "C:", "name": "Windows (C:)", "used": 0.67, "free": 312 * gb}, {"letter": "D:", "name": t("Hry (D:)", "Games (D:)"), "used": 0.84, "free": 290 * gb}, {"letter": "E:", "name": t("Fotky (E:)", "Photos (E:)"), "used": 0.31, "free": 1380 * gb}]},
+        "battery": {"present": true, "level": 0.76, "charging": true, "tone": "green", "state": t("Nabíja sa", "Charging"), "left": t("Plná o 48 min", "Full in 48 min")}
+    })
+}

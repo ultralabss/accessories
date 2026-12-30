@@ -28,6 +28,7 @@ const backend = (() => {
     open_files() {},
     open_drop() {},
     viewer_ask: () => { s.viewer_types.forEach(t => { t.ours = true; }); },
+    open_widgets() {},
     rename_device: a => { s.device = a.name.trim(); },
     look() {},
   };

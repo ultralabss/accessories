@@ -1,7 +1,7 @@
 /* On top of the style of the file manager, which has the colours, menus, questions and window buttons. */
 /* Colours are those of the file manager, light or dark. A video and the full screen are always dark (viewer.js, dress). */
-:root { --room: #ececee; --ink: 29,29,31; }
-:root[data-theme=dark] { --room: #141416; --ink: 255,255,255; }
+:root { --room: #f6f6f7; --ink: 29,29,31; }
+:root[data-theme=dark] { --room: #1e1e1f; --ink: 255,255,255; }
 :root:not([data-theme=dark]) { --glass: linear-gradient(135deg, rgba(255,255,255,.84), rgba(255,255,255,.66) 45%, rgba(255,255,255,.78)); }
 :root { background: var(--room); }
 body { display: block; background: var(--room); }

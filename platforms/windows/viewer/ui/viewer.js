@@ -271,7 +271,12 @@ async function copyPicture() {
 }
 async function trash() {
   const i = it(), s = shot;
-  if (!i) return;
+  // While the next one is still being read, the user has not seen what would go.
+  if (!i || s?.i !== i || trash.busy) return;
+  trash.busy = true;
+  try { await bin(i, s); } finally { trash.busy = false; }
+}
+async function bin(i, s) {
   if (!await backend.call("has_bin", { path: i.p }).catch(() => true)) {
     if (await ask({ title: tr("deleteQ"), text: tr("deleteText", i.n), buttons: [{ key: null, text: tr("cancel") }, { key: "del", text: tr("del"), red: true, main: true }] }) !== "del") return;
   }

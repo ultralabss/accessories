@@ -3,10 +3,9 @@
 
 mod appmenu;
 mod agenda;
+mod links;
 mod apps;
 mod aside;
-#[path = "../../viewer/src/types.rs"]
-mod viewer;
 mod away;
 /// Which VPNs are connected, as the island finds out.
 #[path = "../../island/src/vpn.rs"]
@@ -48,6 +47,7 @@ mod shade;
 mod snapbar;
 mod sound;
 mod keys;
+mod mixer;
 mod output;
 mod peek;
 mod pop;
@@ -102,7 +102,7 @@ use windows::{
         Foundation::*,
         Globalization::*,
         Graphics::{Dwm::DwmFlush, Gdi::*},
-        System::{LibraryLoader::GetModuleHandleW, Ole::OleInitialize, Shutdown::LockWorkStation, Threading::*},
+        System::{LibraryLoader::GetModuleHandleW, Ole::OleInitialize, Power, Shutdown::LockWorkStation, Threading::*},
         UI::{Accessibility::*, Controls::WM_MOUSELEAVE, HiDpi::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
     },
 };
@@ -128,6 +128,7 @@ const WM_MEDIA: u32 = WM_APP + 15;
 const WM_NOTES: u32 = WM_APP + 16;
 const WM_DAYS: u32 = WM_APP + 17;
 const WM_BADGE: u32 = WM_APP + 18;
+const WM_MIXER: u32 = WM_APP + 19;
 /// After a full screen, until the glass looks at the desktop again.
 const CALM: Duration = Duration::from_millis(250);
 
@@ -151,6 +152,11 @@ fn microphone_message() -> u32 {
 fn tray_menu_message() -> u32 {
     static ID: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     *ID.get_or_init(|| unsafe { RegisterWindowMessageW(w!("UltraAccessories.TrayMenu")) })
+}
+/// Opens the panel of the clock (WPARAM 0) or of the weather (1), for the widgets.
+fn panel_message() -> u32 {
+    static ID: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *ID.get_or_init(|| unsafe { RegisterWindowMessageW(w!("UltraAccessories.BarPanel")) })
 }
 /// What the shell tells windows that ask for it; `HSHELL_FLASH` is a redraw with the top bit set.
 fn shell_message() -> u32 {
@@ -231,7 +237,7 @@ fn push(e: Event) {
 extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     if let Some(win) = INPUTS.with_borrow(|i| i.iter().find(|i| i.0 == h.0 as isize).map(|i| i.1)) {
         match m {
-            WM_CHAR | WM_KEYDOWN | WM_MOUSEMOVE | WM_MOUSELEAVE | WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP | WM_MOUSEWHEEL | WM_DISPLAYCHANGE | WM_DPICHANGED | WM_TIMECHANGE | WM_BACKGROUND..=WM_DAYS => {
+            WM_CHAR | WM_KEYDOWN | WM_MOUSEMOVE | WM_MOUSELEAVE | WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP | WM_MOUSEWHEEL | WM_DISPLAYCHANGE | WM_DPICHANGED | WM_TIMECHANGE | WM_BACKGROUND..=WM_DAYS | WM_MIXER => {
                 push(Event::Input(win, m, w, l));
                 return LRESULT(0);
             }
@@ -262,7 +268,7 @@ extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                 let p = ICONS.with_borrow(|i| i.iter().find(|i| i.0 == w.0 as isize).copied());
                 return LRESULT(p.map_or(0, |(_, x, y)| 1 << 32 | (y as u16 as isize) << 16 | x as u16 as isize));
             }
-            _ if win == Win::Bar && (m == taskbar_created() || m == config::changed_message() || m == microphone_message() || m == tray_menu_message() || m == shell_message() && w.0 == HSHELL_FLASH) => push(Event::Input(win, m, w, l)),
+            _ if win == Win::Bar && (m == taskbar_created() || m == config::changed_message() || m == microphone_message() || m == tray_menu_message() || m == panel_message() || m == shell_message() && w.0 == HSHELL_FLASH) => push(Event::Input(win, m, w, l)),
             _ => {}
         }
     }
@@ -295,6 +301,11 @@ extern "system" fn winevent(_: HWINEVENTHOOK, e: u32, h: HWND, object: i32, chil
         return;
     }
     push(Event::Window(e, h.0 as isize));
+}
+
+/// Path of a program in the list of those that make sound.
+fn app_key(m: &bar::Model, i: usize) -> Option<String> {
+    m.mix.apps.get(i).map(|x| x.key.clone())
 }
 
 fn date_time(format: &str) -> (String, String) {
@@ -492,6 +503,11 @@ struct App {
     stack_slot: stack::Slot,
 
     sound_tx: Sender<sound::Cmd>,
+    mix_slot: mixer::Slot,
+    mix_tx: Sender<mixer::Cmd>,
+    /// The programs that make sound are on screen, and when we last changed something there.
+    mix_seen: bool,
+    mix_at: Option<Instant>,
     status_slot: status::Slot,
     status_tx: Sender<status::Cmd>,
     /// Where the pointer has just moved.
@@ -599,6 +615,7 @@ impl App {
         let peek_slot = peek::Slot::default();
         let weather_slot = weather::Slot::default();
         let (notes_slot, days_slot) = (agenda::NoteSlot::default(), agenda::DaySlot::default());
+        let mix_slot = mixer::Slot::default();
         let stack_slot = stack::Slot::default();
         stack::start(bar_in, WM_STACK, stack_slot.clone());
         let mut a = App {
@@ -656,6 +673,10 @@ impl App {
             stack: Default::default(),
             stack_slot,
             sound_tx: sound::start(bar_in, WM_VOLUME, WM_AUDIODEV),
+            mix_tx: mixer::start(bar_in, WM_MIXER, mix_slot.clone()),
+            mix_slot,
+            mix_seen: false,
+            mix_at: None,
             moved: None,
             shade: shade::Shade::new(shade),
             game: false,
@@ -2259,6 +2280,15 @@ impl App {
         if a == Act::Bright {
             self.shade.stop();
             self.set_bright(v);
+        } else if let Act::AppVolume(i) = a {
+            if let Some(x) = self.d.mix.apps.get_mut(i) {
+                x.volume = v;
+                if std::mem::take(&mut x.muted) {
+                    let _ = self.mix_tx.send(mixer::Cmd::Mute(x.key.clone(), false));
+                }
+                let _ = self.mix_tx.send(mixer::Cmd::Volume(x.key.clone(), v));
+                self.mix_at = Some(Instant::now());
+            }
         } else {
             self.set_volume(v);
         }
@@ -2347,7 +2377,7 @@ impl App {
             Act::Bluetooth => _ = self.wants.flip(What::Bluetooth, &mut self.d.status, Instant::now()),
             Act::Mic => _ = self.wants.flip(What::Mic, &mut self.d.status, Instant::now()),
             Act::Dark => _ = self.wants.flip(What::Dark, &mut self.d.status, Instant::now()),
-            Act::Volume | Act::Bright => {}
+            Act::Volume | Act::Bright | Act::AppVolume(_) => {}
             Act::Mute => {
                 if let Some((_, off)) = &mut self.d.volume {
                     *off = !*off;
@@ -2370,6 +2400,7 @@ impl App {
             Act::NetSettings => apps::open(if st.wifi == Some(true) { "ms-settings:network-wifi" } else { "ms-settings:network" }),
             Act::Devices => self.open_panel(self.panel_at, Content::Bluetooth),
             Act::Outputs => self.open_panel(self.panel_at, Content::Outputs),
+            Act::Back if self.panel.content == Content::AppOutput => self.open_panel(self.panel_at, Content::Outputs),
             Act::Back => self.open_panel(Hit::Control, Content::Control),
             // Without a VPN of its own there is nothing to switch.
             Act::Vpn if ultra_vpn::client::view().busy || ultra_vpn::client::toggle() => {}
@@ -2393,6 +2424,9 @@ impl App {
                 }
             }
             Act::Saver => apps::open("ms-settings:powersleep"),
+            Act::Share => apps::open("ms-settings:crossdevice"),
+            Act::Tasks => apps::task_manager(self.cfg.tasks),
+            Act::Awake => self.keep_awake(!self.d.awake),
             Act::Play | Act::Prev | Act::Next => {
                 if let Some(tx) = &self.media_tx {
                     let _ = tx.send(match a {
@@ -2413,7 +2447,6 @@ impl App {
             }
             Act::Night => apps::open("ms-settings:nightlight"),
             Act::Access => apps::open("ms-settings:easeofaccess"),
-            Act::Share => apps::open("ms-settings:crossdevice"),
             Act::Shot => apps::open("ms-screenclip:"),
             Act::SoundSettings => apps::open("ms-settings:sound"),
             Act::Output(i) => {
@@ -2421,6 +2454,33 @@ impl App {
                     self.d.status.outputs.iter_mut().enumerate().for_each(|(n, o)| o.on = n == i);
                     order = Some(status::Cmd::Output(o.id.clone()));
                 }
+            }
+            Act::AppMute(i) => {
+                if let Some(x) = self.d.mix.apps.get_mut(i) {
+                    x.muted = !x.muted;
+                    let _ = self.mix_tx.send(mixer::Cmd::Mute(x.key.clone(), x.muted));
+                    self.mix_at = Some(Instant::now());
+                }
+            }
+            Act::AppTo(i) => match app_key(&self.d, i) {
+                Some(key) if self.d.mix.routes => {
+                    self.d.mix_of = key;
+                    self.open_panel(self.panel_at, Content::AppOutput);
+                }
+                // Windows' own list of them.
+                _ => {
+                    apps::open("ms-settings:apps-volume");
+                    self.panel.close();
+                }
+            },
+            Act::AppOutput(n) => {
+                let to = n.checked_sub(1).and_then(|n| st.outputs.get(n)).map(|o| o.id.clone());
+                let key = self.d.mix_of.clone();
+                if let Some(x) = self.d.mix.apps.iter_mut().find(|x| x.key == key) {
+                    x.to = to.clone();
+                }
+                let _ = self.mix_tx.send(mixer::Cmd::Output(key, to));
+                self.mix_at = Some(Instant::now());
             }
             Act::Lock => {
                 let _ = unsafe { LockWorkStation() };
@@ -2444,7 +2504,7 @@ impl App {
         if let Some(o) = order {
             let _ = self.status_tx.send(o);
         }
-        if matches!(a, Act::Settings | Act::Saver | Act::NetSettings | Act::Night | Act::Access | Act::Share | Act::Shot | Act::SoundSettings | Act::Lock | Act::BluetoothSettings | Act::LocationSettings) || (a == Act::Wifi && st.wifi.is_none()) || (a == Act::Airplane && st.airplane.is_none()) {
+        if matches!(a, Act::Settings | Act::Saver | Act::Share | Act::Tasks | Act::NetSettings | Act::Night | Act::Access | Act::Shot | Act::SoundSettings | Act::Lock | Act::BluetoothSettings | Act::LocationSettings) || (a == Act::Wifi && st.wifi.is_none()) || (a == Act::Airplane && st.airplane.is_none()) {
             self.panel.close();
         }
         self.panel.surface.dirty = true;
@@ -2461,6 +2521,37 @@ impl App {
         }
         self.panel.surface.dirty = true;
         Duration::from_millis(1002u64.saturating_sub(t.wMilliseconds as u64))
+    }
+    /// Follows the programs that make sound only while they can be seen.
+    fn mix_care(&mut self) {
+        let seen = self.panel.open() && matches!(self.panel.content, Content::Outputs | Content::AppOutput);
+        if seen != self.mix_seen {
+            self.mix_seen = seen;
+            let _ = self.mix_tx.send(mixer::Cmd::Watch(seen));
+        }
+    }
+    fn mix_icons(&mut self) {
+        for k in self.d.mix.apps.iter().map(|x| x.key.clone()).collect::<Vec<_>>() {
+            if self.d.mix_icons.contains_key(&k) {
+                continue;
+            }
+            if let Some(p) = self.icons.get(&k) {
+                self.d.mix_icons.insert(k, std::sync::Arc::new(p.clone()));
+            } else if !self.asked.contains(&k) {
+                self.asked.push(k.clone());
+                let _ = self.icon_tx.send(k);
+            }
+        }
+    }
+    /// Until it is switched off or the program ends; neither the computer nor the screen goes to
+    /// sleep by itself. Windows ties this to the thread that asks.
+    fn keep_awake(&mut self, on: bool) {
+        self.d.awake = on;
+        let more = if on { Power::ES_SYSTEM_REQUIRED | Power::ES_DISPLAY_REQUIRED } else { Default::default() };
+        if unsafe { Power::SetThreadExecutionState(Power::ES_CONTINUOUS | more) }.0 == 0 {
+            log("Windows does not let us keep the computer awake");
+            self.d.awake = false;
+        }
     }
     /// Asks for notifications and calendars only while they can be seen.
     fn day_care(&mut self) -> Option<Duration> {
@@ -2779,6 +2870,8 @@ impl App {
         let c = &self.cfg;
         let t = |s: &'static str, e: &'static str| if self.d.sk { s } else { e };
         let items = [
+            (10, t("Správca úloh", "Task Manager"), false),
+            (0, "", false),
             (3, t("Zväčšovať ikony pod myšou", "Magnify icons"), c.zoom),
             (4, t("Náhľady okien", "Window previews"), c.preview),
             (9, t("Klik vedľa docku ukáže plochu", "Click beside the dock shows the desktop"), c.desktop),
@@ -2822,6 +2915,7 @@ impl App {
                     log(&format!("settings window: {e}"));
                 }
             }
+            10 => apps::task_manager(c.tasks),
             8 => unsafe { PostQuitMessage(0) },
             _ => {}
         }
@@ -2896,6 +2990,11 @@ impl App {
             }
             WM_AUDIODEV => _ = self.sound_tx.send(sound::Cmd::Renew),
             _ if m == microphone_message() && !tray::look_elsewhere() => {}
+            _ if m == panel_message() => {
+                if self.bar_on() {
+                    self.bar_click(if w.0 == 1 && self.cfg.weather { Hit::Weather } else { Hit::Clock });
+                }
+            }
             _ if m == tray_menu_message() => {
                 // Another process of the same program may use the microphone.
                 let name = traymenu::name_of(w.0 as u32);
@@ -2957,6 +3056,8 @@ impl App {
                     self.take_media();
                 }
                 self.day_icons();
+                self.mix_icons();
+                self.panel.surface.dirty = true;
                 self.dock.dirty = true;
             }
             WM_MOUSEWHEEL if win == Win::Panel && self.panel.content == Content::Vpn => {
@@ -3010,6 +3111,17 @@ impl App {
                 self.panel.surface.dirty = true;
                 self.relayout();
                 self.refit();
+            }
+            WM_MIXER => {
+                // Windows may still tell what was before our own change; it is asked again soon.
+                let ours = matches!(self.panel.held, Some(Act::AppVolume(_))) || self.mix_at.is_some_and(|t| t.elapsed() < Duration::from_millis(400));
+                let new = self.mix_slot.lock().unwrap().clone();
+                if !ours && new != self.d.mix {
+                    self.d.mix = new;
+                    self.mix_icons();
+                    self.panel.surface.dirty = true;
+                    self.refit();
+                }
             }
             WM_BRIGHT => {
                 if self.panel.held != Some(Act::Bright) && !self.shade.rising() {
@@ -3487,6 +3599,7 @@ impl App {
                 wait = wait.min(Duration::from_millis(30));
             }
         }
+        self.mix_care();
         if let Some(d) = self.day_care() {
             wait = wait.min(d);
         }

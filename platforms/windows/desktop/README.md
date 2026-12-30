@@ -16,6 +16,9 @@ and Windows moves icons out of it.
 | `--guard <pid>` | waits for that process and cleans up after a crash |
 | `--restore` | the same by hand |
 
+Icons give way to our widgets (`../widgets`): those note their places in `widgets.areas.txt` (left, top, right and bottom in
+pixels of the screen) and send `UltraAccessories.WidgetAreas` to our window.
+
 The window `UltraDesktopInput` stands for the program; `WM_CLOSE` on it quits.
 
 ## Settings

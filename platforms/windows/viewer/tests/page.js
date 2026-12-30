@@ -60,6 +60,10 @@ const tests = {
     await on(p, "hory.svg"); await p.keyboard.press("Delete"); await on(p, "IMG_2041.heic"); assert.equal(await p.evaluate(() => items.length), 7);
     await p.locator("#toast.on button").click(); await on(p, "hory.svg"); assert.equal(await p.evaluate(() => items.length), 8);
   },
+  async "a second Delete does not take a picture nobody has seen yet"(p) {
+    await on(p, "hory.svg"); await p.evaluate(() => { trash(); trash(); }); await on(p, "IMG_2041.heic"); await p.evaluate(() => { step(1); trash(); }); await p.waitForTimeout(400);
+    assert.equal((await calls(p, "trash")).length, 1);
+  },
   async "asks where there is no bin, and the last one leaves an empty window"(p) {
     await on(p, "hory.svg"); await p.keyboard.press("Delete"); await p.locator(".ask").waitFor(); await p.keyboard.press("Escape"); await p.waitForTimeout(300); assert.equal((await calls(p, "trash")).length, 0);
     await p.keyboard.press("Delete"); await p.locator(".veil:not([inert]) .red").click(); await p.waitForFunction(() => at === -1); await p.locator(".wrong", { hasText: "už nie sú" }).waitFor(); await p.keyboard.press("ArrowRight"); await p.keyboard.press("r");
