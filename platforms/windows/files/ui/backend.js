@@ -69,7 +69,6 @@ const backend = (() => {
   const calls = {
     state: () => ({ values, prefs: structuredClone(prefs), glass: q.has("glass"), accent: "#0078d4", at: q.get("at") ?? "", home: U }),
     set_prefs: a => Object.assign(prefs, structuredClone(a.change)),
-    wall: () => { if (!q.has("wall")) throw "none"; return { path: "wall.jpg", colour: "#204060", how: "fill", screen: [0, 0, 1920, 1080], at: [300, 150] }; },
     places: a => structuredClone(put_[a.path.toLowerCase()] ?? {}), set_places: a => { put_[a.path.toLowerCase()] = structuredClone(a.places); },
     look() {}, watch() {}, stop() {}, properties() {}, explorer() {}, eject() {}, new_window() {}, send() {}, menu: () => "",
     side: () => ({

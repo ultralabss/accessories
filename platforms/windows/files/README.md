@@ -25,9 +25,9 @@ The window is made in `../settings/src/main.rs`, which embeds `tauri.conf.json` 
 ## How it works
 
 - Only what is in view exists as elements, so a folder with 20 000 files opens like a small one.
-- Liquid glass: the page lays the blurred wallpaper under itself, in the place it has on the desktop (`wall`), unless `win_glass`
-  is 0. The colours come from it and are the same whether transparency is on in Windows or not. When it is on, Windows also
-  blurs what is behind the window (`src/backdrop.rs`) and the wallpaper is thinner under the sidebar, so it shows there. Menus and
+- Liquid glass: the light in the window is our own blue and violet (`#wall`), the same over every wallpaper and with
+  transparency on or off in Windows. When it is on, Windows also blurs what is behind the window (`src/backdrop.rs`) and that
+  shows through the sidebar. With transparency off and `win_glass` 0 the window is plain. Menus and
   questions bend what is under their rim with a displacement map made for their size (`lens`).
 - Recents reads Downloads, Desktop, Documents, Pictures, Videos and Music itself and adds what Windows remembers as opened.
   It needs no index and skips folders of projects (`.git`, `node_modules`).

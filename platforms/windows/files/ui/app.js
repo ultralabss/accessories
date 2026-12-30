@@ -530,7 +530,8 @@ async function paste(to = here()) {
 }
 const copyPath = l => navigator.clipboard.writeText(l.map(i => i.p).join("\r\n")).then(() => toast(tr("pathCopied")), fail);
 async function make(folder) {
-  const at = here();
+  // In columns: into the folder that is selected, not into one still open further to the right.
+  const l = view.columns ? chosen() : [], at = view.columns ? l.length === 1 && l[0].d ? l[0].p : tab().at : here();
   if (!isPath(at)) return;
   try {
     const p = await backend.call("make", { dir: at, name: tr(folder ? "newFolder" : "textName"), folder });
@@ -916,42 +917,6 @@ addEventListener("wheel", e => {
 
 const ACCENTS = { blue: "#3478f6", purple: "#9a55a3", pink: "#e55a9c", red: "#ec5f5d", orange: "#e8883a", yellow: "#f6c844", green: "#6fb24c", gray: "#8c8c8c" };
 const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
-/** What gives the window its colours: the wallpaper, blurred once and then only moved, stays in place while the window moves.
-    Where Windows blurs too, it is thinner under the sidebar, so that what is behind the window shows there. */
-async function wall() {
-  const me = wall.turn = (wall.turn ?? 0) + 1, root = document.documentElement;
-  try {
-    const w = await backend.call("wall"), key = JSON.stringify([w.path, w.colour, w.how, w.screen]);
-    if (me !== wall.turn) return;
-    if (wall.key !== key) {
-      const c = $("wall").firstElementChild, g = c.getContext("2d"), [, , sw, sh] = w.screen, k = c.width / sw;
-      c.height = Math.round(sh * k);
-      const img = w.path && await new Promise(r => { const i = new Image(); i.onload = () => r(i); i.onerror = () => r(null); i.src = backend.picture("wall:" + w.path, 320, false, Date.now()); });
-      if (me !== wall.turn) return;
-      g.fillStyle = w.colour;
-      g.fillRect(0, 0, c.width, c.height);
-      if (img) {
-        const x = c.width / img.width, y = c.height / img.height, z = w.how === "fit" ? Math.min(x, y) : Math.max(x, y);
-        const [iw, ih] = w.how === "stretch" ? [c.width, c.height] : [img.width * z, img.height * z];
-        g.filter = "blur(5px) saturate(1.6)";
-        // A little over the edge, where the blur would mix in nothing.
-        g.drawImage(img, (c.width - iw) / 2 - 8, (c.height - ih) / 2 - 8, iw + 16, ih + 16);
-        g.filter = "none";
-      }
-      wall.key = key;
-    }
-    wall.screen = w.screen;
-    wall.move(w.at);
-    root.setAttribute("data-wall", "");
-    root.setAttribute("data-glass", "");
-  } catch { root.removeAttribute("data-wall"); root.toggleAttribute("data-glass", S.glass); }
-}
-wall.move = ([x, y]) => {
-  const [l, t, w, h] = wall.screen, c = $("wall").firstElementChild, d = devicePixelRatio;
-  c.style.width = w / d + "px";
-  c.style.height = h / d + "px";
-  c.style.transform = `translate(${(l - x) / d}px, ${(t - y) / d}px)`;
-};
 const sideWidth = () => { $("side").style.width = prefs.side + "px"; document.documentElement.style.setProperty("--sidewidth", prefs.side + "px"); };
 /** With a grey Windows colour, what is on would look off, so it is blue then. */
 const vivid = h => Math.max(...rgb(h)) - Math.min(...rgb(h)) >= .14 * 255;
@@ -960,9 +925,9 @@ function dress() {
   root.lang = lang();
   root.dataset.theme = theme === "auto" ? (systemDark.matches ? "dark" : "light") : theme;
   const own = S.glass || (v.win_glass ?? "1") === "1", dark = root.dataset.theme === "dark", look = theme + dark + S.glass;
+  // The colours are ours and always the same; Windows only adds what is behind the window, under the sidebar.
   root.toggleAttribute("data-clear", S.glass);
-  if (own) wall(); else root.removeAttribute("data-wall");
-  root.toggleAttribute("data-glass", S.glass || own && root.hasAttribute("data-wall"));
+  root.toggleAttribute("data-glass", own);
   if (dress.look !== look) { dress.look = look; backend.call("look", { theme, dark }).catch(fail); }
   const a = ACCENTS[v.accent] ?? (S.accent && vivid(S.accent) ? S.accent : ACCENTS.blue), [r, g, b] = rgb(a);
   root.style.setProperty("--accent", a);
@@ -1021,14 +986,6 @@ async function reload() {
   backend.show();
   backend.on("touched", p => (same(p, tab().at) || view?.columns?.some(c => same(p, c.at))) && touched());
   backend.on("changed", async () => { await reload(); drawSide(); bars(); if (view?.files) arrange(view); });
-  let leaving;
-  backend.on("moved", ([x, y]) => {
-    if (!document.documentElement.hasAttribute("data-wall") || x < -30000) return;
-    wall.move([x, y]);
-    // Perhaps onto another monitor
-    clearTimeout(leaving);
-    leaving = setTimeout(wall, 250);
-  });
   backend.on("prefs", async () => { await reload(); await loadSide(); bars(); });
   let drivesWait;
   backend.on("drives", () => { clearTimeout(drivesWait); drivesWait = setTimeout(async () => { await loadSide(); if (view?.at === "pc") go("pc", 0, true); else if (view?.at === "home") refresh(); }, 700); });
