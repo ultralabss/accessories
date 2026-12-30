@@ -38,6 +38,8 @@ pub fn valid(key: &str, value: &str) -> bool {
         "settings_theme" => matches!(value, "auto" | "light" | "dark"),
         "music" | "volume" | "power" | "headset" | "mic" | "sharing" | "vpn" | "hover" | "fullscreen_hide" => matches!(value, "0" | "1"),
         "desktop" | "desktop_menu" | "dock" | "dock_zoom" | "dock_preview" | "dock_desktop" | "bar" | "weather" | "block" | "block_top" | "dock_badges" | "tray_menus" | "win_mac" | "win_round" | "win_grow" | "win_glass" | "tree_scroll" | "dock_bin" | "dock_downloads" | "drop" | "app_menu" | "files" | "search" | "search_key" | "search_files" | "search_web" | "search_clip" => matches!(value, "0" | "1"),
+        "win_return" | "focus_keep" | "sound_keep" | "mic_keep" | "keys_app" | "keys_fixed" | "keys_clean" => matches!(value, "0" | "1"),
+        "corner_tl" | "corner_tr" | "corner_bl" | "corner_br" => matches!(value, "none" | "desktop" | "windows" | "search" | "lock" | "off"),
         // Empty: the icons lie as Windows has them.
         "desktop_sort" => matches!(value, "" | "none" | "grid" | "name" | "kind" | "opened" | "added" | "modified" | "created" | "size" | "tags" | "az" | "za"),
         "dock_pos" => matches!(value, "bottom" | "left" | "right"),
@@ -52,7 +54,7 @@ pub fn valid(key: &str, value: &str) -> bool {
         "win_buttons" => matches!(value, "left" | "right" | "off"),
         "taskbar" => matches!(value, "hide" | "keep"),
         "alarms" => value.is_empty() || (value.split(',').all(time) && value.split(',').count() <= 4),
-        "shelf_hotkey" => value.is_empty() || hotkey(value).is_some(),
+        "shelf_hotkey" | "mic_hotkey" => value.is_empty() || hotkey(value).is_some(),
         _ => false,
     }
 }
@@ -130,10 +132,10 @@ mod tests {
 
     #[test]
     fn checks_values() {
-        for (k, v) in [("alarms", ""), ("alarms", "07:00,23:59"), ("shelf_hotkey", ""), ("shelf_hotkey", "Win+Shift+Z"), ("shelf_hotkey", "Shift+F9"), ("hover", "0"), ("placement", "attached"), ("dock_size", "80"), ("win_buttons", "off"), ("desktop_menu", "0"), ("desktop_sort", ""), ("desktop_sort", "za"), ("win_mac", "0"), ("search_look", "windows"), ("dock_look", "full"), ("tray_icons", "menu"), ("control_look", "windows"), ("win_open", "any"), ("app_menu", "0"), ("search_key", "0"), ("control_center", "windows"), ("bar_date", "ddd d MMM")] {
+        for (k, v) in [("alarms", ""), ("alarms", "07:00,23:59"), ("shelf_hotkey", ""), ("shelf_hotkey", "Win+Shift+Z"), ("shelf_hotkey", "Shift+F9"), ("hover", "0"), ("placement", "attached"), ("dock_size", "80"), ("win_buttons", "off"), ("desktop_menu", "0"), ("desktop_sort", ""), ("desktop_sort", "za"), ("win_mac", "0"), ("search_look", "windows"), ("dock_look", "full"), ("tray_icons", "menu"), ("control_look", "windows"), ("win_open", "any"), ("app_menu", "0"), ("search_key", "0"), ("control_center", "windows"), ("bar_date", "ddd d MMM"), ("mic_hotkey", "Ctrl+Alt+M"), ("corner_br", "off"), ("keys_app", "1")] {
             assert!(valid(k, v), "{k}={v}");
         }
-        for (k, v) in [("alarms", "24:00"), ("alarms", "7:00"), ("alarms", "07:60"), ("alarms", "07:00,"), ("shelf_hotkey", "Shift+Z"), ("shelf_hotkey", "Z"), ("shelf_hotkey", "Ctrl+Ctrl+Z"), ("shelf_hotkey", "F9"), ("shelf_hotkey", "Ctrl+F25"), ("alarms", "01:00,02:00,03:00,04:00,05:00"), ("style", "x\ny=1"), ("other", "1"), ("dock_size", "81"), ("win_buttons", "top"), ("desktop_sort", "date"), ("search", "on"), ("control_center", "1"), ("bar_date", "HH:mm")] {
+        for (k, v) in [("alarms", "24:00"), ("alarms", "7:00"), ("alarms", "07:60"), ("alarms", "07:00,"), ("shelf_hotkey", "Shift+Z"), ("shelf_hotkey", "Z"), ("shelf_hotkey", "Ctrl+Ctrl+Z"), ("shelf_hotkey", "F9"), ("shelf_hotkey", "Ctrl+F25"), ("alarms", "01:00,02:00,03:00,04:00,05:00"), ("style", "x\ny=1"), ("other", "1"), ("dock_size", "81"), ("win_buttons", "top"), ("desktop_sort", "date"), ("search", "on"), ("control_center", "1"), ("bar_date", "HH:mm"), ("mic_hotkey", "M"), ("corner_br", "sleep"), ("focus_keep", "on")] {
             assert!(!valid(k, v), "{k}={v}");
         }
         assert_eq!(hotkey("Win+Shift+Z"), Some((12, 0x5a)));

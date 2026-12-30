@@ -21,6 +21,7 @@ ultra-desktop = { path = "../desktop", default-features = false }
 ultra-drop = { path = "../drop", default-features = false }
 ultra-files = { path = "../files" }
 ultra-frames = { path = "../frames", default-features = false }
+ultra-helpers = { path = "../helpers", default-features = false }
 ultra-island = { path = "../island", default-features = false }
 ultra-search = { path = "../search", default-features = false }
 ultra-trash = { path = "../trash", default-features = false }
@@ -41,6 +42,9 @@ opt-level = 3
 opt-level = 3
 
 [profile.release.package.ultra-frames]
+opt-level = 3
+
+[profile.release.package.ultra-helpers]
 opt-level = 3
 
 [profile.release.package.ultra-island]

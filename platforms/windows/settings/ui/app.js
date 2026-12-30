@@ -195,9 +195,9 @@ function islandPicture(style, placement = "floating") {
   return el("span", { class: `isl ${style} ${placement}` }, el("i"), "Midnight City", bars);
 }
 
-function recorder() {
-  const now = val("shelf_hotkey");
-  const b = el("button", { class: "btn keys", "aria-label": tr("hotkey") + ": " + (now || tr("none")), onclick: null, onblur: null, onkeydown: null }, now ? now.replaceAll("+", " + ") : tr("none"));
+function recorder(key) {
+  const now = val(key);
+  const b = el("button", { class: "btn keys", "aria-label": tr(key === "shelf_hotkey" ? "hotkey" : key) + ": " + (now || tr("none")), onclick: null, onblur: null, onkeydown: null }, now ? now.replaceAll("+", " + ") : tr("none"));
   const stop = () => { recording = false; render(); };
   b.on.click = e => {
     const b = e.currentTarget;
@@ -217,21 +217,23 @@ function recorder() {
     // keyCode is the Windows virtual key, so it fits the user's keyboard layout.
     const c = e.keyCode;
     const f = c >= 112 && c <= 135;
-    const key = f ? "F" + (c - 111) : (c >= 65 && c <= 90) || (c >= 48 && c <= 57) ? String.fromCharCode(c) : "";
-    if (!key) {
+    const pressed = f ? "F" + (c - 111) : (c >= 65 && c <= 90) || (c >= 48 && c <= 57) ? String.fromCharCode(c) : "";
+    if (!pressed) {
       b.textContent = mods.length ? mods.join(" + ") + " + …" : tr("press");
       return;
     }
     if (!mods.some(m => f || m !== "Shift")) return toast(tr("needMod"));
-    const keys = [...mods, key].join("+");
+    const keys = [...mods, pressed].join("+");
     if (keys === now) return stop();
     if (!await backend.call("hotkey_free", { keys })) return toast(tr("taken"));
     recording = false;
-    set("shelf_hotkey", keys);
+    set(key, keys);
   };
   return b;
 }
 
+/** A shortcut that can be recorded and taken away. */
+const hotkeyRow = (key, id, note) => row(id, tr(id), tr(note), recorder(key), val(key) ? el("button", { class: "x", "aria-label": tr("remove"), title: tr("remove"), onclick: () => set(key, "") }, svg(10, CROSS)) : null);
 const CROSS = '<path d="m1 1 8 8M9 1 1 9"/>';
 function alarmRows() {
   const list = val("alarms").split(",").filter(Boolean);
@@ -522,7 +524,7 @@ const PAGES = {
     finds: ["hotkey"],
     intro: true,
     body: () => [
-      card(row("hotkey", tr("hotkey"), tr("hotkeyNote"), recorder(), val("shelf_hotkey") ? el("button", { class: "x", "aria-label": tr("remove"), title: tr("remove"), onclick: () => set("shelf_hotkey", "") }, svg(10, CROSS)) : null)),
+      card(hotkeyRow("shelf_hotkey", "hotkey", "hotkeyNote")),
     ],
   },
   about: {
