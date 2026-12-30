@@ -31,7 +31,7 @@ const PATIENCE: Duration = Duration::from_secs(300);
 const GONE: Duration = Duration::from_secs(35);
 /// A transfer in which nothing comes any more.
 const IDLE: Duration = Duration::from_secs(45);
-/// After a no, the same address cannot ask again at once.
+/// After a no, the same device cannot ask again at once.
 const QUIET: Duration = Duration::from_secs(6);
 const MOST_FILES: usize = 20_000;
 const CHUNK: usize = 256 << 10;
@@ -113,7 +113,8 @@ struct State {
     session: Option<Session>,
     /// Connections of transfers, cut to stop them.
     wires: HashMap<u64, TcpStream>,
-    quiet: HashMap<IpAddr, Instant>,
+    /// Who was refused just now, by address and by fingerprint: one device may have several addresses.
+    quiet: HashMap<String, Instant>,
     next: u64,
     code: Option<pair::Shown>,
     pairing: Pairing,
@@ -575,12 +576,13 @@ impl Engine {
         Ok(())
     }
 
-    /// Whether this address may ask now.
-    pub(crate) fn may_ask(&self, ip: IpAddr) -> bool {
-        self.st().quiet.get(&ip).is_none_or(|t| t.elapsed() >= QUIET)
+    /// Whether somebody may ask now; `who` is every name they are known by.
+    pub(crate) fn may_ask(&self, who: &[String]) -> bool {
+        let s = self.st();
+        who.iter().filter_map(|w| s.quiet.get(w)).all(|t| t.elapsed() >= QUIET)
     }
     /// Waits for the user. `there` says whether the other side still waits too.
-    pub(crate) fn decided(&self, id: u64, ip: IpAddr, there: impl Fn() -> bool) -> bool {
+    pub(crate) fn decided(&self, id: u64, who: &[String], there: impl Fn() -> bool) -> bool {
         let begin = Instant::now();
         let mut s = self.st();
         loop {
@@ -589,7 +591,7 @@ impl Engine {
                 Some(Stage::Moving | Stage::Done) => return true,
                 r => {
                     if r == Some(&Stage::Refused) {
-                        s.quiet.insert(ip, Instant::now());
+                        s.quiet.extend(who.iter().map(|w| (w.clone(), Instant::now())));
                     }
                     return false;
                 }
@@ -605,7 +607,8 @@ impl Engine {
 
     /// Asks the user. The error is the status for the other side.
     fn offered(&self, ip: IpAddr, who: String, o: Offer, there: impl Fn() -> bool) -> Result<Accepted, u16> {
-        if !self.may_ask(ip) || o.files.len() > MOST_FILES {
+        let asks = [ip.to_string(), who.clone()];
+        if !self.may_ask(&asks) || o.files.len() > MOST_FILES {
             return Err(403);
         }
         let total = o.files.values().try_fold(0u64, |n, f| n.checked_add(f.size)).ok_or(400u16)?;
@@ -629,7 +632,7 @@ impl Engine {
             id
         };
         (self.wake)();
-        if !self.decided(id, ip, there) {
+        if !self.decided(id, &asks, there) {
             return Err(403);
         }
         let mut s = self.st();

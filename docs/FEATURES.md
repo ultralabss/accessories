@@ -49,7 +49,8 @@ Kto funkciu dokončí alebo zmení, upraví tu jej riadok. Číslo verzie dopĺ�
 | História schránky (Clipboard history) | Všetko, čo skopíruješ, nájdeš aj po reštarte, zašifrované v tvojom počítači. | hľadanie | v11 | nie | |
 | Textové skratky (Text shortcuts) | Do hľadania napíšeš krátky názov, napríklad iban, a Enter vloží celý uložený text tam, kde práve píšeš. | hľadanie | v37 | nie | len cez naše hľadanie, najviac 5000 znakov |
 | Vlastný prieskumník (File manager) | Súbory v skle s kartami, stĺpcami a rýchlym náhľadom. | Prieskumník | v23 | čiastočne | |
-| Ultra Drop (Ultra Drop) | Pošli súbory na iný počítač alebo telefón v tej istej Wi-Fi, šifrovane a bez cloudu. | Ultra Drop | v33 | nie | nie je to AirDrop, Mac a iPhone idú cez QR kód |
+| uDrop (uDrop) | Pošli súbory na iný počítač alebo telefón v tej istej Wi-Fi, šifrovane a bez cloudu. | uDrop | v33 | nie | nie je to AirDrop, Mac a iPhone idú cez QR kód |
+| Pridanie zariadenia kódom (Add a device by code) | Napíšeš šesť číslic z druhého počítača a spoznajú sa vždy, keď sú na rovnakej Wi-Fi. Účet netreba. | uDrop, tlačidlo + | v35 | nie | prijatie súboru sa potvrdzuje aj tak |
 | Rýchle vysypanie koša (Fast bin emptying) | Kôš s tisíckami súborov vysype naraz viacerými vláknami. | kôš v docku | v20 | nie | |
 
 ## Počítač a súkromie

@@ -339,7 +339,7 @@ pub fn draw(i: &Ink, p: &Page, sk: bool, light: f32, m: Motion, feels: &Feels<Bu
     }
     match p {
         Page::Near { on, me, files, peers, late } => {
-            title("Ultra Drop", PAD, 17.0, 200.0);
+            title("uDrop", PAD, 17.0, 200.0);
             let seen = if *on { format!("{} {me}", t("Viditeľný ako", "Visible as")) } else { t("Vypnuté", "Off").into() };
             line(&seen, PAD, 38.0, W - 2.0 * PAD - if *on { 126.0 } else { 92.0 });
             if !on {
@@ -363,8 +363,8 @@ pub fn draw(i: &Ink, p: &Page, sk: bool, light: f32, m: Motion, feels: &Feels<Bu
                 }
                 i.icon(icons::MONITOR, at, 22.0, 1.6, c, 0.92 * a);
                 if *late {
-                    middle(t("Nič som nenašiel. Na druhom počítači zapni", "Nothing found. Turn on Ultra Drop in Ultra"), y + 108.0);
-                    middle(t("Ultra Drop v našej appke, pre mobil použi QR kód.", "Accessories there, or use the QR code for a phone."), y + 124.0);
+                    middle(t("Nič som nenašiel. Na druhom počítači zapni", "Nothing found. Turn on uDrop in Ultra"), y + 108.0);
+                    middle(t("uDrop v našej appke, pre mobil použi QR kód.", "Accessories there, or use the QR code for a phone."), y + 124.0);
                 } else {
                     middle(t("Hľadám zariadenia v tvojej sieti…", "Looking for devices on your network…"), y + 114.0);
                 }

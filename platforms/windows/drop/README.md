@@ -1,4 +1,4 @@
-# Ultra Drop for Windows
+# uDrop for Windows
 
 Sends files to devices on the same network and receives theirs, like AirDrop, under our own name. In the single exe it
 is `UltraAccessories.exe --drop [files or folders…]`; `--drop --background` waits hidden for others and ends at once
