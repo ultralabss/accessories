@@ -122,6 +122,7 @@ message `UltraAccessories.SettingsChanged`; the others then reread the file.
 | `win_mac` | `1`, `0`: switches the next three on or off together, they keep their values; only buttons that were `off` become `left` when the settings turn it on |
 | `win_round` | `1`, `0`: rounded corners, also when maximized |
 | `win_buttons` | `left`, `right`, `off`: Mac-style buttons |
+| `win_shift` | `1`, `0`: a few icons at the left of a program's own title bar move aside for the buttons, only with `win_buttons=left` |
 | `win_strip` | `1`, `0`: a title bar of ours above windows with tabs or a menu on the left, only with `win_buttons=left` |
 | `win_grow` | `1`, `0`: own animation of the yellow and green buttons |
 | `search` | `1`, `0`: the search box |
@@ -176,3 +177,9 @@ message `UltraAccessories.SettingsChanged`; the others then reread the file.
 | `setup` | the step the first setup has reached, `done` when it is finished; see below |
 
 The island is found by its window class `UltraIslandInput`; `WM_CLOSE` quits it.
+
+## Live examples
+
+A page whose settings change something visible shows it at once in a box above its rows, on a made-up desktop. The parts of that desktop are in `ui/setup-stage.js` and `ui/stage.css` (shared with the first setup), the boxes in `ui/live.js`: one line in `LIVE` per page, with the drawing and whether it moves by itself. A new page of that kind gets its line there. Selectors in `stage.css` live in `@scope (.scene)` and see only the scene; it is written `:scope` there.
+
+Without an account the user is a blob (`ui/blob.js`); the seed is kept in the window's own storage under `blob`, and the pencil on the account page picks another one.

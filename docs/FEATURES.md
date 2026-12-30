@@ -26,6 +26,7 @@ Kto funkciu dokončí alebo zmení, upraví tu jej riadok. Číslo verzie dopĺ�
 | --- | --- | --- | --- | --- | --- |
 | Sklenený dock (Glass dock) | Dock ako na Macu namiesto panela úloh, dole alebo na boku. | dole na obrazovke | v2 | áno | |
 | Náhľady okien (Window previews) | Podrž myš na ikonke a uvidíš okná appky. | dock | v2 | nie | |
+| Náhľad okna na mieste (Peek at a window) | Podrž myš na náhľade a okno sa ukáže tam, kde naozaj je, zvyšok sa rozostrí. | dock | v49 | nie | |
 | Upozornenia na ikonkách (Icon badges) | Počet neprečítaných správ priamo na ikonke. | dock | v25 | nie | niektoré programy číslo neprezradia |
 | Plocha jedným klikom (Desktop in one click) | Klik vedľa docku odprace všetky okná, ďalší ich vráti. | dock | v7 | nie | |
 | Ovládacie centrum (Control center) | Wi-Fi, Bluetooth, zvuk a jas pokope v tekutom skle. | horná lišta, Win + A | v7 | nie | |
@@ -64,7 +65,9 @@ Kto funkciu dokončí alebo zmení, upraví tu jej riadok. Číslo verzie dopĺ�
 | Ultra View (Picture and video viewer) | Obrázky aj videá otvoríš v jednom peknom okne, šípkami prejdeš celý priečinok a fotku otočíš bez straty kvality. | Obrázky a videá | v40 | nie | predvolenú appku si vo Windowse potvrdíš sám, HEIC a HEVC môžu chcieť doplnok od Microsoftu, AVI, WMV a MPG neotvára |
 | uDrop (uDrop) | Pošli súbory na iný počítač alebo telefón v tej istej Wi-Fi, šifrovane a bez cloudu. | uDrop | v33 | nie | nie je to AirDrop, Mac a iPhone idú cez QR kód |
 | Pridanie zariadenia kódom (Add a device by code) | Napíšeš šesť číslic z druhého počítača a spoznajú sa vždy, keď sú na rovnakej Wi-Fi. Účet netreba. | uDrop, tlačidlo + | v35 | nie | prijatie súboru sa potvrdzuje aj tak |
-| Účet Ultra Labs (Ultra Labs account) | Prihlásiš sa v prehliadači a tvoje počítače sa spoznajú bez kódu. Bez účtu funguje všetko ďalej. | Nastavenia, Účet | v41 | nie | čaká na server, prihlásenie zatiaľ nikde nevidno |
+| Účet Ultra Labs (Ultra Labs account) | Prihlásiš sa v prehliadači a tvoje počítače sa spoznajú bez kódu. Bez účtu funguje všetko ďalej. | Nastavenia, Účet | v41 | nie | čaká na server, stránka účtu to zatiaľ len vysvetľuje |
+| Vlastný avatar (Your own avatar) | Kým nemáš účet, zastupuje ťa farebná postavička s očami. Vyberieš si inú ceruzkou. | Nastavenia, Účet | v48 | nie | |
+| Živé ukážky v nastaveniach (Live examples in settings) | Nad prepínačmi hneď vidíš, čo sa zmení: dock, okná, Alt+Tab, hľadanie, widgety a ďalšie. | Nastavenia | v48 | nie | |
 | Rýchle vysypanie koša (Fast bin emptying) | Kôš s tisíckami súborov vysype naraz viacerými vláknami. | kôš v docku | v20 | nie | |
 
 ## Počítač a súkromie

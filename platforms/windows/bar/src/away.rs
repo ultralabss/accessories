@@ -194,8 +194,8 @@ impl Away {
             return;
         }
         list.retain(|g| alive(g.h));
-        if list.iter().any(|g| iconic(g.h)) && *tries < 4 {
-            (*at, *tries) = (now + Duration::from_millis(200), *tries + 1);
+        if list.iter().any(|g| iconic(g.h)) && *tries < 12 {
+            (*at, *tries) = (now + Duration::from_millis(60), *tries + 1);
             return;
         }
         list.retain(|g| !iconic(g.h));
@@ -224,7 +224,9 @@ impl Away {
             }
         }
         self.back = None;
-        // The windows have had time to paint by then.
-        self.land = self.fly.as_ref().map(|_| now + Duration::from_millis(120));
+        self.land = self.fly.as_ref().map(|f| {
+            f.placed();
+            now + fly::CLEAR
+        });
     }
 }

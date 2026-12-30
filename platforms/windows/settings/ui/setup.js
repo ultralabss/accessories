@@ -26,7 +26,7 @@ const signOff = () => signing && backend.call("account_cancel").catch(() => {});
 function accountCard() {
   const who = state.account, ready = state.account_ready;
   const does = who ? span("v", tr("s_signed")) : !ready ? span("v", tr("s_soon")) : el("button", { class: "btn", "data-id": "sign", onclick: signing ? signOff : signIn }, tr(signing ? "s_signStop" : "s_sign"));
-  return card(named("account", el("div", { class: "row acc" }, el("span", { class: "avatar" }, svg(16, '<circle cx="8" cy="6.1" r="2.7"/><path d="M2.9 14.2a5.2 5.2 0 0 1 10.2 0z"/>')), el("div", { class: "l" }, who?.name ?? tr("s_account"), el("small", {}, state.device ?? "")), does)),
+  return card(named("account", el("div", { class: "row acc" }, el("ultra-blob", { class: "avatar", seed: blobSeed(who?.id), size: 34 }), el("div", { class: "l" }, who?.name ?? tr("s_account"), el("small", {}, state.device ?? "")), does)),
     who ? null : el("div", { class: "row note", "data-id": "accountNote" }, tr(signing ? "s_signWait" : ready ? "s_signText" : "s_accountText")));
 }
 const flags = (...keys) => keys.map(([key, id, note]) => flag(key, id, note));
@@ -93,7 +93,7 @@ const STEPS = [
   { id: "windows", body: () => [
     lead("win_mac", "win_mac",
       either("win_buttons", "win_buttons", [["left", tr("left")], ["right", tr("right")], ["off", tr("soundOff")]], "win_buttonsNote"),
-      val("win_buttons") === "left" ? flag("win_strip", "win_strip", "win_stripNote") : null,
+      ...(val("win_buttons") === "left" ? [flag("win_shift", "win_shift", "win_shiftNote"), flag("win_strip", "win_strip", "win_stripNote")] : []),
       val("win_buttons") === "off" ? null : flag("win_grow", "win_grow", "win_growNote"), flag("win_round", "win_round", "win_roundNote")),
     card(flag("win_glass", "win_glass", "win_glassNote"), row("win_open", tr("win_open"), tr("win_openNote"), toggle(tr("win_open"), val("win_open") === "normal", on => set("win_open", on ? "normal" : "any")))),
   ] },

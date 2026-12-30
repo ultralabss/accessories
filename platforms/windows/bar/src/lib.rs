@@ -44,6 +44,8 @@ mod media;
 mod edges;
 mod fan;
 mod fly;
+mod reveal;
+mod still;
 mod stack;
 mod shade;
 mod snapbar;
@@ -594,6 +596,7 @@ struct App {
     row: HWND,
     row_down: bool,
     away: away::Away,
+    reveal: reveal::Reveal,
     awake_until: Option<Instant>,
     /// The window in front and its class, as of the last look.
     before: (isize, String),
@@ -741,6 +744,7 @@ impl App {
             row: HWND::default(),
             row_down: false,
             away: Default::default(),
+            reveal: Default::default(),
             awake_until: None,
             before: Default::default(),
             shut: None,
@@ -783,7 +787,7 @@ impl App {
     fn form(&self) -> Form {
         match (self.cfg.place, self.cfg.edge) {
             (Place::Dock, Edge::Bottom) => Form::Row(self.size + dock::PAD * 2.0),
-            (Place::Dock, _) => Form::Column((self.size + dock::PAD * 2.0).max(58.0)),
+            (Place::Dock, _) => Form::Column(self.size + self.pad() * 2.0),
             _ => Form::Line,
         }
     }
@@ -796,6 +800,9 @@ impl App {
     }
     fn top(&self) -> f32 {
         if self.cfg.attached { 0.0 } else { TOP }
+    }
+    fn pad(&self) -> f32 {
+        dock::pad(self.size, self.cfg.bar && self.cfg.place == Place::Dock && self.vertical())
     }
     /// Between the edge of the screen and the dock.
     fn gap(&self) -> f32 {
@@ -811,14 +818,14 @@ impl App {
         self.dock_reach().max(bar) + if self.cfg.full { 0.0 } else { 4.0 }
     }
     fn dock_reach(&self) -> f32 {
-        self.gap() + self.size + dock::PAD * 2.0
+        self.gap() + self.size + self.pad() * 2.0
     }
     fn dock_depth(&self) -> f32 {
         // Enough for the largest size, so dragging the divider needs no new window.
-        self.gap() + dock::PAD * 2.0 + config::SIZES.1 * (1.0 + dock::GROW) + 24.0
+        self.gap() + dock::PAD_MOST * 2.0 + config::SIZES.1 * (1.0 + dock::GROW) + 24.0
     }
     fn stand(&self) -> Stand {
-        Stand { edge: self.cfg.edge, mid: self.dock_mid.x, depth: self.dock_depth(), size: self.size, gap: self.gap(), full: self.cfg.full.then(|| self.edge_len()) }
+        Stand { edge: self.cfg.edge, mid: self.dock_mid.x, depth: self.dock_depth(), size: self.size, gap: self.gap(), pad: self.pad(), full: self.cfg.full.then(|| self.edge_len()) }
     }
 
     /// Windows, reserved strips and capture, after anything that changes where things are.
@@ -1482,6 +1489,7 @@ impl App {
                 None => self.hold = Hold::None,
             }
         }
+        self.ask_files();
         self.dock.dirty = true;
     }
 
@@ -1538,6 +1546,15 @@ impl App {
         }
     }
 
+    /// The pictures for the fan, also when the downloads come into the dock only now.
+    fn ask_files(&mut self) {
+        for k in self.stack.files.iter().map(|f| fan::key(&f.path)).filter(|_| self.cfg.downloads) {
+            if !self.asked.contains(&k) {
+                self.asked.push(k.clone());
+                let _ = self.icon_tx.send(k);
+            }
+        }
+    }
     /// The bin or the downloads have changed.
     fn restack(&mut self) {
         let new = self.stack_slot.lock().unwrap().clone();
@@ -1551,14 +1568,6 @@ impl App {
                 c.hop.v = 13.0;
             }
         }
-        if self.cfg.downloads {
-            for k in &keys {
-                if !self.asked.contains(k) {
-                    self.asked.push(k.clone());
-                    let _ = self.icon_tx.send(k.clone());
-                }
-            }
-        }
         let used = |k: &str| !k.starts_with("file:") || keys.iter().any(|x| x == k) || self.cells.iter().any(|c| c.was == k);
         self.asked.retain(|k| used(k));
         self.icons.retain(|k, _| used(k));
@@ -1568,7 +1577,7 @@ impl App {
     /// Middle of an enlarged icon on the screen, and from there to the edge of the dock.
     fn fan_foot(&self, i: usize) -> ((i32, i32), f32) {
         let k = if self.cfg.zoom { 1.0 + dock::GROW } else { 1.0 };
-        let mid = self.gap() + dock::PAD + self.size * k / 2.0;
+        let mid = self.gap() + self.pad() + self.size * k / 2.0;
         let x = self.dock.area.left as f32 + (self.dock_mid.x + self.cells[i].at.to) * self.screen.s;
         ((x.round() as i32, self.screen.m.bottom - (mid * self.screen.s).round() as i32), self.size * k / 2.0 + dock::PAD)
     }
@@ -1652,7 +1661,7 @@ impl App {
         if self.cfg.dock && self.dock_on() {
             for (c, (at, k)) in self.cells.iter().zip(&l.cells) {
                 if let Kind::App(n) = c.kind {
-                    let r = st.rect(*at, *at, st.gap + dock::PAD, st.gap + dock::PAD + self.size * k);
+                    let r = st.rect(*at, *at, st.gap + st.pad, st.gap + st.pad + self.size * k);
                     let p = (a.left + ((r[0] + r[2] / 2.0) * self.screen.s) as i32, a.top + ((r[1] + r[3] / 2.0) * self.screen.s) as i32);
                     v.extend(self.apps.list.get(n).into_iter().flat_map(|p| &p.windows).map(|h| (*h, p.0, p.1)));
                 }
@@ -1711,7 +1720,7 @@ impl App {
         self.cells.iter().enumerate().position(|(i, c)| {
             let (at, k) = l.cells[i];
             let half = if c.kind == Kind::Divider { 7.0 } else { self.size * k / 2.0 + 4.0 };
-            c.grow.to > 0.0 && (p - at).abs() <= half && far <= self.gap() + dock::PAD + self.size * k + 6.0
+            c.grow.to > 0.0 && (p - at).abs() <= half && far <= self.gap() + self.pad() + self.size * k + 6.0
         })
     }
 
@@ -1753,6 +1762,22 @@ impl App {
         if unsafe { GetMonitorInfoW(MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST), &mut mi) }.as_bool() {
             self.show_desktop(mi.rcMonitor);
         }
+    }
+    /// Resting on a preview shows its window large.
+    fn reveal_care(&mut self, now: Instant) -> Option<Duration> {
+        let over = match (&self.tip.content, self.tip.hot(&self.d)) {
+            (Content::Preview(l, _), Some((Act::Window(i) | Act::Close(i), _))) if self.tip.open() && self.tip.inside => l.get(i).map(|w| w.0),
+            _ => None,
+        };
+        let ours = [self.tip.input, self.dock_in, self.bar_in];
+        self.reveal.step(over, now, self.reduced, || {
+            let island = unsafe { FindWindowW(w!("UltraIslandInput"), None) }.ok();
+            ours.into_iter().chain(island).filter(|h| unsafe { IsWindowVisible(*h) }.as_bool()).map(|h| {
+                let mut r = RECT::default();
+                let _ = unsafe { GetWindowRect(h, &mut r) };
+                r
+            }).collect()
+        })
     }
     /// Clicks on the desktop are looked for only while it is in front.
     fn watch_desktop(&mut self) {
@@ -2029,7 +2054,7 @@ impl App {
     }
     /// The same for any place `p` along the dock, beside an icon of the given scale.
     fn beside_dock(&self, p: f32, k: f32) -> ((f32, f32), Dir) {
-        let far = self.gap() + dock::PAD + self.size * k + 12.0;
+        let far = self.gap() + self.pad() + self.size * k + 12.0;
         let depth = height(self.tip.surface.area) as f32 / self.screen.s;
         let wide = width(self.tip.surface.area) as f32 / self.screen.s;
         match self.cfg.edge {
@@ -2543,6 +2568,7 @@ impl App {
             Act::Window(i) => {
                 if let Some(h) = window(self, i) {
                     apps::activate(h);
+                    self.reveal.end(true);
                 }
                 self.tip.close();
             }
@@ -3135,6 +3161,7 @@ impl App {
                 self.mix_icons();
                 self.panel.surface.dirty = true;
                 self.dock.dirty = true;
+                self.fan.surface.dirty = true;
             }
             WM_MOUSEWHEEL if win == Win::Panel && self.panel.content == Content::Vpn => {
                 self.d.vpn.wheel((w.0 >> 16) as i16 > 0);
@@ -3734,6 +3761,9 @@ impl App {
             wait = wait.min(w);
         }
         self.watch_desktop();
+        if let Some(w) = self.reveal_care(now) {
+            wait = wait.min(w);
+        }
         self.away.step(now);
         if let Some(w) = self.away.wait(now) {
             wait = wait.min(w);
@@ -3951,7 +3981,7 @@ impl App {
         if self.cfg.dock {
             let l = self.lens();
             let st = self.stand();
-            let far = if self.over_dock && self.cfg.zoom && (!self.cfg.full || self.over.is_some()) { st.gap + dock::PAD + self.size * (1.0 + dock::GROW) + 4.0 } else { st.gap + st.thick() };
+            let far = if self.over_dock && self.cfg.zoom && (!self.cfg.full || self.over.is_some()) { st.gap + st.pad + self.size * (1.0 + dock::GROW) + 4.0 } else { st.gap + st.thick() };
             let (from, to) = match st.full {
                 // Up to the bar, which has a window of its own.
                 Some(all) => (-st.mid, if self.inside() && self.cfg.bar { self.bar_x.x } else { all } - st.mid),
@@ -3972,7 +4002,7 @@ impl App {
 
     /// Pushed out over its edge of the screen, all the way at 0.
     fn slid_in(&self, show: f32) -> draw::View {
-        let d = (1.0 - show) * (self.size + dock::PAD * 2.0 + 6.0);
+        let d = (1.0 - show) * (self.size + self.pad() * 2.0 + 6.0);
         match self.cfg.edge {
             Edge::Bottom => draw::View { k: 1.0, x: 0.0, y: d },
             Edge::Left => draw::View { k: 1.0, x: -d, y: 0.0 },
@@ -4165,6 +4195,7 @@ fn run(prefix: &[&str]) -> Result<()> {
             RegisterClassW(&WNDCLASSW { style: CS_DBLCLKS, lpfnWndProc: Some(wndproc), hInstance: inst.into(), lpszClassName: name, hCursor: LoadCursorW(None, IDC_ARROW)?, ..Default::default() });
         }
         pop::register_class(Some(thumbproc))?;
+        still::register_classes()?;
         let base = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED;
         let mut style = base | WS_EX_TRANSPARENT | WS_EX_NOREDIRECTIONBITMAP;
         if cfg!(feature = "shots") {

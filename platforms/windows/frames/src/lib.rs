@@ -19,6 +19,8 @@ mod paint;
 #[cfg(windows)]
 mod probe;
 #[cfg(windows)]
+mod shift;
+#[cfg(windows)]
 mod strip;
 #[cfg(windows)]
 mod tree;
@@ -40,6 +42,7 @@ mod app {
         layer::{self, Layer},
         open,
         paint::{self, Pic, Rgb},
+        shift::{self, Moved},
         strip,
         probe::{self, Look, CLOSE, MAX, MIN},
         tree,
@@ -177,6 +180,20 @@ mod app {
         /// Keeps the old buttons from being clicked through the cover.
         guard: Option<Layer>,
         lights: Option<Layer>,
+        /// The program's icons, moved aside for our buttons.
+        moved_icons: Option<Moved>,
+        /// The icons from left to right, and the one under the mouse.
+        icons: Vec<(i32, i32)>,
+        pointed: Option<usize>,
+        pressed: bool,
+        /// Their picture failed.
+        no_shift: bool,
+        /// When the left side is looked at again, how often it was another then, and what lay there.
+        check_at: Option<Instant>,
+        votes: u32,
+        hits: Vec<u32>,
+        /// It was open before and has only been away.
+        back: bool,
         /// A place between our buttons on the screen, and the colour drawn there.
         mark: Option<(i32, i32, Rgb)>,
         corners: Vec<Layer>,
@@ -246,6 +263,11 @@ mod app {
         }
     }
 
+    /// How far icons that begin at `first` move to leave `zone` to our buttons.
+    pub fn aside(first: i32, s: f32, zone: i32) -> i32 {
+        (zone + (4.0 * s) as i32 - first).max(0)
+    }
+
     fn draw_lights(p: &mut Pic, r: &Row, s: f32, f: &Frame, bg: Rgb) {
         let light = paint::bright(bg);
         for &(b, x) in &r.mids {
@@ -284,21 +306,25 @@ mod app {
     impl Frame {
         fn new(h: HWND) -> Frame {
             let now = Instant::now();
-            Frame { h, rect: probe::frame(h), zoomed: false, square: false, s: probe::scale(h), look: None, tries: 0, ask_at: Some(now), glass: None, system: glass::wanted(h), refused: false, born: None, cover: None, guard: None, lights: None, mark: None, corners: vec![], colour: None, tone: None, unsure: false, strip: false, lowered: (None, 0), moved: now, sample_at: vec![], hover: None, inside: false, down: None, active: false, title: probe::title(h), show_at: Some(now + SETTLE), fade: None, dirty: true, desk_dirty: true }
+            Frame { h, rect: probe::frame(h), zoomed: false, square: false, s: probe::scale(h), look: None, tries: 0, ask_at: Some(now), glass: None, system: glass::wanted(h), refused: false, born: None, cover: None, guard: None, lights: None, moved_icons: None, icons: vec![], pointed: None, pressed: false, no_shift: false, check_at: None, votes: 0, hits: vec![], back: false, mark: None, corners: vec![], colour: None, tone: None, unsure: false, strip: false, lowered: (None, 0), moved: now, sample_at: vec![], hover: None, inside: false, down: None, active: false, title: probe::title(h), show_at: Some(now + SETTLE), fade: None, dirty: true, desk_dirty: true }
         }
         fn layers(&self) -> Vec<HWND> {
             // From the lowest up.
-            [&self.cover, &self.guard, &self.lights].into_iter().flatten().chain(self.glass.iter().map(|g| g.layer())).chain(&self.corners).filter(|l| l.shown).map(|l| l.hwnd).collect()
+            let own = |l: &Layer| l.shown.then_some(l.hwnd);
+            let low = [&self.cover, &self.guard, &self.lights].into_iter().flatten().filter_map(own);
+            let high = self.glass.iter().map(|g| g.layer()).chain(&self.corners).filter_map(own);
+            low.chain(self.moved_icons.iter().flat_map(|m| m.layers())).chain(high).collect()
         }
         fn each(&mut self, mut f: impl FnMut(&mut Layer)) {
-            [&mut self.cover, &mut self.guard, &mut self.lights].into_iter().flatten().chain(&mut self.corners).for_each(&mut f);
+            [&mut self.cover, &mut self.guard, &mut self.lights].into_iter().flatten().chain(self.moved_icons.as_mut().map(|m| &mut m.top)).chain(&mut self.corners).for_each(&mut f);
+            self.moved_icons.iter_mut().for_each(|m| m.sync());
         }
         fn hide(&mut self) {
             self.each(|l| l.show(false));
             if let Some(g) = &mut self.glass {
                 g.turn(false);
             }
-            (self.hover, self.down, self.inside) = (None, None, false);
+            (self.hover, self.down, self.inside, self.pointed) = (None, None, false, None);
         }
         fn settle(&mut self) {
             self.hide();
@@ -316,16 +342,18 @@ mod app {
                 Ok(Some(mut l)) => {
                     self.unsure = false;
                     if cfg.buttons == Buttons::Left && !l.plain {
-                        let had = old.and_then(|o| o.room);
-                        // Under our own buttons nothing can be seen.
-                        let kept = old.filter(|o| self.lights.is_some() && (o.room.is_some() || o.tabs && cfg.strip));
-                        (l.room, l.tabs) = match kept.map_or_else(|| probe::room(self.h, self.s, l.height, WIDE).map(|r| (r, r.is_none())), |o| Ok((o.room, o.tabs))) {
-                            Ok(r) => r,
+                        match self.side(cfg, l) {
+                            Ok(n) => l = n,
+                            // Under our own buttons nothing can be seen if the window gives no picture.
                             Err(_) => {
-                                (self.unsure, self.ask_at) = (true, wait);
-                                (had, old.is_some_and(|o| o.tabs))
+                                if let Some(o) = old.filter(|o| o.height == l.height) {
+                                    l = Look { room: o.room, tabs: o.tabs, fill: o.fill, clear: o.clear, icons: o.icons, ..l };
+                                }
                             }
-                        };
+                        }
+                        if l.room.is_none() && !l.tabs {
+                            (self.unsure, self.ask_at) = (true, wait);
+                        }
                     }
                     self.look = Some(l);
                 }
@@ -339,10 +367,57 @@ mod app {
                 log(&format!("{} {}: {:?}{}", probe::class(self.h), probe::program(self.h), self.look, if self.zoomed { ", maximized" } else { "" }));
             }
             if self.look.is_none() {
-                (self.cover, self.guard, self.lights) = (None, None, None);
+                (self.cover, self.guard, self.lights, self.moved_icons) = (None, None, None, None);
             }
             self.sample_at.push(now);
             self.dirty = true;
+        }
+        /// Adds what lies on the left side.
+        fn side(&mut self, cfg: &Config, l: Look) -> std::result::Result<Look, probe::Busy> {
+            let under = self.lights.is_some() && self.look.is_some_and(|o| o.room.is_some());
+            let n = probe::side(self.h, self.s, l.height, WIDE, !under)?;
+            let icons = n.icons.first().zip(n.icons.last()).map(|(a, b)| (a.0, b.1)).filter(|_| cfg.shift && !self.no_shift);
+            self.icons = n.icons;
+            let zone = (WIDE * self.s) as i32;
+            let room = n.room.or(icons.map(|(a, b)| b + aside(a, self.s, zone) + (shift::PAD * self.s) as i32));
+            Ok(Look { room, tabs: room.is_none(), fill: n.fill, clear: n.clear, icons, ..l })
+        }
+        /// Programs change their title bars, for instance when a side panel opens.
+        fn check(&mut self, cfg: &Config, now: Instant, slow: bool) {
+            let Some(l) = self.look.filter(|l| cfg.buttons == Buttons::Left && !l.plain && (l.room.is_some() || l.tabs)) else { return };
+            if slow && self.active {
+                let to = l.room.unwrap_or((200.0 * self.s) as i32);
+                let hits: Vec<u32> = (0..to).step_by((16.0 * self.s) as usize).map_while(|x| probe::hit(self.h, self.rect.left + x, self.rect.top + l.height / 2).ok()).collect();
+                if hits != self.hits {
+                    self.hits = hits;
+                    self.check_at = Some(now);
+                }
+                self.check_at.get_or_insert(now + Duration::from_secs(15));
+            }
+            if self.check_at.is_none_or(|t| t > now) {
+                return;
+            }
+            self.check_at = None;
+            let Ok(n) = self.side(cfg, l) else { return };
+            if n == l {
+                self.votes = 0;
+                return;
+            }
+            // The place of the buttons changes only when it stays that way.
+            if (n.tabs, n.icons.is_some()) != (l.tabs, l.icons.is_some()) && self.votes < 2 {
+                self.votes += 1;
+                self.check_at = Some(now + Duration::from_secs(1));
+                return;
+            }
+            self.votes = 0;
+            if n.tabs != l.tabs {
+                log(&format!("{}: now {n:?}", probe::program(self.h)));
+                if l.tabs {
+                    strip::raise(self.h);
+                }
+            }
+            (self.look, self.dirty) = (Some(n), true);
+            self.sample_at.push(now);
         }
         fn left(&self, cfg: &Config) -> bool {
             cfg.buttons == Buttons::Left && self.look.is_some_and(|l| l.plain || l.room.is_some())
@@ -373,7 +448,7 @@ mod app {
                 let again = self.lowered.0.is_some_and(|t| now - t < Duration::from_secs(4));
                 self.lowered = (Some(now), if again { self.lowered.1 + 1 } else { 1 });
                 if self.lowered.1 == 5 {
-                    log(&format!("does not stay down: {}", probe::program(self.h)));
+                    log(&format!("does not stay down: {} {:?}, work area {:?}, maximized {}", probe::program(self.h), self.rect, probe::monitor(self.h).rcWork, self.zoomed));
                     strip::raise(self.h);
                     self.cover = None;
                     self.dirty = true;
@@ -413,7 +488,9 @@ mod app {
                 paint::main_colour(&v)
             });
             let c = read(x);
-            let beside = l.room.map(|r| self.rect.left + r + 2).filter(|x| seen(*x, y) && seen(*x, y + n - 1));
+            // Our buttons are see-through there.
+            let ours = |x, y| self.lights.as_ref().is_some_and(|g| unsafe { WindowFromPoint(POINT { x, y }) } == g.hwnd);
+            let beside = l.room.and(l.clear).map(|c| self.rect.left + c).filter(|x| [y, y + n - 1].iter().all(|y| seen(*x, *y) || ours(*x, *y)));
             let tone = beside.and_then(read);
             if tone.is_some() && tone != self.tone {
                 (self.tone, self.dirty) = (tone, true);
@@ -484,11 +561,15 @@ mod app {
                 (self.cover, self.guard) = (None, None);
             }
             let bg = if own { self.tone.unwrap_or(bg) } else { bg };
-            let mut p = if above > 0 || left && !own { Pic::catcher(w(r.rect), ht(r.rect)) } else { Pic::new(w(r.rect), ht(r.rect)) };
-            if above == 0 && (!left || own) {
+            let mut p = if above > 0 || left { Pic::catcher(w(r.rect), ht(r.rect)) } else { Pic::new(w(r.rect), ht(r.rect)) };
+            if let Some(b) = l.fill.filter(|_| own) {
+                // Only what is there, so that no edge shows where the colours differ a little.
+                p.block(b, bg);
+            }
+            if above == 0 && !left {
                 p.fill(bg);
-                if l.right == 0 || own {
-                    p.round_top(round, own, !own);
+                if l.right == 0 {
+                    p.round_top(round, false, true);
                 }
                 if edge == 1 {
                     // The border of the window stays in sight.
@@ -502,7 +583,37 @@ mod app {
                 None => self.lights.insert(Layer::new(true)?),
             };
             g.draw(r.rect.left, r.rect.top, p, alpha);
+            self.draw_icons(l.icons.filter(|_| own), l.height, bg, alpha);
             Ok(())
+        }
+        fn aside(&self, first: i32) -> i32 {
+            aside(first, self.s, (WIDE * self.s) as i32)
+        }
+        fn draw_icons(&mut self, icons: Option<(i32, i32)>, high: i32, bg: Rgb, alpha: u8) {
+            let Some((a, b)) = icons else {
+                self.moved_icons = None;
+                return;
+            };
+            if self.moved_icons.is_none() {
+                match Moved::new(self.h) {
+                    Ok(m) => self.moved_icons = Some(m),
+                    Err(e) => {
+                        log(&format!("icons stay where they are: {e}"));
+                        (self.no_shift, self.check_at, self.votes) = (true, Some(Instant::now()), 2);
+                        return;
+                    }
+                }
+            }
+            let (pad, by) = ((shift::PAD * self.s) as i32, self.aside(a));
+            let mut p = Pic::catcher(b + 1 - a + 2 * pad, high - 2);
+            if let Some(i) = self.pointed.and_then(|i| self.icons.get(i)) {
+                let ink = if paint::bright(bg) { [0; 3] } else { [255; 3] };
+                let x = (i.0 + i.1 + 1) as f32 / 2.0 - (a - pad) as f32;
+                p.dot(x, high as f32 / 2.0 - 1.0, (15.0 * self.s).min(x).min(p.w as f32 - x), ink, 0.10);
+            }
+            if let Some(m) = &mut self.moved_icons {
+                m.draw(self.rect.left + a - pad + by, self.rect.top + 1, a - pad, p, alpha);
+            }
         }
 
         /// Our title bar above the window. It reaches a little over the window to fill its rounded corners.
@@ -686,7 +797,7 @@ mod app {
                     let mut f = Frame { active: id == front, born: new.then(Instant::now), ..Frame::new(h) };
                     if let Some((l, c)) = known.remove(&id) {
                         // Back from the dock: its buttons are there with it, not a moment later.
-                        (f.look, f.colour, f.show_at) = (Some(l), Some(c), None);
+                        (f.look, f.colour, f.show_at, f.back) = (Some(l), Some(c), None, true);
                         f.zoomed = unsafe { IsZoomed(h) }.as_bool();
                         f.square = f.zoomed || probe::arranged(h);
                         f.ask_at = Some(Instant::now() + Duration::from_millis(250));
@@ -719,6 +830,9 @@ mod app {
             f.moved = Instant::now();
             let same = (w(r), ht(r)) == (w(was), ht(was));
             let other = zoomed != f.zoomed || s != f.s;
+            if !same {
+                f.check_at = Some(f.moved + Duration::from_millis(300));
+            }
             (f.rect, f.s, f.zoomed, f.square) = (r, s, zoomed, square);
             if other {
                 // The buttons may have another size now.
@@ -728,7 +842,7 @@ mod app {
                 // At once at the new place: while ours are gone, the old buttons would be seen.
                 (f.dirty, f.desk_dirty) = (true, true);
                 (f.hover, f.inside) = (None, false);
-            } else if other || !same && self.dragged != Some(id) {
+            } else if (other || !same && self.dragged != Some(id)) && !(keep::is_still(f.h) && f.show_at.is_none()) {
                 f.settle();
             } else if same && !f.dirty && !square {
                 let (dx, dy) = (r.left - was.left, r.top - was.top);
@@ -750,6 +864,7 @@ mod app {
                         let t = probe::title(f.h);
                         if t != f.title {
                             (f.title, f.dirty) = (t, true);
+                            f.check_at = Some(Instant::now() + Duration::from_millis(400));
                         }
                     }
                     return;
@@ -773,8 +888,32 @@ mod app {
         }
 
         fn mouse(&mut self, layer: isize, m: u32, x: i32, y: i32) {
-            let Some(f) = self.frames.values_mut().find(|f| [&f.lights, &f.guard, &f.cover].into_iter().flatten().any(|l| l.hwnd.0 as isize == layer)) else { return };
+            let on_icons = |f: &Frame| f.moved_icons.as_ref().is_some_and(|m| m.top.hwnd.0 as isize == layer);
+            let Some(f) = self.frames.values_mut().find(|f| on_icons(f) || [&f.lights, &f.guard, &f.cover].into_iter().flatten().any(|l| l.hwnd.0 as isize == layer)) else { return };
             let Some(l) = f.look else { return };
+            if let Some((a, _)) = l.icons.filter(|_| on_icons(f)) {
+                // The place in the window that is seen here.
+                let at = POINT { x: f.rect.left + a - (shift::PAD * f.s) as i32 + x, y: f.rect.top + 1 + y };
+                let wx = at.x - f.rect.left;
+                let reach = (8.0 * f.s) as i32;
+                let i = f.icons.iter().position(|i| i.0 - reach <= wx && wx <= i.1 + reach);
+                let drags = m == WM_LBUTTONDOWN && probe::hit(f.h, at.x, at.y).ok() == Some(HTCAPTION);
+                let old = f.pointed;
+                f.pointed = if m == WM_MOUSELEAVE { None } else { i };
+                f.dirty |= old != f.pointed;
+                if m == WM_LBUTTONUP && f.pressed {
+                    shift::click(f.h, at);
+                    f.check_at = Some(Instant::now() + Duration::from_millis(500));
+                }
+                f.pressed = m == WM_LBUTTONDOWN && !drags || m == WM_MOUSEMOVE && f.pressed;
+                if m == WM_MOUSEMOVE {
+                    let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: HWND(layer as _), dwHoverTime: 0 };
+                    let _ = unsafe { TrackMouseEvent(&mut t) };
+                }
+                if !drags {
+                    return;
+                }
+            }
             let on_guard = f.lights.as_ref().is_none_or(|g| g.hwnd.0 as isize != layer);
             let r = f.row(&self.cfg, &l);
             let over = if on_guard || y < 0 || y >= ht(r.rect) || x < 0 || x >= w(r.rect) { None } else { r.at(x, f.s).filter(|b| l.has[*b]) };
@@ -836,7 +975,19 @@ mod app {
                 if self.cfg.grow && self.grow.is_none() {
                     // For the rest of its movement the front window is a picture.
                     let low = self.frames.get(&(h.0 as isize)).map_or(0, |f| f.above(&self.cfg));
-                    match if b == MAX { Grow::size(h, low) } else { Grow::away(h) } {
+                    let (wall, s) = (&mut self.wall, probe::scale(h));
+                    let radius = match (IsZoomed(h).as_bool(), self.cfg.round) {
+                        (true, _) => if probe::rounds() { 8.0 } else { 0.0 },
+                        (_, on) => if on { 12.0 } else { 0.0 },
+                    } * s;
+                    let mut paint = |r: RECT| {
+                        let t = wall.tint(probe::monitor(h).rcMonitor);
+                        let size = (r.right - r.left, r.bottom - r.top);
+                        let sheet = paint::Sheet::new(size, s, |x, y| t.at(r.left as f32 + x, r.top as f32 + y));
+                        paint::glass(&sheet, size, radius, s, &[])
+                    };
+                    let glazed = self.frames.get(&(h.0 as isize)).is_some_and(|f| f.glass.is_some());
+                    match if b == MAX { Grow::size(h, low, if glazed { Some(&mut paint) } else { None }) } else { Grow::away(h) } {
                         Ok(g) => {
                             if let Some(f) = self.frames.get_mut(&(h.0 as isize)) {
                                 f.hide();
@@ -872,7 +1023,13 @@ mod app {
                         l.show(true);
                         all.push(l.hwnd);
                     });
+                    if let Some(m) = &mut f.moved_icons {
+                        m.top.show(true);
+                        m.sync();
+                        all.extend(m.layers());
+                    }
                 }
+                all.extend(g.over());
                 layer::stack(g.target, &all);
                 return;
             }
@@ -882,6 +1039,7 @@ mod app {
                 f.square = f.zoomed || probe::arranged(f.h);
                 (f.dirty, f.desk_dirty, f.show_at) = (true, true, None);
                 (f.tries, f.ask_at) = (0, Some(now + Duration::from_millis(200)));
+                f.glass.iter_mut().filter(|_| self.cfg.glass).for_each(|g| g.at_once());
             }
             // The pictures go only after the real buttons are up.
             let old = self.grow.take();
@@ -955,6 +1113,10 @@ mod app {
                     f.refused = made.is_err();
                     log(&format!("glass for {} {}: {:?}", probe::class(f.h), probe::program(f.h), made.as_ref().err()));
                     f.glass = made.ok();
+                    if f.glass.is_some() {
+                        self.kept.still(f.h);
+                    }
+                    f.glass.iter_mut().filter(|_| f.back).for_each(|g| g.at_once());
                 }
                 if let Some(g) = &mut f.glass {
                     g.turn(on);
@@ -975,6 +1137,7 @@ mod app {
             for f in self.frames.values_mut().filter(|f| Some(f.h) != growing) {
                 // Buttons that are only drawn may appear at any time, such as after signing in.
                 let again = slow && f.look.is_none() && f.ask_at.is_none() && self.cfg.buttons != Buttons::Off && probe::in_sight(f.h, f.s);
+                let again = again || slow && f.active && f.unsure && f.ask_at.is_none();
                 if again || f.ask_at.is_some_and(|t| t <= now) {
                     f.ask(&self.cfg, now);
                 }
@@ -992,6 +1155,7 @@ mod app {
                     f.desk_dirty |= slow || shows;
                 }
                 if self.dragged != Some(f.h.0 as isize) {
+                    f.check(&self.cfg, now, slow);
                     f.lower(&self.cfg, &mut self.kept, now);
                 }
                 if std::mem::take(&mut f.dirty) {
@@ -1065,6 +1229,7 @@ mod app {
                     due(f.glass.as_ref().is_some_and(|g| g.fading()).then(|| now + Duration::from_millis(8)));
                     due(f.born.map(|_| now + Duration::from_millis(60)));
                     due(f.ask_at);
+                    due(f.check_at);
                     f.sample_at.iter().for_each(|t| due(Some(*t)));
                     due((f.dirty && f.show_at.is_none() || f.fade.is_some()).then(|| now + Duration::from_millis(8)));
                 }
@@ -1196,7 +1361,7 @@ mod app {
         #[test]
         fn buttons_in_the_corner() {
             let f = RECT { left: 100, top: 50, right: 1100, bottom: 800 };
-            let l = Look { plain: true, left: 138, right: 0, height: 30, has: [true; 3], drawn: false, room: None, tabs: false };
+            let l = Look { plain: true, left: 138, right: 0, height: 30, has: [true; 3], drawn: false, room: None, tabs: false, fill: None, clear: None, icons: None };
             let r = row(f, 1.0, &l, true);
             assert_eq!((r.at(0, 1.0), r.at(39, 1.0), r.at(59, 1.0), r.at(73, 1.0)), (Some(CLOSE), Some(MIN), Some(MAX), None));
             let r = row(f, 1.0, &l, false);

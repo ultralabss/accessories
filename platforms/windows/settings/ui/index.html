@@ -5,6 +5,7 @@
 <title>Ultra Accessories</title>
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="nova.css">
+<link rel="stylesheet" href="stage.css">
 </head>
 <body>
 <div id="wall" aria-hidden="true"></div>
@@ -19,9 +20,11 @@
     <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.6"/><path d="M10.5 10.5 14 14"/></svg>
     <input id="q" type="text" autocomplete="off" spellcheck="false">
   </div>
-  <button id="account" type="button"></button>
   <div id="sides"></div>
-  <nav id="nav"></nav>
+  <div id="list">
+    <button id="account" type="button"></button>
+    <nav id="nav"></nav>
+  </div>
 </aside>
 <main>
   <header data-tauri-drag-region>
@@ -46,6 +49,8 @@
 <script src="logo.js"></script>
 <script src="kit.js"></script>
 <script src="nova.js"></script>
+<script src="blob.js"></script>
+<script src="setup-stage.js"></script>
 <script src="app.js"></script>
 <script src="account.js"></script>
 <script src="lock.js"></script>
@@ -54,5 +59,6 @@
 <script src="behave.js"></script>
 <script src="optimize.js"></script>
 <script src="system.js"></script>
+<script src="live.js"></script>
 </body>
 </html>
