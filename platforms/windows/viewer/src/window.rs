@@ -268,6 +268,16 @@ fn reveal(path: String) -> Res<()> {
 fn send(path: String) -> Res<()> {
     part(&["--drop", &path])
 }
+/// Our editor of screenshots. It writes over our own screenshots only, else its result is a new file beside the picture.
+#[tauri::command(async)]
+fn edit(path: String) -> Res<()> {
+    part(&["--shot", "--edit", &path])
+}
+/// The text in a picture goes to the clipboard, and the island says so.
+#[tauri::command(async)]
+fn read(path: String) -> Res<()> {
+    part(&["--shot", "--read", &path])
+}
 #[tauri::command(async)]
 fn apps(path: String) -> Vec<String> {
     defaults::names(path)
@@ -406,7 +416,7 @@ pub fn main(context: impl FnOnce() -> Option<tauri::Context>, args: &[String]) {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![state, keep, leave, left, folder, facts, inside, subtitles, turn, trash, undo, has_bin, wallpaper, copy_file, reveal, send, apps, open_with, print, store, fit])
+        .invoke_handler(tauri::generate_handler![state, keep, leave, left, folder, facts, inside, subtitles, turn, trash, undo, has_bin, wallpaper, copy_file, reveal, send, edit, read, apps, open_with, print, store, fit])
         .run(context)
         .expect("the window of the viewer could not start");
 }
