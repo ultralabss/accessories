@@ -1,8 +1,11 @@
 //! Ultra Widgets: widgets on the desktop, described without any code. See README.md and FORMAT.md.
 #![cfg_attr(not(windows), allow(dead_code))]
+mod art;
 mod config;
 mod data;
 mod defs;
+mod devices;
+mod digits;
 mod events;
 mod forecast;
 mod format;
@@ -12,7 +15,10 @@ mod ics;
 mod layout;
 mod names;
 mod place;
+mod places;
+mod reminders;
 mod sample;
+mod usage;
 
 #[cfg(windows)]
 #[allow(dead_code)]
@@ -44,6 +50,10 @@ mod surface;
 mod controls;
 #[cfg(windows)]
 #[allow(dead_code)]
+#[path = "../../ui/field.rs"]
+mod field;
+#[cfg(windows)]
+#[allow(dead_code)]
 #[path = "../../ui/pointer.rs"]
 mod pointer;
 #[cfg(windows)]
@@ -70,6 +80,8 @@ mod layer;
 mod paint;
 #[cfg(windows)]
 mod panel;
+#[cfg(windows)]
+mod screen;
 #[cfg(windows)]
 mod sources;
 #[cfg(windows)]

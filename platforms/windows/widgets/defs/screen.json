@@ -1,0 +1,379 @@
+{
+ "format": 1,
+ "id": "screen",
+ "name": {
+  "en": "Screen time",
+  "sk": "Čas pri obrazovke"
+ },
+ "note": {
+  "en": "How long which program was in front today",
+  "sk": "Ako dlho bola dnes ktorá appka vpredu"
+ },
+ "icon": "hourglass",
+ "sizes": {
+  "small": {
+   "column": [
+    {
+     "text": {
+      "en": "Screen time today",
+      "sk": "Dnes pri obrazovke"
+     },
+     "size": 11.5,
+     "weight": 500,
+     "color": "secondary"
+    },
+    {
+     "text": {
+      "en": "{screen.total|or:0 min}",
+      "sk": "{screen.total|or:0 min}"
+     },
+     "size": 20,
+     "weight": 600
+    },
+    {
+     "space": true,
+     "height": 6
+    },
+    {
+     "graph": "screen.hours",
+     "max": 1,
+     "columns": true,
+     "color": "#4c9df2",
+     "times": [
+      {
+       "at": 0.5,
+       "text": "12"
+      }
+     ],
+     "grow": 1
+    }
+   ]
+  },
+  "medium": {
+   "row": [
+    {
+     "column": [
+      {
+       "row": [
+        {
+         "text": {
+          "en": "{screen.total|or:0 min}",
+          "sk": "{screen.total|or:0 min}"
+         },
+         "size": 14,
+         "weight": 600
+        },
+        {
+         "text": {
+          "en": "today",
+          "sk": "dnes"
+         },
+         "size": 11.5,
+         "weight": 500,
+         "color": "secondary"
+        }
+       ],
+       "gap": 6
+      },
+      {
+       "space": true,
+       "height": 5
+      },
+      {
+       "graph": "screen.hours",
+       "max": 1,
+       "columns": true,
+       "color": "#4c9df2",
+       "scale": [
+        "60m",
+        "30m",
+        "0"
+       ],
+       "grow": 1,
+       "times": [
+        {
+         "at": 0,
+         "text": "00"
+        },
+        {
+         "at": 0.25,
+         "text": "06"
+        },
+        {
+         "at": 0.5,
+         "text": "12"
+        },
+        {
+         "at": 0.75,
+         "text": "18"
+        }
+       ]
+      }
+     ],
+     "grow": 1
+    },
+    {
+     "column": [
+      {
+       "row": [
+        {
+         "picture": "{screen.apps.0.icon}",
+         "size": 20,
+         "width": 20
+        },
+        {
+         "text": "{screen.apps.0.short|or:--}",
+         "size": 10.5,
+         "weight": 600,
+         "color": "secondary",
+         "grow": 1
+        }
+       ],
+       "gap": 9,
+       "height": 20
+      },
+      {
+       "space": true
+      },
+      {
+       "row": [
+        {
+         "picture": "{screen.apps.1.icon}",
+         "size": 20,
+         "width": 20
+        },
+        {
+         "text": "{screen.apps.1.short|or:--}",
+         "size": 10.5,
+         "weight": 600,
+         "color": "secondary",
+         "grow": 1
+        }
+       ],
+       "gap": 9,
+       "height": 20
+      },
+      {
+       "space": true
+      },
+      {
+       "row": [
+        {
+         "picture": "{screen.apps.2.icon}",
+         "size": 20,
+         "width": 20
+        },
+        {
+         "text": "{screen.apps.2.short|or:--}",
+         "size": 10.5,
+         "weight": 600,
+         "color": "secondary",
+         "grow": 1
+        }
+       ],
+       "gap": 9,
+       "height": 20
+      },
+      {
+       "space": true
+      },
+      {
+       "row": [
+        {
+         "picture": "{screen.apps.3.icon}",
+         "size": 20,
+         "width": 20
+        },
+        {
+         "text": "{screen.apps.3.short|or:--}",
+         "size": 10.5,
+         "weight": 600,
+         "color": "secondary",
+         "grow": 1
+        }
+       ],
+       "gap": 9,
+       "height": 20
+      }
+     ],
+     "width": 92,
+     "edge": true,
+     "side": true,
+     "pad": [
+      0,
+      22
+     ]
+    }
+   ],
+   "gap": 14
+  },
+  "large": {
+   "column": [
+    {
+     "row": [
+      {
+       "text": {
+        "en": "{screen.total|or:0 min}",
+        "sk": "{screen.total|or:0 min}"
+       },
+       "size": 24,
+       "weight": 600
+      },
+      {
+       "space": true
+      },
+      {
+       "text": {
+        "en": "Screen time today",
+        "sk": "Dnes pri obrazovke"
+       },
+       "size": 11.5,
+       "weight": 500,
+       "color": "secondary"
+      }
+     ],
+     "height": 32
+    },
+    {
+     "space": true,
+     "height": 8
+    },
+    {
+     "graph": "screen.hours",
+     "max": 1,
+     "columns": true,
+     "color": "#4c9df2",
+     "scale": [
+      "60m",
+      "30m",
+      "0"
+     ],
+     "grow": 1,
+     "times": [
+      {
+       "at": 0,
+       "text": "00"
+      },
+      {
+       "at": 0.25,
+       "text": "06"
+      },
+      {
+       "at": 0.5,
+       "text": "12"
+      },
+      {
+       "at": 0.75,
+       "text": "18"
+      }
+     ]
+    },
+    {
+     "space": true,
+     "height": 12
+    },
+    {
+     "column": [
+      {
+       "row": [
+        {
+         "picture": "{screen.apps.0.icon}",
+         "size": 22,
+         "width": 22
+        },
+        {
+         "text": "{screen.apps.0.name|or:--}",
+         "size": 13,
+         "weight": 600,
+         "grow": 1
+        },
+        {
+         "text": "{screen.apps.0.time}",
+         "size": 12.5,
+         "weight": 500,
+         "color": "secondary",
+         "align": "right"
+        }
+       ],
+       "gap": 12,
+       "grow": 1
+      },
+      {
+       "row": [
+        {
+         "picture": "{screen.apps.1.icon}",
+         "size": 22,
+         "width": 22
+        },
+        {
+         "text": "{screen.apps.1.name|or:--}",
+         "size": 13,
+         "weight": 600,
+         "grow": 1
+        },
+        {
+         "text": "{screen.apps.1.time}",
+         "size": 12.5,
+         "weight": 500,
+         "color": "secondary",
+         "align": "right"
+        }
+       ],
+       "gap": 12,
+       "grow": 1
+      },
+      {
+       "row": [
+        {
+         "picture": "{screen.apps.2.icon}",
+         "size": 22,
+         "width": 22
+        },
+        {
+         "text": "{screen.apps.2.name|or:--}",
+         "size": 13,
+         "weight": 600,
+         "grow": 1
+        },
+        {
+         "text": "{screen.apps.2.time}",
+         "size": 12.5,
+         "weight": 500,
+         "color": "secondary",
+         "align": "right"
+        }
+       ],
+       "gap": 12,
+       "grow": 1
+      },
+      {
+       "row": [
+        {
+         "picture": "{screen.apps.3.icon}",
+         "size": 22,
+         "width": 22
+        },
+        {
+         "text": "{screen.apps.3.name|or:--}",
+         "size": 13,
+         "weight": 600,
+         "grow": 1
+        },
+        {
+         "text": "{screen.apps.3.time}",
+         "size": 12.5,
+         "weight": 500,
+         "color": "secondary",
+         "align": "right"
+        }
+       ],
+       "gap": 12,
+       "grow": 1
+      }
+     ],
+     "height": 132
+    }
+   ]
+  }
+ }
+}

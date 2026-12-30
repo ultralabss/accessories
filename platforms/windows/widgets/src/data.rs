@@ -25,8 +25,9 @@ enum Filter {
     Not,
     Is,
     Over,
+    Then,
 }
-const FILTERS: [(&str, Filter); 11] = [
+const FILTERS: [(&str, Filter); 12] = [
     ("round", Filter::Round),
     ("percent", Filter::Percent),
     ("bytes", Filter::Bytes),
@@ -38,6 +39,7 @@ const FILTERS: [(&str, Filter); 11] = [
     ("not", Filter::Not),
     ("is", Filter::Is),
     ("over", Filter::Over),
+    ("then", Filter::Then),
 ];
 
 /// Where values are looked up: the sources, the switches of the widget and the present item.
@@ -167,6 +169,7 @@ fn apply(f: Filter, arg: &str, v: Value, sk: bool) -> Value {
         Filter::Date => or_empty(n.map(|n| date((n as i64).div_euclid(86_400), arg, sk))),
         Filter::Upper => or_empty(Some(text(&v, sk).to_uppercase())),
         Filter::Or => if truth(&v) || n.is_some() { v } else { Value::String(arg.into()) },
+        Filter::Then => if truth(&v) { Value::String(arg.into()) } else { Value::Null },
         Filter::Not => Value::Bool(!truth(&v)),
         Filter::Is => Value::Bool(text(&v, false) == arg),
         Filter::Over => Value::Bool(n.zip(arg.parse::<f64>().ok()).is_some_and(|(n, a)| n > a)),
@@ -322,7 +325,7 @@ mod tests {
     fn conditions() {
         let data = json!({"system": {"cpu": 0.9}, "weather": {"icon": "sun"}});
         let is = |e: &str| Expr::parse(e).unwrap().holds(Scope { data: &data, options: &json!({"big": false}), item: None, sk: true });
-        assert!(is("system.cpu|over:0.8") && is("weather.icon|is:sun") && is("option.big|not") && is("system.gone|not"));
+        assert!(is("system.cpu|over:0.8") && is("weather.icon|is:sun") && is("option.big|then:x|not") && is("weather.icon|then:x|is:x") && is("system.gone|not"));
         assert!(!is("option.big") && !is("weather.hours") && !is("system.cpu|over:0.95"));
     }
     #[test]

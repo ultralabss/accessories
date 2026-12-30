@@ -1,6 +1,6 @@
 //! What widgets show, gathered from Windows and the network. Each source rests completely while no
 //! widget in sight uses it. A widget never asks for anything itself; it only reads the result.
-use crate::{events, forecast, ics::DAY, links, names, system, weather};
+use crate::{devices, events, forecast, ics::DAY, links, names, places, reminders, screen, system, weather};
 use serde_json::{json, Map, Value};
 use std::{
     collections::{BTreeSet, VecDeque},
@@ -87,6 +87,10 @@ struct Shared {
     place: Mutex<Option<(f64, f64)>>,
     calendar: Mutex<Value>,
     disks: Mutex<Value>,
+    /// Where the forecast is for.
+    here: Mutex<Option<(f64, f64)>>,
+    /// What the island tells about batteries, `None` while it does not run.
+    devices: Mutex<Option<String>>,
     sk: AtomicBool,
 }
 
@@ -98,6 +102,10 @@ struct History {
 impl History {
     fn push(&mut self, l: &system::Load) {
         for (q, v) in self.lists.iter_mut().zip([l.cpu, l.gpu.unwrap_or(0.0), l.ram, l.down as f32, l.up as f32]) {
+            // What was before the first look is empty, so that the times below the graph are true.
+            if q.is_empty() {
+                q.resize(KEPT, 0.0);
+            }
             q.push_back(v);
             if q.len() > KEPT {
                 q.pop_front();
@@ -115,6 +123,9 @@ pub struct Sources {
     sky: Option<Worker>,
     days: Option<Worker>,
     disks: Option<Worker>,
+    devices: Option<Worker>,
+    screen: Option<Worker>,
+    pub list: Vec<String>,
     system: bool,
     history: History,
     first: usize,
@@ -135,11 +146,6 @@ fn first_day() -> usize {
     (b[0].wrapping_sub(b'0' as u16) as usize).min(6)
 }
 
-pub fn has_battery() -> bool {
-    let mut p = SYSTEM_POWER_STATUS::default();
-    // 128: no battery, 255: unknown.
-    unsafe { GetSystemPowerStatus(&mut p) }.is_ok() && p.BatteryFlag & 128 == 0
-}
 fn battery(sk: bool) -> Value {
     let mut p = SYSTEM_POWER_STATUS::default();
     if unsafe { GetSystemPowerStatus(&mut p) }.is_err() || p.BatteryFlag & 128 != 0 || p.BatteryLifePercent > 100 {
@@ -193,6 +199,7 @@ fn forecasts(s: Arc<Shared>) -> impl FnMut() -> (Duration, bool) {
     move || {
         let place = *s.place.lock().unwrap();
         let place = place.or_else(|| weather::locate().map_err(|e| crate::log(&format!("location: {:?}", e.code()))).ok());
+        *s.here.lock().unwrap() = place;
         let new = match place {
             None => Sky::NoPlace,
             // Two places are about a kilometre; nobody has to know more.
@@ -255,7 +262,7 @@ impl Sources {
     /// `msg` is posted to `hwnd` when something is new, `msg + 1` after a look at the load.
     pub fn new(hwnd: HWND, msg: u32) -> Sources {
         system::PACE.store(PACE, Ordering::Relaxed);
-        Sources { hwnd, msg, shared: Default::default(), sky: None, days: None, disks: None, system: false, history: Default::default(), first: first_day(), read: (0, Value::Null) }
+        Sources { hwnd, msg, shared: Default::default(), sky: None, days: None, disks: None, devices: None, screen: None, list: vec![], system: false, history: Default::default(), first: first_day(), read: (0, Value::Null) }
     }
     pub fn setup(&mut self, sk: bool, place: Option<(f64, f64)>) {
         if self.shared.sk.swap(sk, Ordering::Relaxed) != sk {
@@ -270,7 +277,8 @@ impl Sources {
     }
 
     /// Only these are gathered from now on.
-    pub fn want(&mut self, w: &BTreeSet<String>) {
+    /// `screen`: there is a widget of screen time, seen or not, and the display is on.
+    pub fn want(&mut self, w: &BTreeSet<String>, screen: bool) {
         let (h, m, s) = (self.hwnd, self.msg, &self.shared);
         let on = |k: &str| w.contains(k);
         if on("weather") || self.sky.is_some() {
@@ -292,6 +300,24 @@ impl Sources {
                 })
             };
             self.disks.get_or_insert_with(make).set(on("disks"));
+        }
+        if on("devices") || self.devices.is_some() {
+            let make = || {
+                let s = s.clone();
+                Worker::new(h, m, move || {
+                    let there = unsafe { FindWindowW(w!("UltraIslandInput"), None) }.is_ok();
+                    let new = there.then(|| std::fs::read_to_string(crate::data_dir().join("devices.txt")).unwrap_or_default());
+                    let old = std::mem::replace(&mut *s.devices.lock().unwrap(), new.clone());
+                    (Duration::from_secs(15), old != new)
+                })
+            };
+            self.devices.get_or_insert_with(make).set(on("devices"));
+        }
+        if screen {
+            screen::begin();
+        }
+        if screen || self.screen.is_some() {
+            self.screen.get_or_insert_with(|| Worker::new(h, m, screen::watch())).set(screen);
         }
         if on("system") && !self.system {
             self.system = true;
@@ -331,7 +357,11 @@ impl Sources {
                     let v = forecast::read(b, utc(), |t| links::local(t.div_euclid(60)) * 60 + t.rem_euclid(60), words, sk);
                     self.read = (hour, v.unwrap_or_else(failed));
                 }
-                self.read.1.clone()
+                let mut v = self.read.1.clone();
+                if let Some(p) = (*self.shared.here.lock().unwrap()).and_then(|(a, o)| places::near(a, o, sk)) {
+                    v["place"] = p.into();
+                }
+                v
             }
         }
     }
@@ -350,6 +380,9 @@ impl Sources {
         put("down", json!(l.down.round()));
         put("up", json!(l.up.round()));
         put("peak", json!(1.0));
+        // Of the scale beside the graph.
+        put("top", json!(h.peak));
+        put("half", json!(h.peak / 2.0));
         if let Some(v) = l.gpu {
             put("gpu", json!(round(v)));
         }
@@ -381,6 +414,16 @@ impl Sources {
                 "system" => self.load(),
                 "disks" => self.shared.disks.lock().unwrap().clone(),
                 "battery" => battery(sk),
+                "devices" => {
+                    let b = battery(sk);
+                    devices::read(self.shared.devices.lock().unwrap().as_deref(), b["level"].as_f64().map(|l| (l, b["charging"] == true)), sk)
+                }
+                "screen" => {
+                    let d = screen::DAY.lock().unwrap().clone().unwrap_or_default();
+                    let there = crate::paint::PICTURES.lock().unwrap().iter().map(|p| p.0.clone()).collect::<Vec<_>>();
+                    d.read(links::minutes(&local()).div_euclid(DAY), |k| if there.iter().any(|t| t == k) { k.into() } else { String::new() })
+                }
+                "reminders" => reminders::read(&self.list, sk),
                 _ => continue,
             };
             m.insert(k.clone(), v);

@@ -1,0 +1,135 @@
+{
+ "format": 1,
+ "id": "digital",
+ "name": {
+  "en": "Digital clock",
+  "sk": "Digitálne hodiny"
+ },
+ "note": {
+  "en": "Large digits, seconds run around the edge",
+  "sk": "Veľké číslice, sekundy bežia po obvode"
+ },
+ "icon": "clock",
+ "click": "clock",
+ "switches": [
+  {
+   "key": "seconds",
+   "name": {
+    "en": "Seconds",
+    "sk": "Sekundy"
+   },
+   "on": true
+  },
+  {
+   "key": "dark",
+   "name": {
+    "en": "Dark face",
+    "sk": "Tmavý ciferník"
+   },
+   "on": false
+  }
+ ],
+ "back": {
+  "color": "{option.dark|then:#1c1c1e|or:#ffffff}",
+  "strength": 1
+ },
+ "sizes": {
+  "small": {
+   "stack": [
+    {
+     "ticks": "clock.second",
+     "when": "option.seconds"
+    },
+    {
+     "ticks": "clock.minute",
+     "when": "option.seconds|not"
+    },
+    {
+     "digits": "{clock.now|time}",
+     "height": 58,
+     "width": 122,
+     "align": "center",
+     "valign": "center"
+    }
+   ],
+   "align": "center",
+   "valign": "center"
+  },
+  "medium": {
+   "stack": [
+    {
+     "ticks": "clock.second",
+     "when": "option.seconds"
+    },
+    {
+     "ticks": "clock.minute",
+     "when": "option.seconds|not"
+    },
+    {
+     "column": [
+      {
+       "digits": "{clock.now|time}",
+       "height": 66,
+       "width": 240,
+       "align": "center",
+       "valign": "center"
+      },
+      {
+       "text": {
+        "en": "{clock.now|date:dddd d MMMM}",
+        "sk": "{clock.now|date:dddd d. MMMM}"
+       },
+       "size": 13,
+       "weight": 600,
+       "color": "secondary",
+       "align": "center"
+      }
+     ],
+     "gap": 9,
+     "valign": "center",
+     "align": "center"
+    }
+   ],
+   "align": "center",
+   "valign": "center"
+  },
+  "large": {
+   "stack": [
+    {
+     "ticks": "clock.second",
+     "when": "option.seconds"
+    },
+    {
+     "ticks": "clock.minute",
+     "when": "option.seconds|not"
+    },
+    {
+     "column": [
+      {
+       "digits": "{clock.now|time}",
+       "height": 124,
+       "width": 280,
+       "align": "center",
+       "valign": "center"
+      },
+      {
+       "text": {
+        "en": "{clock.now|date:dddd d MMMM}",
+        "sk": "{clock.now|date:dddd d. MMMM}"
+       },
+       "size": 17,
+       "weight": 600,
+       "color": "secondary",
+       "align": "center"
+      }
+     ],
+     "gap": 18,
+     "valign": "center",
+     "align": "center"
+    }
+   ],
+   "align": "center",
+   "valign": "center"
+  }
+ }
+}

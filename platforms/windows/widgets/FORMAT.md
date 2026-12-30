@@ -31,9 +31,11 @@ size, nested 14 deep, 48 repetitions.
 
 - `id`: `a-z`, `0-9` and `-`. `name`, `note` and every text: a text, or one for each language.
 - `icon`: a name from `names.rs`.
-- `click` (optional): `clock`, `weather`, `tasks`, `network`, `files`, `power`.
+- `click` (optional): `clock`, `weather`, `tasks`, `network`, `files`, `power`, `reminders`.
 - `switches` (optional, at most 6): on or off in the menu of the widget, read as `option.<key>`.
-- `sizes`: at least one of `small` (160 x 160), `medium` (336 x 160), `large` (336 x 336). 16 on each side stay free.
+- `back` (optional): `{"color", "strength"}`, a colour (may be a value) over the glass; `strength` 0 to 1. A light one turns
+  the text dark. Without it the glass is dark over every wallpaper.
+- `sizes`: at least one of `small` (160 x 160), `medium` (336 x 160), `large` (336 x 336). 18 on each side stay free.
 
 ## Elements
 
@@ -44,21 +46,25 @@ Each has exactly one of these keys, and any of the common ones.
 | `row`, `column` | list of elements beside or below each other | `gap`; `each`, `skip`, `take` |
 | `stack` | list of elements over each other | the same |
 | `text` | text with values in braces | `size` 13, `weight` 500, `color`, `lines` 1 |
-| `icon` | name of an icon, may be a value | `size` 18, `color` |
+| `icon` | name of an icon, may be a value | `size` 18, `color`; `full`: true for the filled weather icons in their own colours |
+| `digits` | text of digits, `:` and `.` | tall narrow digits that fill the height, `color` |
+| `picture` | key of a picture the program holds, such as `icon` of an app | `size` |
+| `ticks` | the second, 0 to 59 | 60 strokes around the edge, the latest are the strongest |
 | `ring` | value 0 to 1 | `color`, `thick` 6, `inside`: an element |
 | `bar` | value 0 to 1 | `from`: where it begins, `color`, `thick` 6 |
-| `graph` | list of numbers, or up to four `{"values", "color"}` | `max`, `columns`: true for columns, `color` |
+| `graph` | list of numbers, or up to four `{"values", "color"}` | `max`, `columns`: true for columns, `color`; `scale`: labels of the lines from the top down; `times`: `[{"at", "text"}]`, dashed lines at 0 to 1 of the width |
 | `clock` | `true` | `seconds`: value, `numbers`: true |
 | `space` | `true` | takes the room that is left |
 
 Common: `grow` (share of the room left over), `width`, `height`, `pad` (number, or `[vertical, horizontal]`), `fill` (colour
 behind it), `round`, `when` (shown only if this value is there and not 0), `align` (`left`, `center`, `right`), `valign`
-(`top`, `center`, `bottom`).
+(`top`, `center`, `bottom`), `edge`: true to reach the edge of the widget
+instead of the margin. `side`: true on a row, column or stack gives it the lighter band at the right.
 
 `each` repeats the single element of a row, column or stack for every item of a list; inside, the item is `item`.
 
 Colours: `primary`, `secondary`, `faint`, `track`, `accent`, `on-accent`, `blue`, `orange`, `aqua`, `yellow`, `magenta`, `green`,
-`violet`, `red`, `#rrggbb`. The names change with dark and light glass, `#rrggbb` does not.
+`violet`, `red`, `shade-1` to `shade-100` (the text colour that strong, in per cent), `#rrggbb`. The names change with dark and light glass, `#rrggbb` does not.
 
 ## Values
 
@@ -71,6 +77,9 @@ Colours: `primary`, `secondary`, `faint`, `track`, `accent`, `on-accent`, `blue`
 | `calendar` | `names` [`name`], `weeks` [`days` [`day`, `today`, `tone`, `busy`]], `events` [`title`, `when`], `note` |
 | `system` | `cpu`, `gpu`, `ram`, `disk` (0 to 1), `cpu_temp`, `gpu_temp`, `ghz`, `ram_used`, `disk_free`, `down`, `up`, `peak`, `history` {`cpu`, `gpu`, `ram`, `down`, `up`} |
 | `disks` | `list` [`letter`, `name`, `used`, `free`] |
+| `devices` | `list` [`name`, `icon`, `level`, `charging`, `tone`], `note` (why there is none) |
+| `screen` | `total`, `hours` (24, part of each hour, 0 to 1), `apps` [`name`, `icon`, `time`, `short`, `share`], the four used most today |
+| `reminders` | `open` (how many), `list` [`text`], `note` (for none) |
 | `battery` | `present`, `level`, `charging`, `tone`, `state`, `left` |
 
 | Filter | |
@@ -82,6 +91,7 @@ Colours: `primary`, `secondary`, `faint`, `track`, `accent`, `on-accent`, `blue`
 | `date:dddd d. MMMM` | `d dd` day, `ddd dddd` weekday, `M MM MMM MMMM` month, `LLLL` month alone, `yyyy` |
 | `upper` | |
 | `or:text` | instead of nothing |
+| `then:text` | this text where there is something, nothing otherwise |
 | `not`, `is:text`, `over:0.8` | for `when` |
 
 ## Widgets from others (not built yet)

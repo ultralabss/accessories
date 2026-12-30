@@ -1,105 +1,178 @@
 {
-  "format": 1,
-  "id": "disks",
-  "name": {"en": "Disks", "sk": "Disky"},
-  "note": {"en": "How full each drive is", "sk": "Ako sú zaplnené jednotlivé disky"},
-  "icon": "hard-drive",
-  "click": "files",
-  "sizes": {
-    "small": {
+ "format": 1,
+ "id": "disks",
+ "name": {
+  "en": "Disks",
+  "sk": "Disky"
+ },
+ "note": {
+  "en": "How full each drive is",
+  "sk": "Ako sú zaplnené jednotlivé disky"
+ },
+ "icon": "hard-drive",
+ "click": "files",
+ "sizes": {
+  "small": {
+   "column": [
+    {
+     "ring": "disks.list.0.used",
+     "color": "yellow",
+     "thick": 9,
+     "grow": 1,
+     "inside": {
       "column": [
+       {
+        "text": "{disks.list.0.used|percent} %",
+        "size": 17,
+        "weight": 700,
+        "align": "center"
+       },
+       {
+        "text": "{disks.list.0.letter}",
+        "size": 11,
+        "weight": 600,
+        "color": "secondary",
+        "align": "center"
+       }
+      ]
+     }
+    },
+    {
+     "text": {
+      "en": "{disks.list.0.free|bytes} free",
+      "sk": "voľných {disks.list.0.free|bytes}"
+     },
+     "size": 11.5,
+     "weight": 500,
+     "color": "secondary",
+     "align": "center"
+    }
+   ],
+   "align": "center",
+   "gap": 6
+  },
+  "medium": {
+   "column": [
+    {
+     "column": [
+      {
+       "row": [
         {
-          "ring": "disks.list.0.used",
-          "color": "yellow",
-          "thick": 9,
-          "grow": 1,
-          "inside": {
-            "column": [
-              {"text": "{disks.list.0.used|percent} %", "size": 17, "weight": 600, "align": "center"},
-              {"text": "{disks.list.0.letter}", "size": 11, "weight": 600, "color": "secondary", "align": "center"}
-            ]
-          }
+         "icon": "hard-drive",
+         "size": 22,
+         "color": "shade-85",
+         "width": 24
         },
         {
-          "text": {"en": "{disks.list.0.free|bytes} free", "sk": "voľných {disks.list.0.free|bytes}"},
-          "size": 11.5,
-          "weight": 500,
-          "color": "secondary",
-          "align": "center"
-        }
-      ],
-      "align": "center",
-      "gap": 6
-    },
-    "medium": {
-      "column": [
-        {
-          "row": [
-            {"icon": "hard-drive", "size": 18, "color": "secondary"},
+         "column": [
+          {
+           "row": [
             {
-              "column": [
-                {
-                  "row": [
-                    {"text": "{item.name}", "size": 12.5, "weight": 600},
-                    {"space": true},
-                    {"text": {"en": "{item.free|bytes} free", "sk": "voľných {item.free|bytes}"}, "size": 11.5, "weight": 500, "color": "secondary"}
-                  ],
-                  "gap": 8
-                },
-                {"bar": "item.used", "thick": 6, "color": "yellow"}
-              ],
-              "gap": 4,
-              "grow": 1
-            }
-          ],
-          "gap": 10,
-          "height": 30
-        }
-      ],
-      "each": "disks.list",
-      "take": 3,
-      "gap": 14,
-      "valign": "center"
-    },
-    "large": {
-      "column": [
-        {"text": {"en": "Disks", "sk": "Disky"}, "size": 14, "weight": 700},
-        {
-          "column": [
+             "text": "{item.name}",
+             "size": 13,
+             "weight": 600,
+             "grow": 1
+            },
             {
-              "row": [
-                {"icon": "hard-drive", "size": 18, "color": "secondary"},
-                {
-                  "column": [
-                    {
-                      "row": [
-                        {"text": "{item.name}", "size": 12.5, "weight": 600},
-                        {"space": true},
-                        {
-                          "text": {"en": "{item.free|bytes} free", "sk": "voľných {item.free|bytes}"},
-                          "size": 11.5,
-                          "weight": 500,
-                          "color": "secondary"
-                        }
-                      ],
-                      "gap": 8
-                    },
-                    {"bar": "item.used", "thick": 6, "color": "yellow"}
-                  ],
-                  "gap": 4,
-                  "grow": 1
-                }
-              ],
-              "gap": 10,
-              "height": 30
+             "text": {
+              "en": "{item.free|bytes} free",
+              "sk": "voľných {item.free|bytes}"
+             },
+             "size": 11.5,
+             "weight": 500,
+             "color": "secondary",
+             "align": "right"
             }
-          ],
-          "each": "disks.list",
-          "take": 6,
-          "gap": 14
+           ],
+           "gap": 8
+          },
+          {
+           "bar": "item.used",
+           "thick": 6,
+           "color": "yellow"
+          }
+         ],
+         "gap": 5,
+         "grow": 1
         }
-      ],
-      "gap": 14
+       ],
+       "gap": 11,
+       "height": 32
+      }
+     ],
+     "each": "disks.list",
+     "take": 3,
+     "gap": 12,
+     "grow": 1,
+     "valign": "center"
     }
+   ]
+  },
+  "large": {
+   "column": [
+    {
+     "text": {
+      "en": "Disks",
+      "sk": "Disky"
+     },
+     "size": 15,
+     "weight": 700,
+     "color": "yellow",
+     "height": 22
+    },
+    {
+     "column": [
+      {
+       "row": [
+        {
+         "icon": "hard-drive",
+         "size": 22,
+         "color": "shade-85",
+         "width": 24
+        },
+        {
+         "column": [
+          {
+           "row": [
+            {
+             "text": "{item.name}",
+             "size": 13,
+             "weight": 600,
+             "grow": 1
+            },
+            {
+             "text": {
+              "en": "{item.free|bytes} free",
+              "sk": "voľných {item.free|bytes}"
+             },
+             "size": 11.5,
+             "weight": 500,
+             "color": "secondary",
+             "align": "right"
+            }
+           ],
+           "gap": 8
+          },
+          {
+           "bar": "item.used",
+           "thick": 6,
+           "color": "yellow"
+          }
+         ],
+         "gap": 5,
+         "grow": 1
+        }
+       ],
+       "gap": 11,
+       "height": 32
+      }
+     ],
+     "each": "disks.list",
+     "take": 6,
+     "gap": 14
+    }
+   ],
+   "gap": 14
   }
+ }
 }

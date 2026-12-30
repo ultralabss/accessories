@@ -1,164 +1,778 @@
 {
-  "format": 1,
-  "id": "weather",
-  "name": {"en": "Weather", "sk": "Počasie"},
-  "note": {"en": "Now, the next hours and the week", "sk": "Teraz, najbližšie hodiny a celý týždeň"},
-  "icon": "cloud-sun",
-  "click": "weather",
-  "sizes": {
-    "small": {
-      "stack": [
+ "format": 1,
+ "id": "weather",
+ "name": {
+  "en": "Weather",
+  "sk": "Počasie"
+ },
+ "note": {
+  "en": "Now, the next hours and days",
+  "sk": "Teraz, najbližšie hodiny a dni"
+ },
+ "icon": "cloud-sun",
+ "click": "weather",
+ "back": {
+  "color": "{weather.sky|or:#343c4a}",
+  "strength": 0.93
+ },
+ "sizes": {
+  "small": {
+   "stack": [
+    {
+     "column": [
+      {
+       "row": [
         {
-          "column": [
-            {"text": "{weather.temp|round}°", "size": 44, "weight": 300, "height": 50},
-            {"space": true},
-            {"icon": "{weather.icon}", "size": 22, "height": 28},
-            {"text": "{weather.text}", "size": 13, "weight": 600},
-            {"text": "↑ {weather.high|round}°   ↓ {weather.low|round}°", "size": 12, "weight": 500, "color": "secondary"}
-          ],
-          "when": "weather.ready"
+         "text": "{weather.place}",
+         "size": 13.5,
+         "weight": 600,
+         "when": "weather.place"
         },
         {
-          "column": [
-            {"icon": "cloud-sun", "size": 24, "color": "secondary"},
-            {"space": true},
-            {
-              "text": {"en": "{weather.note|or:Loading the forecast…}", "sk": "{weather.note|or:Načítavam predpoveď…}"},
-              "size": 12.5,
-              "weight": 500,
-              "color": "secondary",
-              "lines": 4
-            }
-          ],
-          "when": "weather.ready|not"
+         "text": {
+          "en": "Weather",
+          "sk": "Počasie"
+         },
+         "size": 13.5,
+         "weight": 600,
+         "when": "weather.place|not"
+        },
+        {
+         "icon": "navigation",
+         "size": 9.180000000000001,
+         "full": true,
+         "when": "weather.place"
         }
-      ]
+       ],
+       "gap": 4,
+       "height": 18
+      },
+      {
+       "text": "{weather.temp|round}°",
+       "size": 42,
+       "weight": 300,
+       "height": 48
+      },
+      {
+       "space": true
+      },
+      {
+       "icon": "{weather.icon}",
+       "size": 20,
+       "full": true,
+       "height": 24,
+       "align": "left"
+      },
+      {
+       "text": "{weather.text}",
+       "size": 12.5,
+       "weight": 600
+      },
+      {
+       "text": {
+        "en": "H:{weather.high|round}° L:{weather.low|round}°",
+        "sk": "↑{weather.high|round}° ↓{weather.low|round}°"
+       },
+       "size": 12.5,
+       "weight": 600
+      }
+     ],
+     "when": "weather.ready"
     },
-    "medium": {
-      "stack": [
-        {
-          "column": [
-            {
-              "row": [
-                {"column": [{"text": "{weather.temp|round}°", "size": 42, "weight": 300, "height": 46}], "grow": 1},
-                {
-                  "column": [
-                    {"row": [{"icon": "{weather.icon}", "size": 22}], "align": "right", "height": 26},
-                    {"text": "{weather.text}", "size": 13, "weight": 600, "align": "right"},
-                    {"text": "↑ {weather.high|round}°   ↓ {weather.low|round}°", "size": 12, "weight": 500, "color": "secondary", "align": "right"}
-                  ],
-                  "grow": 2
-                }
-              ],
-              "valign": "top"
-            },
-            {"space": true},
-            {
-              "row": [
-                {
-                  "column": [
-                    {"text": "{item.name}", "size": 11, "weight": 500, "color": "secondary", "align": "center"},
-                    {"icon": "{item.icon}", "size": 18, "align": "center"},
-                    {"text": "{item.temp|round}°", "size": 13, "weight": 600, "align": "center"}
-                  ],
-                  "gap": 5,
-                  "grow": 1
-                }
-              ],
-              "each": "weather.hours",
-              "take": 6
-            }
-          ],
-          "when": "weather.ready"
-        },
-        {
-          "column": [
-            {"icon": "cloud-sun", "size": 24, "color": "secondary"},
-            {"space": true},
-            {
-              "text": {"en": "{weather.note|or:Loading the forecast…}", "sk": "{weather.note|or:Načítavam predpoveď…}"},
-              "size": 12.5,
-              "weight": 500,
-              "color": "secondary",
-              "lines": 3
-            }
-          ],
-          "when": "weather.ready|not"
-        }
-      ]
-    },
-    "large": {
-      "stack": [
-        {
-          "column": [
-            {
-              "row": [
-                {"column": [{"text": "{weather.temp|round}°", "size": 42, "weight": 300, "height": 46}], "grow": 1},
-                {
-                  "column": [
-                    {"row": [{"icon": "{weather.icon}", "size": 22}], "align": "right", "height": 26},
-                    {"text": "{weather.text}", "size": 13, "weight": 600, "align": "right"},
-                    {"text": "↑ {weather.high|round}°   ↓ {weather.low|round}°", "size": 12, "weight": 500, "color": "secondary", "align": "right"}
-                  ],
-                  "grow": 2
-                }
-              ],
-              "valign": "top"
-            },
-            {"fill": "track", "height": 1, "space": true},
-            {
-              "row": [
-                {
-                  "column": [
-                    {"text": "{item.name}", "size": 11, "weight": 500, "color": "secondary", "align": "center"},
-                    {"icon": "{item.icon}", "size": 18, "align": "center"},
-                    {"text": "{item.temp|round}°", "size": 13, "weight": 600, "align": "center"}
-                  ],
-                  "gap": 5,
-                  "grow": 1
-                }
-              ],
-              "each": "weather.hours",
-              "take": 6
-            },
-            {"fill": "track", "height": 1, "space": true},
-            {
-              "column": [
-                {
-                  "row": [
-                    {"text": "{item.name}", "size": 13, "weight": 600, "width": 44},
-                    {"icon": "{item.icon}", "size": 17, "width": 30},
-                    {"text": "{item.low|round}°", "size": 12.5, "weight": 500, "color": "secondary", "width": 34, "align": "right"},
-                    {"bar": "item.to", "from": "item.from", "thick": 5, "color": "blue", "grow": 1},
-                    {"text": "{item.high|round}°", "size": 12.5, "weight": 600, "width": 30, "align": "right"}
-                  ],
-                  "gap": 6,
-                  "grow": 1
-                }
-              ],
-              "each": "weather.days",
-              "take": 5,
-              "grow": 1
-            }
-          ],
-          "gap": 10,
-          "when": "weather.ready"
-        },
-        {
-          "column": [
-            {"icon": "cloud-sun", "size": 24, "color": "secondary"},
-            {"space": true},
-            {
-              "text": {"en": "{weather.note|or:Loading the forecast…}", "sk": "{weather.note|or:Načítavam predpoveď…}"},
-              "size": 12.5,
-              "weight": 500,
-              "color": "secondary",
-              "lines": 4
-            }
-          ],
-          "when": "weather.ready|not"
-        }
-      ]
+    {
+     "column": [
+      {
+       "icon": "cloud-sun",
+       "size": 26,
+       "full": true
+      },
+      {
+       "space": true
+      },
+      {
+       "text": {
+        "en": "{weather.note|or:Loading the forecast…}",
+        "sk": "{weather.note|or:Načítavam predpoveď…}"
+       },
+       "size": 12.5,
+       "weight": 500,
+       "color": "secondary",
+       "lines": 4
+      }
+     ],
+     "when": "weather.ready|not"
     }
+   ]
+  },
+  "medium": {
+   "stack": [
+    {
+     "column": [
+      {
+       "row": [
+        {
+         "column": [
+          {
+           "row": [
+            {
+             "text": "{weather.place}",
+             "size": 14.5,
+             "weight": 600,
+             "when": "weather.place"
+            },
+            {
+             "text": {
+              "en": "Weather",
+              "sk": "Počasie"
+             },
+             "size": 14.5,
+             "weight": 600,
+             "when": "weather.place|not"
+            },
+            {
+             "icon": "navigation",
+             "size": 9.860000000000001,
+             "full": true,
+             "when": "weather.place"
+            }
+           ],
+           "gap": 4,
+           "height": 20
+          },
+          {
+           "text": "{weather.temp|round}°",
+           "size": 42,
+           "weight": 300,
+           "height": 46
+          }
+         ],
+         "grow": 1
+        },
+        {
+         "column": [
+          {
+           "row": [
+            {
+             "icon": "{weather.icon}",
+             "size": 22,
+             "full": true
+            }
+           ],
+           "align": "right",
+           "height": 24
+          },
+          {
+           "text": "{weather.text}",
+           "size": 13,
+           "weight": 600,
+           "align": "right"
+          },
+          {
+           "text": {
+            "en": "H:{weather.high|round}° L:{weather.low|round}°",
+            "sk": "↑{weather.high|round}° ↓{weather.low|round}°"
+           },
+           "size": 13,
+           "weight": 600,
+           "align": "right"
+          }
+         ],
+         "width": 140
+        }
+       ],
+       "valign": "top",
+       "height": 66
+      },
+      {
+       "space": true
+      },
+      {
+       "row": [
+        {
+         "column": [
+          {
+           "text": "{weather.hours.1.name}",
+           "size": 11,
+           "weight": 600,
+           "color": "shade-78",
+           "align": "center"
+          },
+          {
+           "icon": "{weather.hours.1.icon}",
+           "size": 22,
+           "full": true,
+           "align": "center"
+          },
+          {
+           "text": "{weather.hours.1.temp|round}°",
+           "size": 13,
+           "weight": 700,
+           "align": "center"
+          }
+         ],
+         "gap": 1,
+         "width": 30,
+         "when": "weather.hours.1.name"
+        },
+        {
+         "space": true
+        },
+        {
+         "column": [
+          {
+           "text": "{weather.hours.2.name}",
+           "size": 11,
+           "weight": 600,
+           "color": "shade-78",
+           "align": "center"
+          },
+          {
+           "icon": "{weather.hours.2.icon}",
+           "size": 22,
+           "full": true,
+           "align": "center"
+          },
+          {
+           "text": "{weather.hours.2.temp|round}°",
+           "size": 13,
+           "weight": 700,
+           "align": "center"
+          }
+         ],
+         "gap": 1,
+         "width": 30,
+         "when": "weather.hours.2.name"
+        },
+        {
+         "space": true
+        },
+        {
+         "column": [
+          {
+           "text": "{weather.hours.3.name}",
+           "size": 11,
+           "weight": 600,
+           "color": "shade-78",
+           "align": "center"
+          },
+          {
+           "icon": "{weather.hours.3.icon}",
+           "size": 22,
+           "full": true,
+           "align": "center"
+          },
+          {
+           "text": "{weather.hours.3.temp|round}°",
+           "size": 13,
+           "weight": 700,
+           "align": "center"
+          }
+         ],
+         "gap": 1,
+         "width": 30,
+         "when": "weather.hours.3.name"
+        },
+        {
+         "space": true
+        },
+        {
+         "column": [
+          {
+           "text": "{weather.hours.4.name}",
+           "size": 11,
+           "weight": 600,
+           "color": "shade-78",
+           "align": "center"
+          },
+          {
+           "icon": "{weather.hours.4.icon}",
+           "size": 22,
+           "full": true,
+           "align": "center"
+          },
+          {
+           "text": "{weather.hours.4.temp|round}°",
+           "size": 13,
+           "weight": 700,
+           "align": "center"
+          }
+         ],
+         "gap": 1,
+         "width": 30,
+         "when": "weather.hours.4.name"
+        },
+        {
+         "space": true
+        },
+        {
+         "column": [
+          {
+           "text": "{weather.hours.5.name}",
+           "size": 11,
+           "weight": 600,
+           "color": "shade-78",
+           "align": "center"
+          },
+          {
+           "icon": "{weather.hours.5.icon}",
+           "size": 22,
+           "full": true,
+           "align": "center"
+          },
+          {
+           "text": "{weather.hours.5.temp|round}°",
+           "size": 13,
+           "weight": 700,
+           "align": "center"
+          }
+         ],
+         "gap": 1,
+         "width": 30,
+         "when": "weather.hours.5.name"
+        },
+        {
+         "space": true
+        },
+        {
+         "column": [
+          {
+           "text": "{weather.hours.6.name}",
+           "size": 11,
+           "weight": 600,
+           "color": "shade-78",
+           "align": "center"
+          },
+          {
+           "icon": "{weather.hours.6.icon}",
+           "size": 22,
+           "full": true,
+           "align": "center"
+          },
+          {
+           "text": "{weather.hours.6.temp|round}°",
+           "size": 13,
+           "weight": 700,
+           "align": "center"
+          }
+         ],
+         "gap": 1,
+         "width": 30,
+         "when": "weather.hours.6.name"
+        }
+       ]
+      }
+     ],
+     "when": "weather.ready"
+    },
+    {
+     "column": [
+      {
+       "icon": "cloud-sun",
+       "size": 26,
+       "full": true
+      },
+      {
+       "space": true
+      },
+      {
+       "text": {
+        "en": "{weather.note|or:Loading the forecast…}",
+        "sk": "{weather.note|or:Načítavam predpoveď…}"
+       },
+       "size": 12.5,
+       "weight": 500,
+       "color": "secondary",
+       "lines": 3
+      }
+     ],
+     "when": "weather.ready|not"
+    }
+   ]
+  },
+  "large": {
+   "stack": [
+    {
+     "column": [
+      {
+       "row": [
+        {
+         "column": [
+          {
+           "row": [
+            {
+             "text": "{weather.place}",
+             "size": 14.5,
+             "weight": 600,
+             "when": "weather.place"
+            },
+            {
+             "text": {
+              "en": "Weather",
+              "sk": "Počasie"
+             },
+             "size": 14.5,
+             "weight": 600,
+             "when": "weather.place|not"
+            },
+            {
+             "icon": "navigation",
+             "size": 9.860000000000001,
+             "full": true,
+             "when": "weather.place"
+            }
+           ],
+           "gap": 4,
+           "height": 20
+          },
+          {
+           "text": "{weather.temp|round}°",
+           "size": 42,
+           "weight": 300,
+           "height": 46
+          }
+         ],
+         "grow": 1
+        },
+        {
+         "column": [
+          {
+           "row": [
+            {
+             "icon": "{weather.icon}",
+             "size": 22,
+             "full": true
+            }
+           ],
+           "align": "right",
+           "height": 24
+          },
+          {
+           "text": "{weather.text}",
+           "size": 13,
+           "weight": 600,
+           "align": "right"
+          },
+          {
+           "text": {
+            "en": "H:{weather.high|round}° L:{weather.low|round}°",
+            "sk": "↑{weather.high|round}° ↓{weather.low|round}°"
+           },
+           "size": 13,
+           "weight": 600,
+           "align": "right"
+          }
+         ],
+         "width": 140
+        }
+       ],
+       "valign": "top",
+       "height": 66
+      },
+      {
+       "space": true,
+       "height": 14
+      },
+      {
+       "fill": "shade-32",
+       "height": 1,
+       "space": true
+      },
+      {
+       "row": [
+        {
+         "icon": "umbrella",
+         "size": 13,
+         "color": "shade-85",
+         "full": true
+        },
+        {
+         "text": "{weather.rain}",
+         "size": 13,
+         "weight": 500,
+         "color": "shade-92",
+         "grow": 1
+        }
+       ],
+       "gap": 9,
+       "height": 28
+      },
+      {
+       "fill": "shade-32",
+       "height": 1,
+       "space": true
+      },
+      {
+       "space": true,
+       "height": 9
+      },
+      {
+       "row": [
+        {
+         "column": [
+          {
+           "text": "{weather.hours.1.name}",
+           "size": 11,
+           "weight": 600,
+           "color": "shade-78",
+           "align": "center"
+          },
+          {
+           "icon": "{weather.hours.1.icon}",
+           "size": 22,
+           "full": true,
+           "align": "center"
+          },
+          {
+           "text": "{weather.hours.1.temp|round}°",
+           "size": 13,
+           "weight": 700,
+           "align": "center"
+          }
+         ],
+         "gap": 7,
+         "width": 30,
+         "when": "weather.hours.1.name"
+        },
+        {
+         "space": true
+        },
+        {
+         "column": [
+          {
+           "text": "{weather.hours.2.name}",
+           "size": 11,
+           "weight": 600,
+           "color": "shade-78",
+           "align": "center"
+          },
+          {
+           "icon": "{weather.hours.2.icon}",
+           "size": 22,
+           "full": true,
+           "align": "center"
+          },
+          {
+           "text": "{weather.hours.2.temp|round}°",
+           "size": 13,
+           "weight": 700,
+           "align": "center"
+          }
+         ],
+         "gap": 7,
+         "width": 30,
+         "when": "weather.hours.2.name"
+        },
+        {
+         "space": true
+        },
+        {
+         "column": [
+          {
+           "text": "{weather.hours.3.name}",
+           "size": 11,
+           "weight": 600,
+           "color": "shade-78",
+           "align": "center"
+          },
+          {
+           "icon": "{weather.hours.3.icon}",
+           "size": 22,
+           "full": true,
+           "align": "center"
+          },
+          {
+           "text": "{weather.hours.3.temp|round}°",
+           "size": 13,
+           "weight": 700,
+           "align": "center"
+          }
+         ],
+         "gap": 7,
+         "width": 30,
+         "when": "weather.hours.3.name"
+        },
+        {
+         "space": true
+        },
+        {
+         "column": [
+          {
+           "text": "{weather.hours.4.name}",
+           "size": 11,
+           "weight": 600,
+           "color": "shade-78",
+           "align": "center"
+          },
+          {
+           "icon": "{weather.hours.4.icon}",
+           "size": 22,
+           "full": true,
+           "align": "center"
+          },
+          {
+           "text": "{weather.hours.4.temp|round}°",
+           "size": 13,
+           "weight": 700,
+           "align": "center"
+          }
+         ],
+         "gap": 7,
+         "width": 30,
+         "when": "weather.hours.4.name"
+        },
+        {
+         "space": true
+        },
+        {
+         "column": [
+          {
+           "text": "{weather.hours.5.name}",
+           "size": 11,
+           "weight": 600,
+           "color": "shade-78",
+           "align": "center"
+          },
+          {
+           "icon": "{weather.hours.5.icon}",
+           "size": 22,
+           "full": true,
+           "align": "center"
+          },
+          {
+           "text": "{weather.hours.5.temp|round}°",
+           "size": 13,
+           "weight": 700,
+           "align": "center"
+          }
+         ],
+         "gap": 7,
+         "width": 30,
+         "when": "weather.hours.5.name"
+        },
+        {
+         "space": true
+        },
+        {
+         "column": [
+          {
+           "text": "{weather.hours.6.name}",
+           "size": 11,
+           "weight": 600,
+           "color": "shade-78",
+           "align": "center"
+          },
+          {
+           "icon": "{weather.hours.6.icon}",
+           "size": 22,
+           "full": true,
+           "align": "center"
+          },
+          {
+           "text": "{weather.hours.6.temp|round}°",
+           "size": 13,
+           "weight": 700,
+           "align": "center"
+          }
+         ],
+         "gap": 7,
+         "width": 30,
+         "when": "weather.hours.6.name"
+        }
+       ]
+      },
+      {
+       "space": true,
+       "height": 11
+      },
+      {
+       "fill": "shade-32",
+       "height": 1,
+       "space": true
+      },
+      {
+       "space": true,
+       "height": 6
+      },
+      {
+       "column": [
+        {
+         "row": [
+          {
+           "text": "{item.name}",
+           "size": 13,
+           "weight": 700,
+           "width": 36
+          },
+          {
+           "icon": "{item.icon}",
+           "size": 22,
+           "full": true,
+           "width": 44,
+           "align": "center"
+          },
+          {
+           "text": "{item.low|round}°",
+           "size": 13,
+           "weight": 600,
+           "color": "shade-42",
+           "width": 34,
+           "align": "right"
+          },
+          {
+           "space": true,
+           "height": 1,
+           "width": 9
+          },
+          {
+           "bar": "item.to",
+           "from": "item.from",
+           "thick": 4,
+           "color": "#74c8e4",
+           "grow": 1
+          },
+          {
+           "text": "{item.high|round}°",
+           "size": 13,
+           "weight": 700,
+           "width": 34,
+           "align": "right"
+          }
+         ],
+         "grow": 1
+        }
+       ],
+       "each": "weather.days",
+       "skip": 1,
+       "take": 4,
+       "grow": 1
+      }
+     ],
+     "when": "weather.ready"
+    },
+    {
+     "column": [
+      {
+       "icon": "cloud-sun",
+       "size": 26,
+       "full": true
+      },
+      {
+       "space": true
+      },
+      {
+       "text": {
+        "en": "{weather.note|or:Loading the forecast…}",
+        "sk": "{weather.note|or:Načítavam predpoveď…}"
+       },
+       "size": 12.5,
+       "weight": 500,
+       "color": "secondary",
+       "lines": 4
+      }
+     ],
+     "when": "weather.ready|not"
+    }
+   ]
   }
+ }
 }

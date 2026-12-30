@@ -67,13 +67,55 @@ pub fn read(json: &[u8], now: i64, local: impl Fn(i64) -> i64, describe: impl Fn
             let (a, b) = span(l);
             // The weather around noon stands for the day.
             let noon = l.iter().min_by_key(|s| (s.at.rem_euclid(86_400) - 43_200).abs())?;
-            Some(json!({"name": short(*d), "icon": icon(&noon.symbol), "low": a, "high": b, "from": (a - low) / wide, "to": (b - low) / wide}))
+            Some(json!({"name": short(*d), "icon": icon(&noon.symbol), "low": a, "high": b, "from": (a - low) / wide, "to": (b - low) / wide, "rain": l.iter().map(|s| s.rain).sum::<f64>(), "text": describe(&noon.symbol).1}))
         })
         .collect::<Option<_>>()?;
-    let hours: Vec<_> = all[from..].iter().filter(|s| s.hourly).take(24).enumerate().map(|(n, s)| json!({"name": if n == 0 { if sk { "Teraz" } else { "Now" }.to_string() } else { format!("{}:00", s.at.rem_euclid(86_400) / 3600) }, "icon": icon(&s.symbol), "temp": s.temp, "rain": s.rain})).collect();
+    let hours: Vec<_> = all[from..].iter().filter(|s| s.hourly).take(24).enumerate().map(|(n, s)| json!({"name": if n == 0 { if sk { "Teraz" } else { "Now" }.to_string() } else { format!("{:02}", s.at.rem_euclid(86_400) / 3600) }, "icon": icon(&s.symbol), "temp": s.temp, "rain": s.rain})).collect();
     let (picture, words) = describe(&first.symbol);
+    // The next wet hours, or the next wet day, in the words of the day.
+    let wet = |s: &Step| if s.symbol.contains("snow") { 1 } else { 0 };
+    let words_of = |k: usize| if sk { ["Dážď", "Sneženie"][k] } else { ["Rain", "Snow"][k] };
+    let soon = all[from..].iter().take_while(|s| s.at < now + 12 * 3600).find(|s| s.rain >= 0.1);
+    let millimetres = |v: f64| if sk { format!("{v:.1} mm").replace('.', ",") } else { format!("{v:.1} mm") };
+    let rain = match soon {
+        Some(s) if s.at <= now => {
+            let end = all[from..].iter().find(|s| s.rain < 0.1 && s.hourly);
+            let k = words_of(wet(s));
+            match end {
+                Some(e) => format!("{k} {} {:02}:00", if sk { "do" } else { "until" }, e.at.rem_euclid(86_400) / 3600),
+                None => format!("{k}, {}", millimetres(days.first()?.1.iter().map(|s| s.rain).sum())),
+            }
+        }
+        Some(s) => format!("{} {} {:02}:00", words_of(wet(s)), if sk { "od" } else { "from" }, s.at.rem_euclid(86_400) / 3600),
+        None => days
+            .iter()
+            .skip(1)
+            .map(|(d, l)| (*d, l.iter().map(|s| s.rain).sum::<f64>(), l.iter().find(|s| s.rain >= 0.1)))
+            .find(|(_, mm, _)| *mm >= 0.5)
+            .map_or_else(
+                || if sk { "Najbližšie dni bez zrážok" } else { "Dry for the next days" }.into(),
+                |(d, mm, s)| {
+                    let k = words_of(s.map_or(0, |s| wet(s)));
+                    let day = match (d - today, sk) {
+                        (1, true) => "zajtra".into(),
+                        (1, false) => "tomorrow".into(),
+                        (_, true) => crate::data::date(d, "dddd", true).to_lowercase(),
+                        _ => crate::data::date(d, "dddd", false),
+                    };
+                    format!("{k} {day}, {}", millimetres(mm))
+                },
+            ),
+    };
+    // The colour of the sky, dark enough for white writing.
+    let sky = match picture.as_str() {
+        "sun" | "sun-dim" => "#2f6cab",
+        "moon" => "#1f2747",
+        "cloud-sun" => "#3d5f88",
+        "cloud-moon" => "#2a3350",
+        _ => "#343c4a",
+    };
     let (a, b) = span(&days.first()?.1);
-    Some(json!({"ready": true, "temp": first.temp, "icon": picture, "text": words, "wind": first.wind * 3.6, "humidity": first.wet / 100.0, "low": a, "high": b, "hours": hours, "days": list}))
+    Some(json!({"ready": true, "temp": first.temp, "icon": picture, "text": words, "wind": first.wind * 3.6, "humidity": first.wet / 100.0, "low": a, "high": b, "hours": hours, "days": list, "rain": rain, "sky": sky}))
 }
 
 #[cfg(test)]
@@ -93,7 +135,7 @@ mod tests {
             .collect();
         let j = json!({"properties": {"timeseries": steps}}).to_string();
         let v = read(j.as_bytes(), t0 + 5 * 3600 + 600, |t| t + 3600, |s| (s.into(), "Zamračené".into()), true).unwrap();
-        assert_eq!((v["temp"].as_f64(), v["wind"].as_f64(), v["hours"][1]["name"].as_str()), (Some(0.5), Some(36.0), Some("7:00")));
+        assert_eq!((v["temp"].as_f64(), v["wind"].as_f64(), v["hours"][1]["name"].as_str()), (Some(0.5), Some(36.0), Some("07")));
         assert_eq!((v["days"][0]["name"].as_str(), v["days"][1]["name"].as_str()), (Some("Dnes"), Some("Št")));
         // Our midnight is an hour before that of the forecast.
         assert_eq!((v["days"][0]["high"].as_f64(), v["days"][1]["low"].as_f64()), (Some(2.2), Some(2.3)));

@@ -223,6 +223,15 @@ fn publish(r: &Reading) {
     }
 }
 
+/// For the widgets, which show the batteries of everything that is connected.
+fn tell(all: &[Device]) {
+    let line = |d: &Device| format!("{}\t{}\t{}\t{}\n", format!("{:?}", d.kind).to_lowercase(), d.level.0, d.level.1 as u8, d.name.replace(['\t', '\n', '\r'], " "));
+    let (path, tmp) = (crate::data_dir().join("devices.txt"), crate::data_dir().join("devices.txt.new"));
+    if let Err(e) = std::fs::write(&tmp, all.iter().map(line).collect::<String>()).and_then(|_| std::fs::rename(&tmp, path)) {
+        crate::log(&format!("devices.txt: {e}"));
+    }
+}
+
 /// Posts `msg` whenever the value changes; wparam is read by `unpack`.
 pub fn start(hwnd: HWND, msg: u32) {
     let hwnd = hwnd.0 as isize;
@@ -230,6 +239,8 @@ pub fn start(hwnd: HWND, msg: u32) {
         // For the Bluetooth listener.
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
         let mut last = Reading::default();
+        // What an earlier run left there is out of date.
+        tell(&[]);
         let (mut listener, mut link) = (None, None);
         loop {
             let new = if ENABLED.load(Ordering::Relaxed) { read(&mut listener, &mut link) } else { Reading { state: "disabled", note: "off".into(), ..Default::default() } };
@@ -237,6 +248,7 @@ pub fn start(hwnd: HWND, msg: u32) {
                 crate::log(&format!("headset: {}", new.note));
             }
             if new.level != last.level || new.devices != last.devices {
+                tell(&new.devices);
                 *DEVICES.lock().unwrap() = new.devices.clone();
                 let w = new.level.map_or(0, |(p, c)| 0x10000 | (c as usize) << 8 | p as usize);
                 let _ = unsafe { PostMessageW(Some(HWND(hwnd as _)), msg, WPARAM(w), LPARAM(0)) };

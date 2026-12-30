@@ -23,7 +23,6 @@ pub fn run(dir: &str) -> Result<()> {
     let (cw, ch) = studio.canvas();
     for (back, sk) in [("dark", true), ("light", false)] {
         let (w, h, wall) = decode_pixels(&std::fs::read(format!("{dir}/{back}.png")).expect("background"), None)?;
-        let light = (back == "light") as u8 as f32;
         let data = sample::data(sk);
         // Two pages of five widgets, each with its three sizes in a column pair.
         for (page, defs) in defs::all(sk).chunks(5).enumerate() {
@@ -38,9 +37,10 @@ pub fn run(dir: &str) -> Result<()> {
                         row.copy_from_slice(&wall[from..from + cw as usize * 4]);
                     }
                     let glass = page == 0 || back == "light";
-                    let p = studio.plate(Some(&part), z.dips(), 1.0, glass, light * glass as u8 as f32)?;
+                    let b = crate::paint::back(d, (&data, &options), sk);
+                    let p = studio.plate(Some(&part), z.dips(), 1.0, glass, b)?;
                     let ops = studio.ops(d, z, (&data, &options), sk);
-                    let px = studio.finish(&p, &ops, z.dips(), z.dips(), 1.0, light * glass as u8 as f32, 1.0)?;
+                    let px = studio.finish(&p, &ops, z.dips(), z.dips(), 1.0, light_of(b), 1.0)?;
                     over(&mut out, w as usize, &px, p.w as usize, x, y);
                 }
             }

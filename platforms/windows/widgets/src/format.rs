@@ -12,8 +12,8 @@ const LETTERS: usize = 400;
 /// Repetitions of one template.
 pub const REPEAT: usize = 48;
 /// Everything a widget may read.
-pub const SOURCES: [&str; 6] = ["clock", "weather", "calendar", "system", "disks", "battery"];
-pub const ACTIONS: [&str; 6] = ["clock", "weather", "tasks", "network", "files", "power"];
+pub const SOURCES: [&str; 9] = ["clock", "weather", "calendar", "system", "disks", "battery", "devices", "screen", "reminders"];
+pub const ACTIONS: [&str; 7] = ["clock", "weather", "tasks", "network", "files", "power", "reminders"];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Size {
@@ -61,6 +61,8 @@ pub enum Tone {
     Green,
     Violet,
     Red,
+    /// The colour of the writing, this many percent of it.
+    Shade(u8),
     Rgb([u8; 3]),
 }
 pub fn tone(s: &str) -> Option<Tone> {
@@ -80,6 +82,7 @@ pub fn tone(s: &str) -> Option<Tone> {
         "green" => Green,
         "violet" => Violet,
         "red" => Red,
+        s if s.starts_with("shade-") => Shade(s[6..].parse().ok().filter(|n| *n <= 100)?),
         _ => {
             let h = s.strip_prefix('#').filter(|h| h.len() == 6 && h.is_ascii())?;
             let n = u32::from_str_radix(h, 16).ok()?;
@@ -111,16 +114,25 @@ pub struct Node {
     pub when: Option<Expr>,
     pub align: Option<Align>,
     pub valign: Option<Align>,
+    /// Reaches to the right edge of the widget, past its margin.
+    pub edge: bool,
 }
 #[derive(Clone, Debug)]
 pub enum Kind {
-    Group { axis: Axis, kids: Vec<Node>, gap: f32, each: Option<Each> },
+    Group { axis: Axis, kids: Vec<Node>, gap: f32, each: Option<Each>, side: bool },
     Text { text: Template, size: f32, weight: i32, color: Template, lines: usize },
-    Icon { name: Template, size: f32, color: Template },
+    /// `full`: not only its outline, and weather in its colours.
+    Icon { name: Template, size: f32, color: Template, full: bool },
+    /// A picture that a source gives out, such as the icon of a program.
+    Picture { key: Template, size: f32 },
+    /// Tall digits, as high as there is room.
+    Digits { text: Template, color: Template },
+    /// Sixty lines around the whole widget, `at` is the darkest one.
+    Ticks { at: Expr },
     Ring { value: Expr, color: Template, thick: f32, inside: Option<Box<Node>> },
     /// From one share to another.
     Bar { from: Option<Expr>, value: Expr, color: Template, thick: f32 },
-    Graph { lines: Vec<(Expr, Template)>, max: Option<Expr>, columns: bool },
+    Graph { lines: Vec<(Expr, Template)>, max: Option<Expr>, columns: bool, scale: Vec<Template>, times: Vec<(f32, Template)> },
     Watch { seconds: Expr, numbers: bool },
     Space,
 }
@@ -146,6 +158,8 @@ pub struct Def {
     pub click: Option<String>,
     pub switches: Vec<Switch>,
     pub sizes: Vec<(Size, Node)>,
+    /// A colour poured into the glass, and how much of it.
+    pub back: Option<(Template, f32)>,
 }
 
 type Res<T> = Result<T, String>;
@@ -224,7 +238,7 @@ impl Reader {
         let at = format!("{at}.{k}");
         let t = self.template(v, &at, item)?;
         match t.constant() {
-            Some(s) if tone(s).is_none() => bad(&at, format!("\"{s}\" is not a colour; use primary, secondary, faint, track, accent, on-accent, blue, orange, aqua, yellow, magenta, green, violet, red or #rrggbb")),
+            Some(s) if tone(s).is_none() => bad(&at, format!("\"{s}\" is not a colour; use primary, secondary, faint, track, accent, on-accent, blue, orange, aqua, yellow, magenta, green, violet, red, shade-1 to shade-100 or #rrggbb")),
             _ => Ok(t),
         }
     }
@@ -240,8 +254,8 @@ impl Reader {
     }
 
     fn node(&mut self, v: &Value, at: &str, depth: usize, item: bool) -> Res<Node> {
-        const COMMON: [&str; 9] = ["grow", "width", "height", "pad", "fill", "round", "when", "align", "valign"];
-        const KINDS: [&str; 10] = ["row", "column", "stack", "text", "icon", "ring", "bar", "graph", "clock", "space"];
+        const COMMON: [&str; 10] = ["grow", "width", "height", "pad", "fill", "round", "when", "align", "valign", "edge"];
+        const KINDS: [&str; 13] = ["row", "column", "stack", "text", "icon", "picture", "digits", "ring", "bar", "graph", "clock", "ticks", "space"];
         let m = object(v, at)?;
         self.nodes += 1;
         if self.nodes > NODES {
@@ -255,17 +269,20 @@ impl Reader {
             return bad(at, format!("needs exactly one of {}", KINDS.join(", ")));
         };
         let own: &[&str] = match kind {
-            "row" | "column" | "stack" => &["gap", "each", "skip", "take"],
+            "row" | "column" | "stack" => &["gap", "each", "skip", "take", "side"],
             "text" => &["size", "weight", "color", "lines"],
-            "icon" => &["size", "color"],
+            "icon" => &["size", "color", "full"],
+            "picture" => &["size"],
+            "digits" => &["color"],
             "ring" => &["color", "thick", "inside"],
             "bar" => &["from", "color", "thick"],
-            "graph" => &["color", "max", "columns"],
+            "graph" => &["color", "max", "columns", "scale", "times"],
             "clock" => &["seconds", "numbers"],
             _ => &[],
         };
         known(m, at, &[&[kind], own, &COMMON].concat())?;
         let here = &m[kind];
+        let yes = |k: &str| m.get(k) == Some(&Value::Bool(true));
         let down = format!("{at}.{kind}");
         let k = match kind {
             "row" | "column" | "stack" => {
@@ -287,7 +304,7 @@ impl Reader {
                 };
                 let inside = item || each.is_some();
                 let kids = list.iter().enumerate().map(|(n, v)| self.node(v, &format!("{down}[{n}]"), depth + 1, inside)).collect::<Res<_>>()?;
-                Kind::Group { axis, kids, gap: number(m, at, "gap", (0.0, 100.0), 0.0)?, each }
+                Kind::Group { axis, kids, gap: number(m, at, "gap", (0.0, 100.0), 0.0)?, each, side: yes("side") }
             }
             "text" => Kind::Text {
                 text: self.template(here, &down, item)?,
@@ -301,8 +318,11 @@ impl Reader {
                 if let Some(s) = name.constant().filter(|s| crate::names::find(s).is_none()) {
                     return bad(&down, format!("there is no icon \"{s}\"; there are {}", crate::names::all()));
                 }
-                Kind::Icon { name, size: number(m, at, "size", (8.0, 160.0), 18.0)?, color: self.color(m, "color", at, item, "primary")? }
+                Kind::Icon { name, size: number(m, at, "size", (8.0, 160.0), 18.0)?, color: self.color(m, "color", at, item, "primary")?, full: yes("full") }
             }
+            "picture" => Kind::Picture { key: self.template(here, &down, item)?, size: number(m, at, "size", (8.0, 160.0), 20.0)? },
+            "digits" => Kind::Digits { text: self.template(here, &down, item)?, color: self.color(m, "color", at, item, "primary")? },
+            "ticks" => Kind::Ticks { at: self.expr(here, &down, item)? },
             "ring" => Kind::Ring {
                 value: self.expr(here, &down, item)?,
                 color: self.color(m, "color", at, item, "accent")?,
@@ -334,11 +354,27 @@ impl Reader {
                     Value::Array(_) => return bad(&down, "holds one to four lines"),
                     v => vec![one(self, v, &down, m.get("color").unwrap_or(&"accent".into()))?],
                 };
-                Kind::Graph { lines, max: m.get("max").map(|v| self.expr(v, &format!("{at}.max"), item)).transpose()?, columns: m.get("columns") == Some(&Value::Bool(true)) }
+                let list = |k: &str| match m.get(k) {
+                    None => Ok(&[][..]),
+                    Some(Value::Array(l)) if l.len() <= 8 => Ok(&l[..]),
+                    _ => bad(at, format!("{k} must be a list of at most 8")),
+                };
+                let scale = list("scale")?.iter().enumerate().map(|(n, v)| self.template(v, &format!("{at}.scale[{n}]"), item)).collect::<Res<_>>()?;
+                let times = list("times")?
+                    .iter()
+                    .enumerate()
+                    .map(|(n, v)| {
+                        let at = format!("{at}.times[{n}]");
+                        let m = object(v, &at)?;
+                        known(m, &at, &["at", "text"])?;
+                        Ok((number(m, &at, "at", (0.0, 1.0), 0.0)?, self.template(m.get("text").unwrap_or(&Value::Null), &at, item)?))
+                    })
+                    .collect::<Res<_>>()?;
+                Kind::Graph { lines, max: m.get("max").map(|v| self.expr(v, &format!("{at}.max"), item)).transpose()?, columns: yes("columns"), scale, times }
             }
             "clock" => Kind::Watch {
                 seconds: m.get("seconds").map(|v| self.expr(v, &format!("{at}.seconds"), item)).transpose()?.unwrap_or(Expr::constant(false.into())),
-                numbers: m.get("numbers") == Some(&Value::Bool(true)),
+                numbers: yes("numbers"),
             },
             _ => Kind::Space,
         };
@@ -364,6 +400,7 @@ impl Reader {
             when: m.get("when").map(|v| self.expr(v, &format!("{at}.when"), item)).transpose()?,
             align: pick(m, at, "align", &[("left", -1), ("center", 0), ("right", 1)])?,
             valign: pick(m, at, "valign", &[("top", -1), ("center", 0), ("bottom", 1)])?,
+            edge: yes("edge"),
             kind: k,
         })
     }
@@ -377,7 +414,7 @@ impl Def {
         }
         let v: Value = serde_json::from_str(json).map_err(|e| format!("not valid JSON: {e}"))?;
         let m = object(&v, "widget")?;
-        known(m, "widget", &["format", "id", "name", "note", "icon", "click", "switches", "sizes"])?;
+        known(m, "widget", &["format", "id", "name", "note", "icon", "click", "switches", "sizes", "back"])?;
         if m.get("format").and_then(|f| f.as_u64()) != Some(FORMAT) {
             return bad("format", format!("must be {FORMAT}"));
         }
@@ -409,6 +446,14 @@ impl Def {
             return bad("switches", "at most 6");
         }
         r.switches = switches.iter().map(|s| s.key.clone()).collect();
+        let back = match m.get("back") {
+            None => None,
+            Some(v) => {
+                let m = object(v, "back")?;
+                known(m, "back", &["color", "strength"])?;
+                Some((r.color(m, "color", "back", false, "#000000")?, number(m, "back", "strength", (0.0, 1.0), 0.9)?))
+            }
+        };
         let all = object(m.get("sizes").unwrap_or(&Value::Null), "sizes")?;
         known(all, "sizes", &SIZES.map(|s| s.key()))?;
         let mut sizes = vec![];
@@ -421,7 +466,7 @@ impl Def {
         if sizes.is_empty() {
             return bad("sizes", "needs at least one of small, medium, large");
         }
-        Ok(Def { id, name, note, icon, click, switches, sizes })
+        Ok(Def { id, name, note, icon, click, switches, sizes, back })
     }
     pub fn node(&self, s: Size) -> Option<&Node> {
         self.sizes.iter().find(|z| z.0 == s).map(|z| &z.1)
@@ -431,6 +476,7 @@ impl Def {
     pub fn uses(&self, s: Size) -> BTreeSet<String> {
         let mut out = BTreeSet::new();
         if let Some(n) = self.node(s) {
+            self.back.iter().for_each(|b| out.extend(b.0.paths().iter().filter_map(|p| p.split('.').next()).filter(|p| SOURCES.contains(p)).map(String::from)));
             n.uses(&mut out);
         }
         out
@@ -448,6 +494,9 @@ impl Node {
             }
             Kind::Text { text, color, .. } => [text, color].iter().for_each(|t| add(t.paths())),
             Kind::Icon { name, color, .. } => [name, color].iter().for_each(|t| add(t.paths())),
+            Kind::Digits { text, color } => [text, color].iter().for_each(|t| add(t.paths())),
+            Kind::Picture { key, .. } => add(key.paths()),
+            Kind::Ticks { at } => add(at.paths()),
             Kind::Ring { value, color, inside, .. } => {
                 add(value.paths());
                 add(color.paths());
@@ -458,7 +507,8 @@ impl Node {
                 add(value.paths());
                 add(color.paths());
             }
-            Kind::Graph { lines, max, .. } => {
+            Kind::Graph { lines, max, scale, times, .. } => {
+                scale.iter().chain(times.iter().map(|t| &t.1)).for_each(|t| add(t.paths()));
                 max.iter().for_each(|e| add(e.paths()));
                 lines.iter().for_each(|l| add([l.0.paths(), l.1.paths()].concat()));
             }

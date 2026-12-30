@@ -2,6 +2,7 @@
 use crate::{
     controls::*,
     draw::*,
+    field::{Field, Look},
     format::{Def, Size, SIZES},
     layer::Pane,
     layout::build,
@@ -14,7 +15,10 @@ use serde_json::Value;
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 use windows::{
     core::Result,
-    Win32::Foundation::{HWND, POINT, RECT},
+    Win32::{
+        Foundation::{HWND, POINT, RECT},
+        Graphics::Direct2D::{Common::D2D_RECT_F, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE},
+    },
 };
 
 /// Around a panel, for its shadow.
@@ -31,6 +35,9 @@ pub enum Key {
     Switch(usize),
     Gallery,
     Remove,
+    /// The place to write a reminder, and a reminder.
+    Write,
+    Tick(u32),
 }
 
 fn inside(r: [f32; 4], p: (f32, f32)) -> bool {
@@ -164,8 +171,8 @@ impl Sheet {
 const SIDE: f32 = 190.0;
 const ROW: f32 = 34.0;
 /// How large the previews are.
-const K: f32 = 0.76;
-const GALLERY: (f32, f32) = (SIDE + 24.0 + 336.0 * K * 2.0 + 16.0 + 24.0, 424.0);
+const K: f32 = 1.0;
+const GALLERY: (f32, f32) = (SIDE + 24.0 + 336.0 * K * 2.0 + 16.0 + 24.0, 520.0);
 const TOP: f32 = 96.0;
 
 fn preview(s: Size) -> [f32; 4] {
@@ -291,11 +298,12 @@ impl Gallery {
             let (r, f) = (preview(s), self.sheet.feels.get(Key::Size(s)));
             let v = pressed(r, &f).within(k.view);
             k.i.view(v);
-            g.piece(r, CORNER * K, active(), 0.0, f.hover.x, a);
+            let back = paint::back(d, (&self.data, &options), self.sk);
+            g.piece(r, CORNER * K, back.0, back.1.max(0.8), f.hover.x * 0.6, a);
             let scope = crate::data::Scope { data: &self.data, options: &options, item: None, sk: self.sk };
             let ops = build(node, scope, s.dips(), &Widths(g, &self.widths));
             k.i.view(View { k: K, x: r[0], y: r[1] }.within(v));
-            paint::draw(k.i, &ops, self.sheet.pane.light, a);
+            paint::draw(k.i, &ops, paint::light_of(back), a);
             k.i.view(v);
             // The plus says what a click does.
             let h = f.hover.x.clamp(0.0, 1.0);
@@ -400,6 +408,148 @@ impl Menu {
                     _ => {}
                 }
             }
+        })
+    }
+}
+
+// --- the reminders
+
+const LIST: (f32, f32) = (300.0, 400.0);
+/// Where the lines begin and end.
+const FROM: f32 = 98.0;
+const TO: f32 = LIST.1 - 14.0;
+const LINE: f32 = 34.0;
+
+struct Line {
+    id: u32,
+    text: String,
+    done: bool,
+    y: Spring,
+    show: Spring,
+}
+/// The short list, opened by a click on its widget. What is ticked off stays until it closes, so a
+/// slip can be taken back.
+pub struct List {
+    pub sheet: Sheet,
+    lines: Vec<Line>,
+    pub field: Field,
+    next: u32,
+    scroll: Spring,
+    dirty: bool,
+    sk: bool,
+}
+impl List {
+    /// `by`: the widget it belongs to, in dips of the screen.
+    pub fn new(hwnd: HWND, screen: &Screen, by: [f32; 4], all: &[String], glass: bool, sk: bool) -> Result<List> {
+        let room = ((screen.rect.right - screen.rect.left) as f32 / screen.s, (screen.rect.bottom - screen.rect.top) as f32 / screen.s);
+        let right = by[0] + by[2] + 12.0;
+        let (x, side) = if right + LIST.0 + 8.0 <= room.0 { (right, 0.0) } else { ((by[0] - 12.0 - LIST.0).max(8.0), LIST.0) };
+        let y = by[1].min(room.1 - LIST.1 - 8.0).max(8.0);
+        let sheet = Sheet::new(hwnd, screen, (x, y), LIST, (side, (by[1] + 40.0 - y).clamp(0.0, LIST.1)), glass)?;
+        let lines = all.iter().enumerate().map(|(n, t)| Line { id: n as u32, text: t.clone(), done: false, y: Spring::at(n as f32 * LINE), show: Spring::at(1.0) }).collect();
+        let mut field = Field::new("");
+        field.most = 200;
+        Ok(List { sheet, lines, field, next: all.len() as u32, scroll: Spring::at(0.0), dirty: true, sk })
+    }
+    /// Those that are still open.
+    pub fn open(&self) -> Vec<String> {
+        self.lines.iter().filter(|l| !l.done).map(|l| l.text.clone()).collect()
+    }
+    /// Takes over what is written; false when there is nothing.
+    pub fn add(&mut self) -> bool {
+        let text = self.field.string().trim().to_string();
+        if text.is_empty() || self.lines.len() >= crate::reminders::MOST {
+            return false;
+        }
+        self.field.all();
+        self.field.insert("");
+        let mut show = Spring::at(0.0);
+        show.to = 1.0;
+        // The new one comes first, and the others make room.
+        self.lines.insert(0, Line { id: self.next, text, done: false, y: Spring::at(-10.0), show });
+        self.next += 1;
+        self.lines.iter_mut().enumerate().for_each(|(n, l)| l.y.to = n as f32 * LINE);
+        self.scroll.to = 0.0;
+        true
+    }
+    pub fn tick(&mut self, id: u32) {
+        if let Some(l) = self.lines.iter_mut().find(|l| l.id == id) {
+            l.done = !l.done;
+        }
+    }
+    pub fn wheel(&mut self, by: f32) {
+        let most = (self.lines.len() as f32 * LINE - (TO - FROM)).max(0.0);
+        self.scroll.to = (self.scroll.to - by * LINE * 1.5).clamp(0.0, most);
+    }
+    pub fn typed(&mut self) {
+        self.dirty = true;
+    }
+    fn write() -> [f32; 4] {
+        [16.0, 52.0, LIST.0 - 32.0, 34.0]
+    }
+    fn close() -> [f32; 4] {
+        [LIST.0 - 42.0, 16.0, 26.0, 26.0]
+    }
+    fn line(&self, l: &Line) -> [f32; 4] {
+        [10.0, FROM + l.y.x - self.scroll.x, LIST.0 - 20.0, LINE - 2.0]
+    }
+    pub fn over(&mut self, p: POINT) {
+        let p = self.sheet.dips(p);
+        let line = || self.lines.iter().find(|l| p.1 >= FROM && p.1 < TO && inside(self.line(l), p)).map(|l| Key::Tick(l.id));
+        let hot = if inside(Self::close(), p) { Some(Key::Close) } else if inside(Self::write(), p) { Some(Key::Write) } else { line() };
+        self.sheet.hot = hot.filter(|_| !self.sheet.closing());
+    }
+    /// Puts the caret where the pointer is.
+    pub fn aim(&mut self, p: POINT) {
+        let r = Self::write();
+        let at = self.field.letter(&self.sheet.pane.ink, self.sheet.dips(p).0 - r[0], r[2]);
+        self.field.go(at, false);
+        self.dirty = true;
+    }
+    pub fn step(&mut self, dt: f32, still: bool) -> bool {
+        let keys: Vec<_> = [(Key::Close, false), (Key::Write, false)].into_iter().chain(self.lines.iter().map(|l| (Key::Tick(l.id), l.done))).collect();
+        let mut moving = self.sheet.step(dt, still, &keys) | std::mem::take(&mut self.dirty);
+        for s in self.lines.iter_mut().flat_map(|l| [&mut l.y, &mut l.show]).chain([&mut self.scroll]) {
+            if still {
+                moving |= s.x != s.to;
+                *s = Spring::at(s.to);
+            }
+            moving |= s.step(dt, 380.0, 34.0, 0.01);
+        }
+        moving
+    }
+    pub fn draw(&self) -> Result<()> {
+        const ORANGE: [f32; 3] = [1.0, 0.624, 0.22];
+        self.sheet.frame(|k| {
+            let (g, c) = (&k.i.g, k.c);
+            let t = |s, e| if self.sk { s } else { e };
+            g.text(t("Pripomienky", "Reminders"), [20.0, 16.0, 200.0, 26.0], 17.0, 700, -1, ORANGE, 1.0);
+            k.round(Self::close(), crate::icons::X, &self.sheet.feels.get(Key::Close), false);
+            self.field.draw(k.i, Self::write(), t("Nová pripomienka, potvrď Enterom", "New reminder, press Enter"), Look { ink: c, tint: active(), a: 1.0, focus: true, wrong: false, caret: true });
+            if self.lines.is_empty() {
+                g.text(t("Všetko hotovo.", "All reminders completed."), [20.0, FROM + 4.0, LIST.0 - 40.0, 20.0], 13.0, 500, -1, c, 0.55);
+            }
+            unsafe { g.d2d.PushAxisAlignedClip(&D2D_RECT_F { left: 0.0, top: FROM, right: LIST.0, bottom: TO }, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE) };
+            for l in &self.lines {
+                let (r, f, a) = (self.line(l), self.sheet.feels.get(Key::Tick(l.id)), l.show.x.clamp(0.0, 1.0));
+                if r[1] > TO || r[1] + r[3] < FROM {
+                    continue;
+                }
+                let on = f.on.x.clamp(0.0, 1.0);
+                g.rrect(r, 10.0, c, 0.09 * f.hover.x * a);
+                let at = (r[0] + 19.0, r[1] + r[3] / 2.0);
+                g.arc(at, 8.0, 0.0, 1.0, 1.6, c, 0.45 * (1.0 - on) * a);
+                let z = 18.0 * (0.4 + 0.6 * f.on.x);
+                g.rrect([at.0 - z / 2.0, at.1 - z / 2.0, z, z], z / 2.0, ORANGE, on * a);
+                k.i.icon(names::more::CHECK, at, 12.0 * (0.4 + 0.6 * f.on.x), 2.2, [0.0; 3], on * a);
+                let x = r[0] + 38.0;
+                let room = r[2] - 48.0;
+                g.text(&l.text, [x, r[1], room, r[3]], 13.0, 500, -1, c, (0.94 - 0.5 * on) * a);
+                // The line is drawn through it from left to right.
+                let w = g.text_width(&l.text, 13.0, 500).min(room);
+                g.rrect([x, at.1, w * on, 1.3], 0.6, c, 0.5 * on * a);
+            }
+            unsafe { g.d2d.PopAxisAlignedClip() };
         })
     }
 }

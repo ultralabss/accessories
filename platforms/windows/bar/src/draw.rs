@@ -91,13 +91,22 @@ impl Ink {
 
     /// An icon from `icons.rs` centred at a point.
     pub fn icon(&self, path: &'static str, c: (f32, f32), size: f32, weight: f32, rgb: [f32; 3], a: f32) {
+        self.outline(path, false, c, size, weight, rgb, a);
+    }
+    /// The same with its areas filled; `weight` is a line around them, 0 for none.
+    #[allow(dead_code)]
+    pub fn solid(&self, path: &'static str, c: (f32, f32), size: f32, weight: f32, rgb: [f32; 3], a: f32) {
+        self.outline(path, true, c, size, weight, rgb, a);
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn outline(&self, path: &'static str, full: bool, c: (f32, f32), size: f32, weight: f32, rgb: [f32; 3], a: f32) {
         if a <= 0.004 {
             return;
         }
         let mut map = self.icons.borrow_mut();
-        let key = path.as_ptr() as usize;
+        let key = path.as_ptr() as usize * 2 + full as usize;
         if !map.contains_key(&key) {
-            match geometry(&self.g.d2d, path) {
+            match geometry(&self.g.d2d, path, full) {
                 Ok(geo) => map.insert(key, geo),
                 Err(_) => return,
             };
@@ -108,11 +117,14 @@ impl Ink {
             let k = size / 24.0;
             let (x, y) = (c.0 - size / 2.0, c.1 - size / 2.0);
             self.g.d2d.SetTransform(&Matrix3x2 { M11: old.M11 * k, M12: 0.0, M21: 0.0, M22: old.M22 * k, M31: old.M31 + x * old.M11, M32: old.M32 + y * old.M22 });
+            if full {
+                self.g.d2d.FillGeometry(&map[&key], self.g.paint(rgb, self.g.firm(rgb, a)), None);
+            }
             let style = (|| {
                 let f: ID2D1Factory1 = self.g.d2d.GetFactory()?.cast()?;
                 f.CreateStrokeStyle(&D2D1_STROKE_STYLE_PROPERTIES1 { startCap: D2D1_CAP_STYLE_ROUND, endCap: D2D1_CAP_STYLE_ROUND, lineJoin: D2D1_LINE_JOIN_ROUND, ..Default::default() }, None)
             })();
-            if let Ok(style) = style {
+            if let (Ok(style), true) = (style, weight > 0.0) {
                 self.g.d2d.DrawGeometry(&map[&key], self.g.paint(rgb, self.g.firm(rgb, a)), weight / k, &style);
             }
             self.g.d2d.SetTransform(&old);
@@ -283,7 +295,7 @@ fn arc(p: (f32, f32), r: (f32, f32), large: bool, sweep: bool, to: (f32, f32), o
     }
 }
 
-fn geometry(d2d: &ID2D1DeviceContext, d: &str) -> Result<ID2D1PathGeometry> {
+fn geometry(d2d: &ID2D1DeviceContext, d: &str, full: bool) -> Result<ID2D1PathGeometry> {
     unsafe {
         let g = d2d.GetFactory()?.CreatePathGeometry()?;
         let s = g.Open()?;
@@ -295,7 +307,7 @@ fn geometry(d2d: &ID2D1DeviceContext, d: &str) -> Result<ID2D1PathGeometry> {
                     if open {
                         s.EndFigure(D2D1_FIGURE_END_OPEN);
                     }
-                    s.BeginFigure(v(x, y), D2D1_FIGURE_BEGIN_HOLLOW);
+                    s.BeginFigure(v(x, y), if full { D2D1_FIGURE_BEGIN_FILLED } else { D2D1_FIGURE_BEGIN_HOLLOW });
                     open = true;
                 }
                 Seg::Line(x, y) => s.AddLine(v(x, y)),

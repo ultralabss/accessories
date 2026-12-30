@@ -77,6 +77,7 @@ Only the Barracuda X Chroma was checked on a real headset. Logitech levels read 
 The program sends only read commands and only to receivers it knows. It writes two files to `%APPDATA%\Ultra Accessories` when something changes:
 
 - `headset.txt`: `state` (`ok`, `off`, `error`, `unsupported`, `none`, `disabled`), `name`, `level`, `charging`, one `key=value` per line
+- `devices.txt`: batteries for the widgets, one device per line: kind, percent, charging (`1`/`0`) and name, separated by tabs; emptied at the start
 - `headset-report.txt`: USB sound devices and their HID interfaces, for a request to support another headset; no serial numbers or Bluetooth addresses
 
 A new headset with a simple question-and-answer protocol needs one entry in `MODELS`.

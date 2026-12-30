@@ -1,0 +1,237 @@
+{
+ "format": 1,
+ "id": "reminders",
+ "name": {
+  "en": "Reminders",
+  "sk": "Pripomienky"
+ },
+ "note": {
+  "en": "Your own short list, a click opens it",
+  "sk": "Tvoj krátky zoznam, kliknutím ho otvoríš"
+ },
+ "icon": "list-checks",
+ "click": "reminders",
+ "sizes": {
+  "small": {
+   "column": [
+    {
+     "row": [
+      {
+       "text": {
+        "en": "Reminders",
+        "sk": "Pripomienky"
+       },
+       "size": 13.5,
+       "weight": 700,
+       "color": "#ff9f38",
+       "grow": 1
+      },
+      {
+       "text": "{reminders.open|or:0}",
+       "size": 21,
+       "weight": 700,
+       "align": "right",
+       "width": 31.5
+      }
+     ],
+     "height": 28
+    },
+    {
+     "stack": [
+      {
+       "column": [
+        {
+         "row": [
+          {
+           "ring": 1,
+           "color": "shade-45",
+           "thick": 1.5,
+           "width": 14,
+           "height": 14
+          },
+          {
+           "text": "{item.text}",
+           "size": 12.5,
+           "weight": 500,
+           "grow": 1
+          }
+         ],
+         "gap": 9,
+         "height": 19
+        }
+       ],
+       "each": "reminders.list",
+       "take": 3,
+       "gap": 5
+      },
+      {
+       "text": "{reminders.note}",
+       "size": 13,
+       "weight": 500,
+       "color": "shade-52",
+       "lines": 3,
+       "when": "reminders.list|not",
+       "valign": "top"
+      }
+     ],
+     "grow": 1,
+     "valign": "top"
+    }
+   ],
+   "gap": 10
+  },
+  "medium": {
+   "row": [
+    {
+     "column": [
+      {
+       "icon": "list-checks",
+       "size": 24,
+       "color": "#ff9f38"
+      },
+      {
+       "space": true
+      },
+      {
+       "text": "{reminders.open|or:0}",
+       "size": 38,
+       "weight": 700,
+       "height": 42
+      },
+      {
+       "text": {
+        "en": "Reminders",
+        "sk": "Pripomienky"
+       },
+       "size": 13.5,
+       "weight": 700,
+       "color": "#ff9f38"
+      }
+     ],
+     "width": 94
+    },
+    {
+     "fill": "shade-14",
+     "width": 1,
+     "space": true
+    },
+    {
+     "stack": [
+      {
+       "column": [
+        {
+         "row": [
+          {
+           "ring": 1,
+           "color": "shade-45",
+           "thick": 1.5,
+           "width": 14,
+           "height": 14
+          },
+          {
+           "text": "{item.text}",
+           "size": 12.5,
+           "weight": 500,
+           "grow": 1
+          }
+         ],
+         "gap": 9,
+         "height": 19
+        }
+       ],
+       "each": "reminders.list",
+       "take": 5,
+       "gap": 7
+      },
+      {
+       "text": "{reminders.note}",
+       "size": 13,
+       "weight": 500,
+       "color": "shade-52",
+       "lines": 3,
+       "when": "reminders.list|not",
+       "valign": "top"
+      }
+     ],
+     "grow": 1,
+     "valign": "top"
+    }
+   ],
+   "gap": 14
+  },
+  "large": {
+   "column": [
+    {
+     "row": [
+      {
+       "text": {
+        "en": "Reminders",
+        "sk": "Pripomienky"
+       },
+       "size": 17,
+       "weight": 700,
+       "color": "#ff9f38",
+       "grow": 1
+      },
+      {
+       "text": "{reminders.open|or:0}",
+       "size": 25,
+       "weight": 700,
+       "align": "right",
+       "width": 37.5
+      }
+     ],
+     "height": 28
+    },
+    {
+     "fill": "shade-18",
+     "height": 1,
+     "space": true,
+     "edge": true
+    },
+    {
+     "stack": [
+      {
+       "column": [
+        {
+         "row": [
+          {
+           "ring": 1,
+           "color": "shade-45",
+           "thick": 1.5,
+           "width": 14,
+           "height": 14
+          },
+          {
+           "text": "{item.text}",
+           "size": 12.5,
+           "weight": 500,
+           "grow": 1
+          }
+         ],
+         "gap": 9,
+         "height": 19
+        }
+       ],
+       "each": "reminders.list",
+       "take": 9,
+       "gap": 9
+      },
+      {
+       "text": "{reminders.note}",
+       "size": 13,
+       "weight": 500,
+       "color": "shade-52",
+       "lines": 3,
+       "when": "reminders.list|not",
+       "valign": "top"
+      }
+     ],
+     "grow": 1,
+     "valign": "top"
+    }
+   ],
+   "gap": 12
+  }
+ }
+}

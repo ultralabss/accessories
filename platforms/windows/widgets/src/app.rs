@@ -9,10 +9,10 @@ use crate::{
     format::{Def, Size, CELL, GAP},
     layer,
     layout::Op,
-    paint::{brightness, Plate, Studio, MARGIN, SWING},
-    panel::{Gallery, Key, Menu, Screen},
+    paint::{self, Plate, Studio, MARGIN, SWING},
+    panel::{Gallery, Key, List, Menu, Screen},
     place::{self, Item, R},
-    pointer, sources, wall,
+    pointer, reminders, screen, sources, wall,
 };
 use serde_json::{json, Map, Value};
 use std::{
@@ -100,6 +100,8 @@ enum Event {
     Front,
     Gallery,
     Key(u16),
+    Char(u16),
+    Wheel(f32),
     /// Our panel lost the focus.
     Away(isize),
     Display(bool),
@@ -158,8 +160,14 @@ unsafe extern "system" fn face(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         WM_CAPTURECHANGED => Mouse::Lost,
         WM_SETCURSOR => return pointer::answer(),
         WM_MOUSEACTIVATE if class(h) == "UltraWidget" => return LRESULT(MA_NOACTIVATE as _),
-        WM_KEYDOWN => {
-            QUEUE.with_borrow_mut(|q| q.push(Event::Key(w.0 as u16)));
+        WM_KEYDOWN | WM_CHAR | WM_MOUSEWHEEL => {
+            QUEUE.with_borrow_mut(|q| {
+                q.push(match m {
+                    WM_KEYDOWN => Event::Key(w.0 as u16),
+                    WM_CHAR => Event::Char(w.0 as u16),
+                    _ => Event::Wheel((w.0 >> 16) as i16 as f32 / 120.0),
+                })
+            });
             return LRESULT(0);
         }
         WM_ACTIVATE if w.0 & 0xffff == 0 => {
@@ -303,7 +311,7 @@ struct Widget {
     plate: Plate,
     /// Place and size in pixels and scale the plate was made for.
     made: Option<([i32; 4], i32)>,
-    light: f32,
+    back: paint::Back,
     dirty: bool,
     hidden: bool,
     leaving: bool,
@@ -371,6 +379,9 @@ struct App {
     gallery_at: Option<((i32, i32), POINT)>,
     gallery: Option<Gallery>,
     menu: Option<Menu>,
+    list: Option<List>,
+    /// The first half of a sign that comes in two.
+    half: Option<u16>,
     last: Instant,
     minute: u16,
     lit: bool,
@@ -397,7 +408,7 @@ impl App {
     }
     fn setup(&mut self) {
         self.sk = language(&self.cfg.lang);
-        self.defs = defs::all(self.sk).into_iter().filter(|d| d.id != "battery" || sources::has_battery()).map(Rc::new).collect();
+        self.defs = defs::all(self.sk).into_iter().map(Rc::new).collect();
         self.src.setup(self.sk, self.cfg.place);
         let mut anim = BOOL(1);
         let _ = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut anim as *mut _ as _), Default::default()) };
@@ -410,6 +421,13 @@ impl App {
     // --- which there are
 
     fn load(&mut self) {
+        if let Ok(s) = std::fs::read_to_string(data_dir().join("reminders.json")) {
+            self.src.list = reminders::parse(&s).unwrap_or_else(|| {
+                log("reminders.json is damaged and was put aside");
+                let _ = std::fs::rename(data_dir().join("reminders.json"), data_dir().join("reminders.damaged.json"));
+                vec![]
+            });
+        }
         let items = match std::fs::read_to_string(data_dir().join("widgets.json")) {
             Ok(s) => place::load(&s).unwrap_or_else(|| {
                 log("widgets.json is damaged and was put aside");
@@ -437,7 +455,7 @@ impl App {
         // Weather above, clock and load beside each other, the calendar below.
         let right = m.area[0] + m.area[2];
         let step = CELL + GAP;
-        let list = [("weather", Size::Medium, 0.0, 0.0), ("clock", Size::Small, step, step), ("system", Size::Small, 0.0, step), ("calendar", Size::Medium, 0.0, 2.0 * step)];
+        let list = [("weather", Size::Medium, 0.0, 0.0), ("digital", Size::Small, step, step), ("system", Size::Small, 0.0, step), ("calendar", Size::Medium, 0.0, 2.0 * step)];
         let mut places: Vec<R> = list.iter().map(|(_, s, x, y)| [right - x - s.dips().0, m.area[1] + y, s.dips().0, s.dips().1]).collect();
         let fits = places.iter().all(|r| place::inside(*r, m.area) == *r && !icons.iter().any(|i| place::meets(*r, *i, 0.0)));
         if !fits {
@@ -468,7 +486,7 @@ impl App {
         show.to = 1.0;
         self.widgets.push(Widget {
             item, def, hwnd, mon: 0, at: [Spring::at(0.0); 4], show, press: Spring::at(0.0), old: None, blend: 1.0, ops: vec![],
-            plate: Plate::default(), made: None, light: 0.0, dirty: true, hidden: false, leaving: false, ticks: false,
+            plate: Plate::default(), made: None, back: paint::DARK, dirty: true, hidden: false, leaving: false, ticks: false,
         });
     }
     fn find(&self, id: u64) -> Option<usize> {
@@ -605,7 +623,8 @@ impl App {
         if !self.lit {
             needs.clear();
         }
-        self.src.want(&needs);
+        let watch = self.lit && self.quit.is_none() && self.widgets.iter().any(|w| !w.leaving && w.uses().contains("screen"));
+        self.src.want(&needs, watch);
         if !self.lit {
             return;
         }
@@ -618,6 +637,10 @@ impl App {
             let (w, t) = (&mut self.widgets[n], &self.studios[t]);
             let options = w.options();
             let ops = t.ops(&w.def, w.item.size, (&data, &options), self.sk);
+            let back = paint::back(&w.def, (&data, &options), self.sk);
+            if back != w.back {
+                (w.back, w.made, w.dirty) = (back, None, true);
+            }
             if w.ops.is_empty() || w.dirty {
                 // The same clock a second later: does it look any different?
                 let at = |s: i64| t.ops(&w.def, w.item.size, (&json!({"clock": {"now": 36_500 + s, "hour": 10, "minute": 8, "second": 20 + s}}), &options), self.sk);
@@ -652,8 +675,7 @@ impl App {
                     let (t, w) = (&mut self.studios[t], &mut self.widgets[n]);
                     let (cw, ch) = t.canvas();
                     let px = p.map(|p| p.cut(px, py, cw, ch));
-                    w.light = px.as_ref().map_or(0.0, |p| brightness(p, cw as usize, ((bw + 2.0 * MARGIN) * s) as usize, ((bh + 2.0 * MARGIN) * s) as usize, w.light));
-                    match t.plate(px.as_deref(), (bw, bh), k, glass, w.light) {
+                    match t.plate(px.as_deref(), (bw, bh), k, glass, w.back) {
                         Ok(p) => (w.plate, w.made) = (p, Some(now)),
                         Err(e) => {
                             log(&format!("glass: {:?}", e.code()));
@@ -674,7 +696,7 @@ impl App {
             Some((o, z)) if w.blend < 0.4 => (o, *z, 1.0 - w.blend / 0.4),
             _ => (&w.ops, w.item.size.dips(), ((w.blend - 0.4) / 0.6).clamp(0.0, 1.0)),
         };
-        match t.finish(&w.plate, ops, size, (bw, bh), k, w.light, a) {
+        match t.finish(&w.plate, ops, size, (bw, bh), k, paint::light_of(w.back), a) {
             Ok(px) => layer::push(w.hwnd, (now.0[0], now.0[1]), (w.plate.w, w.plate.h), &px, (w.show.x * 1.3).clamp(0.0, 1.0)),
             Err(e) => {
                 log(&format!("contents: {:?}", e.code()));
@@ -759,6 +781,16 @@ impl App {
             if m.sheet.gone() {
                 hide(m.sheet.pane.hwnd);
                 self.menu = None;
+            }
+        }
+        if let Some(l) = &mut self.list {
+            if l.step(dt, still) {
+                busy = true;
+                let _ = l.draw().map_err(|e| log(&format!("reminders: {:?}", e.code())));
+            }
+            if l.sheet.gone() {
+                hide(l.sheet.pane.hwnd);
+                self.list = None;
             }
         }
         busy
@@ -935,6 +967,9 @@ impl App {
         if self.menu.as_ref().is_some_and(|m| m.sheet.pane.hwnd == hwnd) {
             return self.menu_mouse(k, p);
         }
+        if self.list.as_ref().is_some_and(|l| l.sheet.pane.hwnd == hwnd) {
+            return self.list_mouse(k, p);
+        }
         let Some(n) = self.widgets.iter().position(|w| w.hwnd == hwnd && !w.leaving) else { return };
         let m = &self.monitors[self.widgets[n].mon];
         let (r, s) = (self.widgets[n].target(), m.s);
@@ -992,7 +1027,9 @@ impl App {
                 }
             }
             "network" => open("ms-settings:network-status"),
+            "power" if self.widgets[n].uses().contains("devices") => open("ms-settings:bluetooth"),
             "power" => open("ms-settings:powersleep"),
+            "reminders" => self.open_list(n),
             "files" => {
                 let whole = self.prefix.first().is_some_and(|p| p == "--widgets");
                 let ours = || std::process::Command::new(std::env::current_exe()?).arg("--files").spawn();
@@ -1001,6 +1038,89 @@ impl App {
                 }
             }
             _ => {}
+        }
+    }
+
+    // --- reminders
+
+    fn open_list(&mut self, n: usize) {
+        // The click that opens it may also have closed it just now.
+        if let Some(l) = self.list.as_mut().filter(|l| !l.sheet.closing()) {
+            return l.sheet.close();
+        }
+        if let Some(l) = self.list.take() {
+            hide(l.sheet.pane.hwnd);
+        }
+        let (mon, by) = (self.widgets[n].mon, self.widgets[n].target());
+        let made = self.panel().and_then(|h| List::new(h, &self.monitors[mon].screen(), by, &self.src.list, self.cfg.glass, self.sk).inspect_err(|_| hide(h)));
+        match made {
+            Ok(l) => {
+                show(l.sheet.pane.hwnd);
+                self.list = Some(l);
+            }
+            Err(e) => log(&format!("reminders: {:?}", e.code())),
+        }
+    }
+    fn list_mouse(&mut self, k: Mouse, p: POINT) {
+        let Some(l) = &mut self.list else { return };
+        l.over(p);
+        match k {
+            Mouse::Move => pointer::shape(match l.sheet.hot {
+                Some(Key::Write) => IDC_IBEAM,
+                Some(_) => IDC_HAND,
+                None => IDC_ARROW,
+            }),
+            Mouse::Leave => l.sheet.hot = None,
+            Mouse::Down => {
+                if l.sheet.press() == Some(Key::Write) {
+                    l.aim(p);
+                }
+            }
+            Mouse::Up => match l.sheet.release() {
+                Some(Key::Close) => l.sheet.close(),
+                Some(Key::Tick(id)) => {
+                    l.tick(id);
+                    self.list_changed();
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+    fn list_changed(&mut self) {
+        let Some(l) = &self.list else { return };
+        self.src.list = l.open();
+        write("reminders.json", &reminders::write(&self.src.list));
+        self.refresh(|w| w.uses().contains("reminders"));
+    }
+    /// A key for the list; false when it is not open.
+    fn list_key(&mut self, k: VIRTUAL_KEY) -> bool {
+        let Some(l) = self.list.as_mut().filter(|l| !l.sheet.closing()) else { return false };
+        let down = |k: VIRTUAL_KEY| unsafe { GetKeyState(k.0 as i32) } < 0;
+        match k {
+            VK_ESCAPE => l.sheet.close(),
+            VK_RETURN => {
+                if l.add() {
+                    self.list_changed();
+                }
+            }
+            _ => {
+                l.field.key(l.sheet.pane.hwnd, k, down(VK_CONTROL) && !down(VK_MENU), down(VK_SHIFT));
+                l.typed();
+            }
+        }
+        true
+    }
+    fn list_char(&mut self, c: u16) {
+        let Some(l) = self.list.as_mut().filter(|l| !l.sheet.closing()) else { return };
+        let signs: Vec<u16> = self.half.take().into_iter().chain([c]).collect();
+        if (0xd800..0xdc00).contains(&c) {
+            self.half = Some(c);
+        } else if let Ok(s) = String::from_utf16(&signs) {
+            if !s.chars().any(|c| c.is_control()) {
+                l.field.insert(&s);
+                l.typed();
+            }
         }
     }
 
@@ -1195,6 +1315,12 @@ impl App {
         let w = &mut self.widgets[n];
         w.leaving = true;
         w.show.aim(0.0, 3.0);
+        // The last one that shows how long programs are used: nothing about it is kept any more.
+        let was = self.widgets[n].uses().contains("screen");
+        if was && self.quit.is_none() && !self.widgets.iter().any(|w| !w.leaving && w.uses().contains("screen")) {
+            self.refresh(|_| false);
+            screen::forget();
+        }
     }
     fn resize(&mut self, n: usize, size: Size) {
         let w = &self.widgets[n];
@@ -1298,6 +1424,13 @@ impl App {
                 self.timer(CHECK, 450);
             }
             Event::Gallery => self.open_gallery(),
+            Event::Key(k) if self.list_key(VIRTUAL_KEY(k)) => {}
+            Event::Char(c) => self.list_char(c),
+            Event::Wheel(d) => {
+                if let Some(l) = &mut self.list {
+                    l.wheel(d);
+                }
+            }
             Event::Key(k) => match VIRTUAL_KEY(k) {
                 VK_ESCAPE => {
                     if let Some(m) = &mut self.menu {
@@ -1316,6 +1449,9 @@ impl App {
             Event::Away(h) => {
                 if let Some(m) = self.menu.as_mut().filter(|m| m.sheet.pane.hwnd.0 as isize == h) {
                     m.sheet.close();
+                }
+                if let Some(l) = self.list.as_mut().filter(|l| l.sheet.pane.hwnd.0 as isize == h) {
+                    l.sheet.close();
                 }
                 // The gallery stays while widgets are put on the desktop.
                 let f = unsafe { GetForegroundWindow() };
@@ -1426,6 +1562,8 @@ fn run(prefix: &[&str], gallery: bool) -> Result<()> {
             gallery_at: None,
             gallery: None,
             menu: None,
+            list: None,
+            half: None,
             last: Instant::now(),
             minute: u16::MAX,
             lit: true,
@@ -1458,13 +1596,16 @@ fn run(prefix: &[&str], gallery: bool) -> Result<()> {
                 match e {
                     Event::Quit(true) if a.quit.is_none() => {
                         a.save();
+                        screen::keep();
                         a.quit = Some(Instant::now());
                         (0..a.widgets.len()).for_each(|n| a.remove(n));
                         a.gallery.iter_mut().for_each(|g| g.sheet.close());
                         a.menu.iter_mut().for_each(|g| g.sheet.close());
+                        a.list.iter_mut().for_each(|g| g.sheet.close());
                     }
                     Event::Quit(false) => {
                         a.save();
+                        screen::keep();
                         return Ok(());
                     }
                     e if a.quit.is_none() => a.event(e),

@@ -1,17 +1,20 @@
 //! The widgets that come with the program. They are written in the same format that others will use.
 use crate::format::Def;
 
-const ALL: [&str; 10] = [
+const ALL: [&str; 13] = [
+    include_str!("../defs/digital.json"),
     include_str!("../defs/clock.json"),
     include_str!("../defs/weather.json"),
     include_str!("../defs/calendar.json"),
     include_str!("../defs/agenda.json"),
+    include_str!("../defs/reminders.json"),
+    include_str!("../defs/screen.json"),
+    include_str!("../defs/battery.json"),
     include_str!("../defs/system.json"),
     include_str!("../defs/processor.json"),
     include_str!("../defs/graphics.json"),
     include_str!("../defs/network.json"),
     include_str!("../defs/disks.json"),
-    include_str!("../defs/battery.json"),
 ];
 
 pub fn all(sk: bool) -> Vec<Def> {

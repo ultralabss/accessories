@@ -69,6 +69,20 @@ pub const ICONS: &[(&str, &str)] = &[
     ("network", more::NETWORK),
     ("info", more::INFO),
     ("calendar-days", more::CALENDAR_DAYS),
+    ("umbrella", more::UMBRELLA),
+    ("navigation", more::NAVIGATION),
+    ("headphones", more::HEADPHONES),
+    ("mouse", more::MOUSE),
+    ("keyboard", more::KEYBOARD),
+    ("gamepad", more::GAMEPAD),
+    ("laptop", more::LAPTOP),
+    ("globe", more::GLOBE),
+    ("music", more::MUSIC),
+    ("message-circle", more::MESSAGE_CIRCLE),
+    ("code", more::CODE),
+    ("hourglass", more::HOURGLASS),
+    ("app-window", more::APP_WINDOW),
+    ("check", more::CHECK),
 ];
 
 pub fn find(name: &str) -> Option<&'static str> {

@@ -1,14 +1,16 @@
 //! Draws the ops of `layout.rs`, and the glass below them.
 use crate::{
+    art,
+    digits,
     draw::*,
-    format::{Def, Size, Tone},
+    format::{tone, Def, Size, Tone},
     gfx::*,
     layout::{build, Measure, Op},
     names,
     surface::{consts, Shape},
 };
 use serde_json::Value;
-use std::{cell::RefCell, collections::HashMap};
+use std::{cell::RefCell, collections::HashMap, sync::Mutex};
 use windows::{
     core::*,
     Win32::Graphics::Direct2D::{Common::*, *},
@@ -17,7 +19,7 @@ use windows_numerics::Vector2;
 
 /// Around a widget, for its shadow and for the bounce.
 pub const MARGIN: f32 = 14.0;
-pub const ROUND: f32 = 24.0;
+pub use crate::layout::ROUND;
 /// How far a widget may swing past its size.
 pub const SWING: f32 = 24.0;
 
@@ -62,7 +64,44 @@ fn shade(t: Tone, light: f32) -> ([f32; 3], f32) {
         Tone::Green => two(0x30c148, 0x008a17),
         Tone::Violet => two(0xa596f3, 0x6a4ce2),
         Tone::Red => two(0xff6961, 0xd63a3b),
+        Tone::Shade(n) => (ink, n as f32 / 100.0),
         Tone::Rgb(c) => (c.map(|b| b as f32 / 255.0), 1.0),
+    }
+}
+
+/// What the glass of a widget is mixed with, and how much of it.
+pub type Back = ([f32; 3], f32);
+/// Always dark, whatever the wallpaper is like, so that all of them are of one kind.
+pub const DARK: Back = ([0.05, 0.052, 0.057], 0.52);
+pub fn back(d: &Def, scope: (&Value, &Value), sk: bool) -> Back {
+    let s = crate::data::Scope { data: scope.0, options: scope.1, item: None, sk };
+    match d.back.as_ref().map(|b| (tone(&b.0.fill(s)), b.1)) {
+        Some((Some(t), k)) => (shade(t, 0.0).0, k),
+        _ => DARK,
+    }
+}
+/// 1 where the writing has to be black.
+pub fn light_of(b: Back) -> f32 {
+    (b.1 * (0.2126 * b.0[0] + 0.7152 * b.0[1] + 0.0722 * b.0[2]) > 0.55) as u8 as f32
+}
+
+/// Pictures given out by sources: size and premultiplied BGRA pixels.
+pub static PICTURES: Mutex<Vec<(String, (u32, u32, Vec<u8>))>> = Mutex::new(vec![]);
+
+fn picture(i: &Ink, key: &str, r: [f32; 4], light: f32, a: f32) {
+    let ink = [1.0 - light; 3];
+    // Of an example: an icon on a colour.
+    if let Some((name, c)) = key.strip_prefix("sample:").and_then(|k| k.split_once(':')) {
+        if let (Some(p), Some(t)) = (names::find(name), tone(c)) {
+            i.g.rrect(r, r[2] * 0.24, shade(t, 0.0).0, a);
+            i.icon(p, (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0), r[2] * 0.62, r[2] * 0.075, WHITE, a);
+        }
+        return;
+    }
+    let all = PICTURES.lock().unwrap();
+    match all.iter().find(|p| p.0 == key).and_then(|(_, (w, h, px))| i.g.bitmap(*w, *h, px).ok()) {
+        Some(b) => i.picture(&b, r, a),
+        None => i.g.rrect(r, r[2] * 0.26, ink, 0.13 * a),
     }
 }
 
@@ -76,7 +115,55 @@ pub fn draw(i: &Ink, ops: &[Op], light: f32, a: f32) {
                 // Letters of some fonts reach past their line.
                 g.text(s, [r[0], r[1] - size * 0.3, r[2], r[3] + size * 0.6], *size, *weight, *align, c, k * a);
             }
-            Op::Icon { name, at, size, tone } => {
+            Op::Icon { name, at, size, tone, full: true } => {
+                let (c, k) = shade(*tone, light);
+                match art::find(name) {
+                    Some(parts) => {
+                        for p in parts {
+                            let (c, k) = p.rgb.map_or((c, k), |c| (c.map(|b| b as f32 / 255.0), 1.0));
+                            match p.line {
+                                Some(w) => i.icon(p.path, *at, *size, w * size / 24.0, c, k * a),
+                                None => i.solid(p.path, *at, *size, 0.0, c, k * a),
+                            }
+                        }
+                    }
+                    None => names::find(name).into_iter().for_each(|p| i.solid(p, *at, *size, size / 24.0, c, k * a)),
+                }
+            }
+            Op::Picture { key, r } => picture(i, key, *r, light, a),
+            Op::Digits { s, at, h, tone } => {
+                let ((c, k), one) = (shade(*tone, light), h / 100.0);
+                let mut x = at.0;
+                for d in s.chars() {
+                    let next = x + digits::advance(d) * one;
+                    if let Some((_, path)) = d.to_digit(10).map(|d| digits::DIGITS[d as usize]) {
+                        // The outline is not on the grid of the icons, only its corner is the same.
+                        let size = 24.0 * one;
+                        i.solid(path, (x - 0.5 * one + size / 2.0, at.1 + size / 2.0), size, 0.0, c, k * a);
+                    } else if d == ':' {
+                        for y in digits::DOTS {
+                            let r = digits::DOT * one;
+                            g.rrect([(x + next) / 2.0 - r, at.1 + y * one - r, 2.0 * r, 2.0 * r], r, c, k * a);
+                        }
+                    }
+                    x = next;
+                }
+            }
+            Op::Side { x, size } => unsafe {
+                let clip = D2D_RECT_F { left: *x, top: 0.0, right: size.0, bottom: size.1 };
+                g.d2d.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                g.rrect([0.0, 0.0, size.0, size.1], ROUND, [1.0 - light; 3], 0.055 * a);
+                g.d2d.PopAxisAlignedClip();
+            },
+            Op::Dashes { from, to, tone } => {
+                let (c, k) = shade(*tone, light);
+                let mut y = from.1;
+                while y < to.1 {
+                    g.rrect([from.0 - 0.5, y, 1.0, (to.1 - y).min(3.0)], 0.0, c, k * a);
+                    y += 6.0;
+                }
+            }
+            Op::Icon { name, at, size, tone, .. } => {
                 let (c, k) = shade(*tone, light);
                 if let Some(p) = names::find(name) {
                     i.icon(p, *at, *size, (size * 0.075).clamp(1.4, 3.0), c, k * a);
@@ -145,7 +232,7 @@ impl Studio {
 
     /// The empty glass of a widget `size` dips large over `wall`, a part of the wallpaper as large
     /// as the canvas. Without one it is plain dark glass. `k` is how large it is right now.
-    pub fn plate(&mut self, wall: Option<&[u8]>, size: (f32, f32), k: f32, glass: bool, light: f32) -> Result<Plate> {
+    pub fn plate(&mut self, wall: Option<&[u8]>, size: (f32, f32), k: f32, glass: bool, back: Back) -> Result<Plate> {
         let s = self.ink.s;
         match wall {
             Some(px) => self.ink.g.set_background(px),
@@ -153,7 +240,8 @@ impl Studio {
         }
         let (w, h) = (size.0 * k, size.1 * k);
         let at = [MARGIN + (size.0 - w) / 2.0, MARGIN + (size.1 - h) / 2.0, w, h];
-        let c = consts(Shape { rect: at, r: ROUND * k, alpha: 1.0, tint: 0.35, attached: false }, s, glass as u8 as f32, light);
+        let mut c = consts(Shape { rect: at, r: ROUND * k, alpha: 1.0, tint: 1.0, attached: false }, s, glass as u8 as f32, light_of(back));
+        c.pour = [back.0[0], back.0[1], back.0[2], back.1];
         self.ink.g.frame(c, false, |_| {})?;
         let all = self.ink.g.read_back()?;
         let mut p = Plate { w: ((size.0 + 2.0 * MARGIN) * s).ceil() as i32, h: ((size.1 + 2.0 * MARGIN) * s).ceil() as i32, px: vec![] };
