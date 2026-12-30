@@ -119,7 +119,7 @@ impl Engine {
         let (state, mine) = Spake2::<Ed25519Group>::start_a(&Password::new(&c.digits), &a, &b);
         let k = key(&state.finish(&msg).ok()?);
         let r = Reply { msg: tls::hex(&mine), proof: proof(&k, "shows") };
-        c.runs.insert(who.into(), (k, Own { id: who.into(), name: named(&h.from.name), kind: h.from.kind }));
+        c.runs.insert(who.into(), (k, Own::new(who.into(), named(&h.from.name), h.from.kind)));
         drop(s);
         (self.wake)();
         serde_json::to_vec(&r).ok()
@@ -173,7 +173,7 @@ impl Engine {
                 asked.insert(d.id.clone());
                 match self.try_code(&d, digits, n) {
                     Ok(true) => {
-                        let o = Own { id: d.id, name: d.name, kind: d.kind };
+                        let o = Own::new(d.id, d.name, d.kind);
                         self.trust(o.clone());
                         return Pairing::Added(o);
                     }

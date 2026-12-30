@@ -76,28 +76,51 @@ After the install this computer becomes a device: `device::me()` makes it once, 
 | `device::look()` | name and kind, also before the device exists; writes nothing |
 | `device::me()` | the device, made if missing |
 | `device::rename(name)` | other name (up to 40 characters); tells the parts that run |
-| `device::prove(challenge)` | certificate and signature for a server |
-| `account::state()` | the account with its devices, `None` while nobody is signed in |
-| `account::save(account)` | what the server answered |
+| `account::available()` | whether signing in can be offered: a server is set |
+| `account::state()` | the account with its devices, `None` while nobody is signed in; only reads a file |
+| `account::sign_in(stop)` | opens the browser and waits for it, 5 minutes at most or until `stop` is set |
+| `account::sign_out()` | takes this device off the account, or at least forgets the account here |
+| `account::refresh()` | brings what changed on the server |
+| `account::rename(id, name)`, `account::remove(id)` | a device of the account, this one too |
+
+Those that talk to the server block, so call them off the thread of a window. `Fail` says why it did not work. All parts
+hear `SettingsChanged` when the account or the name of this device changed.
 
 In `%APPDATA%\Ultra Accessories`: `device.json` (`id`, `name`, `kind`, `created`), `device.key` (certificate and key,
-tied to the Windows account by DPAPI, so a copied folder is not the same device), `account.json`.
+tied to the Windows account by DPAPI, so a copied folder is not the same device), `account.json` and
+`session.key` (the refresh token, tied the same way). The access token is only in memory and nothing of either is logged.
 
 Sending works without an account. With one, devices of the account are trusted too, without a code; what counts is
 the proven `id`, not the name.
 
-Signing in is not here yet, as there is no server for it. It has to offer, for a signed-in user:
+### The server
 
-1. a challenge: random, for one use, valid for some minutes
-2. adding a device: `{"certificate","signature","name","kind"}`. It checks the signature (ECDSA P-256 with SHA-256, ASN.1,
-   hexadecimal) over `Ultra Accessories device`, a line feed and the challenge, with the key in the certificate; `id` is
-   the SHA-256 of the certificate (DER), hexadecimal in capitals
-3. the list of devices with name and picture of the account, in the form of `account.json`:
-   `{"name","picture","devices":[{"id","name","kind"}]}`
-4. renaming and removing a device
+`src/account/link.rs`. The key `account_issuer` of `island.cfg` is the address of the server. **It is absent, as no server
+runs yet, so signing in is not offered anywhere.** To try one: `account_issuer=https://…`; plain `http://127.0.0.1:<port>`
+also works, for a stand-in.
 
-Adding a device that is there already (the same `id`, after signing in again) updates it and does not count twice.
-Removing one also ends its sign-in. `name` has up to 40 characters; an unknown `kind` is stored as it came.
+- Signing in: OpenID Connect discovery at the issuer, the system's browser, client `accessories` without a secret, PKCE
+  S256, `state`, scopes `openid profile email offline_access devices:manage`. The browser comes back to
+  `http://127.0.0.1:<free port>/accessories/callback`, which only this computer can reach, only during signing in.
+- The refresh token changes with each use, so our processes take turns with `session.lock`. When the server refuses it, the
+  computer is signed out and trusts nobody by the account any more. Without a connection nothing changes.
+- Devices, at the origin of the token endpoint with the access token:
+
+| | |
+| --- | --- |
+| `POST /me/devices/challenge` | `{"challenge"}`, random and for one use |
+| `POST /me/devices` | `{"certificate","signature","challenge","name","kind"}`; 201 new, 200 known, 409 when the account is full |
+| `GET /me/devices` | `{"name","picture","devices":[{"id","name","kind","lastSeenAt","current"}]}`, 304 by `If-None-Match` |
+| `PATCH /me/devices/<id>` | `{"name"}` |
+| `DELETE /me/devices/<id>` | also ends the sign-in of that computer |
+
+The signature is ECDSA P-256 with SHA-256 (ASN.1, hexadecimal) over `Ultra Accessories device`, a line feed and the
+challenge, with the key in the certificate; `id` is the SHA-256 of the certificate (DER), hexadecimal in capitals.
+
+uDrop asks for changes at its start, when its window opens, when this computer is renamed and every half an hour. Signing
+out without a connection leaves the computer in the account's list until it is removed on another one.
+
+Only tried against the stand-in of `src/account/link/tests.rs`, never against the real server.
 
 The private key never leaves the computer. It only signs: to encrypt what the user owns, each device later gets a second
 key for that, signed by this one, so the server cannot put in a key of its own.
@@ -106,7 +129,8 @@ key for that, signed by this one, so the server cannot put in a key of its own.
 
 As the other parts: `cargo build --release`, from Linux with `--target x86_64-pc-windows-gnu`.
 
-- `cargo test`: two engines send to each other over the loopback, strangers, names, HTTP, the page's side of the server.
+- `cargo test`: two engines send to each other over the loopback, strangers, names, HTTP, the page's side of the server,
+  the account against a stand-in.
 - `node tests/page.mjs` (with `LANG=C.UTF-8`): the page in Chromium, both directions.
 - `cargo run --example try -- <folder> [files…]`: the engine without a window, to try against the window or a phone.
   `CODE=show` shows a code, `CODE=123456` writes one.
