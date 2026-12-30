@@ -2,9 +2,9 @@
 let page = "general", recording = false;
 let past = [], future = [];
 
-function recorder() {
-  const now = val("shelf_hotkey");
-  const b = el("button", { class: "btn keys", "aria-label": tr("hotkey") + ": " + (now || tr("none")), onclick: null, onblur: null, onkeydown: null }, now ? now.replaceAll("+", " + ") : tr("none"));
+function recorder(key) {
+  const now = val(key);
+  const b = el("button", { class: "btn keys", "aria-label": tr(key === "shelf_hotkey" ? "hotkey" : key) + ": " + (now || tr("none")), onclick: null, onblur: null, onkeydown: null }, now ? now.replaceAll("+", " + ") : tr("none"));
   const stop = () => { recording = false; render(); };
   b.on.click = e => {
     const b = e.currentTarget;
@@ -24,21 +24,23 @@ function recorder() {
     // keyCode is the Windows virtual key, so it fits the user's keyboard layout.
     const c = e.keyCode;
     const f = c >= 112 && c <= 135;
-    const key = f ? "F" + (c - 111) : (c >= 65 && c <= 90) || (c >= 48 && c <= 57) ? String.fromCharCode(c) : "";
-    if (!key) {
+    const pressed = f ? "F" + (c - 111) : (c >= 65 && c <= 90) || (c >= 48 && c <= 57) ? String.fromCharCode(c) : "";
+    if (!pressed) {
       b.textContent = mods.length ? mods.join(" + ") + " + …" : tr("press");
       return;
     }
     if (!mods.some(m => f || m !== "Shift")) return toast(tr("needMod"));
-    const keys = [...mods, key].join("+");
+    const keys = [...mods, pressed].join("+");
     if (keys === now) return stop();
     if (!await backend.call("hotkey_free", { keys })) return toast(tr("taken"));
     recording = false;
-    set("shelf_hotkey", keys);
+    set(key, keys);
   };
   return b;
 }
 
+/** A shortcut that can be recorded and taken away. */
+const hotkeyRow = (key, id, note) => row(id, tr(id), tr(note), recorder(key), val(key) ? el("button", { class: "x", "aria-label": tr("remove"), title: tr("remove"), onclick: () => set(key, "") }, svg(10, CROSS)) : null);
 const CROSS = '<path d="m1 1 8 8M9 1 1 9"/>';
 function alarmRows() {
   const list = val("alarms").split(",").filter(Boolean);
@@ -187,7 +189,7 @@ const PAGES = {
     finds: ["taskbar", "block_top", "block"],
     body: () => [
       card(screen()),
-      card(link("desk_dock"), link("desk_bar"), link("desk_icons")),
+      card(link("desk_dock"), link("desk_bar"), link("desk_icons"), link("widgets")),
       head("windowsBar"),
       // The taskbar always stays when there is no dock.
       card(val("dock") === "1" ? row("taskbar", tr("taskbar"), null, toggle(tr("taskbar"), val("taskbar") === "hide", on => set("taskbar", on ? "hide" : "keep"))) : null, flag("block_top", "block_top", "block_topNote"), flag("block", "block", "blockNote")),
@@ -236,6 +238,20 @@ const PAGES = {
         val("desktop") === "1" ? flag("desktop_menu", "desktop_menu", "desktop_menuNote") : null),
     ],
   },
+  widgets: {
+    parent: "desk",
+    color: "#34c759",
+    icon: '<rect x="2.4" y="2.4" width="4.9" height="4.9" rx="1.5"/><rect x="8.9" y="2.4" width="4.7" height="4.9" rx="1.5"/><rect x="2.4" y="8.9" width="11.2" height="4.7" rx="1.5"/>',
+    finds: ["widgets_on", "widgets_open"],
+    body: () => [card(
+      row("widgets_on", tr("widgets_on"), tr("widgets_onNote"), toggle(tr("widgets_on"), val("widgets") === "1", async on => {
+        await set("widgets", on ? "1" : "0");
+        // Off ends them by itself.
+        if (on && val("widgets") === "1") await change("open_widgets", { gallery: false });
+      })),
+      val("widgets") === "1" ? row("widgets_open", tr("widgets_open"), null, el("button", { class: "btn", onclick: () => change("open_widgets", { gallery: true }) }, tr("openIt"))) : null,
+    )],
+  },
   frames: {
     color: "#5e5ce6",
     icon: '<rect x="2" y="2.8" width="12" height="10.4" rx="2.4"/><path d="M2 6.2h12"/><circle class="f" cx="4.4" cy="4.6" r=".7"/><circle class="f" cx="6.6" cy="4.6" r=".7"/>',
@@ -250,6 +266,13 @@ const PAGES = {
         row("win_open", tr("win_open"), tr("win_openNote"), toggle(tr("win_open"), val("win_open") === "normal", on => set("win_open", on ? "normal" : "any"))),
         flag("win_glass", "win_glass", "win_glassNote"), flag("tree_scroll", "tree_scroll", "tree_scrollNote")),
     ],
+  },
+  switcher: {
+    color: "#34c759",
+    icon: '<rect x="1.8" y="4.4" width="7.4" height="7.4" rx="2.2"/><path d="M11.4 5h.6c1.2 0 2.2 1 2.2 2.2v1.8c0 1.2-1 2.2-2.2 2.2h-.6"/>',
+    finds: ["switch_on", "switch_windows"],
+    intro: true,
+    body: () => [card(flag("switch", "switch_on", "switch_onNote"), val("switch") === "1" ? flag("switch_windows", "switch_windows", "switch_windowsNote") : null)],
   },
   find: {
     color: "#ff375f",
@@ -300,7 +323,7 @@ const PAGES = {
     finds: ["hotkey"],
     intro: true,
     body: () => [
-      card(row("hotkey", tr("hotkey"), tr("hotkeyNote"), recorder(), val("shelf_hotkey") ? el("button", { class: "x", "aria-label": tr("remove"), title: tr("remove"), onclick: () => set("shelf_hotkey", "") }, svg(10, CROSS)) : null)),
+      card(hotkeyRow("shelf_hotkey", "hotkey", "hotkeyNote")),
     ],
   },
   about: {

@@ -27,6 +27,7 @@ const backend = (() => {
     open_data() {},
     open_files() {},
     open_drop() {},
+    open_widgets() {},
     rename_device: a => { s.device = a.name.trim(); },
     look() {},
   };

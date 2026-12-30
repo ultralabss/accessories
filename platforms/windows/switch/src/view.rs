@@ -1,0 +1,318 @@
+//! The box: icons of the programs in a row, the name of the chosen one, and below it the windows
+//! of that program when they are asked for.
+use crate::{apps::Pixels, draw::*, lucide, order::Pick, surface::Shape};
+use windows::Win32::Graphics::Direct2D::{Common::D2D_RECT_F, ID2D1Bitmap1, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE};
+
+/// Around the box inside its window, for the shadow and the way in.
+pub const MARGIN: f32 = 40.0;
+const PAD: f32 = 18.0;
+const RADIUS: f32 = 30.0;
+/// One icon with the space around it, at most and at least.
+const BIG: f32 = 98.0;
+const SMALL: f32 = 66.0;
+const ROWS: usize = 3;
+const NAME: f32 = 30.0;
+/// The windows with the space above them.
+pub const WINDOWS: f32 = 156.0;
+pub const PICTURE: f32 = 106.0;
+const GAP: f32 = 14.0;
+/// The box is never wider than this, nor narrower than the other.
+const WIDEST: f32 = 1240.0;
+const LEAST: f32 = 240.0;
+
+/// Size of the window the box is drawn in. Always the same on one monitor, as the renderer is
+/// made anew for another size.
+pub fn area(monitor: (f32, f32)) -> (f32, f32) {
+    ((monitor.0 * 0.94).min(WIDEST + 2.0 * MARGIN), (2.0 * (MARGIN + PAD) + ROWS as f32 * SMALL + NAME + WINDOWS).min(monitor.1))
+}
+
+/// Where everything is, in dips of the window. The box grows from its middle to the sides.
+#[derive(Clone, Default, Debug)]
+pub struct Plan {
+    pub cell: f32,
+    per_row: usize,
+    count: usize,
+    middle: f32,
+    room: f32,
+}
+impl Plan {
+    /// `width` is that of the window.
+    pub fn new(count: usize, width: f32) -> Plan {
+        let room = (width - 2.0 * (MARGIN + PAD)).max(SMALL);
+        let fit = ((room / SMALL) as usize).max(1);
+        let count = count.min(fit * ROWS);
+        let (cell, per_row) = if count <= fit { ((room / count.max(1) as f32).min(BIG), count.max(1)) } else { (SMALL, count.div_ceil(count.div_ceil(fit))) };
+        Plan { cell, per_row, count, middle: width / 2.0, room }
+    }
+    /// How many programs there is room for.
+    pub fn count(&self) -> usize {
+        self.count
+    }
+    fn rows(&self) -> usize {
+        self.count.div_ceil(self.per_row.max(1)).max(1)
+    }
+    pub fn icon(&self, n: usize) -> [f32; 4] {
+        let (row, col) = (n / self.per_row, n % self.per_row);
+        let here = (self.count - row * self.per_row).min(self.per_row) as f32;
+        [self.middle - here * self.cell / 2.0 + col as f32 * self.cell, MARGIN + PAD + row as f32 * self.cell, self.cell, self.cell]
+    }
+    /// Without the windows.
+    pub fn height(&self) -> f32 {
+        2.0 * PAD + self.rows() as f32 * self.cell + NAME - 6.0
+    }
+    fn name_top(&self) -> f32 {
+        MARGIN + PAD + self.rows() as f32 * self.cell
+    }
+    fn cards_top(&self) -> f32 {
+        self.name_top() + NAME + 10.0
+    }
+    /// Width of the box, given that of the windows in a row or 0.
+    pub fn width(&self, windows: f32) -> f32 {
+        (self.per_row as f32 * self.cell).max(windows.min(self.room)).max(LEAST) + 2.0 * PAD
+    }
+    pub fn shape(&self, k: f32, w: f32, windows: f32, alpha: f32) -> Shape {
+        let h = self.height() + WINDOWS * windows;
+        let c = self.centre();
+        Shape { rect: [c.0 - w * k / 2.0, c.1 + (MARGIN - c.1) * k, w * k, h * k], r: RADIUS * k, attached: false, alpha, tint: 1.0 }
+    }
+    /// What the box grows from.
+    pub fn centre(&self) -> (f32, f32) {
+        (self.middle, MARGIN + self.height() / 2.0)
+    }
+    /// How far the row of windows can be moved.
+    pub fn deepest(&self, row: f32) -> f32 {
+        (row - self.room).max(0.0)
+    }
+    pub fn scroll_to(&self, card: [f32; 2], row: f32, now: f32) -> f32 {
+        let least = card[0] + card[1] + 30.0 - self.room;
+        now.clamp(least.min(card[0]), (card[0] - 30.0).max(least)).clamp(0.0, self.deepest(row))
+    }
+    /// A window's picture, given its place in the row.
+    pub fn card(&self, card: [f32; 2], row: f32, scroll: f32) -> [f32; 4] {
+        [self.middle - row.min(self.room) / 2.0 + card[0] - scroll, self.cards_top(), card[1], PICTURE]
+    }
+    /// What is at a point: a program, or one of the windows shown.
+    pub fn at(&self, p: (f32, f32), cards: Option<(&[[f32; 2]], f32)>) -> Option<Hit> {
+        let inside = |r: [f32; 4]| p.0 >= r[0] && p.0 < r[0] + r[2] && p.1 >= r[1] && p.1 < r[1] + r[3];
+        if let Some(n) = (0..self.count).find(|n| inside(self.icon(*n))) {
+            return Some(Hit::App(n));
+        }
+        let (cards, scroll) = cards?;
+        let row = span(cards);
+        let clear = p.0 >= self.middle - self.room / 2.0 && p.0 < self.middle + self.room / 2.0;
+        cards.iter().position(|c| clear && inside({ let r = self.card(*c, row, scroll); [r[0] - GAP / 2.0, r[1] - 6.0, r[2] + GAP, r[3] + 34.0] })).map(Hit::Window)
+    }
+    /// The line with the name opens the windows.
+    pub fn on_name(&self, p: (f32, f32)) -> bool {
+        p.1 >= self.name_top() && p.1 < self.name_top() + NAME && (p.0 - self.middle).abs() < self.width(0.0) / 2.0
+    }
+}
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Hit {
+    App(usize),
+    Window(usize),
+}
+
+/// Left edge and width of every picture in the row, from width by height of the windows.
+pub fn row(ratios: &[f32]) -> Vec<[f32; 2]> {
+    let mut x = 0.0;
+    ratios
+        .iter()
+        .map(|r| {
+            let w = (PICTURE * r).clamp(84.0, 220.0);
+            x += w + GAP;
+            [x - w - GAP, w]
+        })
+        .collect()
+}
+pub fn span(cards: &[[f32; 2]]) -> f32 {
+    cards.last().map_or(0.0, |c| c[0] + c[1])
+}
+
+pub struct Card {
+    pub at: [f32; 2],
+    pub title: String,
+    pub icon: String,
+    /// The window's key among the pictures.
+    pub key: isize,
+}
+
+pub struct Look<'a> {
+    pub plan: &'a Plan,
+    /// Icon and name of each program and how many windows it has.
+    pub apps: &'a [(String, String, usize)],
+    pub cards: &'a [Card],
+    pub pick: Pick,
+    /// Behind the chosen icon and the chosen window.
+    pub mark: [f32; 3],
+    pub mark2: [f32; 2],
+    pub scroll: f32,
+    /// How far the windows are out.
+    pub shown: f32,
+    pub width: f32,
+    pub sk: bool,
+}
+
+/// `2 okná`, `5 okien`.
+pub fn windows(n: usize, sk: bool) -> String {
+    match (sk, n) {
+        (true, 2..=4) => format!("{n} okná"),
+        (true, _) => format!("{n} okien"),
+        _ => format!("{n} windows"),
+    }
+}
+
+/// Shortens a text until it fits.
+fn fit(i: &Ink, s: &str, w: f32, size: f32, weight: i32) -> String {
+    if i.g.text_width(s, size, weight) <= w {
+        return s.into();
+    }
+    let c: Vec<char> = s.chars().collect();
+    let cut = |n: usize| c[..n].iter().collect::<String>().trim_end().to_string() + "…";
+    let (mut a, mut b) = (0, c.len());
+    while a < b {
+        let m = (a + b).div_ceil(2);
+        if i.g.text_width(&cut(m), size, weight) <= w { a = m } else { b = m - 1 }
+    }
+    cut(a)
+}
+
+/// `pic` finds the icon of a program, `peek` the picture of a window and whether it is sharp.
+pub fn draw(i: &Ink, v: &Look, light: f32, pic: &dyn Fn(&str) -> Option<ID2D1Bitmap1>, peek: &dyn Fn(isize) -> Option<(ID2D1Bitmap1, bool)>) {
+    let ink = 1.0 - 0.94 * light;
+    let c = [ink, ink, ink + 0.01 * light];
+    let (g, p) = (&i.g, v.plan);
+    let [mx, my, ms] = v.mark;
+    let soft = p.cell * 0.24;
+    let in_windows = v.pick.window.is_some();
+    // The chosen one lies in a piece of glass of its own, quieter while a window is chosen.
+    let strong = 1.0 - 0.45 * v.shown.clamp(0.0, 1.0) * in_windows as u8 as f32;
+    g.rrect([mx + 2.0, my + 2.0, ms - 4.0, ms - 4.0], soft, c, (0.15 - 0.04 * light) * strong);
+    g.rrect_line([mx + 2.5, my + 2.5, ms - 5.0, ms - 5.0], soft - 0.5, 1.0, c, 0.13 * strong);
+    for (n, a) in v.apps.iter().enumerate() {
+        let r = p.icon(n);
+        let m = r[2] * 0.12;
+        let at = [r[0] + m, r[1] + m, r[2] - 2.0 * m, r[3] - 2.0 * m];
+        match pic(&a.0) {
+            Some(b) => i.picture(&b, at, 1.0),
+            // Until the icon is there.
+            None => {
+                g.rrect(at, at[2] * 0.24, c, 0.12);
+                let first = a.1.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
+                g.text(&first, at, at[2] * 0.42, 600, 0, c, 0.7);
+            }
+        }
+    }
+    if let Some(a) = v.apps.get(v.pick.app) {
+        let more = if a.2 > 1 { format!("  {}", windows(a.2, v.sk)) } else { String::new() };
+        let arrow = if a.2 > 1 { 18.0 } else { 0.0 };
+        let side = g.text_width(&more, 13.0, 400);
+        let inner = v.width - 2.0 * PAD;
+        let name = fit(i, &a.1, inner - side - arrow, 14.0, 600);
+        let own = g.text_width(&name, 14.0, 600);
+        let w = own + side + arrow;
+        // Under its icon as far as the box reaches, and in the middle where there are more rows.
+        let x = if p.rows() > 1 { p.middle } else { mx + ms / 2.0 } - w / 2.0;
+        let x = x.clamp(p.middle - inner / 2.0, (p.middle + inner / 2.0 - w).max(p.middle - inner / 2.0));
+        let y = p.name_top() + 3.0;
+        g.text(&name, [x, y, own + 4.0, 24.0], 14.0, 600, -1, c, 0.95);
+        if a.2 > 1 {
+            g.text(&more, [x + own, y, side + 4.0, 24.0], 13.0, 400, -1, c, 0.6);
+            i.icon(if in_windows { lucide::CHEVRON_UP } else { lucide::CHEVRON_DOWN }, (x + w - 8.0, y + 12.5), 13.0, 2.0, c, 0.6);
+        }
+    }
+    let a = ((v.shown - 0.3) / 0.7).clamp(0.0, 1.0);
+    if a <= 0.004 {
+        return;
+    }
+    let ats: Vec<[f32; 2]> = v.cards.iter().map(|c| c.at).collect();
+    let whole = span(&ats);
+    let deep = p.deepest(whole) > 0.0;
+    let clip = D2D_RECT_F { left: p.middle - v.width / 2.0 + if deep { 8.0 } else { 0.0 }, top: 0.0, right: p.middle + v.width / 2.0 - if deep { 8.0 } else { 0.0 }, bottom: MARGIN + p.height() + WINDOWS * v.shown };
+    unsafe { g.d2d.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE) };
+    let drop = (1.0 - a) * -8.0;
+    if in_windows {
+        let r = p.card(v.mark2, whole, v.scroll);
+        g.rrect([r[0] - 5.0, r[1] + drop - 5.0, r[2] + 10.0, r[3] + 10.0], 15.0, active(), 0.95 * a);
+    }
+    for (n, w) in v.cards.iter().enumerate() {
+        let r = p.card(w.at, whole, v.scroll);
+        let r = [r[0], r[1] + drop, r[2], r[3]];
+        g.rrect(r, 11.0, [0.12; 3], a);
+        let sharp = match peek(w.key) {
+            Some((b, sharp)) => {
+                i.cover(&b, r, 11.0, a);
+                sharp
+            }
+            None => false,
+        };
+        // A minimized window cannot be asked for a picture; its icon says at least whose it is.
+        if let Some(b) = pic(&w.icon).filter(|_| !sharp) {
+            i.picture(&b, [r[0] + r[2] / 2.0 - 21.0, r[1] + r[3] / 2.0 - 21.0, 42.0, 42.0], a);
+        }
+        let on = v.pick.window == Some(n);
+        let title = fit(i, &w.title, r[2] - 4.0, 12.0, if on { 600 } else { 400 });
+        g.text(&title, [r[0], r[1] + r[3] + 8.0, r[2], 18.0], 12.0, if on { 600 } else { 400 }, 0, c, a * if on { 0.95 } else { 0.62 });
+    }
+    unsafe { g.d2d.PopAxisAlignedClip() };
+}
+
+/// Size and visibility of the box on its way in and out.
+pub fn pose(x: f32, open: bool) -> (f32, f32) {
+    let far = if open { 0.92 } else { 0.96 };
+    (far + (1.0 - far) * x, (x * if open { 1.6 } else { 1.0 }).clamp(0.0, 1.0))
+}
+
+/// A picture of nothing but the colours of an icon.
+pub fn stand_in(icon: Option<&Pixels>) -> Pixels {
+    icon.map_or_else(|| (1, 1, vec![60, 60, 60, 255]), crate::peek::wash)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn icons_fill_the_room() {
+        let (w, _) = area((1920.0, 1080.0));
+        assert_eq!(w, WIDEST + 2.0 * MARGIN);
+        for n in 1..120 {
+            let p = Plan::new(n, w);
+            assert!(p.count() == n || n > 50, "{n}");
+            assert!(p.cell >= SMALL && p.cell <= BIG && p.rows() <= ROWS);
+            let all: Vec<_> = (0..p.count()).map(|n| p.icon(n)).collect();
+            let half = p.width(0.0) / 2.0;
+            assert!(half * 2.0 <= w - 2.0 * MARGIN + 0.1, "{n}: {half}");
+            for (k, r) in all.iter().enumerate() {
+                assert!(r[0] >= w / 2.0 - half - 0.1 && r[0] + r[2] <= w / 2.0 + half + 0.1);
+                assert!(r[1] + r[3] <= MARGIN + p.height());
+                assert_eq!(p.at((r[0] + 5.0, r[1] + 5.0), None), Some(Hit::App(k)));
+            }
+            assert!(p.height() + WINDOWS + 2.0 * MARGIN <= area((1920.0, 1080.0)).1 + 0.1, "{n}");
+        }
+        // Even a small screen has room for something.
+        assert!(Plan::new(30, area((640.0, 480.0)).0).count() >= 20);
+    }
+
+    #[test]
+    fn windows_in_a_row() {
+        let p = Plan::new(5, 1000.0);
+        let few = row(&[1.6, 0.5, 9.0]);
+        assert!(few[0] == [0.0, 169.6] && few[1] == [169.6 + GAP, 84.0] && (few[2][0] - 281.6).abs() < 0.01 && few[2][1] == 220.0);
+        assert_eq!(p.deepest(span(&few)), 0.0);
+        let r = p.card(few[1], span(&few), 0.0);
+        assert_eq!(p.at((r[0] + 3.0, r[1] + 3.0), Some((&few, 0.0))), Some(Hit::Window(1)));
+        assert_eq!(p.at((r[0] + 3.0, r[1] + 3.0), None), None);
+        // More than fit: the chosen one is always in sight.
+        let many = row(&[1.6; 12]);
+        let all = span(&many);
+        let mut s = 0.0;
+        for c in many.iter().chain(many.iter().rev()) {
+            s = p.scroll_to(*c, all, s);
+            let r = p.card(*c, all, s);
+            assert!(r[0] >= 500.0 - p.room / 2.0 - 0.1 && r[0] + r[2] <= 500.0 + p.room / 2.0 + 0.1, "{c:?} {s}");
+        }
+        assert!(p.scroll_to(many[11], all, 0.0) == p.deepest(all));
+        assert_eq!((windows(3, true).as_str(), windows(5, true).as_str(), windows(2, false).as_str()), ("3 okná", "5 okien", "2 windows"));
+    }
+}

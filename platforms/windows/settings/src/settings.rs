@@ -155,6 +155,17 @@ fn open_drop(hidden: bool) -> Result<(), String> {
     c.spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
+/// The widgets on the desktop, or the window where they are added.
+#[tauri::command]
+fn open_widgets(gallery: bool) -> Result<(), String> {
+    let mut c = std::process::Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
+    c.arg("--widgets");
+    if gallery {
+        c.arg("--gallery");
+    }
+    c.spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
 /// Our own file manager, in a process of its own; `place` is one of its pages.
 #[tauri::command]
 fn open_files(place: Option<String>) -> Result<(), String> {
@@ -253,6 +264,26 @@ fn optimize_startup() -> Result<ultra_optimize::Startup, String> {
     ultra_optimize::startup()
 }
 #[tauri::command(async)]
+fn optimize_sleep() -> ultra_optimize::Sleep {
+    ultra_optimize::sleep()
+}
+#[tauri::command(async)]
+fn optimize_awake() -> Result<Vec<ultra_optimize::Awake>, String> {
+    ultra_optimize::awake()
+}
+#[tauri::command(async)]
+fn optimize_onedrive() -> Result<ultra_optimize::OneDrive, String> {
+    ultra_optimize::onedrive()
+}
+#[tauri::command(async)]
+fn optimize_onedrive_back() -> Result<(), String> {
+    ultra_optimize::onedrive_back()
+}
+#[tauri::command(async)]
+fn optimize_onedrive_stop() {
+    ultra_optimize::onedrive_stop();
+}
+#[tauri::command(async)]
 fn optimize_set_startup(ids: Vec<String>, on: bool) -> Result<(), String> {
     ultra_optimize::set_startup(&ids, on)
 }
@@ -293,7 +324,7 @@ fn run(context: tauri::Context) {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![state, set, set_running, finish_setup, open_setup, quit, set_autostart, hotkey_free, headset_report, open_data, open_files, system_read, system_set, system_open, empty_bin, visit, open_drop, rename_device, look, licenses, optimize_state, optimize_set, optimize_basic, optimize_undo, optimize_remove_app, optimize_restore_app, optimize_index, optimize_rebuild_index, optimize_startup, optimize_set_startup])
+        .invoke_handler(tauri::generate_handler![state, set, set_running, finish_setup, open_setup, quit, set_autostart, hotkey_free, headset_report, open_data, open_files, system_read, system_set, system_open, empty_bin, visit, open_drop, open_widgets, rename_device, look, licenses, optimize_state, optimize_set, optimize_basic, optimize_undo, optimize_remove_app, optimize_restore_app, optimize_index, optimize_rebuild_index, optimize_startup, optimize_set_startup, optimize_sleep, optimize_awake, optimize_onedrive, optimize_onedrive_back, optimize_onedrive_stop])
         .run(context)
         .expect("the window could not start");
 }

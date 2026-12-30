@@ -88,7 +88,7 @@ fn local_hour(t: SYSTEMTIME) -> u16 {
     l.wHour
 }
 
-fn locate() -> Result<(f64, f64)> {
+pub fn locate() -> Result<(f64, f64)> {
     if Geolocator::RequestAccessAsync()?.join()? != GeolocationAccessStatus::Allowed {
         return Err(E_ACCESSDENIED.into());
     }
@@ -99,7 +99,7 @@ fn locate() -> Result<(f64, f64)> {
     Ok((p.Latitude, p.Longitude))
 }
 
-fn download(path: &str) -> Result<Vec<u8>> {
+pub fn download(path: &str) -> Result<Vec<u8>> {
     struct Handle(*mut core::ffi::c_void);
     impl Drop for Handle {
         fn drop(&mut self) {
