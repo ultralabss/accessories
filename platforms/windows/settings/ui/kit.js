@@ -58,7 +58,8 @@ function morph(a, b) {
   while (at) {
     const gone = at;
     at = at.nextSibling;
-    gone.remove();
+    // The light of a press goes by itself.
+    if (!gone.classList?.contains("press")) gone.remove();
   }
   // Once used, a control no longer follows its attributes.
   if (value != null && a.value !== value) a.value = value;
@@ -97,6 +98,27 @@ const LOOKS = {
 };
 /** The style whose looks are all in use, whatever else was changed since. */
 const look = () => Object.keys(LOOKS).find(l => ["search_look", "dock_look", "tray_icons", "control_look"].every(k => val(k) === LOOKS[l][k]));
+
+// A press, as in the file manager
+
+/** What answers a press with light, and what of it swells a little. */
+const PRESSED = "#history button, #search, .btn", SWELLS = "#history, #search";
+/** Light runs out from the pointer to the edges of `e`, as if the glass had been touched there. */
+function glow(e, x, y) {
+  const r = e.getBoundingClientRect(), dx = x - r.left, dy = y - r.top;
+  const reach = Math.hypot(Math.max(dx, r.width - dx), Math.max(dy, r.height - dy));
+  const light = el("i", { class: "press", style: `--x:${dx}px;--y:${dy}px;--d:${Math.max(56, reach * 2.5)}px;--t:${Math.round(Math.min(620, 440 + reach * .6))}ms` });
+  light.addEventListener("animationend", () => light.remove());
+  e.append(light);
+  const glass = e.closest(SWELLS);
+  if (!glass) return;
+  const grown = 1 + 3 / Math.max(32, glass.offsetWidth);
+  glass.animate([{ scale: 1 }, { scale: grown, offset: .3, easing: "cubic-bezier(.4, 0, .3, 1)" }, { scale: 1 - (grown - 1) * .25, offset: .72, easing: "ease-out" }, { scale: 1 }], { duration: 460, easing: "cubic-bezier(.2, .6, .3, 1)" });
+}
+addEventListener("pointerdown", e => {
+  const b = !e.button && !matchMedia("(prefers-reduced-motion: reduce)").matches && e.target.closest(PRESSED);
+  if (b && !b.disabled) glow(b, e.clientX, e.clientY);
+}, true);
 
 // Controls
 
