@@ -4,8 +4,11 @@ Widgets on the desktop: clock, weather, calendar, events, load of the computer, 
 and battery, each small, medium and large. They lie on the wallpaper, below all windows.
 
 - Drag moves one; it lines up with edges and with the others and never stays on top of another.
+- With `Sort By > Snap to Grid` of the desktop they lie in a grid instead: cells of 160 with gaps of 16 from the upper right
+  corner. A frame shows the cell while one is dragged. Choosing it moves all to the nearest cells; `None` leaves them there.
 - Right-click: size, switches of that widget, the gallery, remove.
-- The gallery (`Upraviť widgety` in the menu of the desktop, or in the settings) adds one with a click or by dragging it out.
+- The gallery (`Upraviť widgety` in the menu of the desktop, or in the settings) adds one with a click or by dragging it out. It can be
+  dragged anywhere by any place without a button, and opens there again until the program ends.
 - A click opens what belongs to it: the panel of the clock or weather in the bar, Task Manager, our file manager.
 
 ## Program
@@ -29,7 +32,7 @@ In `%APPDATA%\Ultra Accessories\island.cfg`. After a change, broadcast `UltraAcc
 | --- | --- |
 | `widgets` | `1`, `0`: ends the program. After setting `1` start it |
 
-It also follows `style`, `accent`, `lang`, `weather_place`, `dock`, `dock_pos`, `dock_size` and `files`.
+It also follows `style`, `accent`, `lang`, `weather_place`, `dock`, `dock_pos`, `dock_size`, `files`, `desktop` and `desktop_sort`.
 
 | File | |
 | --- | --- |
