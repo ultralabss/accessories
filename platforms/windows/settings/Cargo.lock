@@ -3805,7 +3805,7 @@ dependencies = [
 
 [[package]]
 name = "ultra-accessories"
-version = "35.0.0"
+version = "37.0.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -3817,9 +3817,11 @@ dependencies = [
  "ultra-drop",
  "ultra-files",
  "ultra-frames",
+ "ultra-helpers",
  "ultra-island",
  "ultra-optimize",
  "ultra-search",
+ "ultra-tasks",
  "ultra-trash",
  "ultra-vpn",
  "windows",
@@ -3894,8 +3896,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "ultra-helpers"
+version = "0.1.0"
+dependencies = [
+ "windows",
+ "windows-core",
+ "windows-registry",
+ "winresource",
+]
+
+[[package]]
 name = "ultra-island"
-version = "0.9.5"
+version = "0.9.6"
 dependencies = [
  "windows",
  "windows-core",
@@ -3925,6 +3937,17 @@ dependencies = [
  "windows-core",
  "windows-numerics",
  "windows-registry",
+ "winresource",
+]
+
+[[package]]
+name = "ultra-tasks"
+version = "0.1.0"
+dependencies = [
+ "ultra-optimize",
+ "windows",
+ "windows-core",
+ "windows-numerics",
  "winresource",
 ]
 

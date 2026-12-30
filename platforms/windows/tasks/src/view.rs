@@ -15,9 +15,9 @@ pub const ROW: f32 = 34.0;
 const FOOT: f32 = 58.0;
 /// Between the edge of a page and its contents.
 const PAD: f32 = 16.0;
-pub const RED: [f32; 3] = [1.0, 0.27, 0.23];
-const AMBER: [f32; 3] = [1.0, 0.66, 0.12];
-const GREEN: [f32; 3] = [0.20, 0.80, 0.42];
+pub const RED: [f32; 3] = [1.0, 0.30, 0.26];
+const AMBER: [f32; 3] = [1.0, 0.624, 0.039];
+const GREEN: [f32; 3] = [0.188, 0.82, 0.345];
 /// How many looks back a graph goes.
 pub const PAST: usize = 61;
 
@@ -992,7 +992,7 @@ fn raised(i: &Ink, r: Rect, rad: f32) {
 }
 /// From the accent colour to amber and red the closer it is to the whole.
 fn heat(v: f32) -> [f32; 3] {
-    if v < 0.8 { mix(active(), AMBER, (v - 0.7) * 12.0) } else { mix(AMBER, RED, (v - 0.88) * 12.0) }
+    if v < 0.9 { mix(active(), AMBER, (v - 0.84) * 25.0) } else { mix(AMBER, RED, (v - 0.92) * 33.0) }
 }
 fn shadow(i: &Ink, r: Rect, rad: f32, a: f32) {
     for n in 1..=8 {

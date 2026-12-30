@@ -5,6 +5,7 @@ use std::{
     ops::Range,
     sync::{
         atomic::{AtomicBool, Ordering},
+        mpsc::{channel, Sender},
         Mutex,
     },
     time::{Duration, Instant},
@@ -14,7 +15,7 @@ use windows::{
     core::*,
     Win32::{
         Foundation::*,
-        Media::Audio::{Endpoints::IAudioMeterInformation, *},
+        Media::Audio::{Endpoints::*, *},
         Storage::FileSystem::*,
         System::{Com::*, Diagnostics::ToolHelp::*, Registry::*, SystemInformation::GetSystemTimeAsFileTime, Threading::*},
         UI::WindowsAndMessaging::PostMessageW,
@@ -27,15 +28,37 @@ pub struct Use {
     pub mic: Vec<String>,
     /// One process of each of them.
     pub pids: Vec<u32>,
+    /// The microphone is muted for the whole system.
+    pub muted: bool,
     /// Programs that share the screen.
     pub share: Vec<String>,
     /// Connected VPNs and since when, in seconds.
     pub vpn: Vec<(String, Option<u64>)>,
 }
 
-static NOW: Mutex<Use> = Mutex::new(Use { mic: vec![], pids: vec![], share: vec![], vpn: vec![] });
+static NOW: Mutex<Use> = Mutex::new(Use { mic: vec![], pids: vec![], muted: false, share: vec![], vpn: vec![] });
+static POKE: Mutex<Option<Sender<()>>> = Mutex::new(None);
+static TOGGLE: AtomicBool = AtomicBool::new(false);
 static HEARD: AtomicBool = AtomicBool::new(true);
 static WATCHED: AtomicBool = AtomicBool::new(true);
+
+/// Mutes the microphone for the whole system, or ends that.
+pub fn toggle_mute() {
+    TOGGLE.store(true, Ordering::Relaxed);
+    if let Some(p) = &*POKE.lock().unwrap() {
+        let _ = p.send(());
+    }
+}
+
+/// Windows changed the volume of a microphone or muted it.
+#[implement(IAudioEndpointVolumeCallback)]
+struct OnMute(Sender<()>);
+impl IAudioEndpointVolumeCallback_Impl for OnMute_Impl {
+    fn OnNotify(&self, _: *mut AUDIO_VOLUME_NOTIFICATION_DATA) -> Result<()> {
+        let _ = self.0.send(());
+        Ok(())
+    }
+}
 
 pub fn latest() -> Use {
     NOW.lock().unwrap().clone()
@@ -57,15 +80,26 @@ pub fn start(hwnd: HWND, msg: u32) {
             let _ = unsafe { PostMessageW(Some(HWND(hwnd as _)), msg, WPARAM(w), LPARAM(l)) };
         };
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        let (tx, rx) = channel();
+        *POKE.lock().unwrap() = Some(tx.clone());
+        #[cfg(feature = "shots")]
+        let mut fake = false;
         let (mut mics, mut found) = (vec![], None::<Instant>);
         let (mut names, mut shares, mut voice) = (Names::default(), Shares::default(), Voice::default());
         let (mut looked, mut open, mut lit) = (None::<Instant>, vec![], 0);
         loop {
+            if TOGGLE.swap(false, Ordering::Relaxed) {
+                crate::micmute::toggle();
+                #[cfg(feature = "shots")]
+                {
+                    fake = !fake;
+                }
+            }
             if looked.is_none_or(|t| t.elapsed() >= LOOK) {
                 looked = Some(Instant::now());
                 if found.is_none_or(|t| t.elapsed() >= Duration::from_secs(5)) {
                     found = Some(Instant::now());
-                    mics = microphones().unwrap_or_default();
+                    mics = microphones(&tx).unwrap_or_default();
                 }
                 open.clear();
                 let mut mic = vec![];
@@ -79,10 +113,12 @@ pub fn start(hwnd: HWND, msg: u32) {
                 mic.sort_by_key(|n| (n.0.to_lowercase(), n.1));
                 mic.dedup_by(|a, b| a.0 == b.0);
                 let (mic, pids) = mic.into_iter().unzip();
-                let mut new = Use { mic, pids, share: shares.look(), vpn: crate::vpn::connected() };
+                let muted = crate::micmute::all(&mics.iter().map(|m| unsafe { m.vol.GetMute() }.is_ok_and(|m| m.as_bool())).collect::<Vec<_>>()) == Some(true);
+                let mut new = Use { mic, pids, muted, share: shares.look(), vpn: crate::vpn::connected() };
                 #[cfg(feature = "shots")]
                 if let Ok(t) = std::env::var("ULTRA_TEST_PRIVACY") {
                     (new.mic, new.pids, new.share) = (t.split(',').map(String::from).collect(), vec![7; 9], vec![t]);
+                    new.muted = fake;
                     new.vpn = vec![("Praca".into(), Some(crate::vpn::now() - 3890)), ("Domov".into(), None)];
                 }
                 let mut old = NOW.lock().unwrap();
@@ -99,14 +135,18 @@ pub fn start(hwnd: HWND, msg: u32) {
                     post(0, 0);
                 }
             }
-            let hear = !open.is_empty() && HEARD.load(Ordering::Relaxed);
+            let hear = !open.is_empty() && !NOW.lock().unwrap().muted && HEARD.load(Ordering::Relaxed);
             let peak = if hear { open.iter().filter_map(|i| mics.get(*i)).map(|m| unsafe { m.meter.GetPeakValue() }.unwrap_or(0.0)).fold(0.0, f32::max) } else { 0.0 };
             let now = if hear { voice.hear(peak) } else { 0 };
             if now != lit {
                 lit = now;
                 post(1, lit as isize);
             }
-            std::thread::sleep(if hear { LISTEN } else { LOOK });
+            if rx.recv_timeout(if hear { LISTEN } else { LOOK }).is_ok() {
+                // Moving a slider sends many at once.
+                while rx.try_recv().is_ok() {}
+                looked = None;
+            }
         }
     });
 }
@@ -114,14 +154,23 @@ pub fn start(hwnd: HWND, msg: u32) {
 struct Mic {
     sessions: IAudioSessionManager2,
     meter: IAudioMeterInformation,
+    vol: IAudioEndpointVolume,
+    cb: IAudioEndpointVolumeCallback,
 }
-fn microphones() -> Result<Vec<Mic>> {
+impl Drop for Mic {
+    fn drop(&mut self) {
+        let _ = unsafe { self.vol.UnregisterControlChangeNotify(&self.cb) };
+    }
+}
+fn microphones(tx: &Sender<()>) -> Result<Vec<Mic>> {
     unsafe {
         let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
         let all = en.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE)?;
         let one = |i| {
             let d = all.Item(i)?;
-            Result::Ok(Mic { sessions: d.Activate(CLSCTX_ALL, None)?, meter: d.Activate(CLSCTX_ALL, None)? })
+            let (vol, cb): (IAudioEndpointVolume, IAudioEndpointVolumeCallback) = (d.Activate(CLSCTX_ALL, None)?, OnMute(tx.clone()).into());
+            vol.RegisterControlChangeNotify(&cb)?;
+            Result::Ok(Mic { sessions: d.Activate(CLSCTX_ALL, None)?, meter: d.Activate(CLSCTX_ALL, None)?, vol, cb })
         };
         Ok((0..all.GetCount()?).filter_map(|i| one(i).ok()).collect())
     }

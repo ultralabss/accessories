@@ -66,7 +66,7 @@ pub fn set_autostart(on: bool) -> Result<(), String> {
     let _ = run.remove_value(OLD_NAME);
     if on {
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        run.set_string(NAME, format!("\"{}\"", exe.display())).map_err(|e| e.message())
+        run.set_string(NAME, format!("\"{}\" --autostart", exe.display())).map_err(|e| e.message())
     } else if run.get_string(NAME).is_ok() {
         run.remove_value(NAME).map_err(|e| e.message())
     } else {
@@ -94,9 +94,18 @@ unsafe extern "system" fn close_if_settings(h: HWND, _: LPARAM) -> BOOL {
 pub fn close_settings() {
     let _ = unsafe { EnumWindows(Some(close_if_settings), LPARAM(0)) };
 }
-/// The bar, the desktop and the frames put back what they changed before they end.
+/// Makes the device of this computer if there is none yet, and gives it a name.
+pub fn make_device(name: Option<&str>) -> Result<(), String> {
+    match name {
+        Some(n) => ultra_drop::device::rename(n),
+        None => ultra_drop::device::me(),
+    }
+    .map(|_| ())
+}
+
+/// The bar, the desktop, the frames and the helpers put back what they changed before they end.
 pub fn close_parts() {
-    for class in [w!("UltraBarInput"), w!("UltraDesktopInput"), w!("UltraFrameInput"), w!("UltraSearch"), w!("UltraDrop")] {
+    for class in [w!("UltraBarInput"), w!("UltraDesktopInput"), w!("UltraFrameInput"), w!("UltraSearch"), w!("UltraHelpers"), w!("UltraDrop")] {
         if let Ok(h) = unsafe { FindWindowW(class, None) } {
             let _ = unsafe { PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)) };
         }

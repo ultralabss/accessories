@@ -1,0 +1,93 @@
+# Zoznam funkcií
+
+Čo Ultra Accessories vie, slovami pre ľudí. Z tohto zoznamu sa robí web, obchod a reklama.
+
+- **Stav**: `v34` je číslo prvej verzie, v ktorej funkcia je. `pripravuje sa` znamená, že sa programuje a v žiadnej verzii ešte nie je.
+- **Overené**: `áno`, keď ju niekto naozaj skúsil na skutočnom Windowse a potvrdil. Do reklamy patrí len to, čo má `áno`.
+- **Nesľubovať**: hranice, ktoré by sa v texte ľahko prekročili.
+
+Kto funkciu dokončí alebo zmení, upraví tu jej riadok. Číslo verzie dopĺňa ten, kto verziu zostavuje.
+
+## Dynamic Island
+
+| Funkcia | Jednou vetou | Kde | Stav | Overené | Nesľubovať |
+| --- | --- | --- | --- | --- | --- |
+| Dynamic Island (Dynamic Island) | Hudba, hlasitosť, nabíjanie a dianie v počítači v jednej živej bubline hore na obrazovke. | hore na obrazovke | v1 | čiastočne | |
+| Batéria slúchadiel (Headphone battery) | Vidíš, koľko majú slúchadlá batérie, aj cez USB prijímač. | island | v1 | áno, Razer Barracuda X | nie každé slúchadlá |
+| Prehľad počítača (System overview) | Záťaž procesora, grafiky a pamäte v peknom kruhovom prehľade. | island | v1 | nie | teplota procesora nie je v každom počítači |
+| Odkladanie súborov (File shelf) | Súbory si odložíš do islandu a vytiahneš ich, keď ich potrebuješ. | island, Win + Shift + Z | v1 | nie | |
+| Budíky, časovač a stopky (Alarms, timer, stopwatch) | Zazvonia a odpočítavajú priamo v islande. | island | v1 | nie | zvonia, len keď je počítač zapnutý |
+| Kto počúva mikrofón (Microphone indicator) | Island ukáže, keď niektorý program používa mikrofón alebo zdieľa obrazovku. | island | v13 | nie | |
+| Stlmenie mikrofónu jedným klikom (One-click microphone mute) | Klikni na mikrofón v Dynamic Islande a stlmíš ho naraz pre všetky appky, preškrtnutá ikonka ti stále ukazuje, že ťa nikto nepočuje. | island, skratka v Správanie › Zvuk a mikrofón | v36 | nie | |
+
+## Dock a horná lišta
+
+| Funkcia | Jednou vetou | Kde | Stav | Overené | Nesľubovať |
+| --- | --- | --- | --- | --- | --- |
+| Sklenený dock (Glass dock) | Dock ako na Macu namiesto panela úloh, dole alebo na boku. | dole na obrazovke | v2 | áno | |
+| Náhľady okien (Window previews) | Podrž myš na ikonke a uvidíš okná appky. | dock | v2 | nie | |
+| Upozornenia na ikonkách (Icon badges) | Počet neprečítaných správ priamo na ikonke. | dock | v25 | nie | niektoré programy číslo neprezradia |
+| Plocha jedným klikom (Desktop in one click) | Klik vedľa docku odprace všetky okná, ďalší ich vráti. | dock | v7 | nie | |
+| Ovládacie centrum (Control center) | Wi-Fi, Bluetooth, zvuk a jas pokope v tekutom skle. | horná lišta, Win + A | v7 | nie | |
+| Ponuka appky hore (App menu) | Ponuky appky vľavo hore ako na Macu. | horná lišta | v22 | nie | nie každá appka svoju ponuku prezradí |
+| Menu hodín (Clock panel) | Oznámenia, hodiny a kalendár na jednom mieste. | klik na dátum | v24 | nie | |
+| Štýl Mac a Windows (Mac and Windows style) | Celé prostredie prepneš jedným klikom. | Vzhľad | v22 | nie | |
+
+## Okná a plocha
+
+| Funkcia | Jednou vetou | Kde | Stav | Overené | Nesľubovať |
+| --- | --- | --- | --- | --- | --- |
+| Tlačidlá ako na Macu (Mac-style buttons) | Zaoblené okná s červeným, žltým a zeleným tlačidlom. | Okná | v6 | nie | vľavo len v časti okien |
+| Liquid Glass v oknách Windowsu (Glass in Windows' own apps) | Prieskumník, Nastavenia a Kalkulačka v skle. | Okná | v22 | nie | |
+| Voľné ikony na ploche (Free desktop icons) | Ikony dáš kamkoľvek alebo ich necháš samé zoradiť. | Dock a lišta › Ikony na ploche | v12 | nie | |
+
+## Hľadanie a súbory
+
+| Funkcia | Jednou vetou | Kde | Stav | Overené | Nesľubovať |
+| --- | --- | --- | --- | --- | --- |
+| Hľadanie (Search) | Programy, súbory, nastavenia aj výpočty v jednom poli, bez reklám a webu. | kláves Windows | v9 | čiastočne | hľadá v názvoch, nie v obsahu |
+| História schránky (Clipboard history) | Všetko, čo skopíruješ, nájdeš aj po reštarte, zašifrované v tvojom počítači. | hľadanie | v11 | nie | |
+| Textové skratky (Text shortcuts) | Do hľadania napíšeš krátky názov, napríklad iban, a Enter vloží celý uložený text tam, kde práve píšeš. | hľadanie | v37 | nie | len cez naše hľadanie, najviac 5000 znakov |
+| Vlastný prieskumník (File manager) | Súbory v skle s kartami, stĺpcami a rýchlym náhľadom. | Prieskumník | v23 | čiastočne | |
+| Ultra Drop (Ultra Drop) | Pošli súbory na iný počítač alebo telefón v tej istej Wi-Fi, šifrovane a bez cloudu. | Ultra Drop | v33 | nie | nie je to AirDrop, Mac a iPhone idú cez QR kód |
+| Rýchle vysypanie koša (Fast bin emptying) | Kôš s tisíckami súborov vysype naraz viacerými vláknami. | kôš v docku | v20 | nie | |
+
+## Počítač a súkromie
+
+| Funkcia | Jednou vetou | Kde | Stav | Overené | Nesľubovať |
+| --- | --- | --- | --- | --- | --- |
+| Optimalizácia (Optimization) | Vypneš Copilot, reklamy a sledovanie, a všetko vieš vrátiť späť. | Optimalizácia | v2 | nie | bez čísel o zrýchlení |
+| Appky po štarte (Startup apps) | Vidíš, čo sa spúšťa s Windowsom a koľko to stojí. | Optimalizácia | v15 | nie | |
+| VPN (VPN) | WireGuard priamo v lište bez ďalšej appky. | horná lišta | v12 | nie | server si prinesieš |
+| Alt+Tab bez kariet prehliadača (Alt+Tab without browser tabs) | Alt+Tab ukáže len okná, nie jednotlivé karty z Edgu. | Optimalizácia › Vzhľad a ovládanie | v37 | nie | týka sa Edgu a programov, ktoré karty Windowsu dajú |
+| Rovnaký vzhľad všetkých priečinkov (One view for all folders) | Prieskumník Windowsu prestane meniť vzhľad podľa obsahu. | Optimalizácia › Vzhľad a ovládanie | v37 | nie | |
+| Uspávanie počítača (What keeps the PC awake) | Jedným klikom zistíš, čo nenechá počítač zaspať. | Optimalizácia › Spúšťanie a záťaž | v37 | nie | príčinu ukáže, nevypne ju |
+| Priečinky z OneDrivu (Folders back from OneDrive) | Plochu, Dokumenty a Obrázky vráti z OneDrivu na disk, nič nezmaže. | Optimalizácia | v37 | nie | treba bežiaci OneDrive a miesto na disku |
+| OneDrive nech neberie Plochu a Dokumenty (Keep OneDrive off your folders) | OneDrive prestane ponúkať, že si tieto priečinky vezme. | Optimalizácia › Na pozadí | v37 | nie | |
+
+## Správanie Windowsu
+
+| Funkcia | Jednou vetou | Kde | Stav | Overené | Nesľubovať |
+| --- | --- | --- | --- | --- | --- |
+| Okná sa vrátia na miesto (Windows return) | Monitor zaspí alebo sa odpojí, a okná sa potom vrátia presne tam, kde boli. | Správanie | v37 | nie | nie okná programov spustených ako správca |
+| Nikto ti neskočí do písania (Uninterrupted typing) | Iná appka sa otvorí uprostred vety, no klávesnica sa ti hneď vráti. | Správanie | v37 | nie | okno sa na chvíľku ukáže |
+| Zvuk ostane, kde má (Sound stays put) | Pripojíš slúchadlá alebo monitor a zvuk sa sám neprepne. | Správanie › Zvuk a mikrofón | v37 | nie | |
+| Mikrofón ostane, kde má (Microphone stays put) | Bluetooth slúchadlá hrajú naplno, lebo sa nepoužije ich mikrofón. | Správanie › Zvuk a mikrofón | v37 | nie | nie keď si ho appka vyberie sama |
+| Každej appke jej klávesnicu (A layout for each app) | V chate píšeš po slovensky, v kóde po anglicky, a appky si to pamätajú. | Správanie › Klávesnica | v37 | nie | |
+| Bez Alt + Shift (No accidental layout switch) | Klávesnica sa už neprepne omylom. | Správanie › Klávesnica | v37 | nie | |
+| Žiadne klávesnice navyše (No stray layouts) | Anglická klávesnica, ktorú si nepridal nikto, zmizne. | Správanie › Klávesnica | v37 | nie | nemusí sa podariť pri každej |
+| Rohy obrazovky (Hot corners) | Prídeš myšou do rohu a ukáže sa plocha, hľadanie alebo sa počítač zamkne. | Správanie › Rohy obrazovky | v37 | nie | |
+
+## Objednané, názov ešte príde
+
+| Funkcia | Kde bude |
+| --- | --- |
+| Hlasitosť a výstup zvlášť pre každú appku | ovládacie centrum, stránka zvuku |
+| Nenechať počítač zaspať | dlaždica v ovládacom centre |
+| Alt+Tab ako na Macu | Alt + Tab |
+| Zámok appiek cez Windows Hello | nastavenia |
+| Kto drží súbor alebo USB | prieskumník, ponuka súboru a disku |
+| Zvyšky po odinštalovaní | prieskumník, Aplikácie |
+| Mapa disku | prieskumník, Počítač |
+| Aktualizovať všetky appky | prieskumník, Aplikácie |
+| Úvodné nastavenie, widgety | vlastné vlákna projektu |

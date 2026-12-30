@@ -1,5 +1,7 @@
 //! Ultra Tasks: our own Task Manager. Asks for administrator rights at the start and works without them too. See README.md.
 
+#[path = "../../ui/accent.rs"]
+mod accent;
 mod act;
 #[allow(dead_code)]
 #[path = "../../island/src/capture.rs"]
@@ -1058,12 +1060,19 @@ impl Config {
         };
         let (mut v, mut n) = (0u32, 4);
         let r = unsafe { RegGetValueW(HKEY_CURRENT_USER, w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"), w!("AppsUseLightTheme"), RRF_RT_REG_DWORD, None, Some(&mut v as *mut _ as _), Some(&mut n)) };
-        Config { sk, solid: get("style") == Some("solid") || get("win_glass") == Some("0"), light: r.is_ok() && v != 0 }
+        Config { sk, solid: get("style") == Some("solid") || get("win_glass") == Some("0"), light: match get("settings_theme") {
+            Some("light") => true,
+            Some("dark") => false,
+            _ => r.is_ok() && v != 0,
+        } }
     }
 }
 /// The same shade as in the search.
 fn accent_color() -> Option<[u8; 3]> {
     use windows::UI::ViewManagement::{UIColorType, UISettings};
+    if let Some(c) = accent::chosen(&std::fs::read_to_string(data_dir().join("island.cfg")).unwrap_or_default()) {
+        return Some(c);
+    }
     let s = UISettings::new().ok()?;
     let get = |k| s.GetColorValue(k).ok().map(|c| [c.R, c.G, c.B]);
     let c = get(UIColorType::Accent)?;
