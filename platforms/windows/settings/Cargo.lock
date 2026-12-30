@@ -3805,7 +3805,7 @@ dependencies = [
 
 [[package]]
 name = "ultra-accessories"
-version = "38.0.0"
+version = "39.0.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -3825,6 +3825,7 @@ dependencies = [
  "ultra-system",
  "ultra-tasks",
  "ultra-trash",
+ "ultra-viewer",
  "ultra-vpn",
  "ultra-widgets",
  "windows",
@@ -3984,6 +3985,20 @@ dependencies = [
  "windows-core",
  "windows-numerics",
  "winresource",
+]
+
+[[package]]
+name = "ultra-viewer"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-plugin-single-instance",
+ "ultra-files",
+ "windows",
+ "windows-core",
+ "windows-registry",
 ]
 
 [[package]]

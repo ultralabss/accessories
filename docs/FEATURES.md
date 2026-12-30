@@ -29,6 +29,10 @@ Kto funkciu dokončí alebo zmení, upraví tu jej riadok. Číslo verzie dopĺ�
 | Upozornenia na ikonkách (Icon badges) | Počet neprečítaných správ priamo na ikonke. | dock | v25 | nie | niektoré programy číslo neprezradia |
 | Plocha jedným klikom (Desktop in one click) | Klik vedľa docku odprace všetky okná, ďalší ich vráti. | dock | v7 | nie | |
 | Ovládacie centrum (Control center) | Wi-Fi, Bluetooth, zvuk a jas pokope v tekutom skle. | horná lišta, Win + A | v7 | nie | |
+| Hlasitosť a výstup pre každú appku (Volume and output per app) | Každá hrajúca appka má vlastný posuvník a vyberieš, či hrá do slúchadiel alebo do reproduktorov. | ovládacie centrum › Zvuk | v38 | nie | |
+| Nezaspať (Keep awake) | Jedna dlaždica a počítač ani monitor nezaspí. | ovládacie centrum | v38 | nie | platí, len kým appka beží |
+| Správca úloh po ruke (Task Manager at hand) | Otvoríš ho pravým klikom na dock alebo dlaždicou. | dock, ovládacie centrum | v38 | nie | zatiaľ otvára ten z Windowsu |
+| Správca úloh (Task Manager) | Vidíš, čo beží a čo počítač práve spomaľuje, a jedným klikom to ukončíš, aj programy s právami správcu. | pravý klik na dock | v39 | nie | Ctrl + Shift + Esc otvorí ten z Windowsu, sieť pre každý program chce práva správcu |
 | Ponuka appky hore (App menu) | Ponuky appky vľavo hore ako na Macu. | horná lišta | v22 | nie | nie každá appka svoju ponuku prezradí |
 | Menu hodín (Clock panel) | Oznámenia, hodiny a kalendár na jednom mieste. | klik na dátum | v24 | nie | |
 | Štýl Mac a Windows (Mac and Windows style) | Celé prostredie prepneš jedným klikom. | Vzhľad | v22 | nie | |
@@ -39,6 +43,8 @@ Kto funkciu dokončí alebo zmení, upraví tu jej riadok. Číslo verzie dopĺ�
 | --- | --- | --- | --- | --- | --- |
 | Tlačidlá ako na Macu (Mac-style buttons) | Zaoblené okná s červeným, žltým a zeleným tlačidlom. | Okná | v6 | nie | vľavo len v časti okien |
 | Liquid Glass v oknách Windowsu (Glass in Windows' own apps) | Prieskumník, Nastavenia a Kalkulačka v skle. | Okná | v22 | nie | |
+| Widgety (Widgets) | Počasie, hodiny, kalendár a vyťaženie počítača priamo na ploche. | plocha, Dock a lišta › Widgety | v38 | nie | |
+| Prepínanie appiek (App switcher) | Alt + Tab ukáže jednu ikonku na appku, naposledy použitú ako prvú, a šípkou dole aj náhľady jej okien. | Prepínanie appiek | v38 | nie | v hrách ostáva pôvodný Alt + Tab z Windowsu |
 | Voľné ikony na ploche (Free desktop icons) | Ikony dáš kamkoľvek alebo ich necháš samé zoradiť. | Dock a lišta › Ikony na ploche | v12 | nie | |
 
 ## Hľadanie a súbory
@@ -49,6 +55,11 @@ Kto funkciu dokončí alebo zmení, upraví tu jej riadok. Číslo verzie dopĺ�
 | História schránky (Clipboard history) | Všetko, čo skopíruješ, nájdeš aj po reštarte, zašifrované v tvojom počítači. | hľadanie | v11 | nie | |
 | Textové skratky (Text shortcuts) | Do hľadania napíšeš krátky názov, napríklad iban, a Enter vloží celý uložený text tam, kde práve píšeš. | hľadanie | v37 | nie | len cez naše hľadanie, najviac 5000 znakov |
 | Vlastný prieskumník (File manager) | Súbory v skle s kartami, stĺpcami a rýchlym náhľadom. | Prieskumník | v23 | čiastočne | |
+| Kto to používa? (Who is using it?) | Keď sa súbor nedá zmazať alebo USB odpojiť, ukáže, ktorá appka ho drží, a jedným klikom ju zavrie. | pravý klik na súbor, priečinok alebo disk | v38 | nie | |
+| Zvyšky po odinštalovaní (Uninstall leftovers) | Po odinštalovaní appky nájde priečinky, ktoré po nej ostali, a po potvrdení ich presunie do koša. | Prieskumník › Aplikácie | v38 | nie | len priečinky, nie registre |
+| Obrázky a videá (Ultra View) | Obrázok alebo video sa otvorí hneď, v jednom peknom okne. | dvojklik v Prieskumníku, dock, hľadanie | v40 | nie | nie všetky formáty, HEIC a HEVC závisia od Windowsu |
+| Mapa disku (Disk map) | Celý disk ako dlaždice podľa veľkosti, takže hneď vidno, čo zaberá miesto. | Prieskumník › Tento počítač | v38 | nie | |
+| Aktualizovať všetky appky (Update all apps) | Ukáže, ktoré programy majú novú verziu, a aktualizuje ich naraz alebo po jednom. | Prieskumník › Aplikácie | v38 | nie | len programy, ktoré pozná winget, nie appky z Microsoft Store |
 | uDrop (uDrop) | Pošli súbory na iný počítač alebo telefón v tej istej Wi-Fi, šifrovane a bez cloudu. | uDrop | v33 | nie | nie je to AirDrop, Mac a iPhone idú cez QR kód |
 | Pridanie zariadenia kódom (Add a device by code) | Napíšeš šesť číslic z druhého počítača a spoznajú sa vždy, keď sú na rovnakej Wi-Fi. Účet netreba. | uDrop, tlačidlo + | v35 | nie | prijatie súboru sa potvrdzuje aj tak |
 | Rýchle vysypanie koša (Fast bin emptying) | Kôš s tisíckami súborov vysype naraz viacerými vláknami. | kôš v docku | v20 | nie | |
@@ -57,6 +68,7 @@ Kto funkciu dokončí alebo zmení, upraví tu jej riadok. Číslo verzie dopĺ�
 
 | Funkcia | Jednou vetou | Kde | Stav | Overené | Nesľubovať |
 | --- | --- | --- | --- | --- | --- |
+| Úvodné nastavenie (First setup) | Appka ťa na začiatku prevedie nastavením a hneď ukáže, ako bude plocha vyzerať. | pri prvom spustení | v36 | nie | |
 | Optimalizácia (Optimization) | Vypneš Copilot, reklamy a sledovanie, a všetko vieš vrátiť späť. | Optimalizácia | v2 | nie | bez čísel o zrýchlení |
 | Appky po štarte (Startup apps) | Vidíš, čo sa spúšťa s Windowsom a koľko to stojí. | Optimalizácia | v15 | nie | |
 | VPN (VPN) | WireGuard priamo v lište bez ďalšej appky. | horná lišta | v12 | nie | server si prinesieš |
@@ -77,28 +89,9 @@ Kto funkciu dokončí alebo zmení, upraví tu jej riadok. Číslo verzie dopĺ�
 | Každej appke jej klávesnicu (A layout for each app) | V chate píšeš po slovensky, v kóde po anglicky, a appky si to pamätajú. | Správanie › Klávesnica | v37 | nie | |
 | Bez Alt + Shift (No accidental layout switch) | Klávesnica sa už neprepne omylom. | Správanie › Klávesnica | v37 | nie | |
 | Žiadne klávesnice navyše (No stray layouts) | Anglická klávesnica, ktorú si nepridal nikto, zmizne. | Správanie › Klávesnica | v37 | nie | nemusí sa podariť pri každej |
+| Nastavenia Windowsu (Windows settings) | Sieť, obrazovky, zvuk, napájanie a ďalšie na jednom mieste, len to, čo naozaj niečo mení, s jedným hľadaním. | nastavenia, prepínač Windows / Accessories | v39 | nie | |
+| Obnovenie práce (Pick up where you left off) | Po reštarte jedným klikom otvoríš appky, priečinky a dokumenty, ktoré si mal otvorené, a okná sa vrátia na miesto. | Správanie › Obnovenie práce | v39 | nie | neuložený text nevráti, stránky v prehliadači len ak si ich pamätá prehliadač |
 | Rohy obrazovky (Hot corners) | Prídeš myšou do rohu a ukáže sa plocha, hľadanie alebo sa počítač zamkne. | Správanie › Rohy obrazovky | v37 | nie | |
-
-## Nové vo verzii v38
-
-| Funkcia | Jednou vetou | Kde | Stav | Overené | Nesľubovať |
-| --- | --- | --- | --- | --- | --- |
-| Alt+Tab ako na Macu (Mac-like Alt+Tab) | Každá appka má jednu ikonu, nie pätnásť malých okien. | Prepínanie appiek | v38 | nie | v hrách a na celej obrazovke ostáva Alt+Tab z Windowsu |
-| Widgety (Widgets) | Počasie, hodiny, kalendár a vyťaženie počítača priamo na ploche. | plocha, Dock a lišta › Widgety | v38 | nie | |
-| Hlasitosť pre každú appku (Volume for each app) | Hru stíšiš a hovor necháš nahlas, každej appke vyberieš aj jej výstup. | ovládacie centrum, stránka zvuku | v38 | nie | výstup nemusí fungovať pri každej appke |
-| Nezaspať (Keep awake) | Jedným klikom počítač nezaspí, kým nechceš. | ovládacie centrum | v38 | nie | |
-| Kto to používa? (Who is using it) | Súbor alebo USB nejde odpojiť? Ukáže ti, ktorý program ho drží. | Prieskumník, ponuka súboru a disku | v38 | nie | |
-| Zvyšky po odinštalovaní (Uninstall leftovers) | Po odinštalovaní appky nájde, čo po nej ostalo. | Prieskumník, Aplikácie | v38 | nie | |
-| Mapa disku (Disk map) | Na jeden pohľad vidíš, čo zaberá miesto. | Prieskumník, Počítač | v38 | nie | rýchlosť na veľkom disku |
-| Aktualizovať appky (App updates) | Nové verzie appiek na jednom mieste. | Prieskumník, Aplikácie | v38 | nie | len appky, ktoré pozná winget |
-| Úvodné nastavenie (First setup) | Po prvom spustení si appku nastavíš krok za krokom. | prvé spustenie | v36 | nie | |
-
-## Nové vo verzii v39
-
-| Funkcia | Jednou vetou | Kde | Stav | Overené | Nesľubovať |
-| --- | --- | --- | --- | --- | --- |
-| Správca úloh (Task Manager) | Vidíš, čo zaťažuje počítač, a jedným klikom to ukončíš. | pravé tlačidlo na docku, ovládacie centrum | v39 | nie | bez práv správcu nevidí všetko |
-| Nastavenia Windowsu (Windows settings) | Zvuk, obrazovky, sieť a ďalšie nastavenia Windowsu v jednom peknom okne. | nastavenia, Windows | v39 | nie | nie všetky nastavenia Windowsu |
 
 ## Objednané, názov ešte príde
 

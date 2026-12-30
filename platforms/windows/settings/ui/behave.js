@@ -2,7 +2,7 @@
 // The page about how Windows behaves. What it switches is in platforms/windows/helpers.
 // Loaded after app.js; it adds itself to PAGES, TEXT and DEFAULTS.
 {
-  Object.assign(DEFAULTS, { win_return: "1", focus_keep: "0", sound_keep: "0", mic_keep: "0", mic_hotkey: "", keys_app: "0", keys_fixed: "0", keys_clean: "0", corner_tl: "none", corner_tr: "none", corner_bl: "none", corner_br: "none" });
+  Object.assign(DEFAULTS, { win_return: "1", reopen: "1", focus_keep: "0", sound_keep: "0", mic_keep: "0", mic_hotkey: "", keys_app: "0", keys_fixed: "0", keys_clean: "0", corner_tl: "none", corner_tr: "none", corner_bl: "none", corner_br: "none" });
   Object.assign(TEXT, {
     behave: ["Správanie", "Behavior"],
     behaveIntro: ["Opraví, čo na Windowse najviac hnevá.", "Fixes what annoys most about Windows."],
@@ -10,6 +10,12 @@
     win_returnNote: ["Keď sa monitor znova zapne alebo pripojí, okná sa vrátia tam, kde boli.", "When a monitor turns on or is connected again, windows go back to where they were."],
     focus_keep: ["Nepustiť iné okno pred písanie", "Keep other windows away while typing"],
     focus_keepNote: ["Keď píšeš a iná appka sa otvorí pred tebou, klávesnica sa hneď vráti a tá appka len upozorní, že niečo chce.", "If another app opens in front of you while you type, you get the keyboard back at once and that app only signals that it wants something."],
+    behave_reopen: ["Obnovenie práce", "Pick up where you left off"],
+    reopen: ["Ponúknuť po reštarte, čo bolo otvorené", "Offer what was open after a restart"],
+    reopenNote: ["Po prihlásení sa island spýta, či má znova otvoriť appky, priečinky a dokumenty. Neuložený text sa nevráti. Zoznam ostáva len v tomto počítači.", "After you sign in, the island asks whether to open your apps, folders and documents again. Unsaved text does not come back. The list stays on this computer."],
+    reopenNow: ["Otvoriť, čo bolo pred reštartom", "Open what was there before the restart"],
+    reopenNowNote: ["Okná sa vrátia aj na svoje miesta.", "Windows also go back to their places."],
+    reopenNone: ["Všetko je otvorené", "Everything is open"],
     behave_sound: ["Zvuk a mikrofón", "Sound and microphone"],
     sound_keep: ["Neprepínať zvuk na nové zariadenie", "Do not switch sound to a new device"],
     sound_keepNote: ["Zvuk ostane na zvolenom zariadení, aj keď pripojíš slúchadlá alebo monitor. Prepneš ho v ovládacom centre.", "Sound stays where you put it when headphones or a monitor are connected. Switch it in the control center."],
@@ -47,8 +53,33 @@
     intro: true,
     body: () => [
       card(flag("win_return", "win_return", "win_returnNote"), flag("focus_keep", "focus_keep", "focus_keepNote")),
-      card(link("behave_sound"), link("behave_keys"), link("behave_corners")),
+      card(link("behave_reopen"), link("behave_sound"), link("behave_keys"), link("behave_corners")),
     ],
+  };
+  /** How much is not open yet; unknown until the helpers answer. */
+  let closed = null;
+  const count = () => backend.call("reopen", { open: false }).then(n => {
+    if (n !== closed) {
+      closed = n;
+      render();
+    }
+  }, () => {});
+  const openAgain = async () => {
+    await change("reopen", { open: true });
+    closed = 0;
+    render();
+  };
+  PAGES.behave_reopen = {
+    parent: "behave",
+    color: "#30b0c7",
+    icon: '<path d="M3 8a5 5 0 1 0 1.6-3.7M2.8 2.6v2.8h2.8"/><path d="M8 5.4V8l1.8 1.2"/>',
+    finds: ["reopen", "reopenNow"],
+    body: () => {
+      const on = val("reopen") === "1";
+      if (on) count();
+      const button = closed ? el("button", { class: "btn", onclick: openAgain }, `${tr("openIt")} (${closed})`) : el("span", { class: "v" }, tr("reopenNone"));
+      return [card(flag("reopen", "reopen", "reopenNote")), ...(on ? [card(row("reopenNow", tr("reopenNow"), tr("reopenNowNote"), button))] : [])];
+    },
   };
   PAGES.behave_sound = {
     parent: "behave",

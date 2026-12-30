@@ -50,7 +50,7 @@ pub struct Place {
     iconic: bool,
 }
 
-fn placement(h: isize) -> Option<WINDOWPLACEMENT> {
+pub fn placement(h: isize) -> Option<WINDOWPLACEMENT> {
     let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
     unsafe { GetWindowPlacement(win::hwnd(h), &mut p) }.ok().map(|_| p)
 }

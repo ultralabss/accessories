@@ -292,6 +292,9 @@ fn open(path: String, verb: String) -> Res<Option<String>> {
     if !matches!(verb.as_str(), "" | "runas" | "openas" | "print") {
         return Err("?".into());
     }
+    if verb.is_empty() && crate::viewer::view(&path) {
+        return Ok(None);
+    }
     shell::sta(move || shell::open(&path, &verb))
 }
 /// Shows a file in Windows' own File Explorer.
