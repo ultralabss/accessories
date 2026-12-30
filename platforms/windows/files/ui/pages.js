@@ -328,7 +328,8 @@ function drives(all) {
   return el("div", { class: "drives" }, ...all.map(d => el("button", { class: "card drive", "data-drop": d.path, "data-drive": d.path, ...goOn(d.path) },
     d.ready && d.total ? ring(1 - d.free / d.total) : el("span", { class: "gaugebox none" }, icon("drive")),
     el("span", { class: "about" }, el("strong", {}, driveName(d)), el("span", {}, d.ready && d.total ? tr("free", bytes(d.free)) + bytes(d.total) : tr("notReady")),
-      el("small", {}, [d.windows && tr("systemDisk"), d.ssd != null ? (d.ssd ? "SSD" : "HDD") : d.kind === "usb" && "USB", d.system].filter(Boolean).join(" · "))))));
+      el("small", {}, [d.windows && tr("systemDisk"), d.ssd != null ? (d.ssd ? "SSD" : "HDD") : d.kind === "usb" && "USB", d.system].filter(Boolean).join(" · "))),
+    d.ready && d.total > 0 && el("span", { class: "mapit", role: "button", title: tr("map"), onclick: e => { e.stopPropagation(); go("map:" + d.path); } }, icon("map")))));
 }
 const section = (title, body, more) => el("section", {}, el("h2", {}, title, more), body);
 

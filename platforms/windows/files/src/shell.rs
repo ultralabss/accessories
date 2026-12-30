@@ -280,7 +280,7 @@ pub fn open(path: &str, verb: &str) -> Res<Option<String>> {
 /// Starts a file, and gives back the process if one was made.
 pub fn execute(file: &str, args: &str, verb: &str) -> Res<HANDLE> {
     let (f, a, v) = (HSTRING::from(file), HSTRING::from(args), HSTRING::from(verb));
-    let dir = HSTRING::from(Path::new(file).parent().filter(|_| !file.starts_with("shell:")).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default());
+    let dir = HSTRING::from(Path::new(file).parent().filter(|_| file.contains(":\\") || file.starts_with("\\\\")).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default());
     let mut i = SHELLEXECUTEINFOW {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
         fMask: SEE_MASK_NOASYNC | SEE_MASK_NOCLOSEPROCESS | if verb == "properties" { SEE_MASK_INVOKEIDLIST } else { 0 },

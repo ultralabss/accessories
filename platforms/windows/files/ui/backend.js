@@ -52,6 +52,16 @@ const backend = (() => {
   const find = p => (tree[dir(p)] ?? []).find(i => i.p === p);
   const app = (n, publisher, bytes, remove = "key:" + n, store = false) => ({ name: n, open: "shell:AppsFolder\\" + n, exe: "C:\\x\\" + n + ".exe", version: "1." + n.length, publisher, bytes, date: "20261220", store, remove });
   let programs = [app("7-Zip", "Igor Pavlov", 5.6e6), app("Calculator", "Microsoft", 0, "", true), app("ChatGPT", "OpenAI", 0, "pkg:x", true), app("Claude", "Anthropic", 4.1e8), app("Discord", "Discord Inc.", 3.2e8), app("Figma", "Figma, Inc.", 2.8e8), app("Medal", "Medal B.V.", 3e8), app("Opera GX", "Opera", 7e8), app("Paint", "Microsoft", 0, "", true), app("Razer Synapse", "Razer Inc.", 5e8), app("Spotify", "Spotify AB", 2.9e8), app("Steam", "Valve", 1.1e9), app("Telegram", "Telegram FZ-LLC", 1.7e8), app("VALORANT", "Riot Games", 0), app("Visual Studio Code", "Microsoft", 4e8), { ...app("Microsoft Visual C++ 2022 Redistributable (x64)", "Microsoft", 2e7), open: "", exe: "" }];
+  const G = 1e9, sizes = {
+    "C:\\": { "Users": 268 * G, "Program Files (x86)": 214 * G, "Windows": 46 * G, "Riot Games": 38 * G, "Program Files": 61 * G, "pagefile.sys": 20 * G, "hiberfil.sys": 13 * G, "ProgramData": 29 * G, "XboxGames": 74 * G },
+    "C:\\Users": { "sample": 266 * G, "Public": 2 * G },
+    "C:\\Users\\sample": { "AppData": 118 * G, "Videos": 71 * G, "Downloads": 39 * G, "Pictures": 24 * G, "Documents": 9 * G, "Desktop": 5 * G },
+    "C:\\Program Files (x86)": { "Steam": 201 * G, "Microsoft": 7 * G, "Razer": 4 * G, "Ostatné.zip": 2 * G },
+    "C:\\Program Files": { "NVIDIA Corporation": 14 * G, "Adobe": 26 * G, "Docker": 12 * G, "WindowsApps": 9 * G }, "C:\\Windows": { "WinSxS": 14 * G, "System32": 17 * G, "Installer": 11 * G }, "C:\\Riot Games": { "VALORANT": 38 * G }, "C:\\XboxGames": { "Forza Horizon 5": 74 * G },
+    [U + "\\Downloads"]: { "fotky-vianoce.zip": 22 * G, "Ultra Accessories": 12 * G, "Fonty": 5 * G },
+  };
+  let mapAt = 0, fresh = [["Discord", "Discord.Discord", "1.0.9170", "1.0.9181"], ["Steam", "Valve.Steam", "2.10.91", "3.1.0"], ["7-Zip 24.08 (x64)", "7zip.7zip", "24.08", "26.01"], ["Visual Studio Code", "Microsoft.VisualStudioCode", "1.107.0", "1.108.1"], ["Opera GX Stable 124.0", "Opera.OperaGX", "124.0.5705", "125.0.5729"]].map(([name, id, version, new_]) => ({ name, id, version, new: new_ }));
+  let holding = [{ name: "Microsoft Word", exe: "C:\\Office\\WINWORD.EXE", kind: "app", processes: [{ id: 1, began: "1" }], files: ["E:\\Zmluva o spolupráci 2027.pdf"] }, { name: "Spotify", exe: "C:\\x\\Spotify.exe", kind: "app", processes: [{ id: 2, began: "1" }], files: ["E:\\Hudba\\song demo v3.mp3"] }];
   const put_ = {};
   let clip = [[], false], back = [], held = false;
   const touch = d => setTimeout(() => say("touched", d), 30);
@@ -76,6 +86,7 @@ const backend = (() => {
     read_text: a => /\.(txt|md)$/.test(a.path) ? "Nakúpiť:\n- chlieb\n- mlieko\n" : null,
     search: async a => { if (!a.id) return; const w = a.q.toLowerCase(); await sleep(60); say("found", { id: a.id, items: Object.entries(tree).filter(([d]) => d.startsWith(a.dir)).flatMap(e => e[1]).filter(i => i.n.toLowerCase().includes(w)).slice(0, 500), end: true }); },
     work: async ({ job: j }) => {
+      if (j.kind !== "copy" && q.get("held") === "1" && holding.length && j.paths.some(p => /Zmluva/.test(p))) throw "held|Zmluva o spolupráci 2027.pdf: Proces nemá prístup k súboru.";
       for (let i = 1; i <= 5; i++) { say("step", { id: j.id, done: i, total: 5 }); await sleep(+q.get("work") || 10); }
       const out = [], undo = [];
       for (const p of j.paths) {
@@ -106,6 +117,19 @@ const backend = (() => {
     drop_moves: a => !held && a.from[0] === a.to[0],
     programs: () => structuredClone(programs),
     remove_program: async a => { await sleep(+q.get("work") || 400); programs = programs.filter(p => p.remove !== a.what); return true; },
+    held_by: a => { if (q.get("held") === "0") return []; return holding.filter(h => a.paths.some(p => p.length <= 3 || /Zmluva|Fonty/.test(p))); },
+    close_program: async a => { await sleep(150); if (a.exe.includes("WINWORD") && !a.force) return false; holding = holding.filter(h => h.exe !== a.exe); return true; },
+    trace: a => a.name === "Discord" ? { name: a.name, publisher: "", dir: "", exe: a.exe } : null,
+    leftovers: () => { const l = ["AppData\\Roaming\\discord", "AppData\\Local\\Discord"]; for (const p of l) { const d = dir(U + "\\" + p); if (!(tree[d] ?? []).length) put(d, name(p), 0, 0, true); } return l.map((p, i) => ({ path: U + "\\" + p, bytes: [4.2e8, 9.6e7][i] })); },
+    new_versions: async a => { if (a.how !== "known") await sleep(+q.get("work") || 120); return { at: now - 2 * 60e3, list: structuredClone(fresh) }; },
+    update_program: async a => { await sleep(+q.get("work") || 120); if (a.id === "Valve.Steam") throw "running"; fresh = fresh.filter(u => u.id !== a.id); return ""; },
+    map_start: a => { if (a.again || !mapAt) mapAt = Date.now(); }, map_forget: a => { for (const p of a.paths) if (!find(p) && dir(p) in sizes) delete sizes[dir(p)][name(p)]; },
+    map_level: a => {
+      const done = Date.now() - mapAt > (+q.get("map") || 300), part = done ? 1 : .4, l = sizes[a.path] ?? {};
+      const tiles = Object.entries(l).map(([n, s]) => { const p = (a.path.endsWith("\\") ? a.path : a.path + "\\") + n, k = sizes[p]; return { n, p, d: !/\.\w{2,4}$/.test(n), s: s * part, c: k ? 5000 : 1, k: Object.entries(k ?? {}).map(([n, s]) => [n, s * part, true]) }; }).sort((a, b) => b.s - a.s);
+      const size = tiles.reduce((n, t) => n + t.s, 0);
+      return { size: size * 1.02, count: 48210, tiles, rest: [1290, size * .02], done, stopped: false, shut: 3, at: mapAt };
+    },
     // Windows drags files for us; here the pointer does.
     drag: a => new Promise(done => {
       const move = e => { held = e.ctrlKey; say("drop", { type: "over", x: e.clientX, y: e.clientY }); };
