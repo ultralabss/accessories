@@ -35,6 +35,8 @@ mod os;
 #[path = "stub.rs"]
 mod os;
 mod settings;
+#[cfg(windows)]
+mod older;
 #[cfg(all(windows, target_env = "gnu"))]
 mod webview2;
 
@@ -128,11 +130,15 @@ fn main() {
             let _ = start("--drop --background");
             let _ = start("--widgets");
             let _ = start("--dictate");
+            // Files left open by the version before give way to this one.
+            let older = std::thread::spawn(|| older::replace(|| drop(start("--files home"))));
             if settings::on("island") {
                 island();
             } else if how != Some("--autostart") && !settings::on("bar") && !settings::on("dock") {
                 // Nothing of ours is on the screen, so this is the way back to the settings.
                 settings::main();
+            } else {
+                let _ = older.join();
             }
         }
         #[cfg(not(windows))]
