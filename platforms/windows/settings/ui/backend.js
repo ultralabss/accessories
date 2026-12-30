@@ -11,7 +11,7 @@ const backend = (() => {
       close: () => w.close(),
     };
   }
-  const s = { values: {}, version: "0.1.0", running: true, autostart: false, headset: { state: "unsupported", name: "Sample Wireless Headset", level: "", charging: "0" }, glass: false, windows_accent: "#0078d4" };
+  const s = { values: {}, version: "0.1.0", running: true, autostart: false, headset: { state: "unsupported", name: "Sample Wireless Headset", level: "", charging: "0" }, glass: false, windows_accent: "#0078d4", device: "Sample PC", account: null };
   const calls = {
     state: () => structuredClone(s),
     set: a => { for (const [k, v] of a.values) s.values[k] = v; },
@@ -23,6 +23,7 @@ const backend = (() => {
     open_data() {},
     open_files() {},
     open_drop() {},
+    rename_device: a => { s.device = a.name.trim(); },
     look() {},
   };
   return { sample: s, call: async (n, a) => calls[n](a), onChange() {}, show() {}, minimize() {}, close() {} };

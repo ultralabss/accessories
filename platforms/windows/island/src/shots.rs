@@ -77,6 +77,9 @@ pub fn run(dir: &str) -> Result<()> {
             ("vpn-half", Mode::Compact, true, false),
             ("vpn-vtip", Mode::Compact, true, false),
             ("vpn-vtip-share", Mode::Compact, true, false),
+            ("peek-music", Mode::Compact, true, false),
+            ("peek-share", Mode::Compact, true, false),
+            ("att-peek", Mode::Compact, false, false),
             ("share-timer", Mode::Compact, true, true),
             ("att-vpn-share-mic", Mode::Compact, true, false),
             ("vpn-share-mic-main", Mode::Main, true, false),
@@ -141,7 +144,7 @@ pub fn run(dir: &str) -> Result<()> {
                     Mode::Files => Some(Action::RemoveFile(1)),
                     _ => None,
                 };
-                draw_island(&g, &d, Look { scale, w: sw, h: sh, r, glass, light, tint, attach: name.starts_with("att") as u8 as f32, away: 0.0, press: 0.0, spread: match name { "pick-a" => 15.0, "pick-b" => 40.0, "pick-c" => 75.0, _ if mode == Mode::Pick => 100.0, _ => 0.0 }, lit: [0.0, 0.0, (mode == Mode::Pick) as u8 as f32], split: match name { "hs-a" => 25.0, "hs-b" => 50.0, "hs-c" => 75.0, _ if side(mode, &d) => 100.0, _ => 0.0 }, side: [side_size(&d).0, side_size(&d).1], tip: d.tip as u8 as f32, left_split: match name { "vpn-half" => 40.0, _ if left(mode, &d) => 100.0, _ => 0.0 }, left: [left_size(&d).0, left_size(&d).1], left_tip: d.vpn_tip as u8 as f32, pour: d.sharing as u8 as f32, art: [a[0] - sw / 2.0, a[1], a[2], a[3]], mode, prev: mode, fade: 1.0, hot }, true)?;
+                draw_island(&g, &d, Look { scale, w: sw, h: sh, r, glass, light, tint, attach: name.starts_with("att") as u8 as f32, away: name.contains("peek") as u8 as f32, peek: name.contains("peek") as u8 as f32, press: 0.0, spread: match name { "pick-a" => 15.0, "pick-b" => 40.0, "pick-c" => 75.0, _ if mode == Mode::Pick => 100.0, _ => 0.0 }, lit: [0.0, 0.0, (mode == Mode::Pick) as u8 as f32], split: match name { "hs-a" => 25.0, "hs-b" => 50.0, "hs-c" => 75.0, _ if side(mode, &d) => 100.0, _ => 0.0 }, side: [side_size(&d).0, side_size(&d).1], tip: d.tip as u8 as f32, left_split: match name { "vpn-half" => 40.0, _ if left(mode, &d) => 100.0, _ => 0.0 }, left: [left_size(&d).0, left_size(&d).1], left_tip: d.vpn_tip as u8 as f32, pour: d.sharing as u8 as f32, art: [a[0] - sw / 2.0, a[1], a[2], a[3]], mode, prev: mode, fade: 1.0, hot }, true)?;
                 save(&g, &px, &format!("{dir}/out-{bg}-{style}-{name}.ppm"))?;
             }
         }

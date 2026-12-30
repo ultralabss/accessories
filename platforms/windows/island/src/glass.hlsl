@@ -22,6 +22,7 @@ cbuffer C : register(b0) {
   float2 h3;
   float r3;
   float blend3;
+  float low;      // 1 when only a strip of it is in sight, which needs hardly any shadow
 };
 Texture2D bg : register(t0);
 Texture2D blurred : register(t1);
@@ -179,8 +180,8 @@ float4 window(V i, bool more) {
   float inside = saturate(0.5 - d);
 
   // Soft drop shadow, only outside the shape.
-  float ds = max(sd(i.p.xy - float2(0, 5 * s)), 0) / (13 * s);
-  float sh = 0.30 * exp(-ds * ds * 2.2);
+  float ds = max(sd(i.p.xy - float2(0, 5 * s * (1 - 0.7 * low))), 0) / (13 * s * (1 - 0.6 * low));
+  float sh = 0.30 * (1 - 0.7 * low) * exp(-ds * ds * 2.2);
 
   float2 e = float2(1, 0);
   float2 q = i.p.xy;

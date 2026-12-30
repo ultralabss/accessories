@@ -71,6 +71,11 @@ pub fn scale(h: HWND) -> f32 {
     x as f32 / 96.0
 }
 
+/// Windows 11 rounds ordinary windows itself. In Windows 10 they are square and cannot be asked to change.
+pub fn rounds() -> bool {
+    windows_version::OsVersion::current().build >= 22000
+}
+
 /// Snapped to a half or a corner of the screen. Not every version has the question.
 pub fn arranged(h: HWND) -> bool {
     type F = unsafe extern "system" fn(HWND) -> BOOL;

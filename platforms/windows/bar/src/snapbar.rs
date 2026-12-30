@@ -16,6 +16,11 @@ use windows::{
 const KEY: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced");
 const NAME: PCWSTR = w!("EnableSnapBar");
 
+/// Windows 10 has no such bar. Only its arranging of windows is switched off during a drag there.
+pub fn exists() -> bool {
+    windows_version::OsVersion::current().build >= 22000
+}
+
 fn marker() -> PathBuf {
     crate::data_dir().join("snapbar.restore")
 }
@@ -86,7 +91,7 @@ fn shift(h: HWND, x: i32, y: i32) {
 }
 /// Whether a window that came up during a drag is Windows' bar of layouts.
 pub fn is_bar(class: &str) -> bool {
-    class == "XamlExplorerHostIslandWindow"
+    exists() && class == "XamlExplorerHostIslandWindow"
 }
 /// Out of sight without hiding it, because Explorer itself keeps account of what it shows.
 pub fn send_away(h: HWND) {

@@ -43,7 +43,7 @@ pub struct Front {
 fn passes(class: &str, exe: &str) -> bool {
     class.starts_with("Ultra")
         || matches!(class, "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "XamlExplorerHostIslandWindow" | "MultitaskingViewFrame" | "TaskSwitcherWnd" | "ForegroundStaging" | "NotifyIconOverflowWindow" | "TopLevelWindowForOverflowXamlIsland" | "ControlCenterWindow" | "#32768" | "#32769")
-        || ["startmenuexperiencehost.exe", "searchhost.exe", "shellexperiencehost.exe", "textinputhost.exe", "lockapp.exe", "shellhost.exe", "consent.exe"].iter().any(|e| exe.ends_with(e))
+        || ["startmenuexperiencehost.exe", "searchhost.exe", "searchapp.exe", "shellexperiencehost.exe", "textinputhost.exe", "lockapp.exe", "shellhost.exe", "consent.exe"].iter().any(|e| exe.ends_with(e))
 }
 
 pub fn kind(class: &str, exe: &str, bare: bool) -> Kind {

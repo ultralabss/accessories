@@ -40,7 +40,13 @@ fn main() {
         std::process::exit(code);
     }
     match std::env::args().nth(1).as_deref() {
-        Some("--settings") => settings::main(),
+        Some("--settings") => {
+            #[cfg(windows)]
+            if !os::webview() {
+                return;
+            }
+            settings::main()
+        }
         #[cfg(windows)]
         Some("--bar") => ultra_bar::main(&["--bar"], &std::env::args().skip(2).collect::<Vec<_>>()),
         #[cfg(windows)]
@@ -49,6 +55,8 @@ fn main() {
         Some("--desktop") => ultra_desktop::main(&["--desktop"], &std::env::args().skip(2).collect::<Vec<_>>()),
         #[cfg(windows)]
         Some("--search") => ultra_search::main(&std::env::args().skip(2).collect::<Vec<_>>()),
+        #[cfg(windows)]
+        Some("--files") if !os::webview() => {}
         #[cfg(windows)]
         Some("--files") => ultra_files::main(tauri::generate_context!("../files/tauri.conf.json"), &std::env::args().skip(2).collect::<Vec<_>>()),
         #[cfg(windows)]
@@ -62,6 +70,15 @@ fn main() {
             // A settings window left open by an older version would come up instead of the new one.
             os::close_settings();
             os::refresh_autostart();
+            // This computer gets its name and key for others once. Without the folder it is a new user,
+            // who has not chosen anything yet.
+            if ultra_drop::device::look().id.is_empty() && settings::known() {
+                std::thread::spawn(|| {
+                    if let Err(e) = ultra_drop::device::me() {
+                        eprintln!("device: {e}");
+                    }
+                });
+            }
             // Before the bar takes its strip and Windows moves icons out of it.
             ultra_desktop::remember();
             let _ = start("--desktop");
