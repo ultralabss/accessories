@@ -3805,7 +3805,7 @@ dependencies = [
 
 [[package]]
 name = "ultra-accessories"
-version = "35.0.0"
+version = "36.0.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -3895,7 +3895,7 @@ dependencies = [
 
 [[package]]
 name = "ultra-island"
-version = "0.9.5"
+version = "0.9.6"
 dependencies = [
  "windows",
  "windows-core",

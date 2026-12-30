@@ -6,13 +6,17 @@ use tauri::{Manager, WebviewWindow};
 fn data_dir() -> PathBuf {
     PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("Ultra Accessories")
 }
-/// Somebody has used the program here before.
-#[cfg(windows)]
-pub fn known() -> bool {
-    data_dir().is_dir()
-}
 fn cfg() -> PathBuf {
     data_dir().join("island.cfg")
+}
+
+/// The first setup is not finished, so no part may run yet.
+pub fn setup_ahead() -> bool {
+    config::setup_ahead(&data_dir())
+}
+/// A switch that is on unless it was turned off.
+pub fn on(key: &str) -> bool {
+    config::read(&cfg()).map_or(true, |t| config::parse(&t).get(key).is_none_or(|v| v != "0"))
 }
 
 #[derive(serde::Serialize)]
@@ -27,6 +31,8 @@ struct State {
     glass: bool,
     /// The accent color chosen in Windows, as `#rrggbb`.
     windows_accent: Option<String>,
+    /// The first setup is not finished: `running` then says whether the island will start.
+    setup: bool,
     /// The name of this computer for devices nearby.
     device: Option<String>,
     account: Option<serde_json::Value>,
@@ -34,7 +40,8 @@ struct State {
 
 #[tauri::command]
 fn state() -> Result<State, String> {
-    let running = os::running();
+    let setup = setup_ahead();
+    let running = if setup { on("island") } else { os::running() };
     // Without the island the file is old.
     let headset = if running { config::parse(&config::read(&data_dir().join("headset.txt")).unwrap_or_default()) } else { BTreeMap::new() };
     Ok(State {
@@ -45,6 +52,7 @@ fn state() -> Result<State, String> {
         autostart: os::autostart(),
         glass: os::glass(),
         windows_accent: os::accent(),
+        setup,
         device: os::device(),
         account: os::account(),
     })
@@ -62,6 +70,10 @@ fn set(values: Vec<(String, String)>) -> Result<(), String> {
 
 #[tauri::command]
 fn set_running(on: bool) -> Result<(), String> {
+    config::set(&cfg(), &[("island".into(), if on { "1" } else { "0" }.into())]).map_err(|e| e.to_string())?;
+    if setup_ahead() {
+        return Ok(());
+    }
     if on == os::running() {
         return Ok(());
     }
@@ -74,6 +86,38 @@ fn set_running(on: bool) -> Result<(), String> {
 #[tauri::command]
 fn set_autostart(on: bool) -> Result<(), String> {
     os::set_autostart(on)
+}
+
+/// Ends the setup. The first time everything starts now, and closes this window as it does.
+#[tauri::command]
+fn finish_setup(autostart: bool, device: Option<String>, updates: String) -> Result<(), String> {
+    if !config::valid("updates", &updates) {
+        return Err("invalid setting updates".into());
+    }
+    let first = setup_ahead();
+    os::make_device(device.as_deref())?;
+    if autostart != os::autostart() {
+        os::set_autostart(autostart)?;
+    }
+    config::set(&cfg(), &[("updates".into(), updates), ("setup".into(), "done".into())]).map_err(|e| e.to_string())?;
+    if first {
+        // Told apart from a start by hand, after which settings open where nothing else is on.
+        crate::start("--autostart").map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn open_setup() -> Result<(), String> {
+    crate::start("--setup").map_err(|e| e.to_string())
+}
+
+/// Ends every part, also where the island and its menu are off.
+#[tauri::command]
+fn quit(window: WebviewWindow) -> Result<(), String> {
+    os::stop()?;
+    os::close_parts();
+    window.close().map_err(|e| e.to_string())
 }
 
 /// The devices the island saw, for a request to support other headphones.
@@ -176,11 +220,49 @@ fn optimize_startup() -> Result<ultra_optimize::Startup, String> {
     ultra_optimize::startup()
 }
 #[tauri::command(async)]
+fn optimize_sleep() -> ultra_optimize::Sleep {
+    ultra_optimize::sleep()
+}
+#[tauri::command(async)]
+fn optimize_awake() -> Result<Vec<ultra_optimize::Awake>, String> {
+    ultra_optimize::awake()
+}
+#[tauri::command(async)]
+fn optimize_onedrive() -> Result<ultra_optimize::OneDrive, String> {
+    ultra_optimize::onedrive()
+}
+#[tauri::command(async)]
+fn optimize_onedrive_back() -> Result<(), String> {
+    ultra_optimize::onedrive_back()
+}
+#[tauri::command(async)]
+fn optimize_onedrive_stop() {
+    ultra_optimize::onedrive_stop();
+}
+#[tauri::command(async)]
 fn optimize_set_startup(ids: Vec<String>, on: bool) -> Result<(), String> {
     ultra_optimize::set_startup(&ids, on)
 }
 
 pub fn main() {
+    run(tauri::generate_context!());
+}
+
+/// The same program with another page and window. Its own identifier lets it open beside the settings.
+pub fn setup() {
+    let mut context = tauri::generate_context!();
+    let c = context.config_mut();
+    c.identifier = "com.ultralabs.accessories.setup".into();
+    if let Some(w) = c.app.windows.first_mut() {
+        w.url = tauri::WebviewUrl::App("setup.html".into());
+        (w.width, w.height) = (920.0, 620.0);
+        (w.min_width, w.max_width, w.min_height, w.max_height) = (Some(920.0), Some(920.0), Some(620.0), Some(620.0));
+        w.resizable = false;
+    }
+    run(context);
+}
+
+fn run(context: tauri::Context) {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             if let Some(w) = app.get_webview_window("main") {
@@ -195,7 +277,7 @@ pub fn main() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![state, set, set_running, set_autostart, hotkey_free, headset_report, open_data, open_files, open_drop, rename_device, look, licenses, optimize_state, optimize_set, optimize_basic, optimize_undo, optimize_remove_app, optimize_restore_app, optimize_index, optimize_rebuild_index, optimize_startup, optimize_set_startup])
-        .run(tauri::generate_context!())
-        .expect("the settings window could not start");
+        .invoke_handler(tauri::generate_handler![state, set, set_running, finish_setup, open_setup, quit, set_autostart, hotkey_free, headset_report, open_data, open_files, open_drop, rename_device, look, licenses, optimize_state, optimize_set, optimize_basic, optimize_undo, optimize_remove_app, optimize_restore_app, optimize_index, optimize_rebuild_index, optimize_startup, optimize_set_startup, optimize_sleep, optimize_awake, optimize_onedrive, optimize_onedrive_back, optimize_onedrive_stop])
+        .run(context)
+        .expect("the window could not start");
 }

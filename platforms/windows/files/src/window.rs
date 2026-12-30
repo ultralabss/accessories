@@ -1,10 +1,11 @@
 //! The windows and what their page may ask for. One process holds all windows and ends with the last.
 use crate::{
-    apps, model,
-    model::{Places, Prefs, Spots},
+    apps, holders, map, model,
+    model::{Places, Prefs, Spots, Trace},
     ops,
     places::{self, Item, Pin},
     shell::{self, Res},
+    updates,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -348,6 +349,58 @@ fn send(paths: Vec<String>) -> Res<()> {
 fn programs() -> Res<Vec<apps::App>> {
     apps::list()
 }
+/// What to remember of a program before it is removed, for `leftovers` after it.
+#[tauri::command(async)]
+fn trace(what: String, name: String, exe: String) -> Option<Trace> {
+    apps::trace(&what, &name, &exe)
+}
+#[tauri::command(async)]
+fn leftovers(trace: Trace) -> Vec<apps::Left> {
+    // Uninstallers clean up for a moment after they are gone.
+    std::thread::sleep(Duration::from_millis(1500));
+    apps::leftovers(&trace)
+}
+/// New versions; `how` is `known` for what was found before, `` for a look when that is old, `again` for a look now.
+#[tauri::command(async)]
+fn new_versions(how: String) -> Res<updates::Known> {
+    let f = data("updates.json");
+    if how == "known" { Ok(updates::known(&f)) } else { updates::list(&f, how == "again") }
+}
+#[tauri::command(async)]
+fn update_program(id: String) -> Res<&'static str> {
+    updates::install(&data("updates.json"), &id)
+}
+
+// Who holds a file
+
+#[tauri::command(async)]
+fn held_by(app: AppHandle, paths: Vec<String>) -> Res<Vec<holders::Holder>> {
+    // Our own watches would be in the way of what comes next.
+    if paths.iter().any(|p| p.len() <= 3) {
+        app.webview_windows().keys().for_each(|l| unwatch(l));
+    }
+    holders::find(paths)
+}
+#[tauri::command(async)]
+fn close_program(exe: String, processes: Vec<holders::Process>, force: bool) -> Res<bool> {
+    holders::close(exe, processes, force)
+}
+
+// The map of a drive
+
+#[tauri::command(async)]
+fn map_start(path: String, again: bool, gentle: bool) {
+    map::start(&path, again, gentle);
+}
+#[tauri::command(async)]
+fn map_level(path: String) -> Option<map::Level> {
+    map::level(&path)
+}
+#[tauri::command(async)]
+fn map_forget(paths: Vec<String>) {
+    map::forget(&paths);
+}
+
 #[tauri::command(async)]
 fn remove_program(what: String) -> Res<bool> {
     apps::remove(&what)
@@ -497,7 +550,7 @@ pub fn main(context: tauri::Context, args: &[String]) {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![state, set_prefs, look, wall, side, pc, list, places, set_places, recents, kinds, what, read_text, search, watch, work, stop, clashes, rename, make, undo, has_bin, clip_set, clip_get, clip_clear, open, explorer, properties, menu, drag, drop_moves, eject, new_window, send, programs, remove_program])
+        .invoke_handler(tauri::generate_handler![state, set_prefs, look, wall, side, pc, list, places, set_places, recents, kinds, what, read_text, search, watch, work, stop, clashes, rename, make, undo, has_bin, clip_set, clip_get, clip_clear, open, explorer, properties, menu, drag, drop_moves, eject, new_window, send, programs, remove_program, trace, leftovers, new_versions, update_program, held_by, close_program, map_start, map_level, map_forget])
         .run(context)
         .expect("the window of files could not start");
 }
