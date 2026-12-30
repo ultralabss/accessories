@@ -1,16 +1,15 @@
 //! The page of the Ultra Labs account. Everything about the server is in `ultra_drop::account`.
-//! The feature `account` waits for the functions there; without it nobody is offered to sign in.
 //! A failure is one word, such as `offline` or `full`; the page has the sentence for it.
 
 /// Whether there is a server to sign in to.
 pub fn ready() -> bool {
-    #[cfg(all(windows, feature = "account"))]
+    #[cfg(windows)]
     return ultra_drop::account::available();
-    #[cfg(not(all(windows, feature = "account")))]
+    #[cfg(not(windows))]
     false
 }
 
-#[cfg(all(windows, feature = "account"))]
+#[cfg(windows)]
 mod os {
     use std::sync::atomic::{AtomicBool, Ordering};
     use ultra_drop::account::{self, Fail};
@@ -40,7 +39,7 @@ mod os {
         account::sign_out().map(drop).map_err(word)
     }
 }
-#[cfg(not(all(windows, feature = "account")))]
+#[cfg(not(windows))]
 mod os {
     type Res = Result<(), String>;
     pub fn sign_in() -> Res {
