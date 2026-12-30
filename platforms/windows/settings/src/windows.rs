@@ -118,6 +118,18 @@ pub fn glass() -> bool {
     windows_version::OsVersion::current().build >= 22621 && on.unwrap_or(1) != 0
 }
 
+/// What others see this computer as; nothing is written for it.
+pub fn device() -> Option<String> {
+    Some(ultra_drop::device::look().name)
+}
+pub fn rename_device(name: &str) -> Result<(), String> {
+    ultra_drop::device::rename(name).map(|_| ())
+}
+/// Nobody while signing in does not exist.
+pub fn account() -> Option<serde_json::Value> {
+    ultra_drop::account::state().and_then(|a| serde_json::to_value(a).ok())
+}
+
 pub fn accent() -> Option<String> {
     let [r, g, b, _] = CURRENT_USER.open(r"Software\Microsoft\Windows\DWM").and_then(|k| k.get_u32("AccentColor")).ok()?.to_le_bytes();
     Some(format!("#{r:02x}{g:02x}{b:02x}"))

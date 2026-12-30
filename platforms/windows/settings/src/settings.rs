@@ -6,6 +6,11 @@ use tauri::{Manager, WebviewWindow};
 fn data_dir() -> PathBuf {
     PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("Ultra Accessories")
 }
+/// Somebody has used the program here before.
+#[cfg(windows)]
+pub fn known() -> bool {
+    data_dir().is_dir()
+}
 fn cfg() -> PathBuf {
     data_dir().join("island.cfg")
 }
@@ -22,6 +27,9 @@ struct State {
     glass: bool,
     /// The accent color chosen in Windows, as `#rrggbb`.
     windows_accent: Option<String>,
+    /// The name of this computer for devices nearby.
+    device: Option<String>,
+    account: Option<serde_json::Value>,
 }
 
 #[tauri::command]
@@ -37,6 +45,8 @@ fn state() -> Result<State, String> {
         autostart: os::autostart(),
         glass: os::glass(),
         windows_accent: os::accent(),
+        device: os::device(),
+        account: os::account(),
     })
 }
 
@@ -83,6 +93,11 @@ fn open_data() -> Result<(), String> {
     let d = data_dir();
     std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
     std::process::Command::new("explorer.exe").arg(d).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn rename_device(name: String) -> Result<(), String> {
+    os::rename_device(&name)
 }
 
 /// Sends files to devices nearby; hidden, it only waits for theirs.
@@ -180,7 +195,7 @@ pub fn main() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![state, set, set_running, set_autostart, hotkey_free, headset_report, open_data, open_files, open_drop, look, licenses, optimize_state, optimize_set, optimize_basic, optimize_undo, optimize_remove_app, optimize_restore_app, optimize_index, optimize_rebuild_index, optimize_startup, optimize_set_startup])
+        .invoke_handler(tauri::generate_handler![state, set, set_running, set_autostart, hotkey_free, headset_report, open_data, open_files, open_drop, rename_device, look, licenses, optimize_state, optimize_set, optimize_basic, optimize_undo, optimize_remove_app, optimize_restore_app, optimize_index, optimize_rebuild_index, optimize_startup, optimize_set_startup])
         .run(tauri::generate_context!())
         .expect("the settings window could not start");
 }

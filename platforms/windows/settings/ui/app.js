@@ -493,7 +493,7 @@ const PAGES = {
   drop: {
     color: "#30b0c7",
     icon: '<path d="M8 9.6V2.4M5.2 5 8 2.2 10.8 5"/><path d="M4.6 7.6H3.8c-.9 0-1.6.7-1.6 1.6v2.8c0 .9.7 1.6 1.6 1.6h8.4c.9 0 1.6-.7 1.6-1.6V9.2c0-.9-.7-1.6-1.6-1.6h-.8"/>',
-    finds: ["drop_on", "drop_open"],
+    finds: ["drop_on", "drop_name", "drop_open"],
     intro: true,
     body: () => [card(
       row("drop_on", tr("drop_on"), tr("drop_onNote"), toggle(tr("drop_on"), val("drop") === "1", async on => {
@@ -501,6 +501,11 @@ const PAGES = {
         // Off ends it by itself.
         if (on && val("drop") === "1") await change("open_drop", { hidden: true });
       })),
+      row("drop_name", tr("drop_name"), tr("drop_nameNote"), el("input", { type: "text", maxlength: 40, spellcheck: "false", value: state.device ?? "", "aria-label": tr("drop_name"), onchange: async e => {
+        const field = e.target, name = field.value.trim();
+        if (name && name !== state.device) await change("rename_device", { name });
+        field.value = state.device ?? "";
+      } })),
       row("drop_open", tr("drop_open"), null, el("button", { class: "btn", onclick: () => change("open_drop", { hidden: false }) }, tr("openIt"))),
     )],
   },

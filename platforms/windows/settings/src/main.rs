@@ -62,6 +62,15 @@ fn main() {
             // A settings window left open by an older version would come up instead of the new one.
             os::close_settings();
             os::refresh_autostart();
+            // This computer gets its name and key for others once. Without the folder it is a new user,
+            // who has not chosen anything yet.
+            if ultra_drop::device::look().id.is_empty() && settings::known() {
+                std::thread::spawn(|| {
+                    if let Err(e) = ultra_drop::device::me() {
+                        eprintln!("device: {e}");
+                    }
+                });
+            }
             // Before the bar takes its strip and Windows moves icons out of it.
             ultra_desktop::remember();
             let _ = start("--desktop");
