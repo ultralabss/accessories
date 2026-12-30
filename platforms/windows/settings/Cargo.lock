@@ -3735,6 +3735,7 @@ dependencies = [
  "ultra-island",
  "ultra-optimize",
  "ultra-search",
+ "ultra-switch",
  "ultra-trash",
  "ultra-vpn",
  "windows",
@@ -3839,6 +3840,16 @@ dependencies = [
  "windows-core",
  "windows-numerics",
  "windows-registry",
+ "winresource",
+]
+
+[[package]]
+name = "ultra-switch"
+version = "0.1.0"
+dependencies = [
+ "windows",
+ "windows-core",
+ "windows-numerics",
  "winresource",
 ]
 

@@ -7,6 +7,7 @@
 //! - `--frames`: corners and buttons of other programs' windows
 //! - `--desktop`: positions and order of the icons on the desktop
 //! - `--search`: search box for the Windows key
+//! - `--switch`: Alt+Tab with one icon for each program
 //! - `--files [place or folder]`, `--files --select <path>`: file manager, only while a window of it is open
 //! - `--empty-bin`: asks and empties the Recycle Bin, then ends
 //! - `--drop [files]`: sends files to devices nearby; `--drop --background` waits hidden for others,
@@ -56,6 +57,8 @@ fn main() {
         #[cfg(windows)]
         Some("--search") => ultra_search::main(&std::env::args().skip(2).collect::<Vec<_>>()),
         #[cfg(windows)]
+        Some("--switch") => ultra_switch::main(&std::env::args().skip(2).collect::<Vec<_>>()),
+        #[cfg(windows)]
         Some("--files") if !os::webview() => {}
         #[cfg(windows)]
         Some("--files") => ultra_files::main(tauri::generate_context!("../files/tauri.conf.json"), &std::env::args().skip(2).collect::<Vec<_>>()),
@@ -85,6 +88,7 @@ fn main() {
             let _ = start("--bar");
             let _ = start("--frames");
             let _ = start("--search");
+            let _ = start("--switch");
             let _ = start("--drop --background");
             island();
         }
