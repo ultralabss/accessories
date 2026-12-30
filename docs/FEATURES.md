@@ -26,6 +26,7 @@ Kto funkciu dokončí alebo zmení, upraví tu jej riadok. Číslo verzie dopĺ�
 | --- | --- | --- | --- | --- | --- |
 | Sklenený dock (Glass dock) | Dock ako na Macu namiesto panela úloh, dole alebo na boku. | dole na obrazovke | v2 | áno | |
 | Náhľady okien (Window previews) | Podrž myš na ikonke a uvidíš okná appky. | dock | v2 | nie | |
+| Náhľad okna na mieste (Peek at a window) | Podrž myš na náhľade a okno sa ukáže tam, kde naozaj je, zvyšok sa rozostrí. | dock | v49 | nie | |
 | Upozornenia na ikonkách (Icon badges) | Počet neprečítaných správ priamo na ikonke. | dock | v25 | nie | niektoré programy číslo neprezradia |
 | Plocha jedným klikom (Desktop in one click) | Klik vedľa docku odprace všetky okná, ďalší ich vráti. | dock | v7 | nie | |
 | Ovládacie centrum (Control center) | Wi-Fi, Bluetooth, zvuk a jas pokope v tekutom skle. | horná lišta, Win + A | v7 | nie | |
