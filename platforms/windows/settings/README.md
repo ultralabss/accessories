@@ -121,6 +121,7 @@ message `UltraAccessories.SettingsChanged`; the others then reread the file.
 | `win_mac` | `1`, `0`: switches the next three on or off together, they keep their values; only buttons that were `off` become `left` when the settings turn it on |
 | `win_round` | `1`, `0`: rounded corners, also when maximized |
 | `win_buttons` | `left`, `right`, `off`: Mac-style buttons |
+| `win_strip` | `1`, `0`: a title bar of ours above windows with tabs or a menu on the left, only with `win_buttons=left` |
 | `win_grow` | `1`, `0`: own animation of the yellow and green buttons |
 | `search` | `1`, `0`: the search box |
 | `files` | `1`, `0`: the dock, bar and search open folders in our file manager (`--files <folder>`), or in Explorer |

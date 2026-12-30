@@ -257,11 +257,12 @@ const PAGES = {
   frames: {
     color: "#5e5ce6",
     icon: '<rect x="2" y="2.8" width="12" height="10.4" rx="2.4"/><path d="M2 6.2h12"/><circle class="f" cx="4.4" cy="4.6" r=".7"/><circle class="f" cx="6.6" cy="4.6" r=".7"/>',
-    finds: ["win_mac", "win_buttons", "win_grow", "win_round", "win_glass", "tree_scroll", "win_open"],
+    finds: ["win_mac", "win_buttons", "win_strip", "win_grow", "win_round", "win_glass", "tree_scroll", "win_open"],
     intro: true,
     body: () => [
       card(flag("win_mac", "win_mac", "win_macNote")),
       ...(val("win_mac") === "1" ? [card(row("win_buttons", tr("win_buttons"), tr("win_buttonsNote"), segments("win_buttons", tr("win_buttons"), [["left", tr("left")], ["right", tr("right")], ["off", tr("soundOff")]])),
+        val("win_buttons") === "left" ? flag("win_strip", "win_strip", "win_stripNote") : null,
         val("win_buttons") === "off" ? null : flag("win_grow", "win_grow", "win_growNote")),
       card(flag("win_round", "win_round", "win_roundNote"))] : []),
       card(
