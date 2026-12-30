@@ -5,6 +5,8 @@ mod bins;
 #[allow(dead_code)]
 #[path = "../../island/src/capture.rs"]
 mod capture;
+#[path = "../../ui/accent.rs"]
+mod accent;
 #[path = "../../ui/controls.rs"]
 mod controls;
 #[allow(dead_code)]
@@ -401,6 +403,9 @@ fn settings() -> (bool, bool) {
 /// The same shade as in the search.
 fn accent_color() -> Option<[u8; 3]> {
     use windows::UI::ViewManagement::{UIColorType, UISettings};
+    if let Some(c) = accent::chosen(&std::fs::read_to_string(data_dir().join("island.cfg")).unwrap_or_default()) {
+        return Some(c);
+    }
     let s = UISettings::new().ok()?;
     let get = |k| s.GetColorValue(k).ok().map(|c| [c.R, c.G, c.B]);
     let c = get(UIColorType::Accent)?;

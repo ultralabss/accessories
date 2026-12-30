@@ -26,3 +26,6 @@ pub fn glass() -> bool {
 pub fn accent() -> Option<String> {
     None
 }
+pub fn computer() -> String {
+    "PC".into()
+}

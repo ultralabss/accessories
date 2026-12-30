@@ -921,6 +921,9 @@ impl App {
         }
         crate::set_language(&self.cfg.lang);
         self.sk = crate::slovak();
+        if old.accent != self.cfg.accent {
+            self.accent();
+        }
         let gone = !(self.cfg.bar && self.cfg.app_menu);
         if gone != self.leaving {
             self.leaving = gone;

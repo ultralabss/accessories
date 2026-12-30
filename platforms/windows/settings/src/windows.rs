@@ -65,7 +65,7 @@ pub fn set_autostart(on: bool) -> Result<(), String> {
     let _ = run.remove_value(OLD_NAME);
     if on {
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        run.set_string(NAME, format!("\"{}\"", exe.display())).map_err(|e| e.message())
+        run.set_string(NAME, format!("\"{}\" --autostart", exe.display())).map_err(|e| e.message())
     } else if run.get_string(NAME).is_ok() {
         run.remove_value(NAME).map_err(|e| e.message())
     } else {
@@ -93,6 +93,11 @@ unsafe extern "system" fn close_if_settings(h: HWND, _: LPARAM) -> BOOL {
 pub fn close_settings() {
     let _ = unsafe { EnumWindows(Some(close_if_settings), LPARAM(0)) };
 }
+/// The computer's name as it was written, not in capitals.
+pub fn computer() -> String {
+    windows_registry::LOCAL_MACHINE.open(r"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters").and_then(|k| k.get_string("NV Hostname")).unwrap_or_default()
+}
+
 /// The bar, the desktop and the frames put back what they changed before they end.
 pub fn close_parts() {
     for class in [w!("UltraBarInput"), w!("UltraDesktopInput"), w!("UltraFrameInput"), w!("UltraSearch"), w!("UltraDrop")] {
