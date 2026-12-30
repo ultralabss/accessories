@@ -34,6 +34,10 @@ fn until<T>(f: impl Fn() -> Option<T>) -> T {
 fn asks(e: &Engine) -> Job {
     until(|| e.jobs().into_iter().find(|j| j.stage == Stage::Ask))
 }
+/// Files in a folder. Wine keeps the mark of a download as a file of its own.
+pub fn count(d: &Path) -> usize {
+    fs::read_dir(d).unwrap().filter(|f| !f.as_ref().unwrap().file_name().to_string_lossy().contains(':')).count()
+}
 fn over(e: &Engine, id: u64) -> Stage {
     until(|| Some(e.stage(id)).filter(|s| s.over()))
 }
@@ -152,7 +156,7 @@ fn strangers_get_nothing() {
     assert_eq!(post(&a.1, &to, "abc").0, 200);
     assert_eq!(post(&a.1, &to, "abc").0, 403);
     assert_eq!(fs::read_to_string(b.0.join("in/evil.txt")).unwrap(), "abc");
-    assert_eq!(fs::read_dir(b.0.join("in")).unwrap().count(), 1);
+    assert_eq!(count(&b.0.join("in")), 1);
 }
 
 #[test]

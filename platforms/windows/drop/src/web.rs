@@ -109,6 +109,10 @@ impl Web {
         });
         Ok(w)
     }
+    /// How many files a phone can take.
+    pub fn files(&self) -> usize {
+        self.files.len()
+    }
     /// True once somebody with the key has opened the page.
     pub fn opened(&self) -> bool {
         self.seen.load(SeqCst)
@@ -402,7 +406,7 @@ mod tests {
         let id = e.jobs().iter().find(|j| j.stage == Stage::Ask).unwrap().id;
         e.answer(id, true);
         assert_eq!(put("z", 0, 0, b"abcd"), "failed");
-        assert_eq!(fs::read_dir(d.join("in")).unwrap().count(), 2);
+        assert_eq!(crate::engine::tests::count(&d.join("in")), 2);
         w.stop();
         e.stop();
         fs::remove_dir_all(d).unwrap();

@@ -930,4 +930,4 @@ pub fn collect(paths: &[PathBuf]) -> Result<Vec<(PathBuf, String, u64)>, Stage> 
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

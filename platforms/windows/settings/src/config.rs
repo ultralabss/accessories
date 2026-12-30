@@ -37,7 +37,7 @@ pub fn valid(key: &str, value: &str) -> bool {
         "visibility" => matches!(value, "always" | "edge"),
         "settings_theme" => matches!(value, "auto" | "light" | "dark"),
         "music" | "volume" | "power" | "headset" | "mic" | "sharing" | "vpn" | "hover" | "fullscreen_hide" => matches!(value, "0" | "1"),
-        "desktop" | "desktop_menu" | "dock" | "dock_zoom" | "dock_preview" | "dock_desktop" | "bar" | "weather" | "block" | "block_top" | "dock_badges" | "tray_menus" | "win_mac" | "win_round" | "win_grow" | "win_glass" | "tree_scroll" | "dock_bin" | "dock_downloads" | "app_menu" | "files" | "search" | "search_key" | "search_files" | "search_web" | "search_clip" => matches!(value, "0" | "1"),
+        "desktop" | "desktop_menu" | "dock" | "dock_zoom" | "dock_preview" | "dock_desktop" | "bar" | "weather" | "block" | "block_top" | "dock_badges" | "tray_menus" | "win_mac" | "win_round" | "win_grow" | "win_glass" | "tree_scroll" | "dock_bin" | "dock_downloads" | "drop" | "app_menu" | "files" | "search" | "search_key" | "search_files" | "search_web" | "search_clip" => matches!(value, "0" | "1"),
         // Empty: the icons lie as Windows has them.
         "desktop_sort" => matches!(value, "" | "none" | "grid" | "name" | "kind" | "opened" | "added" | "modified" | "created" | "size" | "tags" | "az" | "za"),
         "dock_pos" => matches!(value, "bottom" | "left" | "right"),

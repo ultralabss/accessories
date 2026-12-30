@@ -14,6 +14,8 @@ pub const ICON: f32 = 48.0;
 pub const SLIDER: f32 = 62.0;
 /// Height of a tile with an icon over its name, and the size of the letters.
 pub const SMALL: f32 = 70.0;
+/// Height of a `contact`.
+pub const CONTACT: f32 = 100.0;
 const NAME: f32 = 10.2;
 const TRACK_Y: f32 = 42.0;
 /// Note of a row that is the chosen one.
@@ -302,6 +304,23 @@ impl Kit<'_> {
             self.piece(r, f, 0.0);
             self.i.icon(icons::CHEVRON_LEFT, (r[0] + r[2] / 2.0 - 1.0, r[1] + r[3] / 2.0), 16.0, 1.8, self.c, 0.9 * self.a);
         });
+    }
+    /// Somebody or something to choose: a large round piece of glass, its name and a note under it.
+    /// `share` draws how far it is around it. `CONTACT` high.
+    pub fn contact(&self, r: [f32; 4], picture: &'static str, name: &str, note: &str, share: Option<f32>, f: &Feel) {
+        let (i, c, a) = (self.i, self.c, self.a);
+        let d = 56.0;
+        let (x, y) = (r[0] + r[2] / 2.0, r[1] + 4.0 + d / 2.0);
+        self.bounce([x - d / 2.0, y - d / 2.0, d, d], f, || {
+            self.piece([x - d / 2.0, y - d / 2.0, d, d], f, f.on.x);
+            i.icon(picture, (x, y), 25.0, 1.6, mix(c, on_active(), f.on.x), 0.95 * a);
+            if let Some(v) = share {
+                i.g.arc((x, y), d / 2.0 + 3.5, 0.0, 1.0, 3.0, c, 0.16 * a);
+                i.g.arc((x, y), d / 2.0 + 3.5, 0.0, v.clamp(0.02, 1.0), 3.0, active(), a);
+            }
+        });
+        i.g.text(name, [r[0] + 3.0, r[1] + d + 11.0, r[2] - 6.0, 15.0], 11.5, 600, 0, c, 0.94 * a);
+        i.g.text(note, [r[0] + 3.0, r[1] + d + 25.0, r[2] - 6.0, 14.0], 10.5, 500, 0, c, 0.62 * a);
     }
     /// A line of a list: icon, name and a note on the right, or a tick for `TICK`. `on` gives the icon the accent colour.
     pub fn row(&self, r: [f32; 4], picture: &'static str, name: &str, note: &str, on: bool, f: &Feel) {

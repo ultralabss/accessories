@@ -9,6 +9,8 @@
 //! - `--search`: search box for the Windows key
 //! - `--files [place or folder]`, `--files --select <path>`: file manager, only while a window of it is open
 //! - `--empty-bin`: asks and empties the Recycle Bin, then ends
+//! - `--drop [files]`: sends files to devices nearby; `--drop --background` waits hidden for others,
+//!   and ends at once where it is switched off
 //! - `--settings`: settings window
 #![windows_subsystem = "windows"]
 
@@ -25,7 +27,7 @@ mod webview2;
 
 /// Starts another part of this program.
 fn start(part: &str) -> std::io::Result<()> {
-    std::process::Command::new(std::env::current_exe()?).arg(part).spawn().map(|_| ())
+    std::process::Command::new(std::env::current_exe()?).args(part.split(' ')).spawn().map(|_| ())
 }
 
 fn main() {
@@ -52,6 +54,8 @@ fn main() {
         #[cfg(windows)]
         Some("--empty-bin") => ultra_trash::main(&std::env::args().skip(2).collect::<Vec<_>>()),
         #[cfg(windows)]
+        Some("--drop") => ultra_drop::main(&std::env::args().skip(2).collect::<Vec<_>>()),
+        #[cfg(windows)]
         Some("--island") => island(),
         #[cfg(windows)]
         _ => {
@@ -64,6 +68,7 @@ fn main() {
             let _ = start("--bar");
             let _ = start("--frames");
             let _ = start("--search");
+            let _ = start("--drop --background");
             island();
         }
         #[cfg(not(windows))]

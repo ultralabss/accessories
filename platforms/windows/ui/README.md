@@ -37,6 +37,7 @@ mod controls;
 | `slider` | Name and what is chosen in the first row, icon, track and icon in the second; `slides`, `slid`, `track` for the pointer |
 | `round` | Round icon button inside a box, also switched on or not usable yet |
 | `switch` | 44 x 26 |
+| `contact` | A device or a person to choose: large round glass, name and note below, progress as a ring; `CONTACT` high |
 | `button`, `main_button` | Plain and in the accent colour |
 | `back` | Round arrow back, 28 x 28 |
 | `row` | Line of a list with icon, name and note or tick |
