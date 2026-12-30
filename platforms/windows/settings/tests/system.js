@@ -46,7 +46,7 @@ const PAGES = ["network", "bluetooth", "display", "sound", "sys_look", "notify",
       await p.getByRole("button", { name: "Vrátiť" }).click();
       await p.waitForTimeout(500);
       assert.equal(await size.inputValue(), "2560 × 1440");
-      assert.equal(await p.locator('[data-id="keep"]').count(), 0);
+      await p.locator('[data-id="keep"]').waitFor({ state: "detached", timeout: 3000 });
       await p.getByRole("combobox", { name: "Obnovovacia frekvencia" }).selectOption("144");
       await p.locator('[data-id="keep"]').waitFor();
       assert(await size.isDisabled(), "a second change can start");
