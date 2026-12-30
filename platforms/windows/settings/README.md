@@ -118,7 +118,7 @@ message `UltraAccessories.SettingsChanged`; the others then reread the file.
 | `block_top` | `1`, `0`: the strip at the top stays free, or windows reach the edge behind the island; without the key `0` with `dock_look=full`, else `1` |
 | `control_center` | `own`, `windows`: what opens for quick settings, also on Win+A |
 | `tray_menus` | `1`, `0`: menus of tray icons in our glass |
-| `win_mac` | `1`, `0`: switches the next three on or off together, they keep their values |
+| `win_mac` | `1`, `0`: switches the next three on or off together, they keep their values; only buttons that were `off` become `left` when the settings turn it on |
 | `win_round` | `1`, `0`: rounded corners, also when maximized |
 | `win_buttons` | `left`, `right`, `off`: Mac-style buttons |
 | `win_grow` | `1`, `0`: own animation of the yellow and green buttons |

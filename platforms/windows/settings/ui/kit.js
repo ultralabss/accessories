@@ -86,11 +86,13 @@ async function change(name, args) {
   }
   await reload();
 }
-const set = (key, value) => change("set", { values: [[key, value]] });
+const set = (key, value) => change("set", { values: [[key, value],
+  // Turning Mac mode on is asking for its buttons.
+  ...(key === "win_mac" && value === "1" && val("win_buttons") === "off" ? [["win_buttons", "left"]] : [])] });
 
 /** A style sets these all at once. Each stays a setting of its own. */
 const LOOKS = {
-  mac: { search_look: "mac", dock_look: "floating", tray_icons: "row", control_look: "mac", dock_bin: "1", dock_downloads: "1", app_menu: "1", bar_place: "corner", dock_zoom: "1", win_mac: "1", block_top: "1" },
+  mac: { search_look: "mac", dock_look: "floating", tray_icons: "row", control_look: "mac", dock_bin: "1", dock_downloads: "1", app_menu: "1", bar_place: "corner", dock_zoom: "1", win_mac: "1", win_buttons: "left", block_top: "1" },
   windows: { search_look: "windows", dock_look: "full", tray_icons: "menu", control_look: "windows", dock_bin: "0", dock_downloads: "0", app_menu: "0", bar_place: "dock", dock_pos: "bottom", dock_zoom: "0", win_mac: "0", block_top: "0" },
 };
 /** The style whose looks are all in use, whatever else was changed since. */

@@ -143,7 +143,7 @@ const TEXT = {
   frames: ["Okná", "Windows"],
   framesIntro: ["Vzhľad okien ostatných programov.", "How the windows of other programs look."],
   win_buttons: ["Tlačidlá ako na Macu", "Mac-style buttons"],
-  win_buttonsNote: ["Vľavo budú len v oknách, ktorým kreslí hlavičku Windows. Ostatné programy ich majú vždy vpravo.", "On the left only in windows whose title bar is drawn by Windows. Other programs always have them on the right."],
+  win_buttonsNote: ["Vľavo budú všade, kde nezakryjú karty alebo menu programu. Inde ostanú vpravo.", "On the left wherever they do not cover a program's tabs or menus. Elsewhere they stay on the right."],
   win_open: ["Otvárať appky v bežnej veľkosti", "Open apps at normal size"],
   win_openNote: ["Appka sa po spustení neotvorí na celú plochu.", "An app does not fill the screen when it starts."],
   win_glass: ["Liquid Glass v oknách Windowsu", "Liquid Glass in the windows of Windows"],
