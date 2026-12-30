@@ -356,3 +356,10 @@ input[type=range]:active::-webkit-slider-thumb { transform: scale(1.42); backgro
 .cornered .corner_bl { left: -23px; bottom: -23px; }
 .cornered .corner_br { right: -23px; bottom: -23px; }
 .said { margin: 0; padding: 10px 14px 4px; opacity: .6; }
+
+/* Nova at the end of a page and under a search that found nothing */
+.sits { display: grid; place-items: center; margin-top: 26px; }
+.sits .nova { width: 150px; }
+#nav .ledge { position: absolute; left: 50%; bottom: 0; width: 132px; height: 112px; margin-left: -66px; overflow: hidden; }
+#nav .ledge .nova { width: 124px; margin: 8px 4px 0; animation: ledge .8s .15s cubic-bezier(.5, -.2, .3, 1.35) backwards; }
+@keyframes ledge { from { transform: translateY(116px); } }

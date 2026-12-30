@@ -52,6 +52,13 @@ windows need into `ui/kit.js`.
 
 Updates and the account need a server that does not exist yet: the setup only stores `updates` and shows the state.
 
+## Nova, the mascot
+
+`nova(mood, head)` in `ui/nova.js` returns her as an inline SVG: moods `hello`, `wait`, `cheer`, `shy`, `lost`; `head` for the
+head and paws alone. The drawing is the object `NOVA`, one entry per part; a new drawing keeps those names and the size
+1536 x 1536, and `ui/nova.css` moves the parts around the pivots set there. She is in the setup, at the end of About, under
+an empty search and, through `visits`, at free places on the edges of the window.
+
 ## Windows 10
 
 The same program runs on Windows 10 from build 19041 (version 2004); older ones lack `SetInterfaceDnsSettings`, which the
@@ -146,6 +153,7 @@ message `UltraAccessories.SettingsChanged`; the others then reread the file.
 | `accent` | `windows` (the Windows accent color), `blue`, `purple`, `pink`, `red`, `orange`, `yellow`, `green`, `gray`: what is switched on in all parts |
 | `island` | `1`, `0`: Dynamic Island starts with the others |
 | `updates` | `1`, `0`: the user wants updates. Nothing reads it yet |
+| `mascot` | `1`, `0`: Nova peeks into the settings window now and then |
 | `setup` | the step the first setup has reached, `done` when it is finished; see below |
 
 The island is found by its window class `UltraIslandInput`; `WM_CLOSE` quits it.

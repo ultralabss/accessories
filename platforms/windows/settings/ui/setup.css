@@ -70,10 +70,9 @@ body:not([data-step=welcome])::before { transform: translateX(-34px) scale(1.03)
 .dots .now { width: 17px; opacity: .9; }
 
 .mascot { display: grid; place-items: center; height: 118px; }
-.mascot .gem { width: 108px; height: 108px; }
-.mascot img { max-height: 100%; }
+.mascot .nova { width: 118px; }
 .m-hello { height: 170px; }
-.m-hello .gem { width: 148px; height: 148px; }
+.m-hello .nova { width: 170px; }
 .m-cheer { animation: cheer 1s .25s cubic-bezier(.3, 0, .2, 1) backwards; }
 @keyframes cheer { 0% { transform: scale(.4) rotate(-14deg); opacity: 0; } 45% { transform: scale(1.14) rotate(5deg); opacity: 1; } 70% { transform: scale(.96) rotate(-2deg); } }
 .chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 7px; margin-bottom: 18px; }

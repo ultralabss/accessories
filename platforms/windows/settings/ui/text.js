@@ -7,6 +7,8 @@ const TEXT = {
   back: ["Späť", "Back"],
   forward: ["Ďalej", "Forward"],
   search: ["Hľadať", "Search"],
+  mascot: ["Návštevy Novy", "Visits from Nova"],
+  mascotNote: ["Maskot Ultra Labs občas nakukne z okraja tohto okna.", "The Ultra Labs mascot peeks into this window now and then."],
   nothing: ["Nič sa nenašlo", "No results"],
   minimize: ["Minimalizovať", "Minimize"],
   close: ["Zavrieť", "Close"],
