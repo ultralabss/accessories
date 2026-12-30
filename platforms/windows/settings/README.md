@@ -12,6 +12,7 @@ libraries from the neighbouring folders. Each part runs as its own process of th
 | `--desktop` | positions and order of the desktop icons; `--desktop --restore` puts back the layout of Windows by hand |
 | `--frames` | corners and buttons of other programs' windows; `--frames --restore` resets them by hand |
 | `--files [where]` | the file manager, only while a window of it is open, see `../files` |
+| `--helpers` | small fixes of how Windows behaves; `--helpers --restore` gives back by hand what they changed, see `../helpers` |
 | `--empty-bin` | asks, then empties the Recycle Bin of the user and shows the progress, see `../trash` |
 | `--drop [files]` | sends files to devices nearby; `--drop --background` waits hidden for others and ends where it is off, see `../drop` |
 | `--settings` | the settings window, only while it is open |
@@ -120,6 +121,14 @@ message `UltraAccessories.SettingsChanged`; the others then reread the file.
 | `desktop` | `1`, `0`: our desktop icons and `Sort By` in the menu of the desktop |
 | `desktop_sort` | empty (as Windows has them), `none`, `grid`, `name`, `kind`, `opened`, `added`, `modified`, `created`, `size`, `tags`, `az`, `za` |
 | `drop` | absent (never used, off), `1`, `0`: devices nearby see this computer and can ask to send files. After setting `1` start `--drop --background`; `0` ends it |
+| `win_return` | `1`, `0`: windows go back to their places when the same monitors are there again |
+| `focus_keep` | `0`, `1`: no other window takes the keyboard while the user types |
+| `sound_keep`, `mic_keep` | `0`, `1`: sound and the microphone stay on their device when another one is connected |
+| `mic_hotkey` | empty (none) or a shortcut as in `shelf_hotkey`: mutes the microphone everywhere |
+| `keys_app` | `0`, `1`: every program remembers its keyboard layout |
+| `keys_fixed` | `0`, `1`: Alt + Shift and Ctrl + Shift do not change the layout |
+| `keys_clean` | `0`, `1`: layouts missing in Windows' list are removed |
+| `corner_tl`, `corner_tr`, `corner_bl`, `corner_br` | `none`, `desktop`, `windows`, `search`, `lock`, `off` (the screen) |
 | `settings_theme` | `auto`, `light`, `dark`: this window only |
 | `accent` | `windows` (the Windows accent color), `blue`, `purple`, `pink`, `red`, `orange`, `yellow`, `green`, `gray`: what is switched on in all parts |
 | `island` | `1`, `0`: Dynamic Island starts with the others |

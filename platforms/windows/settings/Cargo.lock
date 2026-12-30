@@ -3817,6 +3817,7 @@ dependencies = [
  "ultra-drop",
  "ultra-files",
  "ultra-frames",
+ "ultra-helpers",
  "ultra-island",
  "ultra-optimize",
  "ultra-search",
@@ -3890,6 +3891,16 @@ version = "0.1.0"
 dependencies = [
  "windows",
  "windows-version",
+ "winresource",
+]
+
+[[package]]
+name = "ultra-helpers"
+version = "0.1.0"
+dependencies = [
+ "windows",
+ "windows-core",
+ "windows-registry",
  "winresource",
 ]
 

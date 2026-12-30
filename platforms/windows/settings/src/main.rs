@@ -8,6 +8,7 @@
 //! - `--desktop`: positions and order of the icons on the desktop
 //! - `--search`: search box for the Windows key
 //! - `--files [place or folder]`, `--files --select <path>`: file manager, only while a window of it is open
+//! - `--helpers`: small fixes of how Windows behaves
 //! - `--empty-bin`: asks and empties the Recycle Bin, then ends
 //! - `--drop [files]`: sends files to devices nearby; `--drop --background` waits hidden for others,
 //!   and ends at once where it is switched off
@@ -57,6 +58,8 @@ fn main() {
         #[cfg(windows)]
         Some("--desktop") => ultra_desktop::main(&["--desktop"], &std::env::args().skip(2).collect::<Vec<_>>()),
         #[cfg(windows)]
+        Some("--helpers") => ultra_helpers::main(&std::env::args().skip(2).collect::<Vec<_>>()),
+        #[cfg(windows)]
         Some("--search") => ultra_search::main(&std::env::args().skip(2).collect::<Vec<_>>()),
         #[cfg(windows)]
         Some("--files") if !os::webview() => {}
@@ -90,6 +93,7 @@ fn main() {
             let _ = start("--bar");
             let _ = start("--frames");
             let _ = start("--search");
+            let _ = start("--helpers");
             let _ = start("--drop --background");
             if settings::on("island") {
                 island();
