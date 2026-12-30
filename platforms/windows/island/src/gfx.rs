@@ -49,7 +49,9 @@ pub struct Consts {
     pub h3: [f32; 2],
     pub r3: f32,
     pub blend3: f32,
-    pub rest: [f32; 2],
+    /// 1 when only a strip of it is in sight, which needs hardly any shadow.
+    pub low: f32,
+    pub rest: f32,
 }
 
 /// Controls of glass, noted by `Gfx::piece` while the contents are drawn; the third buffer.

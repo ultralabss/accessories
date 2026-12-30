@@ -66,6 +66,10 @@ pub trait System {
     fn scope(&self) -> Res<Option<bool>>;
     /// Keeps its own list of added rules; `false` removes only those.
     fn set_scope(&self, ours: bool) -> Res<()>;
+    /// Whether the saved views of single folders are put aside.
+    fn views(&self) -> bool;
+    /// Keeps its own copy; `false` gives them back.
+    fn set_views(&self, aside: bool) -> Res<()>;
     /// What was there before the first change. The admin part lies where only administrators can write.
     fn saved(&self, part: Part, key: &str) -> Option<String>;
     fn save(&self, part: Part, key: &str, v: Option<&str>) -> Res<()>;
@@ -81,7 +85,7 @@ pub enum Part {
 impl Action {
     pub fn part(&self) -> Part {
         match self {
-            Action::Reg { root: Root::User, .. } | Action::Item { .. } => Part::User,
+            Action::Reg { root: Root::User, .. } | Action::Item { .. } | Action::Views => Part::User,
             _ => Part::Admin,
         }
     }
@@ -100,6 +104,7 @@ impl Action {
             Action::Task(path) => format!("task:{path}"),
             Action::Font => "font".into(),
             Action::Scope => "scope".into(),
+            Action::Views => "views".into(),
         }
     }
     /// The value with the switch on, and the one Windows ships with.
@@ -110,7 +115,7 @@ impl Action {
             Action::Item { on, .. } => (Data::Text(on).val(), Val::Absent),
             Action::Service { on, default, .. } => (num(*on), num(*default)),
             Action::Task(_) => (num(0), num(1)),
-            Action::Font | Action::Scope => (num(1), num(0)),
+            Action::Font | Action::Scope | Action::Views => (num(1), num(0)),
         }
     }
     /// `None` when this PC does not have the thing.
@@ -122,6 +127,7 @@ impl Action {
             Action::Service { name, .. } => Ok(s.service(name)?.map(num)),
             Action::Task(path) => Ok(s.task(path)?.map(|on| num(on as u32))),
             Action::Font => s.font().map(|ours| Some(num(ours as u32))),
+            Action::Views => Ok(Some(num(s.views() as u32))),
             Action::Scope => Ok(s.scope()?.map(|ours| num(ours as u32))),
         }
     }
@@ -151,6 +157,7 @@ impl Action {
             Action::Task(path) => s.set_task(path, num()? != 0),
             Action::Font => s.set_font(num()? != 0),
             Action::Scope => s.set_scope(num()? != 0),
+            Action::Views => s.set_views(num()? != 0),
         }
     }
     fn on(&self, s: &dyn System) -> Res<()> {
@@ -264,6 +271,7 @@ pub mod memory {
         pub tasks: RefCell<BTreeMap<String, bool>>,
         pub font: std::cell::Cell<bool>,
         pub scope: std::cell::Cell<bool>,
+        pub views: std::cell::Cell<bool>,
         pub backup: RefCell<BTreeMap<String, String>>,
         /// Writing this key fails.
         pub locked: RefCell<Option<String>>,
@@ -314,6 +322,13 @@ pub mod memory {
             self.scope.set(ours);
             Ok(())
         }
+        fn views(&self) -> bool {
+            self.views.get()
+        }
+        fn set_views(&self, aside: bool) -> Res<()> {
+            self.views.set(aside);
+            Ok(())
+        }
         fn saved(&self, part: Part, key: &str) -> Option<String> {
             self.backup.borrow().get(&format!("{part:?}{key}")).cloned()
         }
@@ -347,7 +362,7 @@ mod tests {
             match a {
                 Action::Service { name, default, .. } => drop(m.services.borrow_mut().insert(name.to_string(), *default)),
                 Action::Item { path, name, .. } => m.put(Root::User, path, name, &words("VRROptimizeEnable=1;")).unwrap(),
-                Action::Font | Action::Scope => {}
+                Action::Font | Action::Scope | Action::Views => {}
                 Action::Task(p) => drop(m.tasks.borrow_mut().insert(p.to_string(), i % 2 == 0)),
                 Action::Reg { root, path, name, on, default } => {
                     let v = [on.val(), default.val(), Val::Absent, Val::Raw(3, vec![1, 2, 255]), Val::Raw(4, vec![7, 0, 0, 0])][i % 5].clone();

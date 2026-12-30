@@ -65,6 +65,8 @@ mod traymenu;
 mod vpn;
 mod wants;
 mod watch;
+#[path = "../../ui/accent.rs"]
+mod accent;
 #[path = "../../ui/pointer.rs"]
 mod pointer;
 #[path = "../../ui/field.rs"]
@@ -1094,6 +1096,10 @@ impl App {
         self.d.sk = slovak();
         self.d.vpn.sk = slovak();
         self.d.day.sk = slovak();
+        if let Some(c) = status::accent().filter(|_| new.accent != old.accent) {
+            draw::set_accent(c);
+            self.dirty_all();
+        }
         let open = new.tray_open && !new.tray_menu;
         if self.d.open != open && !self.d.tray.is_empty() {
             // Filled by the layout that follows.
@@ -1203,7 +1209,7 @@ impl App {
             aside::run(taskbar::restore);
         }
         tray::TASKS.store(self.cfg.dock && self.cfg.hide_taskbar, Ordering::Relaxed);
-        if self.cfg.block { snapbar::hide() } else { snapbar::restore(false) }
+        if self.cfg.block && snapbar::exists() { snapbar::hide() } else { snapbar::restore(false) }
         self.real_taskbar = taskbar::real().map_or(0, |h| h.0 as isize);
     }
 

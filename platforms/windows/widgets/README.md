@@ -29,7 +29,7 @@ In `%APPDATA%\Ultra Accessories\island.cfg`. After a change, broadcast `UltraAcc
 | --- | --- |
 | `widgets` | `1`, `0`: ends the program. After setting `1` start it |
 
-It also follows `style`, `lang`, `weather_place`, `dock`, `dock_pos`, `dock_size` and `files`.
+It also follows `style`, `accent`, `lang`, `weather_place`, `dock`, `dock_pos`, `dock_size` and `files`.
 
 | File | |
 | --- | --- |

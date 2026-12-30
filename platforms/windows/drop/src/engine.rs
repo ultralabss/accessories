@@ -1,13 +1,15 @@
 //! Finds devices, asks, sends and receives. Knows nothing about windows: whoever shows it calls
 //! `jobs` and `devices` after each `wake`.
 use crate::{
+    device,
     http::Wire,
     names, tls,
-    wire::{self, *},
+    wire::*,
 };
+use serde::{Deserialize, Serialize};
 use socket2::{Domain, Protocol, SockAddr, SockRef, Socket, Type};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs, io,
     io::{Read, Write},
     net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, UdpSocket},
@@ -18,6 +20,9 @@ use std::{
     },
     time::{Duration, Instant},
 };
+
+pub mod pair;
+pub use pair::Pairing;
 
 const SECOND: Duration = Duration::from_secs(1);
 /// How long a question waits for its answer.
@@ -31,20 +36,15 @@ const QUIET: Duration = Duration::from_secs(6);
 const MOST_FILES: usize = 20_000;
 const CHUNK: usize = 256 << 10;
 
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Kind {
-    Phone,
-    Mac,
-    Windows,
-    Computer,
-    Browser,
-}
+pub use crate::device::Kind;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Device {
     /// The fingerprint of its certificate.
     pub id: String,
     pub name: String,
     pub kind: Kind,
+    /// It shows a code just now.
+    code: bool,
     addr: SocketAddr,
     seen: Instant,
 }
@@ -59,7 +59,7 @@ pub enum Stage {
     Done,
     Refused,
     Stopped,
-    /// `gone`, `busy`, `pin`, `changed`, `empty`, `many`, `write` or `read`
+    /// `gone`, `busy`, `changed`, `empty`, `many`, `write` or `read`
     Failed(&'static str),
 }
 impl Stage {
@@ -74,14 +74,14 @@ pub struct Job {
     pub incoming: bool,
     pub peer: String,
     pub kind: Kind,
+    /// The other side is trusted: by a code or by the account.
+    pub own: bool,
     /// Name of the first file, and how many there are.
     pub first: String,
     pub count: usize,
     pub total: u64,
     pub done: u64,
     pub stage: Stage,
-    /// A message instead of files.
-    pub text: Option<String>,
     /// What was received.
     pub places: Vec<PathBuf>,
 }
@@ -96,7 +96,7 @@ struct Wanted {
 struct Session {
     job: u64,
     id: String,
-    who: (IpAddr, Option<String>),
+    who: (IpAddr, String),
     back: u16,
     files: HashMap<String, Wanted>,
     touched: Instant,
@@ -115,14 +115,23 @@ struct State {
     wires: HashMap<u64, TcpStream>,
     quiet: HashMap<IpAddr, Instant>,
     next: u64,
+    code: Option<pair::Shown>,
+    pairing: Pairing,
+    /// Counts codes that were written, so that an old one cannot answer for a new one.
+    attempt: u64,
     /// How the last ones ended, for those who ask after they were forgotten.
     ended: Vec<(u64, Stage)>,
 }
 
 pub struct Engine {
     me: tls::Me,
-    pub name: Mutex<String>,
-    kind: &'static str,
+    pub(crate) name: Mutex<String>,
+    kind: Kind,
+    dir: PathBuf,
+    /// Added by a code.
+    trusted: Mutex<Vec<crate::account::Own>>,
+    /// Fingerprints of the devices in the user's account.
+    pub own: Mutex<HashSet<String>>,
     port: u16,
     pub inbox: Mutex<PathBuf>,
     state: Mutex<State>,
@@ -150,15 +159,10 @@ impl Drop for Turn<'_> {
     }
 }
 
-fn kind(i: &Info) -> Kind {
-    let model = i.device_model.as_deref().unwrap_or("").to_lowercase();
-    match i.device_type.as_deref() {
-        Some("mobile") => Kind::Phone,
-        Some("web") => Kind::Browser,
-        _ if model.contains("mac") => Kind::Mac,
-        _ if model.contains("windows") || model == MODEL.to_lowercase() => Kind::Windows,
-        _ => Kind::Computer,
-    }
+/// What a device calls itself, fit to be shown.
+fn named(s: &str) -> String {
+    let s = shown(s, 60);
+    if s.is_empty() { "?".into() } else { s }
 }
 
 /// IPv4 addresses of this computer, without those that lead nowhere.
@@ -169,18 +173,21 @@ pub fn addresses() -> Vec<Ipv4Addr> {
 }
 
 impl Engine {
-    /// `dir` keeps our certificate, `inbox` gets the files. `port` 0 takes any.
-    pub fn start(dir: &Path, inbox: PathBuf, name: String, port: u16, wake: Box<dyn Fn() + Send + Sync>) -> Result<Arc<Engine>, String> {
-        let me = tls::Me::load(&dir.join("drop.pem"))?;
+    /// `dir` keeps the device, `inbox` gets the files. `port` 0 takes any.
+    pub fn start(dir: &Path, inbox: PathBuf, port: u16, wake: Box<dyn Fn() + Send + Sync>) -> Result<Arc<Engine>, String> {
+        let (device, me) = device::open(dir)?;
         let conf = me.server()?;
         let any = |p| TcpListener::bind((Ipv4Addr::UNSPECIFIED, p));
-        // LocalSend itself may run here and hold the usual port; others learn ours when we call.
+        // Another account of this computer may hold the usual port; others learn ours from the hello.
         let listener = any(port).or_else(|_| any(0)).map_err(|e| e.to_string())?;
         let port = listener.local_addr().map_err(|e| e.to_string())?.port();
         let e = Arc::new(Engine {
             me,
-            name: Mutex::new(name),
-            kind: if cfg!(windows) { "desktop" } else { "headless" },
+            name: Mutex::new(device.name),
+            kind: device.kind,
+            dir: dir.to_path_buf(),
+            trusted: Mutex::new(pair::read(dir)),
+            own: Default::default(),
             port,
             inbox: Mutex::new(inbox),
             state: Default::default(),
@@ -228,16 +235,12 @@ impl Engine {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
     fn info(&self) -> Info {
-        Info {
-            alias: self.name.lock().unwrap().clone(),
-            version: "2.1".into(),
-            device_model: Some(MODEL.into()),
-            device_type: Some(self.kind.into()),
-            fingerprint: self.me.fingerprint.clone(),
-            port: self.port,
-            protocol: "https".into(),
-            ..Default::default()
-        }
+        Info { ultra: VERSION, id: self.me.fingerprint.clone(), name: self.name.lock().unwrap().clone(), kind: self.kind, port: self.port, code: self.shows_code() }
+    }
+    /// The user gave this device another name; others hear it at once.
+    pub fn rename(&self, name: String) {
+        *self.name.lock().unwrap() = name;
+        self.announce();
     }
 
     pub fn devices(&self) -> Vec<Device> {
@@ -249,6 +252,10 @@ impl Engine {
     /// Forgets a transfer that is over.
     pub fn forget(&self, id: u64) {
         self.st().jobs.retain(|j| j.id != id || !j.stage.over());
+    }
+
+    pub fn is_own(&self, id: &str) -> bool {
+        self.own.lock().unwrap().contains(id) || self.trusted.lock().unwrap().iter().any(|t| t.id == id)
     }
 
     // Transfers in general
@@ -312,8 +319,7 @@ impl Engine {
     /// The user's answer to a question.
     pub fn answer(&self, id: u64, yes: bool) {
         if self.stage(id) == Stage::Ask {
-            let text = self.st().jobs.iter().any(|j| j.id == id && j.text.is_some());
-            self.turn(id, if !yes { Stage::Refused } else if text { Stage::Done } else { Stage::Moving });
+            self.turn(id, if yes { Stage::Moving } else { Stage::Refused });
         }
     }
     /// The user stops a transfer, whichever way it goes.
@@ -327,14 +333,14 @@ impl Engine {
         if let Some(w) = wire {
             let _ = w.shutdown(Shutdown::Both);
         }
-        if let Some((addr, Some(who), session)) = back {
+        if let Some((addr, who, session)) = back {
             let e = self.clone();
             std::thread::spawn(move || e.say_stop(addr, &who, &session));
         }
     }
     fn say_stop(&self, addr: SocketAddr, who: &str, session: &str) {
         let _ = self.call(addr, Some(who)).and_then(|(mut w, _)| {
-            w.ask(&addr.to_string(), &format!("{API}cancel?sessionId={}", encode(session)), "application/json", 0)?;
+            w.ask(&addr.to_string(), &format!("{API}stop?session={}", encode(session)), "application/json", 0)?;
             w.out().flush()?;
             w.answer()
         });
@@ -352,7 +358,7 @@ impl Engine {
     fn greet(&self, addr: SocketAddr, want: Option<&str>) -> bool {
         let r = self.call(addr, want).and_then(|(mut w, who)| {
             let body = serde_json::to_vec(&self.info())?;
-            w.ask(&addr.to_string(), &format!("{API}register"), "application/json", body.len() as u64)?;
+            w.ask(&addr.to_string(), &format!("{API}hello"), "application/json", body.len() as u64)?;
             w.out().write_all(&body)?;
             w.out().flush()?;
             let h = w.answer()?;
@@ -369,8 +375,8 @@ impl Engine {
         if who == self.me.fingerprint || addr.port() == 0 {
             return;
         }
-        let name = shown(&i.alias, 60);
-        let d = Device { name: if name.is_empty() { "?".into() } else { name }, kind: kind(&i), id: who, addr, seen: Instant::now() };
+        let d = Device { name: named(&i.name), kind: i.kind, id: who, code: i.code, addr, seen: Instant::now() };
+        let (id, name) = (d.id.clone(), d.name.clone());
         let mut s = self.st();
         let many = s.devices.len() >= 200;
         let new = match s.devices.iter_mut().find(|o| o.id == d.id) {
@@ -387,13 +393,14 @@ impl Engine {
         };
         drop(s);
         if new {
+            self.called(&id, &name);
             (self.wake)();
         }
     }
     /// Says hello on every network of this computer.
     pub fn announce(&self) {
         let Some(u) = &self.udp else { return };
-        let m = serde_json::to_vec(&Info { announce: Some(true), ..self.info() }).unwrap_or_default();
+        let m = serde_json::to_vec(&self.info()).unwrap_or_default();
         for a in addresses() {
             // Fails where it is joined already.
             let _ = u.join_multicast_v4(&GROUP, &a);
@@ -414,8 +421,7 @@ impl Engine {
                 continue;
             };
             let Ok(i) = serde_json::from_slice::<Info>(&b[..n]) else { continue };
-            // What is not encrypted is left out.
-            if i.fingerprint == self.me.fingerprint || i.protocol != "https" || i.port == 0 {
+            if i.ultra != VERSION || i.id == self.me.fingerprint || i.port == 0 {
                 continue;
             }
             // Bursts and floods need one answer.
@@ -427,7 +433,7 @@ impl Engine {
             let e = self.clone();
             std::thread::spawn(move || {
                 let Some(_turn) = Turn::take(&e.calls, 24) else { return };
-                e.greet(SocketAddr::new(from.ip(), i.port), Some(&i.fingerprint));
+                e.greet(SocketAddr::new(from.ip(), i.port), Some(&i.id));
             });
         }
     }
@@ -521,36 +527,43 @@ impl Engine {
             let q = query(&h.query);
             let word = |k: &str| q.get(k).map_or("", |s| s.as_str());
             match (h.method.as_str(), what) {
-                ("GET", "info") => w.json(200, &self.info())?,
-                ("POST", "register") => {
+                ("POST", "hello") => {
                     let i: Info = serde_json::from_slice(&w.whole(64 << 10)?)?;
-                    if let Some(f) = who.as_ref().filter(|f| i.fingerprint.eq_ignore_ascii_case(f) && i.protocol == "https") {
-                        self.met(SocketAddr::new(ip, i.port), i.clone(), f.clone());
-                    }
+                    self.met(SocketAddr::new(ip, i.port), i, who.clone());
                     w.json(200, &self.info())?;
                 }
-                ("POST", "prepare-upload") => {
+                ("POST", "offer") => {
                     let o: Offer = serde_json::from_slice(&w.whole(16 << 20)?)?;
-                    // Nobody may ask in the name of another.
-                    if who.as_ref().is_some_and(|f| !o.info.fingerprint.eq_ignore_ascii_case(f)) || o.files.is_empty() {
-                        return w.respond(403, "text/plain", "Connection: close\r\n", b"");
+                    if o.files.is_empty() {
+                        return w.respond(400, "text/plain", "Connection: close\r\n", b"");
                     }
                     let tcp = w.raw().sock.try_clone()?;
                     match self.offered(ip, who.clone(), o, || quiet(&tcp)) {
-                        Ok(Some(a)) => w.json(200, &a)?,
-                        Ok(None) => w.respond(204, "", "", b"")?,
-                        Err(status) => w.respond(status, "application/json", "", br#"{"message":"Rejected"}"#)?,
+                        Ok(a) => w.json(200, &a)?,
+                        Err(status) => w.respond(status, "text/plain", "", b"")?,
                     }
                 }
-                ("POST", "upload") => {
-                    let status = self.upload(&mut w, (ip, who.clone()), word("sessionId"), word("fileId"), word("token"));
+                ("POST", "file") => {
+                    let status = self.upload(&mut w, (ip, who.clone()), word("session"), word("file"), word("token"));
                     if !w.clear() {
                         return w.respond(status, "text/plain", "Connection: close\r\n", b"");
                     }
                     w.respond(status, "text/plain", "", b"")?;
                 }
-                ("POST", "cancel") => {
-                    self.told_stop(ip, word("sessionId"));
+                ("POST", "pair") => match self.hailed(&who, &w.whole(4 << 10)?) {
+                    Some(b) => w.respond(200, "application/json", "", &b)?,
+                    None => w.respond(404, "text/plain", "", b"")?,
+                },
+                ("POST", "paired") => {
+                    let good = self.proven(&who, &w.whole(4 << 10)?);
+                    w.respond(if good { 200 } else { 403 }, "text/plain", "", b"")?;
+                }
+                ("POST", "forget") => {
+                    self.forgotten(&who);
+                    w.respond(200, "text/plain", "", b"")?;
+                }
+                ("POST", "stop") => {
+                    self.told_stop(&who, word("session"));
                     w.respond(200, "text/plain", "", b"")?;
                 }
                 _ => w.respond(404, "text/plain", "", b"")?,
@@ -591,18 +604,16 @@ impl Engine {
     }
 
     /// Asks the user. The error is the status for the other side.
-    fn offered(&self, ip: IpAddr, who: Option<String>, o: Offer, there: impl Fn() -> bool) -> Result<Option<Accepted>, u16> {
+    fn offered(&self, ip: IpAddr, who: String, o: Offer, there: impl Fn() -> bool) -> Result<Accepted, u16> {
         if !self.may_ask(ip) || o.files.len() > MOST_FILES {
             return Err(403);
         }
         let total = o.files.values().try_fold(0u64, |n, f| n.checked_add(f.size)).ok_or(400u16)?;
-        // One text alone is a message.
-        let text = o.files.values().next().filter(|f| o.files.len() == 1 && f.file_type.starts_with("text/")).and_then(|f| f.preview.clone()).filter(|t| t.len() < 1 << 20);
-        let mut names: Vec<&String> = o.files.values().map(|f| &f.file_name).collect();
+        let mut names: Vec<&String> = o.files.values().map(|f| &f.name).collect();
         names.sort();
         let first = names::clean(names[0]).pop().unwrap_or_default();
-        let peer = shown(&o.info.alias, 60);
-        let job = Job { id: 0, incoming: true, peer, kind: kind(&o.info), first, count: o.files.len(), total, done: 0, stage: Stage::Ask, text: text.clone(), places: vec![] };
+        let (peer, own) = (named(&o.from.name), self.is_own(&who));
+        let job = Job { id: 0, incoming: true, peer, kind: o.from.kind, own, first, count: o.files.len(), total, done: 0, stage: Stage::Ask, places: vec![] };
         let session = tls::secret();
         let files = o.files.iter().map(|(k, f)| (k.clone(), Wanted { file: f.clone(), token: tls::secret(), busy: false, done: false })).collect();
         let id = {
@@ -612,7 +623,7 @@ impl Engine {
                 return Err(409);
             }
             let id = s.next + 1;
-            s.session = Some(Session { job: id, id: session.clone(), who: (ip, who), back: o.info.port, files, touched: Instant::now(), inbox: Default::default() });
+            s.session = Some(Session { job: id, id: session.clone(), who: (ip, who), back: o.from.port, files, touched: Instant::now(), inbox: Default::default() });
             s.next = id;
             s.jobs.push(Job { id, ..job });
             id
@@ -621,16 +632,13 @@ impl Engine {
         if !self.decided(id, ip, there) {
             return Err(403);
         }
-        if text.is_some() {
-            return Ok(None);
-        }
         let mut s = self.st();
         let x = s.session.as_mut().filter(|x| x.job == id).ok_or(403u16)?;
         x.touched = Instant::now();
-        Ok(Some(Accepted { session_id: session, files: x.files.iter().map(|(k, w)| (k.clone(), w.token.clone())).collect() }))
+        Ok(Accepted { session, files: x.files.iter().map(|(k, w)| (k.clone(), w.token.clone())).collect() })
     }
 
-    fn upload(&self, body: &mut impl Read, who: (IpAddr, Option<String>), session: &str, file: &str, token: &str) -> u16 {
+    fn upload(&self, body: &mut impl Read, who: (IpAddr, String), session: &str, file: &str, token: &str) -> u16 {
         let (job, f, inbox) = {
             let mut s = self.st();
             let Some(x) = s.session.as_mut().filter(|x| x.id == session && x.who == who) else { return 403 };
@@ -669,13 +677,12 @@ impl Engine {
                 if e == Trouble::Write {
                     self.turn(job, Stage::Failed("write"));
                 }
-                if e == Trouble::Sum { 422 } else { 500 }
+                500
             }
         }
     }
     fn take(&self, job: u64, f: &File, inbox: &Inbox, body: &mut impl Read, got: &mut u64) -> Result<PathBuf, Trouble> {
         let mut p = self.part(f.size)?;
-        let mut sum = f.sha256.as_ref().map(|_| ring::digest::Context::new(&ring::digest::SHA256));
         let mut b = vec![0; CHUNK];
         loop {
             let n = body.read(&mut b).map_err(|_| Trouble::Line)?;
@@ -683,20 +690,12 @@ impl Engine {
                 break;
             }
             p.write(&b[..n])?;
-            if let Some(s) = &mut sum {
-                s.update(&b[..n]);
-            }
             *got += n as u64;
             if !self.moved(job, n as i64) {
                 return Err(Trouble::Line);
             }
         }
-        if let (Some(s), Some(want)) = (sum, &f.sha256) {
-            if !tls::hex(s.finish().as_ref()).eq_ignore_ascii_case(want) {
-                return Err(Trouble::Sum);
-            }
-        }
-        p.finish(&f.file_name, &self.inbox.lock().unwrap().clone(), inbox)
+        p.finish(&f.name, &self.inbox.lock().unwrap().clone(), inbox)
     }
     pub(crate) fn part(&self, size: u64) -> Result<Part, Trouble> {
         let dir = self.inbox.lock().unwrap().clone();
@@ -705,10 +704,10 @@ impl Engine {
         let f = fs::OpenOptions::new().write(true).create_new(true).open(&path).map_err(|_| Trouble::Write)?;
         Ok(Part { f: Some(f), path, left: size })
     }
-    fn told_stop(&self, ip: IpAddr, session: &str) {
+    fn told_stop(&self, who: &str, session: &str) {
         let s = self.st();
         // While we still ask, the other side does not know the name of the session.
-        let id = s.session.as_ref().filter(|x| x.who.0 == ip && (x.id == session || session.is_empty())).map(|x| x.job);
+        let id = s.session.as_ref().filter(|x| x.who.1 == who && (x.id == session || session.is_empty())).map(|x| x.job);
         drop(s);
         if let Some(id) = id {
             self.turn(id, Stage::Stopped);
@@ -721,7 +720,7 @@ impl Engine {
     pub fn send(self: &Arc<Self>, device: &str, paths: Vec<PathBuf>) -> Option<u64> {
         let d = self.st().devices.iter().find(|d| d.id == device).cloned()?;
         let e = self.clone();
-        let job = Job { id: 0, incoming: false, peer: d.name.clone(), kind: d.kind, first: name(&paths[..]), count: paths.len(), total: 0, done: 0, stage: Stage::Waiting, text: None, places: vec![] };
+        let job = Job { id: 0, incoming: false, peer: d.name.clone(), kind: d.kind, own: self.is_own(&d.id), first: name(&paths[..]), count: paths.len(), total: 0, done: 0, stage: Stage::Waiting, places: vec![] };
         let id = self.begin(job);
         std::thread::spawn(move || {
             let r = e.send_all(id, &d, paths);
@@ -736,12 +735,12 @@ impl Engine {
         }
         (self.wake)();
         let gone = |_| Stage::Failed("gone");
-        let files = list.iter().enumerate().map(|(n, (_, name, size))| (n.to_string(), File { id: n.to_string(), file_name: name.clone(), size: *size, file_type: wire::kind(name).into(), ..Default::default() }));
-        let body = serde_json::to_vec(&Offer { info: self.info(), files: files.collect() }).unwrap_or_default();
+        let files = list.iter().enumerate().map(|(n, (_, name, size))| (n.to_string(), File { name: name.clone(), size: *size }));
+        let body = serde_json::to_vec(&Offer { from: self.info(), files: files.collect() }).unwrap_or_default();
         let host = d.addr.to_string();
         let mut w = self.line(id, d).map_err(gone)?;
         let ask = |w: &mut Wire<_>| {
-            w.ask(&host, &format!("{API}prepare-upload"), "application/json", body.len() as u64)?;
+            w.ask(&host, &format!("{API}offer"), "application/json", body.len() as u64)?;
             Write::write_all(w.out(), &body)?;
             Write::flush(w.out())?;
             w.answer()
@@ -749,16 +748,14 @@ impl Engine {
         let h = ask(&mut w).map_err(gone)?;
         let a = match h.status {
             200 => serde_json::from_slice::<Accepted>(&w.whole(16 << 20).map_err(gone)?).map_err(|_| Stage::Failed("gone"))?,
-            204 => return Ok(()),
-            401 => return Err(Stage::Failed("pin")),
             403 => return Err(Stage::Refused),
-            409 | 429 => return Err(Stage::Failed("busy")),
+            409 => return Err(Stage::Failed("busy")),
             _ => return Err(Stage::Failed("gone")),
         };
         self.turn(id, Stage::Moving);
         let r = self.send_files(id, d, &host, w, h.closes(), &list, &a);
         if r.is_err() {
-            self.say_stop(d.addr, &d.id, &a.session_id);
+            self.say_stop(d.addr, &d.id, &a.session);
         }
         r
     }
@@ -790,7 +787,7 @@ impl Engine {
                 self.moved(id, *size as i64);
                 continue;
             };
-            let target = format!("{API}upload?sessionId={}&fileId={key}&token={}", encode(&a.session_id), encode(token));
+            let target = format!("{API}file?session={}&file={key}&token={}", encode(&a.session), encode(token));
             let mut f = fs::File::open(path).map_err(|_| Stage::Failed("read"))?;
             for again in [false, true] {
                 if closed {
@@ -821,7 +818,7 @@ impl Engine {
             w.out().flush().map_err(gone)?;
             let h = w.answer().map_err(gone)?;
             match h.status {
-                200 | 204 => {}
+                200 => {}
                 403 => return Err(Stage::Stopped),
                 _ => return Err(Stage::Failed("gone")),
             }
@@ -835,7 +832,6 @@ impl Engine {
 pub(crate) enum Trouble {
     Line,
     Write,
-    Sum,
 }
 /// A file on its way; it goes away unless it is finished.
 pub(crate) struct Part {
@@ -897,7 +893,7 @@ fn quiet(tcp: &TcpStream) -> bool {
 }
 fn multicast() -> io::Result<UdpSocket> {
     let s = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
-    // LocalSend may listen here as well.
+    // Several accounts of one computer may listen at once.
     s.set_reuse_address(true)?;
     #[cfg(unix)]
     s.set_reuse_port(true)?;

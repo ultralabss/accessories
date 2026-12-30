@@ -10,13 +10,17 @@ use windows::{
     Win32::{
         Foundation::*,
         Globalization::GetUserDefaultLocaleName,
-        System::{Com::*, DataExchange::*, Memory::*, Ole::CF_UNICODETEXT, SystemInformation::*},
+        System::{Com::*, Power::*, SystemInformation::*},
         UI::{Shell::*, WindowsAndMessaging::*},
     },
 };
 
+/// Where all parts keep their files. A missing folder tells a new user, so reading must not make it.
+pub fn dir() -> PathBuf {
+    PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("Ultra Accessories")
+}
 pub fn data_dir() -> PathBuf {
-    let d = PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("Ultra Accessories");
+    let d = dir();
     let _ = std::fs::create_dir_all(&d);
     d
 }
@@ -37,7 +41,7 @@ pub struct Settings {
     pub files: bool,
 }
 pub fn settings() -> Settings {
-    let m = config::parse(&config::read(&data_dir().join("island.cfg")).unwrap_or_default());
+    let m = config::parse(&config::read(&dir().join("island.cfg")).unwrap_or_default());
     let get = |k: &str| m.get(k).map(String::as_str);
     let mut b = [0u16; 85];
     unsafe { GetUserDefaultLocaleName(&mut b) };
@@ -58,12 +62,18 @@ pub fn set_on(on: bool) {
     if let Err(e) = config::set(&data_dir().join("island.cfg"), &v) {
         log(&format!("settings: {e}"));
     }
+    tell();
+}
+pub fn tell() {
     let _ = unsafe { PostMessageW(Some(HWND_BROADCAST), changed(), WPARAM(0), LPARAM(0)) };
 }
 
 /// The same shade as in the search.
 pub fn accent_color() -> Option<[u8; 3]> {
     use windows::UI::ViewManagement::{UIColorType, UISettings};
+    if let Some(c) = crate::accent::chosen(&config::read(&data_dir().join("island.cfg")).unwrap_or_default()) {
+        return Some(c);
+    }
     let s = UISettings::new().ok()?;
     let get = |k| s.GetColorValue(k).ok().map(|c| [c.R, c.G, c.B]);
     let c = get(UIColorType::Accent)?;
@@ -83,6 +93,10 @@ pub fn computer() -> String {
     let r = unsafe { GetComputerNameExW(ComputerNamePhysicalDnsHostname, Some(PWSTR(b.as_mut_ptr())), &mut n) };
     let s = if r.is_ok() { String::from_utf16_lossy(&b[..n as usize]) } else { String::new() };
     if s.is_empty() { "Windows PC".into() } else { s }
+}
+/// By its maker, so a computer with a backup battery is not taken for a notebook.
+pub fn laptop() -> bool {
+    [PlatformRoleMobile, PlatformRoleSlate].contains(&unsafe { PowerDeterminePlatformRoleEx(POWER_PLATFORM_ROLE_V2) })
 }
 pub fn downloads() -> PathBuf {
     let known = unsafe { SHGetKnownFolderPath(&FOLDERID_Downloads, KF_FLAG_DEFAULT, None) }.ok().and_then(|p| {
@@ -130,26 +144,25 @@ unsafe fn SHParseDisplayNameSafe(p: &Path) -> Result<*const Common::ITEMIDLIST> 
     Ok(id)
 }
 
-pub fn copy(h: HWND, s: &str) {
-    let r = (|| unsafe {
-        OpenClipboard(Some(h))?;
-        let put = (|| {
-            EmptyClipboard()?;
-            let w: Vec<u16> = s.replace("\r\n", "\n").replace('\n', "\r\n").encode_utf16().chain([0]).collect();
-            let m = GlobalAlloc(GMEM_MOVEABLE, w.len() * 2)?;
-            let p = GlobalLock(m) as *mut u16;
-            if p.is_null() {
-                return Err(Error::from_thread());
+/// Text from the clipboard.
+pub fn paste(h: HWND) -> String {
+    use windows::Win32::System::{DataExchange::*, Memory::*, Ole::CF_UNICODETEXT};
+    unsafe {
+        if OpenClipboard(Some(h)).is_err() {
+            return String::new();
+        }
+        let mut s = String::new();
+        if let Ok(d) = GetClipboardData(CF_UNICODETEXT.0 as u32) {
+            let m = HGLOBAL(d.0);
+            let p = GlobalLock(m) as *const u16;
+            if !p.is_null() {
+                let b = std::slice::from_raw_parts(p, GlobalSize(m) / 2);
+                s = String::from_utf16_lossy(b.split(|c| *c == 0).next().unwrap_or(&[]));
+                let _ = GlobalUnlock(m);
             }
-            std::ptr::copy_nonoverlapping(w.as_ptr(), p, w.len());
-            let _ = GlobalUnlock(m);
-            SetClipboardData(CF_UNICODETEXT.0 as u32, Some(HANDLE(m.0)))
-        })();
-        CloseClipboard()?;
-        put.map(|_| ())
-    })();
-    if let Err(e) = r {
-        log(&format!("clipboard: {e}"));
+        }
+        let _ = CloseClipboard();
+        s
     }
 }
 

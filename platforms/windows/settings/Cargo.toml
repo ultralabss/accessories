@@ -1,6 +1,6 @@
 [package]
 name = "ultra-accessories"
-version = "33.0.0"
+version = "36.0.0"
 edition = "2021"
 
 [[bin]]
@@ -8,6 +8,7 @@ name = "UltraAccessories"
 path = "src/main.rs"
 
 [dependencies]
+serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 tauri = { version = "2", default-features = false, features = ["wry", "custom-protocol"] }
 tauri-plugin-single-instance = "2"
@@ -24,7 +25,7 @@ ultra-island = { path = "../island", default-features = false }
 ultra-search = { path = "../search", default-features = false }
 ultra-trash = { path = "../trash", default-features = false }
 ultra-widgets = { path = "../widgets", default-features = false }
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_LibraryLoader"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Globalization", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_LibraryLoader"] }
 windows-registry = "0.6"
 windows-version = "0.1"
 

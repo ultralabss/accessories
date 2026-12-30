@@ -59,6 +59,8 @@ mod weather;
 #[path = "../../island/src/system.rs"]
 mod system;
 #[cfg(windows)]
+mod accent_windows;
+#[path = "../../ui/accent.rs"]
 mod accent;
 #[cfg(windows)]
 mod app;

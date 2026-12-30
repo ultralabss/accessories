@@ -399,7 +399,7 @@ impl App {
         let mut anim = BOOL(1);
         let _ = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut anim as *mut _ as _), Default::default()) };
         self.still = !anim.as_bool();
-        if let Some(c) = crate::accent::read() {
+        if let Some(c) = self.cfg.accent.or_else(crate::accent_windows::read) {
             draw::set_accent(c);
         }
     }
@@ -1213,7 +1213,7 @@ impl App {
                 }
             }
             Event::Colour => {
-                if let Some(c) = crate::accent::read() {
+                if let Some(c) = self.cfg.accent.or_else(crate::accent_windows::read) {
                     draw::set_accent(c);
                 }
                 self.widgets.iter_mut().for_each(|w| w.dirty = true);

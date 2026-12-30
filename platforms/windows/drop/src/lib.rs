@@ -1,6 +1,8 @@
-//! Ultra Drop: sends files to devices on the same network, in the way LocalSend does, and with a
-//! page for phones without any app. See README.md.
+//! Ultra Drop: sends files to devices on the same network that run our app, and with a page
+//! for phones without it. See README.md.
 
+pub mod account;
+pub mod device;
 pub mod engine;
 mod http;
 mod names;
@@ -19,6 +21,9 @@ mod capture;
 #[allow(dead_code)]
 #[path = "../../settings/src/config.rs"]
 mod config;
+#[cfg(windows)]
+#[path = "../../ui/accent.rs"]
+mod accent;
 #[cfg(windows)]
 #[path = "../../ui/controls.rs"]
 mod controls;

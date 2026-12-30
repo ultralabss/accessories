@@ -16,6 +16,8 @@ pub struct Config {
     pub dock: Option<(Edge, f32)>,
     /// Our own file manager instead of Explorer.
     pub files: bool,
+    /// The colour chosen in our settings; `None` takes the one of Windows.
+    pub accent: Option<[u8; 3]>,
 }
 impl Config {
     pub fn parse(s: &str) -> Config {
@@ -37,6 +39,7 @@ impl Config {
             place: get("weather_place").and_then(place),
             dock: (get("dock") != Some("0")).then(|| (edge, get("dock_size").and_then(|n| n.parse::<f32>().ok()).filter(|n| n.is_finite()).unwrap_or(48.0).clamp(28.0, 80.0))),
             files: get("files") != Some("0"),
+            accent: crate::accent::chosen(s),
         }
     }
 }
@@ -48,7 +51,8 @@ mod tests {
     #[test]
     fn values() {
         let c = Config::parse("");
-        assert!(c.on && c.glass && c.files && c.place.is_none() && c.dock == Some((Edge::Bottom, 48.0)));
+        assert!(c.on && c.glass && c.files && c.place.is_none() && c.dock == Some((Edge::Bottom, 48.0)) && c.accent.is_none());
+        assert!(Config::parse("accent=pink").accent.is_some());
         let c = Config::parse("\u{feff}widgets=0\r\nstyle = solid\nweather_place=48.15, 17.11\ndock_pos=left\ndock_size=900\nfiles=0");
         assert!(!c.on && !c.glass && !c.files && c.place == Some((48.15, 17.11)) && c.dock == Some((Edge::Left, 80.0)));
         assert!(Config::parse("dock=0\nweather_place=99,1").dock.is_none());

@@ -43,6 +43,8 @@ pub enum Action {
     },
     /// One item of a text such as `A=1;B=0;` in the user's registry. The other items belong to somebody else.
     Item { path: &'static str, name: &'static str, item: &'static str, on: &'static str },
+    /// What Windows' File Explorer remembers about single folders is put aside.
+    Views,
     /// Start type of a service: 2 automatic, 3 manual, 4 disabled.
     Service { name: &'static str, on: u32, default: u32 },
     /// A scheduled task to disable. `{user}` is the name of the user; a switch with such a task belongs to a program,
@@ -73,7 +75,7 @@ pub struct Tweak {
     pub actions: &'static [Action],
 }
 
-use Action::{Font, Scope, Service, Task};
+use Action::{Font, Scope, Service, Task, Views};
 use After::{Now, Restart};
 use Data::{None as Unset, Num, Text};
 
@@ -93,6 +95,7 @@ const fn tweak(group: &'static str, id: &'static str, basic: bool, after: After,
     Tweak { id, group, basic, after, min_build, actions }
 }
 
+const DOWNLOADS: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\FolderTypes\{885a186e-a440-4ada-812b-db871b942259}\TopViews\{00000000-0000-0000-0000-000000000000}";
 const ADVANCED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced";
 const CONTENT: &str = r"Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager";
 const CLOUD: &str = r"SOFTWARE\Policies\Microsoft\Windows\CloudContent";
@@ -248,7 +251,7 @@ pub const TWEAKS: &[Tweak] = &[
         machine(EDGE, "HideFirstRunExperience", 1),
     ]),
     // Running in the background
-    tweak("background", "widgets", true, Restart, 0, &[machine(r"SOFTWARE\Policies\Microsoft\Dsh", "AllowNewsAndInterests", 0)]),
+    tweak("background", "widgets", true, Restart, 22000, &[machine(r"SOFTWARE\Policies\Microsoft\Dsh", "AllowNewsAndInterests", 0)]),
     tweak("background", "edgebackground", true, Restart, 0, &[machine(EDGE, "StartupBoostEnabled", 0), machine(EDGE, "BackgroundModeEnabled", 0)]),
     tweak("background", "delivery", true, Restart, 0, &[machine(r"SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization", "DODownloadMode", 0)]),
     tweak("background", "maps", true, Restart, 0, &[
@@ -264,6 +267,8 @@ pub const TWEAKS: &[Tweak] = &[
         user(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Serialize", "Startupdelayinmsec", 0, Unset),
         user(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Serialize", "WaitForIdleState", 0, Unset),
     ]),
+    // Files already in OneDrive stay there; `onedrive.rs` brings them back.
+    tweak("background", "onedrivefolders", false, Now, 0, &[machine(r"SOFTWARE\Policies\Microsoft\OneDrive", "KFMBlockOptIn", 1)]),
     tweak("background", "storeapps", false, Restart, 0, &[
         // 2: no Store app may run in the background, whatever the user set for it.
         machine(r"SOFTWARE\Policies\Microsoft\Windows\AppPrivacy", "LetAppsRunInBackground", 2),
@@ -297,14 +302,30 @@ pub const TWEAKS: &[Tweak] = &[
         machine(r"SOFTWARE\Policies\Microsoft\Power\PowerSettings\f15576e8-98b7-4186-b944-eafa664402d9", "DCSettingIndex", 0),
     ]),
     // Look and control
-    tweak("comfort", "font", false, Restart, 0, &[Font]),
+    // Not for Windows 10: it has no Segoe UI Variable, and the change was made for the fonts of 11.
+    tweak("comfort", "font", false, Restart, 22000, &[Font]),
     tweak("comfort", "transparency", false, Now, 0, &[user(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "EnableTransparency", 0, Num(1))]),
     tweak("comfort", "animations", false, Restart, 0, &[
         text(Root::User, r"Control Panel\Desktop\WindowMetrics", "MinAnimate", "0", Text("1")),
         user(ADVANCED, "TaskbarAnimations", 0, Num(1)),
     ]),
     tweak("comfort", "extensions", false, Now, 0, &[user(ADVANCED, "HideFileExt", 0, Num(1))]),
-    tweak("comfort", "classicmenu", false, Restart, 0, &[
+    // Windows stops guessing the kind of a folder from its files, forgets the views it has saved and does not
+    // group Downloads by date. The last part is from Sophia Script.
+    tweak("comfort", "sameview", false, Restart, 0, &[
+        Views,
+        text(Root::User, r"Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\Bags\AllFolders\Shell", "FolderType", "NotSpecified", Unset),
+        text(Root::User, DOWNLOADS, "ColumnList", "System.Null", Unset),
+        text(Root::User, DOWNLOADS, "GroupBy", "System.Null", Unset),
+        user(DOWNLOADS, "LogicalViewMode", 1, Unset),
+        text(Root::User, DOWNLOADS, "Name", "NoName", Unset),
+        user(DOWNLOADS, "Order", 0, Unset),
+        text(Root::User, DOWNLOADS, "PrimaryProperty", "System.ItemNameDisplay", Unset),
+        text(Root::User, DOWNLOADS, "SortByList", "prop:System.ItemNameDisplay", Unset),
+    ]),
+    // 3: open windows only, without tabs of Edge and other programs that hand theirs over.
+    tweak("comfort", "alttab", false, Now, 19042, &[user(ADVANCED, "MultiTaskingAltTabFilter", 3, Unset)]),
+    tweak("comfort", "classicmenu", false, Restart, 22000, &[
         text(Root::User, r"Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32", "", "", Unset),
         text(Root::User, r"Software\Classes\CLSID\{51668040-5e31-4023-bbe3-149163bd80f1}\InprocServer32", "", "", Unset),
     ]),
