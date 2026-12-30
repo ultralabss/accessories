@@ -17,7 +17,7 @@ libraries from the neighbouring folders. Each part runs as its own process of th
 | `--empty-bin` | asks, then empties the Recycle Bin of the user and shows the progress, see `../trash` |
 | `--drop [files]` | sends files to devices nearby; `--drop --background` waits hidden for others and ends where it is off, see `../drop` |
 | `--lock` | keeps chosen programs locked, ends at once where none is; `--lock --ask confirm`, `pin` or `hello` asks one question for the settings, see `../lock` |
-| `--settings` | the settings window, only while it is open |
+| `--settings [page]` | the settings window, only while it is open; `page` is a page of `ui/app.js` or `ui/system.js` such as `sys_sound`, or an address of Windows such as `ms-settings:sound` |
 | `--setup` | the first setup, see below |
 | `--autostart` | everything, as Windows starts it at sign-in |
 | `--optimize …` | started by the settings window with administrator rights for one change, see `../optimize` |
@@ -32,6 +32,9 @@ Linux: install `gcc-mingw-w64-x86-64`, then
 `rustup target add x86_64-pc-windows-gnu && cargo build --release --target x86_64-pc-windows-gnu`.
 This build carries `WebView2Loader.dll` inside and unpacks it to `%LOCALAPPDATA%\Ultra Accessories` when settings open
 (`src/webview2.rs`), so no file is needed beside the exe.
+
+The look is that of the file manager, written down in `../ui/DESIGN.md`. Where Windows does not blur, `ui/wall.js` lays the
+blurred wallpaper under the window (off with `win_glass=0`); `?wall` shows it on sample data.
 
 To work on the page, open `ui/index.html` in a browser; it then runs on sample data.
 
@@ -64,6 +67,11 @@ VPN imports, and do not start it. What asks for the version of Windows:
   Microsoft's page. The other parts do not need it.
 
 Not yet tried on a real Windows 10.
+
+## Settings of Windows
+
+The switch at the top of the sidebar chooses between the pages of Windows and ours. Those of Windows are in `ui/system.js`
+with `group: "windows"`; what they read and change is in `../system`. They never write to `island.cfg`.
 
 ## Shared settings
 
@@ -105,6 +113,7 @@ message `UltraAccessories.SettingsChanged`; the others then reread the file.
 | `win_grow` | `1`, `0`: own animation of the yellow and green buttons |
 | `search` | `1`, `0`: the search box |
 | `files` | `1`, `0`: the dock, bar and search open folders in our file manager (`--files <folder>`), or in Explorer |
+| `tasks` | `1`, `0`: the dock opens our Task Manager (`--tasks`), or the one of Windows |
 | `search_look` | `mac`, `windows` |
 | `dock_look` | `floating`, `full`: full width at the edge |
 | `dock_badges` | `1`, `0`: what is new in a program, on its icon in the dock |
@@ -125,6 +134,7 @@ message `UltraAccessories.SettingsChanged`; the others then reread the file.
 | `desktop` | `1`, `0`: our desktop icons and `Sort By` in the menu of the desktop |
 | `desktop_sort` | empty (as Windows has them), `none`, `grid`, `name`, `kind`, `opened`, `added`, `modified`, `created`, `size`, `tags`, `az`, `za` |
 | `drop` | absent (never used, off), `1`, `0`: devices nearby see this computer and can ask to send files. After setting `1` start `--drop --background`; `0` ends it |
+| `reopen` | `1`, `0`: what was open is noted and offered after the next sign-in |
 | `win_return` | `1`, `0`: windows go back to their places when the same monitors are there again |
 | `focus_keep` | `0`, `1`: no other window takes the keyboard while the user types |
 | `sound_keep`, `mic_keep` | `0`, `1`: sound and the microphone stay on their device when another one is connected |

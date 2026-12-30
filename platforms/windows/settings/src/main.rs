@@ -75,6 +75,8 @@ fn main() {
         #[cfg(windows)]
         Some("--empty-bin") => ultra_trash::main(&std::env::args().skip(2).collect::<Vec<_>>()),
         #[cfg(windows)]
+        Some("--tasks") => ultra_tasks::main(&std::env::args().skip(2).collect::<Vec<_>>()),
+        #[cfg(windows)]
         Some("--drop") => ultra_drop::main(&std::env::args().skip(2).collect::<Vec<_>>()),
         #[cfg(windows)]
         Some("--lock") => std::process::exit(ultra_lock::main(&std::env::args().skip(2).collect::<Vec<_>>())),

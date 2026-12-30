@@ -16,6 +16,8 @@ pub struct Config {
     pub dock: Option<(Edge, f32)>,
     /// Our own file manager instead of Explorer.
     pub files: bool,
+    /// Our own Task Manager instead of the one of Windows.
+    pub tasks: bool,
     /// The colour chosen in our settings; `None` takes the one of Windows.
     pub accent: Option<[u8; 3]>,
 }
@@ -39,6 +41,7 @@ impl Config {
             place: get("weather_place").and_then(place),
             dock: (get("dock") != Some("0")).then(|| (edge, get("dock_size").and_then(|n| n.parse::<f32>().ok()).filter(|n| n.is_finite()).unwrap_or(48.0).clamp(28.0, 80.0))),
             files: get("files") != Some("0"),
+            tasks: get("tasks") != Some("0"),
             accent: crate::accent::chosen(s),
         }
     }

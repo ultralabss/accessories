@@ -6,6 +6,7 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<div id="wall" aria-hidden="true"><canvas width="240" height="135"></canvas></div>
 <aside id="side" data-tauri-drag-region>
   <i id="mark"></i>
   <div id="lights">
@@ -18,6 +19,7 @@
     <input id="q" type="text" autocomplete="off" spellcheck="false">
   </div>
   <button id="account" type="button"></button>
+  <div id="sides"></div>
   <nav id="nav"></nav>
 </aside>
 <main>
@@ -41,9 +43,11 @@
 <script src="backend.js"></script>
 <script src="logo.js"></script>
 <script src="kit.js"></script>
+<script src="wall.js"></script>
 <script src="app.js"></script>
 <script src="lock.js"></script>
 <script src="behave.js"></script>
 <script src="optimize.js"></script>
+<script src="system.js"></script>
 </body>
 </html>

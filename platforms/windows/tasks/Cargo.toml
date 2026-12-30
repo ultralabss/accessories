@@ -1,0 +1,42 @@
+[package]
+name = "ultra-tasks"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "UltraTasks"
+path = "src/main.rs"
+required-features = ["standalone"]
+
+[features]
+default = ["standalone"]
+# Embeds the icon and manifest; off when another program contains this one.
+standalone = []
+# Renders the window to image files; used for visual checks only.
+shots = []
+
+[dependencies]
+windows = { version = "0.62", features = [
+ "UI","UI_ViewManagement","Wdk_Foundation","Wdk_Graphics_Direct3D","Wdk_System_SystemInformation","Win32_Foundation","Win32_Globalization","Win32_Graphics_Dwm","Win32_Graphics_Gdi","Win32_Graphics_Dxgi","Win32_Graphics_Dxgi_Common",
+ "Win32_Graphics_Direct3D","Win32_Graphics_Direct3D_Fxc","Win32_Graphics_Direct3D11",
+ "Win32_Graphics_Direct2D","Win32_Graphics_Direct2D_Common","Win32_Graphics_DirectWrite","Win32_Graphics_DirectComposition","Win32_Graphics_Imaging",
+ "Win32_Security","Win32_Security_Authorization","Win32_Storage_FileSystem","Win32_System_Com","Win32_System_Diagnostics_Debug","Win32_System_WindowsProgramming","Win32_System_IO","Win32_System_LibraryLoader","Win32_System_Power","Win32_System_SystemInformation","Win32_System_Threading",
+ "Win32_NetworkManagement_IpHelper","Win32_NetworkManagement_Ndis","Win32_System_DataExchange","Win32_System_Diagnostics_Etw","Win32_System_Memory","Win32_System_Ole","Win32_System_Performance","Win32_System_ProcessStatus","Win32_System_Registry","Win32_System_Services","Win32_System_Time",
+ "Win32_UI_Controls","Win32_UI_HiDpi","Win32_UI_Input_KeyboardAndMouse","Win32_UI_Magnification","Win32_UI_Shell","Win32_UI_Shell_Common","Win32_UI_WindowsAndMessaging",
+] }
+ultra-optimize = { path = "../optimize" }
+windows-core = "0.62"
+windows-numerics = "0.3"
+
+[build-dependencies]
+winresource = "0.1"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

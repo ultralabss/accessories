@@ -1,6 +1,6 @@
 [package]
 name = "ultra-accessories"
-version = "38.0.0"
+version = "39.0.0"
 edition = "2021"
 
 [[bin]]
@@ -13,6 +13,7 @@ serde = { version = "1", features = ["derive"] }
 tauri = { version = "2", default-features = false, features = ["wry", "custom-protocol"] }
 tauri-plugin-single-instance = "2"
 ultra-optimize = { path = "../optimize" }
+ultra-system = { path = "../system" }
 ultra-vpn = { path = "../vpn" }
 
 [target.'cfg(windows)'.dependencies]
@@ -25,6 +26,7 @@ ultra-helpers = { path = "../helpers", default-features = false }
 ultra-island = { path = "../island", default-features = false }
 ultra-lock = { path = "../lock", default-features = false }
 ultra-search = { path = "../search", default-features = false }
+ultra-tasks = { path = "../tasks", default-features = false }
 ultra-switch = { path = "../switch", default-features = false }
 ultra-trash = { path = "../trash", default-features = false }
 ultra-widgets = { path = "../widgets", default-features = false }
@@ -57,6 +59,9 @@ opt-level = 3
 opt-level = 3
 
 [profile.release.package.ultra-search]
+opt-level = 3
+
+[profile.release.package.ultra-tasks]
 opt-level = 3
 
 [profile.release.package.ultra-switch]

@@ -31,6 +31,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM, _: usize, 
     if m == changed() || m == WM_SETTINGCHANGE || m == WM_DWMCOLORIZATIONCOLORCHANGED {
         // The box lives as long as the program, which ends with this window.
         let _ = unsafe { &*(window as *const WebviewWindow) }.emit("changed", ());
+    } else if m == WM_MOVE {
+        let _ = unsafe { &*(window as *const WebviewWindow) }.emit("moved", [l.0 as i16, (l.0 >> 16) as i16]);
     }
     unsafe { DefSubclassProc(h, m, w, l) }
 }
@@ -112,6 +114,21 @@ pub fn close_parts() {
     }
 }
 
+/// Asks the helpers how much from before the restart is not open; `open` makes them open it.
+pub fn reopen(open: bool) -> usize {
+    unsafe {
+        let Ok(h) = FindWindowW(w!("UltraHelpers"), None) else { return 0 };
+        let mut n = 0;
+        if open {
+            let mut pid = 0;
+            GetWindowThreadProcessId(h, Some(&mut pid));
+            let _ = AllowSetForegroundWindow(pid);
+        }
+        SendMessageTimeoutW(h, RegisterWindowMessageW(w!("UltraAccessories.Reopen")), WPARAM(open as usize), LPARAM(0), SMTO_ABORTIFHUNG, 500, Some(&mut n));
+        n
+    }
+}
+
 pub fn hotkey_free(m: u32, k: u32) -> bool {
     unsafe {
         let ok = RegisterHotKey(None, 1, HOT_KEY_MODIFIERS(m), k).is_ok();
@@ -158,6 +175,15 @@ pub fn webview() -> bool {
         }
     }
     false
+}
+
+/// Where the wallpaper lies under the window, and the wallpaper itself: glass where Windows does not blur.
+pub fn wall(w: &WebviewWindow) -> Result<serde_json::Value, String> {
+    let at = ultra_files::wall(w.hwnd().map_err(|e| e.to_string())?.0 as isize)?;
+    serde_json::to_value(at).map_err(|e| e.to_string())
+}
+pub fn wall_picture(path: String) -> Result<Vec<u8>, String> {
+    ultra_files::wall_picture(path)
 }
 
 pub fn accent() -> Option<String> {

@@ -17,6 +17,9 @@ mod shell;
 mod updates;
 #[cfg(windows)]
 mod window;
+/// The wallpaper under a window, for every window of ours that makes its own glass.
+#[cfg(windows)]
+pub use shell::{wall, wall_picture, Wall};
 #[cfg(windows)]
 pub use window::main;
 

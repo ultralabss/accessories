@@ -50,6 +50,8 @@ struct Side {
     came: Vec<(String, usize, Instant)>,
     /// The chosen device went away.
     left: Option<Instant>,
+    /// Until then every change is the user's, made in our control center.
+    trust: Option<Instant>,
 }
 
 impl Side {
@@ -64,6 +66,10 @@ impl Side {
         }
         if self.want.iter().flatten().any(|w| self.seen.active.contains(w) && !seen.active.contains(w)) {
             self.left = Some(now);
+        }
+        if self.trust.is_some_and(|t| now < t) {
+            self.came.clear();
+            self.left = None;
         }
         let mut back = vec![];
         for role in 0..2 {
@@ -122,6 +128,8 @@ pub enum Cmd {
     /// Keep the output, keep the microphone.
     Keep(bool, bool),
     ToggleMic,
+    /// The user is about to choose a device in our control center.
+    Chosen,
     Changed,
 }
 
@@ -166,6 +174,7 @@ pub fn start() -> Sender<Cmd> {
             };
             match cmd {
                 Ok(Cmd::Changed) => due = Some(due.unwrap_or(Instant::now() + SETTLE)),
+                Ok(Cmd::Chosen) => sides.iter_mut().flatten().for_each(|s| s.trust = Some(Instant::now() + Duration::from_secs(3))),
                 Ok(Cmd::ToggleMic) => {
                     if crate::micmute::toggle().is_none() {
                         crate::log("microphone: there is none");
@@ -244,6 +253,16 @@ mod tests {
         assert_eq!(s.step(seen(&["speakers", "monitor"], "monitor", "monitor"), at(300)), []);
         assert_eq!(s.step(seen(&["speakers", "monitor"], "speakers", "speakers"), at(400)), []);
         assert_eq!(s.step(seen(&["speakers", "monitor", "buds"], "buds", "buds"), at(500)), [back(0, "speakers"), back(1, "speakers")]);
+    }
+
+    #[test]
+    fn our_own_menu_counts_at_once() {
+        let t = Instant::now();
+        let mut s = Side::new(seen(&["a"], "a", "a"));
+        assert_eq!(s.step(seen(&["a", "b"], "a", "a"), t), []);
+        s.trust = Some(t + Duration::from_secs(3));
+        assert_eq!(s.step(seen(&["a", "b"], "b", "b"), t + Duration::from_secs(1)), []);
+        assert_eq!(s.want[0].as_deref(), Some("b"));
     }
 
     #[test]

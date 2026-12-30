@@ -365,7 +365,12 @@ fn files(at: &str) {
 pub fn task_manager(own: bool) {
     if own && has_files() {
         match std::env::current_exe().and_then(|e| std::process::Command::new(e).arg("--tasks").spawn()) {
-            Ok(_) => return,
+            Ok(c) => {
+                // The dock took the click without coming to the front; so the question about
+                // administrator rights and a window already open may.
+                let _ = unsafe { AllowSetForegroundWindow(c.id()) };
+                return;
+            }
             Err(e) => crate::log(&format!("task manager: {e}")),
         }
     }

@@ -1,7 +1,7 @@
 //! The settings window. It is a process of its own and runs only while it is open.
 use crate::{config, lock::*, os};
 use std::{collections::BTreeMap, path::PathBuf};
-use tauri::{Manager, WebviewWindow};
+use tauri::{Emitter, Manager, WebviewWindow};
 
 fn data_dir() -> PathBuf {
     PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("Ultra Accessories")
@@ -144,6 +144,12 @@ fn rename_device(name: String) -> Result<(), String> {
     os::rename_device(&name)
 }
 
+/// How many things from before the restart can be opened again; `open` also opens them.
+#[tauri::command]
+fn reopen(open: bool) -> usize {
+    os::reopen(open)
+}
+
 /// Sends files to devices nearby; hidden, it only waits for theirs.
 #[tauri::command]
 fn open_drop(hidden: bool) -> Result<(), String> {
@@ -166,10 +172,43 @@ fn open_widgets(gallery: bool) -> Result<(), String> {
     c.spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
-/// Our own file manager, in a process of its own.
+/// Our own file manager, in a process of its own; `place` is one of its pages.
 #[tauri::command]
-fn open_files() -> Result<(), String> {
-    std::env::current_exe().and_then(|e| std::process::Command::new(e).arg("--files").spawn()).map(|_| ()).map_err(|e| e.to_string())
+fn open_files(place: Option<String>) -> Result<(), String> {
+    let mut c = std::process::Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
+    c.arg("--files");
+    if place.as_deref() == Some("apps") {
+        c.arg("apps");
+    }
+    c.spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+// The pages "Windows". They wait for Windows, so they run beside the window's thread.
+#[tauri::command(async)]
+fn system_read(page: String) -> Result<serde_json::Value, String> {
+    ultra_system::read(&page)
+}
+#[tauri::command(async)]
+fn system_set(what: String, value: serde_json::Value) -> Result<(), String> {
+    ultra_system::set(&what, &value)
+}
+#[tauri::command(async)]
+fn system_open(link: String) -> Result<(), String> {
+    ultra_system::open(&link)
+}
+/// Asks by itself before it empties anything.
+#[tauri::command]
+fn empty_bin() -> Result<(), String> {
+    crate::start("--empty-bin").map_err(|e| e.to_string())
+}
+
+/// The page asked for with `--settings <page>`: its name, or an address such as `ms-settings:sound`.
+fn wanted(args: &[String]) -> Option<String> {
+    args.iter().skip_while(|a| *a != "--settings").nth(1).cloned()
+}
+#[tauri::command]
+fn visit() -> Option<String> {
+    wanted(&std::env::args().collect::<Vec<_>>())
 }
 
 /// The backdrop behind the sidebar follows the theme of the page.
@@ -184,6 +223,16 @@ fn look(window: WebviewWindow, theme: String) -> Result<(), String> {
     window.set_theme(theme).map_err(|e| e.to_string())?;
     let fx = os::glass().then(|| EffectsBuilder::new().effect(Effect::Acrylic).build());
     window.set_effects(fx).map_err(|e| e.to_string())
+}
+
+/// Both wait for Windows, so they run beside the window's thread.
+#[tauri::command(async)]
+fn wall(window: WebviewWindow) -> Result<serde_json::Value, String> {
+    os::wall(&window)
+}
+#[tauri::command(async)]
+fn wall_picture(path: String) -> Result<tauri::ipc::Response, String> {
+    os::wall_picture(path).map(tauri::ipc::Response::new)
 }
 
 /// Texts that must be shipped with the program.
@@ -275,8 +324,11 @@ pub fn setup() {
 
 fn run(context: tauri::Context) {
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+        .plugin(tauri_plugin_single_instance::init(|app, args, _| {
             if let Some(w) = app.get_webview_window("main") {
+                if let Some(p) = wanted(&args) {
+                    let _ = w.emit("visit", p);
+                }
                 let _ = w.unminimize();
                 let _ = w.show();
                 let _ = w.set_focus();
@@ -288,7 +340,7 @@ fn run(context: tauri::Context) {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![state, set, set_running, finish_setup, open_setup, quit, set_autostart, hotkey_free, headset_report, open_data, open_files, open_drop, open_widgets, rename_device, look, licenses, optimize_state, optimize_set, optimize_basic, optimize_undo, optimize_remove_app, optimize_restore_app, optimize_index, optimize_rebuild_index, optimize_startup, optimize_set_startup, optimize_sleep, optimize_awake, optimize_onedrive, optimize_onedrive_back, optimize_onedrive_stop, lock_state, lock_programs, lock_add, lock_remove, lock_turn, lock_again, lock_hello, lock_pin])
+        .invoke_handler(tauri::generate_handler![state, set, set_running, finish_setup, open_setup, quit, set_autostart, hotkey_free, headset_report, open_data, open_files, system_read, system_set, system_open, empty_bin, visit, open_drop, reopen, open_widgets, rename_device, look, wall, wall_picture, licenses, optimize_state, optimize_set, optimize_basic, optimize_undo, optimize_remove_app, optimize_restore_app, optimize_index, optimize_rebuild_index, optimize_startup, optimize_set_startup, optimize_sleep, optimize_awake, optimize_onedrive, optimize_onedrive_back, optimize_onedrive_stop, lock_state, lock_programs, lock_add, lock_remove, lock_turn, lock_again, lock_hello, lock_pin])
         .run(context)
         .expect("the window could not start");
 }
