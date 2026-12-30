@@ -217,6 +217,10 @@ const tests = {
     await row(0, "Riot Games").click(); await row(1, "VALORANT").click(); await row(2, "live").click(); await p.waitForFunction(() => view.columns.length === 4 && view.el.scrollLeft > 100 && view.el.scrollLeft > view.el.scrollWidth - view.el.clientWidth - 2);
     await p.waitForTimeout(500); await p.mouse.move(600, 400); await p.mouse.wheel(-2000, 0); await p.waitForTimeout(400); assert.equal(await p.evaluate(() => view.el.scrollLeft), 0);
   },
+  async "files are sent with Ultra Drop"(p) {
+    await cell(p, "Fonty").click(); await cell(p, "poznámky").click({ modifiers: ["Control"] }); await cell(p, "poznámky").click({ button: "right" }); await p.locator(".menu button", { hasText: "Poslať cez Ultra Drop" }).click();
+    await p.waitForFunction(() => backend.log.some(l => l[0] === "send")); assert.deepEqual((await calls(p, "send"))[0].paths.sort(), [U + "\\Downloads\\Fonty", U + "\\Downloads\\poznámky.txt"]);
+  },
   async "one mark glides in the sidebar"(p) {
     const ys = await p.evaluate(async () => { const m = document.getElementById("mark"), y = () => m.getBoundingClientRect().y, l = [y()]; [...document.querySelectorAll("#nav .row")][0].click(); const end = performance.now() + 700; while (performance.now() < end) { await new Promise(requestAnimationFrame); l.push(y()); } return l; });
     const [a, c] = [ys[0], ys.at(-1)]; assert.ok(a - c > 100 && ys.filter(y => y < a - 5 && y > c + 5).length > 1, ys.map(Math.round).join());

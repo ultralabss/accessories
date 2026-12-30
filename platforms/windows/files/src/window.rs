@@ -335,6 +335,12 @@ fn eject(app: AppHandle, path: String) -> Res<()> {
 fn new_window(app: AppHandle, at: String) -> Res<()> {
     show(&app, at)
 }
+/// Hands files to Ultra Drop, which is another part of the same exe.
+#[tauri::command(async)]
+fn send(paths: Vec<String>) -> Res<()> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    std::process::Command::new(exe).arg("--drop").args(paths).spawn().map(drop).map_err(|e| e.to_string())
+}
 
 // Programs
 
@@ -491,7 +497,7 @@ pub fn main(context: tauri::Context, args: &[String]) {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![state, set_prefs, look, wall, side, pc, list, places, set_places, recents, kinds, what, read_text, search, watch, work, stop, clashes, rename, make, undo, has_bin, clip_set, clip_get, clip_clear, open, explorer, properties, menu, drag, drop_moves, eject, new_window, programs, remove_program])
+        .invoke_handler(tauri::generate_handler![state, set_prefs, look, wall, side, pc, list, places, set_places, recents, kinds, what, read_text, search, watch, work, stop, clashes, rename, make, undo, has_bin, clip_set, clip_get, clip_clear, open, explorer, properties, menu, drag, drop_moves, eject, new_window, send, programs, remove_program])
         .run(context)
         .expect("the window of files could not start");
 }

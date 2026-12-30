@@ -61,7 +61,7 @@ const backend = (() => {
     set_prefs: a => Object.assign(prefs, structuredClone(a.change)),
     wall: () => { if (!q.has("wall")) throw "none"; return { path: "wall.jpg", colour: "#204060", how: "fill", screen: [0, 0, 1920, 1080], at: [300, 150] }; },
     places: a => structuredClone(put_[a.path.toLowerCase()] ?? {}), set_places: a => { put_[a.path.toLowerCase()] = structuredClone(a.places); },
-    look() {}, watch() {}, stop() {}, properties() {}, explorer() {}, eject() {}, new_window() {}, menu: () => "",
+    look() {}, watch() {}, stop() {}, properties() {}, explorer() {}, eject() {}, new_window() {}, send() {}, menu: () => "",
     side: () => ({
       pins: prefs.pins.map(id => ({ id, path: id === "apps" ? "" : known[id] ? U + "\\" + known[id] : id, name: name(known[id] ?? id), gone: false })),
       known: Object.entries(known).map(([id, n]) => ({ id, path: U + "\\" + n, name: n, gone: false })),

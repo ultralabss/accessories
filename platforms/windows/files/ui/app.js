@@ -595,6 +595,7 @@ function fileMenu(l) {
     { icon: "copy", text: tr("copy"), note: "Ctrl+C", act: () => clip(false) },
     one && i.d && { icon: "paste", text: tr("paste"), act: () => paste(i.p) },
     { icon: "link", text: tr("copyPath"), note: "Ctrl+Shift+C", act: () => copyPath(l) },
+    { icon: "send", text: tr("send"), act: () => backend.call("send", { paths: l.map(x => x.p) }).catch(fail) },
     one && { icon: "rename", text: tr("rename"), note: "F2", act: renameChosen },
     dirs && { icon: "pin", text: tr(one && isPinned(i.p) ? "unpin" : "pin"), act: () => one && isPinned(i.p) ? unpin(prefs.pins.find(p => same(p, pinId(i.p)))) : pin(l.map(x => x.p)) },
     null,
