@@ -296,6 +296,13 @@ pub fn side(h: HWND, s: f32, height: i32, need: f32, screen: bool) -> Asked<Side
         }
         Ok(true)
     };
+    // A wide tab is a plain area too. Programs that tell where they can be dragged tell it apart from an empty place.
+    let mut tells = false;
+    for i in 1..12 {
+        tells |= hit(h, r.left + (r.right - r.left) * i / 12, r.top + height / 2)? == HTCAPTION;
+    }
+    let looks = &empty;
+    let empty = |x: i32| looks(x) && (!tells || matches!(handle(x), Ok(true)));
     let room = free(zone, w, cell, &empty, &handle)?;
     let columns: Vec<Option<(i32, i32)>> = (0..w).map(|x| {
         let mut rows = (edge..height - edge).filter(|y| x >= edge && used(x, *y));

@@ -1,5 +1,6 @@
 //! A window that draws its own title bar and tells Windows where its buttons are, for trying Ultra Frames.
 //! With the argument `silent` it does not tell; with `page` it does not either, but draws the usual symbols;
+//! with a second argument it insists on its place when maximized, as Opera does;
 //! with `icons` it tells and has a few icons there, whose clicks it counts in its title;
 //! with `free` it tells and has only a title on its left side, no tab.
 #![windows_subsystem = "windows"]
@@ -56,6 +57,9 @@ extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             WM_LBUTTONUP => {
                 let t: Vec<u16> = format!("Clicked at {}, {}\0", l.0 as i16, (l.0 >> 16) as i16).encode_utf16().collect();
                 let _ = SetWindowTextW(h, PCWSTR(t.as_ptr()));
+            }
+            WM_MOVE if std::env::args().nth(2).is_some() && IsZoomed(h).as_bool() && r.top > 0 => {
+                let _ = SetWindowPos(h, None, r.left, r.left, r.right - r.left, r.bottom - r.left, SWP_NOZORDER | SWP_NOACTIVATE);
             }
             WM_SIZE => {
                 let _ = InvalidateRect(Some(h), None, false);
