@@ -74,6 +74,8 @@ pub enum Content {
     Bluetooth,
     Network,
     Outputs,
+    /// How long the computer stays awake.
+    Awake,
     /// The outputs of the program `Model::mix_of`.
     AppOutput,
     Weather,
@@ -104,9 +106,11 @@ pub enum Act {
     Night,
     /// Keeps the computer from going to sleep.
     Awake,
+    /// Opens the choice of how long, and one of `AWAKE`.
+    AwakeMenu,
+    AwakeFor(usize),
     /// The task manager.
     Tasks,
-    Saver,
     Share,
     Mic,
     Dark,
@@ -174,8 +178,14 @@ fn cell(m: &Model, n: usize) -> [f32; 4] {
 fn cut(m: &Model) -> f32 {
     below(m) + 20.0 + 88.0 * CELLS.len().div_ceil(3) as f32 + 6.0
 }
-/// The same as in the look of the Mac. Icon and body of each tile.
-const CELLS: [(Act, Act); 12] = [(Act::Wifi, Act::Network), (Act::Bluetooth, Act::Devices), (Act::Vpn, Act::VpnMenu), (Act::Airplane, Act::Airplane), (Act::Night, Act::Night), (Act::Dark, Act::Dark), (Act::Mic, Act::Mic), (Act::Access, Act::Access), (Act::Saver, Act::Saver), (Act::Shot, Act::Shot), (Act::Awake, Act::Awake), (Act::Tasks, Act::Tasks)];
+/// The same as in the look of the Mac, in the same order. Icon and body of each tile.
+const CELLS: [(Act, Act); 12] = [(Act::Wifi, Act::Network), (Act::Bluetooth, Act::Devices), (Act::Vpn, Act::VpnMenu), (Act::Airplane, Act::Airplane), (Act::Awake, Act::AwakeMenu), (Act::Tasks, Act::Tasks), (Act::Night, Act::Night), (Act::Dark, Act::Dark), (Act::Mic, Act::Mic), (Act::Access, Act::Access), (Act::Share, Act::Share), (Act::Shot, Act::Shot)];
+/// How long the computer can be kept awake, in minutes; `None` until it is switched off.
+pub const AWAKE: [Option<u32>; 7] = [None, Some(15), Some(30), Some(60), Some(120), Some(300), Some(480)];
+fn remaining(min: u32, sk: bool) -> String {
+    let time = if min < 60 { format!("{min} min") } else if min % 60 == 0 { format!("{} h", min / 60) } else { format!("{} h {} min", min / 60, min % 60) };
+    if sk { format!("Ešte {time}") } else { format!("{time} left") }
+}
 /// The line with the lock and the settings at the bottom of it.
 const FOOT: f32 = 48.0;
 /// The menu behind the arrow: how many icons are in a row, and their size.
@@ -221,7 +231,7 @@ fn lines(m: &Model) -> usize {
 
 impl Content {
     pub fn is_panel(&self) -> bool {
-        matches!(self, Content::Control | Content::Bluetooth | Content::Network | Content::Outputs | Content::AppOutput | Content::Weather | Content::Vpn | Content::Day | Content::Calendars | Content::Tray | Content::Menu(_))
+        matches!(self, Content::Control | Content::Bluetooth | Content::Network | Content::Outputs | Content::AppOutput | Content::Awake | Content::Weather | Content::Vpn | Content::Day | Content::Calendars | Content::Tray | Content::Menu(_))
     }
     /// Width, height and corner radius.
     pub fn size(&self, m: &Model, text: impl Fn(&str, f32, i32) -> f32) -> (f32, f32, f32) {
@@ -239,6 +249,7 @@ impl Content {
             Content::Control => (320.0, sliders(m).1[1] + SLIDER + 12.0, 28.0),
             Content::Network => (264.0, 104.0 + 32.0 * lines(m).max(1) as f32, 24.0),
             Content::Outputs => (300.0, if levels(m) > 0 { level(m, levels(m))[1] + 6.0 } else { 90.0 + 36.0 * devices(m).max(1) as f32 } + 54.0, 24.0),
+            Content::Awake => (264.0, 58.0 + 34.0 * AWAKE.len() as f32, 24.0),
             Content::AppOutput => (300.0, 60.0 + 36.0 * (devices(m) + 1) as f32, 24.0),
             Content::Bluetooth => (264.0, 104.0 + 30.0 * m.status.devices.len().clamp(1, 6) as f32, 24.0),
             Content::Weather if matches!(m.weather, Some(Weather::Ready(_))) => (308.0, 184.0, 26.0),
@@ -287,7 +298,7 @@ impl Content {
             Content::Control => {
                 // What lies on top of another button comes before it.
                 let mut v = vec![];
-                for (n, (icon, body)) in [(Act::Wifi, Act::Network), (Act::Bluetooth, Act::Devices), (Act::Vpn, Act::VpnMenu), (Act::Airplane, Act::Airplane), (Act::Awake, Act::Awake), (Act::Tasks, Act::Tasks)].into_iter().enumerate() {
+                for (n, (icon, body)) in [(Act::Wifi, Act::Network), (Act::Bluetooth, Act::Devices), (Act::Vpn, Act::VpnMenu), (Act::Airplane, Act::Airplane), (Act::Awake, Act::AwakeMenu), (Act::Tasks, Act::Tasks)].into_iter().enumerate() {
                     let r = wide((n % 2) as f32, (n / 2) as f32);
                     if icon != body {
                         v.push((icon, icon_part(r)));
@@ -327,6 +338,11 @@ impl Content {
                     let (slide, more) = controls::level_parts(level(m, i));
                     v.extend([(Act::AppMute(i), controls::portrait(level(m, i))), (Act::AppVolume(i), slide), (Act::AppTo(i), more)]);
                 }
+                v
+            }
+            Content::Awake => {
+                let mut v = vec![(Act::Back, [8.0, 11.0, 28.0, 28.0]), (Act::Awake, [206.0, 12.0, 44.0, 26.0])];
+                v.extend((0..AWAKE.len()).map(|i| (Act::AwakeFor(i), [8.0, 48.0 + 34.0 * i as f32, 248.0, 32.0])));
                 v
             }
             Content::AppOutput => {
@@ -804,7 +820,7 @@ pub fn tiles(m: &Model, f: Option<&Feels<Act>>, view: View, a: f32) -> Vec<Tile>
         v.push(piece(below(m), h - below(m)));
         return v;
     }
-    for (n, act) in [Act::Network, Act::Devices, Act::VpnMenu, Act::Airplane, Act::Awake, Act::Tasks].into_iter().enumerate() {
+    for (n, act) in [Act::Network, Act::Devices, Act::VpnMenu, Act::Airplane, Act::AwakeMenu, Act::Tasks].into_iter().enumerate() {
         v.push(glass(wide((n % 2) as f32, (n / 2) as f32), &f.get(act), 0.0, view, a));
     }
     for (act, r) in Content::Control.buttons(m) {
@@ -949,6 +965,7 @@ pub fn draw(i: &Ink, view: View, content: &Content, m: &Model, (w, h): (f32, f32
             let vpn = m.vpn.tile();
             let vpn = vpn.as_deref().or(st.vpn.as_deref()).filter(|_| lit(Act::Vpn, m, false)).unwrap_or("VPN");
             let blue = st.devices.first().filter(|d| d.1 && st.bluetooth == Some(true)).map_or("Bluetooth", |d| d.0.as_str());
+            let left = m.awake_left.map(|n| remaining(n, m.sk));
             for (n, (icon, body)) in CELLS.into_iter().enumerate() {
                 let (picture, name) = match icon {
                     Act::Wifi if st.wifi.is_none() || cable && st.wifi != Some(true) => (m.net_icon(), if cable { "Ethernet" } else { t("Sieť", "Network") }),
@@ -960,9 +977,9 @@ pub fn draw(i: &Ink, view: View, content: &Content, m: &Model, (w, h): (f32, f32
                     Act::Dark => (icons::MOON, t("Tmavý režim", "Dark mode")),
                     Act::Mic => (if st.mic_muted == Some(false) { icons::MIC } else { icons::MIC_OFF }, t("Mikrofón", "Microphone")),
                     Act::Shot => (icons::CAMERA, t("Snímka obrazovky", "Screenshot")),
-                    Act::Access => (icons::PERSON, t("Zjednodušenie ovládania", "Accessibility")),
-                    Act::Awake => (icons::COFFEE, t("Nezaspať", "Keep awake")),
-                    Act::Saver => (icons::LEAF, t("Šetrič energie", "Energy saver")),
+                    Act::Access => (icons::PERSON, t("Prístupnosť", "Accessibility")),
+                    Act::Awake => (icons::COFFEE, left.as_deref().unwrap_or(t("Nezaspať", "Keep awake"))),
+                    Act::Share => (icons::SHARE, t("Zdieľanie", "Sharing")),
                     _ => (icons::ACTIVITY, t("Správca úloh", "Task Manager")),
                 };
                 let more = f.get(body);
@@ -1009,7 +1026,8 @@ pub fn draw(i: &Ink, view: View, content: &Content, m: &Model, (w, h): (f32, f32
             let below = m.vpn.tile();
             tile(Act::Vpn, Act::VpnMenu, icons::SHIELD_CHECK, "VPN", below.as_deref().or(st.vpn.as_deref()).unwrap_or(t("Nepripojené", "Not connected")));
             kit.plain(at(Act::Airplane), icons::PLANE, t("Lietadlo", "Airplane"), onoff(st.airplane), &f.get(Act::Airplane));
-            kit.plain(at(Act::Awake), icons::COFFEE, t("Nezaspať", "Keep awake"), onoff(Some(m.awake)), &f.get(Act::Awake));
+            let left = m.awake_left.map(|n| remaining(n, m.sk));
+            tile(Act::Awake, Act::AwakeMenu, icons::COFFEE, t("Nezaspať", "Keep awake"), left.as_deref().unwrap_or(onoff(Some(m.awake))));
             kit.plain(at(Act::Tasks), icons::ACTIVITY, t("Úlohy", "Tasks"), t("Správca úloh", "Task Manager"), &f.get(Act::Tasks));
             let small = |act: Act, picture, name: &str| kit.small(at(act), picture, name, &f.get(act));
             small(Act::Night, icons::SUNSET, t("Nočné svetlo", "Night light"));
@@ -1103,6 +1121,22 @@ pub fn draw(i: &Ink, view: View, content: &Content, m: &Model, (w, h): (f32, f32
             }
             button(Act::SoundSettings, t("Nastavenia zvuku", "Sound settings"));
         }
+        Content::Awake => {
+            head(t("Nezaspať", "Keep awake"));
+            kit.switch(at(Act::Awake), &f.get(Act::Awake));
+            for (n, time) in AWAKE.into_iter().enumerate() {
+                let on = m.awake_for == n;
+                let name = match time {
+                    None => t("Kým to nevypnem", "Until I switch it off").to_string(),
+                    Some(k) if k < 60 => t("{} minút", "{} minutes").replace("{}", &k.to_string()),
+                    Some(60) => t("1 hodinu", "1 hour").into(),
+                    Some(k) => t(if k < 300 { "{} hodiny" } else { "{} hodín" }, "{} hours").replace("{}", &(k / 60).to_string()),
+                };
+                // How much of it is left, beside the one that runs.
+                let left = m.awake_left.filter(|_| on && m.awake).map(|n| remaining(n, m.sk));
+                kit.row(at(Act::AwakeFor(n)), if time.is_none() { icons::COFFEE } else { icons::CLOCK }, &name, left.as_deref().unwrap_or(if on && m.awake { TICK } else { "" }), on && m.awake, &f.get(Act::AwakeFor(n)));
+            }
+        }
         Content::AppOutput => {
             let app = m.mix.apps.iter().find(|x| x.key == m.mix_of);
             kit.back(at(Act::Back), &f.get(Act::Back));
@@ -1183,7 +1217,7 @@ mod tests {
             let at = |a: Act| b.iter().find(|b| b.0 == a).unwrap().1;
             assert!(at(Act::Bright)[1] + at(Act::Bright)[3] <= at(Act::Volume)[1] && at(Act::Mute)[0] + 38.0 <= at(Act::Volume)[0] + 2.0);
         }
-        for c in [Content::Control, Content::Network, Content::Outputs, Content::AppOutput, Content::Bluetooth, Content::Weather, Content::Preview(wins, "App".into())] {
+        for c in [Content::Control, Content::Network, Content::Outputs, Content::AppOutput, Content::Awake, Content::Bluetooth, Content::Weather, Content::Preview(wins, "App".into())] {
             let (w, h, _) = c.size(&m, |_, _, _| 50.0);
             let b = c.buttons(&m);
             assert!(!b.is_empty());

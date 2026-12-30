@@ -225,7 +225,10 @@ pub fn make_room(h: HWND, strip: Option<RECT>, edge: Edge, free: RECT, screen: R
         if IsZoomed(h).as_bool() {
             // Windows tells only some of them. All stay maximized; the borders hang over as before.
             let over = [old.left - r.left, old.top - r.top, r.right - old.right, r.bottom - old.bottom];
-            if old != new && over.iter().all(|o| (-2..=24).contains(o)) {
+            // `../frames` may keep a title bar of its own, 28 dips high, above one that has tabs there.
+            let strip = 28 * windows::Win32::UI::HiDpi::GetDpiForWindow(h).max(96) as i32 / 96;
+            let usual = |n: usize| (if n == 1 { -2 - strip } else { -2 }..=24).contains(&over[n]);
+            if old != new && (0..4).all(usual) {
                 set(RECT { left: new.left - over[0], top: new.top - over[1], right: new.right + over[2], bottom: new.bottom + over[3] });
             }
             return true;

@@ -89,6 +89,8 @@ pub fn run(dir: &str) -> Result<()> {
         mix: crate::mixer::Mix { routes: true, apps: [("Spotify", 0.55, false, Some("2")), ("Discord", 0.9, false, Some("0")), ("Opera GX Internet Browser", 0.7, true, None), ("VALORANT", 0.4, false, None)].map(|(n, v, muted, to)| crate::mixer::App { key: n.into(), name: n.into(), volume: v, muted, to: to.map(Into::into) }).into() },
         mix_of: "Discord".into(),
         awake: true,
+        awake_for: 3,
+        awake_left: Some(47),
         battery: None,
         bright: Some(0.4),
         weather: Some(Weather::Ready(vec![hour(0, -2.0, "partlycloudy_night"), hour(1, -2.4, "partlycloudy_night"), hour(2, -3.0, "clearsky_night"), hour(3, -3.0, "fog"), hour(4, -1.0, "cloudy"), hour(5, 0.4, "lightsnow"), hour(6, 1.0, "rain")])),
@@ -104,8 +106,9 @@ pub fn run(dir: &str) -> Result<()> {
     let icons: HashMap<String, _> = (0..9).map(|i| (i.to_string(), app_icon(i))).collect();
     let item = |t: &str, on, off, sub: bool| crate::pop::Item { id: 0, text: t.into(), on, off, sub: if sub { vec![Default::default()] } else { vec![] }, ..Default::default() };
     let menu = vec![item("Razer Central", false, false, false), item("Razer Cortex", false, false, true), item("Razer Axon", true, false, false), item("", false, false, false), item("Check for Updates", false, true, false), item("Exit All Apps", false, false, false)];
-    let cases: [(&str, Edge, bool, bool, bool, f32, Option<Content>); 12] = [
+    let cases: [(&str, Edge, bool, bool, bool, f32, Option<Content>); 13] = [
         ("appout", Edge::Bottom, false, false, true, 0.0, Some(Content::AppOutput)),
+        ("awake", Edge::Bottom, false, false, true, 0.0, Some(Content::Awake)),
         ("win", Edge::Bottom, true, false, true, 0.0, Some(Content::Control)),
         ("wintray", Edge::Bottom, true, false, true, 0.0, Some(Content::Tray)),
         ("corner", Edge::Bottom, false, false, true, 1.0, Some(Content::Control)),

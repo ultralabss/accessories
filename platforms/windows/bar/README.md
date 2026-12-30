@@ -36,7 +36,7 @@ In `%APPDATA%\Ultra Accessories\island.cfg`, shared with the island, default fir
 | `dock_size` | `48`, from 28 to 80 |
 | `dock_zoom` | `1`, `0` (the icon under the pointer grows) |
 | `dock_preview` | `1`, `0` (windows of the program after a longer hover, with the name below; the last pictures are kept, so a second look needs no loading; after a click neither name nor preview comes until the pointer has been on another icon or away from the dock) |
-| `dock_desktop` | `1`, `0` (a click in the dock's strip beside it shows the desktop, another click there or on the dock, Esc, or going to any program brings all windows back, that program on top) |
+| `dock_desktop` | `1`, `0` (a click on the empty desktop or in the dock's strip beside it sends all windows away, another click there or on the dock, Esc, or going to any program brings all windows back, that program on top) |
 | `dock_look` | `floating`, `full` (as wide as the screen and without a gap, like the taskbar; the bar with `bar_place=dock` lies in its glass at the end, the last pixels in the corner show the desktop) |
 | `dock_bin` | `1`, `0` (the bin; its icon says whether something is in it) |
 | `dock_downloads` | `1`, `0` (the newest download beside the bin; a click spreads the last ones out along a curve, with a dock on the left or right in a menu) |
@@ -105,9 +105,10 @@ In `%APPDATA%\Ultra Accessories\island.cfg`, shared with the island, default fir
 - The accent colour comes from Windows (`status.rs`), a lighter shade of it if it is very dark.
 - `output.rs` lists the sound devices and switches between them with `IPolicyConfig`, which is not documented. Just before, it posts `UltraAccessories.SoundChosen` to the window `UltraHelpers`, so that our guard of the sound device takes it as the person's choice.
 - `mixer.rs` is the list of programs on the sound page: volume and silence through the sessions of Windows' own volume mixer (all sessions of a program on all devices as one), and the device a program plays on through `AudioPolicyConfig`, which is not documented (method known from EarTrumpet, MIT). Where that interface is missing, the arrow opens the page of Windows' settings. It works on a thread of its own and reads only while the page is open, twice a second. Windows remembers both choices, also after we quit. Wine cannot list sessions: `ULTRA_TEST_MIX` (feature `shots`) stands in with two programs, and the ignored test `turns_a_program_down` needs real Windows.
-- The tile "Keep awake" asks Windows with `SetThreadExecutionState` to leave the PC and the screen on. It ends with the program and is not remembered.
+- The tile "Keep awake" asks Windows with `SetThreadExecutionState` to leave the PC and the screen on, for the time chosen behind its arrow (`pop::AWAKE`). It ends with the program and is not remembered.
 - `weather.rs` asks MET Norway (CC BY 4.0, credited in the panel) with the position rounded to two decimals.
 - All our programs run from one exe. `apps.rs` asks a process of ours for its command line and gives each part its own place, name and icon (`own:tasks`, from `../ui/own.rs`), also in `../switch` and the app menu. `own:<key>` works wherever a program's path does: `apps::open`, the icon loader, `dock.txt`. A new part with a window needs a line in `own.rs` and an icon from `../ui/apps/make.mjs`. Wine does not tell the command line; with `shots` a window titled `own:tasks` stands for it.
+- `away.rs` shows the desktop. `fly.rs` draws the way out and back: DWM thumbnails of the windows on one clear window right below the dock, the bar and the island, moved by a thread of its own, while the windows are minimized and restored behind them. Without thumbnails (Wine) or with animations off they go at once. Windows of Riot and locked ones have no picture. `deskclick.rs` finds clicks on the empty desktop: only while the desktop is in front it looks at the mouse button every 20 ms, and asks the list of icons whether one is chosen. No hook.
 - `icons.rs` are Lucide icons (ISC, `assets/LUCIDE.txt`).
 
 ## App menu

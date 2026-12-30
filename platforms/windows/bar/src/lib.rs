@@ -7,6 +7,7 @@ mod links;
 mod apps;
 mod aside;
 mod away;
+mod deskclick;
 /// Which VPNs are connected, as the island finds out.
 #[path = "../../island/src/vpn.rs"]
 #[allow(dead_code)]
@@ -42,6 +43,7 @@ mod icons;
 mod media;
 mod edges;
 mod fan;
+mod fly;
 mod stack;
 mod shade;
 mod snapbar;
@@ -129,6 +131,8 @@ const WM_NOTES: u32 = WM_APP + 16;
 const WM_DAYS: u32 = WM_APP + 17;
 const WM_BADGE: u32 = WM_APP + 18;
 const WM_MIXER: u32 = WM_APP + 19;
+/// A click on the empty desktop, the place in LPARAM.
+const WM_DESKTOP: u32 = WM_APP + 20;
 /// After a full screen, until the glass looks at the desktop again.
 const CALM: Duration = Duration::from_millis(250);
 
@@ -237,7 +241,7 @@ fn push(e: Event) {
 extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     if let Some(win) = INPUTS.with_borrow(|i| i.iter().find(|i| i.0 == h.0 as isize).map(|i| i.1)) {
         match m {
-            WM_CHAR | WM_KEYDOWN | WM_MOUSEMOVE | WM_MOUSELEAVE | WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP | WM_MOUSEWHEEL | WM_DISPLAYCHANGE | WM_DPICHANGED | WM_TIMECHANGE | WM_BACKGROUND..=WM_DAYS | WM_MIXER => {
+            WM_CHAR | WM_KEYDOWN | WM_MOUSEMOVE | WM_MOUSELEAVE | WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP | WM_MOUSEWHEEL | WM_DISPLAYCHANGE | WM_DPICHANGED | WM_TIMECHANGE | WM_BACKGROUND..=WM_DAYS | WM_MIXER | WM_DESKTOP => {
                 push(Event::Input(win, m, w, l));
                 return LRESULT(0);
             }
@@ -590,6 +594,11 @@ struct App {
     row: HWND,
     row_down: bool,
     away: away::Away,
+    awake_until: Option<Instant>,
+    /// The window in front and its class, as of the last look.
+    before: (isize, String),
+    /// When a menu, a panel or the search was closed by a click.
+    shut: Option<Instant>,
     /// This press only brings the windows back.
     swallow: bool,
     proof: [Proof; 2],
@@ -732,6 +741,9 @@ impl App {
             row: HWND::default(),
             row_down: false,
             away: Default::default(),
+            awake_until: None,
+            before: Default::default(),
+            shut: None,
             swallow: false,
             proof: Default::default(),
             counts: false,
@@ -1727,6 +1739,33 @@ impl App {
             self.launch(n);
         }
     }
+    /// Sends the windows of a monitor away, or brings back those that are.
+    fn show_desktop(&mut self, m: RECT) {
+        if self.away.active() { self.away.bring_back(None) } else { self.away.send(m, !self.reduced) }
+    }
+    fn desktop_clicked(&mut self, l: LPARAM) {
+        // The click that closed a menu or the search was meant for that.
+        if self.shut.is_some_and(|t| t.elapsed() < Duration::from_millis(700)) {
+            return;
+        }
+        let p = POINT { x: l.0 as i16 as i32, y: (l.0 >> 16) as i16 as i32 };
+        let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if unsafe { GetMonitorInfoW(MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST), &mut mi) }.as_bool() {
+            self.show_desktop(mi.rcMonitor);
+        }
+    }
+    /// Clicks on the desktop are looked for only while it is in front.
+    fn watch_desktop(&mut self) {
+        let h = unsafe { GetForegroundWindow() };
+        if self.before.0 != h.0 as isize {
+            let class = class(h);
+            if ["Windows.UI.Core.CoreWindow", "UltraSearch", "UltraSwitch"].contains(&self.before.1.as_str()) {
+                self.shut = Some(Instant::now());
+            }
+            self.before = (h.0 as isize, class);
+        }
+        deskclick::watch(self.cfg.desktop && (self.cfg.dock || self.cfg.bar) && deskclick::is_desktop(&self.before.1), self.bar_in, WM_DESKTOP);
+    }
     /// The last few pixels at the end of a dock as wide as the screen show the desktop, like those
     /// of the taskbar.
     fn corner(&self) -> bool {
@@ -1738,7 +1777,7 @@ impl App {
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => self.row_down = true,
             WM_LBUTTONUP if std::mem::take(&mut self.row_down) => {
                 self.tip.close();
-                if self.away.active() { self.away.bring_back(None) } else { self.away.send(self.screen.m) }
+                self.show_desktop(self.screen.m)
             }
             WM_RBUTTONUP => self.menu(Win::Tip),
             _ => {}
@@ -1804,7 +1843,7 @@ impl App {
             }
             WM_LBUTTONUP if self.corner() && matches!(self.hold, Hold::None) => {
                 self.tip.close();
-                self.away.send(self.screen.m);
+                self.show_desktop(self.screen.m);
             }
             WM_LBUTTONUP => {
                 let _ = unsafe { ReleaseCapture() };
@@ -2132,7 +2171,7 @@ impl App {
             WM_LBUTTONUP => {
                 let h = self.bar_hit();
                 if h.is_none() && self.corner() {
-                    if self.away.active() { self.away.bring_back(None) } else { self.away.send(self.screen.m) }
+                    self.show_desktop(self.screen.m)
                 } else if h.is_some() && self.pressed.take() == h {
                     self.bar_click(h.unwrap());
                 }
@@ -2432,10 +2471,14 @@ impl App {
                     apps::open("ms-settings:network-airplanemode");
                 }
             }
-            Act::Saver => apps::open("ms-settings:powersleep"),
             Act::Share => apps::open("ms-settings:crossdevice"),
             Act::Tasks => apps::task_manager(self.cfg.tasks),
             Act::Awake => self.keep_awake(!self.d.awake),
+            Act::AwakeMenu => self.open_panel(self.panel_at, Content::Awake),
+            Act::AwakeFor(n) => {
+                self.d.awake_for = n;
+                self.keep_awake(true);
+            }
             Act::Play | Act::Prev | Act::Next => {
                 if let Some(tx) = &self.media_tx {
                     let _ = tx.send(match a {
@@ -2513,7 +2556,7 @@ impl App {
         if let Some(o) = order {
             let _ = self.status_tx.send(o);
         }
-        if matches!(a, Act::Settings | Act::Saver | Act::Share | Act::Tasks | Act::NetSettings | Act::Night | Act::Access | Act::Shot | Act::SoundSettings | Act::Lock | Act::BluetoothSettings | Act::LocationSettings) || (a == Act::Wifi && st.wifi.is_none()) || (a == Act::Airplane && st.airplane.is_none()) {
+        if matches!(a, Act::Settings | Act::Share | Act::Tasks | Act::NetSettings | Act::Night | Act::Access | Act::Shot | Act::SoundSettings | Act::Lock | Act::BluetoothSettings | Act::LocationSettings) || (a == Act::Wifi && st.wifi.is_none()) || (a == Act::Airplane && st.airplane.is_none()) {
             self.panel.close();
         }
         self.panel.surface.dirty = true;
@@ -2552,7 +2595,7 @@ impl App {
             }
         }
     }
-    /// Until it is switched off or the program ends; neither the computer nor the screen goes to
+    /// For the chosen time, until it is switched off or the program ends; neither the computer nor the screen goes to
     /// sleep by itself. Windows ties this to the thread that asks.
     fn keep_awake(&mut self, on: bool) {
         self.d.awake = on;
@@ -2561,6 +2604,24 @@ impl App {
             log("Windows does not let us keep the computer awake");
             self.d.awake = false;
         }
+        self.awake_until = pop::AWAKE[self.d.awake_for].filter(|_| self.d.awake).map(|m| Instant::now() + Duration::from_secs(m as u64 * 60));
+        self.awake_care(Instant::now());
+    }
+    /// Ends it in time and counts the minutes. Returns when to look again.
+    fn awake_care(&mut self, now: Instant) -> Option<Duration> {
+        let left = self.awake_until.map(|t| t.saturating_duration_since(now));
+        if left.is_some_and(|l| l.is_zero()) {
+            log("the computer may sleep again");
+            self.keep_awake(false);
+            return None;
+        }
+        let min = left.map(|l| l.as_secs().div_ceil(60) as u32);
+        if self.d.awake_left != min {
+            self.d.awake_left = min;
+            self.panel.surface.dirty = true;
+        }
+        // At the next full minute, which is also when it ends.
+        left.map(|l| Duration::from_millis((l.as_millis() as u64 - 1) % 60_000 + 1))
     }
     /// Asks for notifications and calendars only while they can be seen.
     fn day_care(&mut self) -> Option<Duration> {
@@ -2889,7 +2950,7 @@ impl App {
             (0, "", false),
             (3, t("Zväčšovať ikony pod myšou", "Magnify icons"), c.zoom),
             (4, t("Náhľady okien", "Window previews"), c.preview),
-            (9, t("Klik vedľa docku ukáže plochu", "Click beside the dock shows the desktop"), c.desktop),
+            (9, t("Klik na plochu ukáže plochu", "Click on the desktop shows it"), c.desktop),
             (5, t("Nepúšťať okná na lištu", "Keep windows off the bar"), c.block),
             (0, "", false),
             (7, t("Nastavenia…", "Settings…"), false),
@@ -3127,6 +3188,7 @@ impl App {
                 self.relayout();
                 self.refit();
             }
+            WM_DESKTOP => self.desktop_clicked(l),
             WM_MIXER => {
                 // Windows may still tell what was before our own change; it is asked again soon.
                 let ours = matches!(self.panel.held, Some(Act::AppVolume(_))) || self.mix_at.is_some_and(|t| t.elapsed() < Duration::from_millis(400));
@@ -3628,6 +3690,7 @@ impl App {
             let _ = unsafe { GetCursorPos(&mut p) };
             let at = unsafe { WindowFromPoint(p) };
             if escape || (left || right) && !self.panel.holding() && ( at != self.panel.input && at != self.side.input && at != self.tip.input && at != self.bar_in) {
+                self.shut = Some(now);
                 self.panel.close();
                 if at != self.fan.input && at != self.dock_in || escape {
                     self.fan.close();
@@ -3667,6 +3730,10 @@ impl App {
         if let Some(w) = self.wants.wait(now) {
             wait = wait.min(w);
         }
+        if let Some(w) = self.awake_care(now) {
+            wait = wait.min(w);
+        }
+        self.watch_desktop();
         self.away.step(now);
         if let Some(w) = self.away.wait(now) {
             wait = wait.min(w);
@@ -4222,7 +4289,7 @@ fn run(prefix: &[&str]) -> Result<()> {
         if !aside::finish(Duration::from_secs(8)) {
             log("Explorer does not answer, the guard puts the taskbar back");
         }
-        app.away.bring_back(None);
+        app.away.end();
         block::give_back();
         capture::stop();
         for h in app.hooks.drain(..).chain(app.island.take().map(|i| i.1)) {
