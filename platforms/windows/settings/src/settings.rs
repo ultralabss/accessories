@@ -144,6 +144,12 @@ fn rename_device(name: String) -> Result<(), String> {
     os::rename_device(&name)
 }
 
+/// How many things from before the restart can be opened again; `open` also opens them.
+#[tauri::command]
+fn reopen(open: bool) -> usize {
+    os::reopen(open)
+}
+
 /// Sends files to devices nearby; hidden, it only waits for theirs.
 #[tauri::command]
 fn open_drop(hidden: bool) -> Result<(), String> {
@@ -334,7 +340,7 @@ fn run(context: tauri::Context) {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![state, set, set_running, finish_setup, open_setup, quit, set_autostart, hotkey_free, headset_report, open_data, open_files, system_read, system_set, system_open, empty_bin, visit, open_drop, open_widgets, rename_device, look, wall, wall_picture, licenses, optimize_state, optimize_set, optimize_basic, optimize_undo, optimize_remove_app, optimize_restore_app, optimize_index, optimize_rebuild_index, optimize_startup, optimize_set_startup, optimize_sleep, optimize_awake, optimize_onedrive, optimize_onedrive_back, optimize_onedrive_stop])
+        .invoke_handler(tauri::generate_handler![state, set, set_running, finish_setup, open_setup, quit, set_autostart, hotkey_free, headset_report, open_data, open_files, system_read, system_set, system_open, empty_bin, visit, open_drop, reopen, open_widgets, rename_device, look, wall, wall_picture, licenses, optimize_state, optimize_set, optimize_basic, optimize_undo, optimize_remove_app, optimize_restore_app, optimize_index, optimize_rebuild_index, optimize_startup, optimize_set_startup, optimize_sleep, optimize_awake, optimize_onedrive, optimize_onedrive_back, optimize_onedrive_stop])
         .run(context)
         .expect("the window could not start");
 }

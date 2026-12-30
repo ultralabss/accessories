@@ -133,6 +133,7 @@ message `UltraAccessories.SettingsChanged`; the others then reread the file.
 | `desktop` | `1`, `0`: our desktop icons and `Sort By` in the menu of the desktop |
 | `desktop_sort` | empty (as Windows has them), `none`, `grid`, `name`, `kind`, `opened`, `added`, `modified`, `created`, `size`, `tags`, `az`, `za` |
 | `drop` | absent (never used, off), `1`, `0`: devices nearby see this computer and can ask to send files. After setting `1` start `--drop --background`; `0` ends it |
+| `reopen` | `1`, `0`: what was open is noted and offered after the next sign-in |
 | `win_return` | `1`, `0`: windows go back to their places when the same monitors are there again |
 | `focus_keep` | `0`, `1`: no other window takes the keyboard while the user types |
 | `sound_keep`, `mic_keep` | `0`, `1`: sound and the microphone stay on their device when another one is connected |

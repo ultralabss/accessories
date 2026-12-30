@@ -41,6 +41,7 @@ function recorder(key) {
 
 /** A shortcut that can be recorded and taken away. */
 const hotkeyRow = (key, id, note) => row(id, tr(id), tr(note), recorder(key), val(key) ? el("button", { class: "x", "aria-label": tr("remove"), title: tr("remove"), onclick: () => set(key, "") }, svg(10, CROSS)) : null);
+
 const CROSS = '<path d="m1 1 8 8M9 1 1 9"/>';
 function alarmRows() {
   const list = val("alarms").split(",").filter(Boolean);

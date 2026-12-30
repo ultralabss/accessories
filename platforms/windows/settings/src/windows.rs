@@ -114,6 +114,21 @@ pub fn close_parts() {
     }
 }
 
+/// Asks the helpers how much from before the restart is not open; `open` makes them open it.
+pub fn reopen(open: bool) -> usize {
+    unsafe {
+        let Ok(h) = FindWindowW(w!("UltraHelpers"), None) else { return 0 };
+        let mut n = 0;
+        if open {
+            let mut pid = 0;
+            GetWindowThreadProcessId(h, Some(&mut pid));
+            let _ = AllowSetForegroundWindow(pid);
+        }
+        SendMessageTimeoutW(h, RegisterWindowMessageW(w!("UltraAccessories.Reopen")), WPARAM(open as usize), LPARAM(0), SMTO_ABORTIFHUNG, 500, Some(&mut n));
+        n
+    }
+}
+
 pub fn hotkey_free(m: u32, k: u32) -> bool {
     unsafe {
         let ok = RegisterHotKey(None, 1, HOT_KEY_MODIFIERS(m), k).is_ok();
