@@ -84,8 +84,11 @@ pub fn run(dir: &str) -> Result<()> {
         lang: Some("SLK".into()),
         status: Status { net: Net::Cable, wifi: Some(true), accent: None, done: 0,
             networks: [("Doma 5G", 92, true, true), ("Praca", 60, true, false), ("Kaviareň Hosť", 48, false, false)].map(|(n, signal, known, on)| crate::wlan::Network { name: n.into(), signal, profile: known.then(|| n.into()), on }).into(),
-             bluetooth: Some(true), devices: vec![("AirPods Pro".into(), true), ("MX Master 3S".into(), true), ("Xbox Wireless Controller".into(), false)], mic_muted: Some(false), dark: true, vpn: None, airplane: Some(false), outputs: ["Slúchadlá (Razer Barracuda X Chroma)", "LG ULTRAGEAR (NVIDIA High Definition Audio)", "Reproduktory (Realtek)"].iter().enumerate().map(|(i, n)| crate::output::Output { id: String::new(), name: n.to_string(), on: i == 0 }).collect() },
+             bluetooth: Some(true), devices: vec![("AirPods Pro".into(), true), ("MX Master 3S".into(), true), ("Xbox Wireless Controller".into(), false)], mic_muted: Some(false), dark: true, vpn: None, airplane: Some(false), outputs: ["Slúchadlá (Razer Barracuda X Chroma)", "LG ULTRAGEAR (NVIDIA High Definition Audio)", "Reproduktory (Realtek)"].iter().enumerate().map(|(i, n)| crate::output::Output { id: i.to_string(), name: n.to_string(), on: i == 0 }).collect() },
         volume: Some((0.62, false)),
+        mix: crate::mixer::Mix { routes: true, apps: [("Spotify", 0.55, false, Some("2")), ("Discord", 0.9, false, Some("0")), ("Opera GX Internet Browser", 0.7, true, None), ("VALORANT", 0.4, false, None)].map(|(n, v, muted, to)| crate::mixer::App { key: n.into(), name: n.into(), volume: v, muted, to: to.map(Into::into) }).into() },
+        mix_of: "Discord".into(),
+        awake: true,
         battery: None,
         bright: Some(0.4),
         weather: Some(Weather::Ready(vec![hour(0, -2.0, "partlycloudy_night"), hour(1, -2.4, "partlycloudy_night"), hour(2, -3.0, "clearsky_night"), hour(3, -3.0, "fog"), hour(4, -1.0, "cloudy"), hour(5, 0.4, "lightsnow"), hour(6, 1.0, "rain")])),
@@ -93,6 +96,7 @@ pub fn run(dir: &str) -> Result<()> {
         time: "00:52".into(),
         vpn: crate::vpn::Menu::new(true),
         day: Default::default(),
+        ..Default::default()
     };
     let mac = model(false, tray);
     let win = model(true, (0..7).map(|i| Icon { hwnd: i, uid: 1, tip: "Discord".into(), px: Some(app_icon(i as usize)), ..Default::default() }).collect());
@@ -100,7 +104,8 @@ pub fn run(dir: &str) -> Result<()> {
     let icons: HashMap<String, _> = (0..9).map(|i| (i.to_string(), app_icon(i))).collect();
     let item = |t: &str, on, off, sub: bool| crate::pop::Item { id: 0, text: t.into(), on, off, sub: if sub { vec![Default::default()] } else { vec![] }, ..Default::default() };
     let menu = vec![item("Razer Central", false, false, false), item("Razer Cortex", false, false, true), item("Razer Axon", true, false, false), item("", false, false, false), item("Check for Updates", false, true, false), item("Exit All Apps", false, false, false)];
-    let cases: [(&str, Edge, bool, bool, bool, f32, Option<Content>); 11] = [
+    let cases: [(&str, Edge, bool, bool, bool, f32, Option<Content>); 12] = [
+        ("appout", Edge::Bottom, false, false, true, 0.0, Some(Content::AppOutput)),
         ("win", Edge::Bottom, true, false, true, 0.0, Some(Content::Control)),
         ("wintray", Edge::Bottom, true, false, true, 0.0, Some(Content::Tray)),
         ("corner", Edge::Bottom, false, false, true, 1.0, Some(Content::Control)),
@@ -420,7 +425,7 @@ pub fn run(dir: &str) -> Result<()> {
                 // The first picture has just begun to sharpen, the second is there.
                 let px = app_icon(3);
                 let still: Vec<Still> = if c == Content::Tray { m.tray.iter().map(|t| (bar::tray_picture(&s, t), None, 1.0)).collect() } else if full { vec![(s.bitmap("p", 0, &app_icon(1)), s.bitmap("q", 0, &app_icon(3)), 1.0)] } else { vec![] };
-                let still: Vec<Still> = if full { still } else { (0..2).map(|n| (s.bitmap("a", 0, &px), s.bitmap("b", 0, &crate::peek::wash(&px)), n as f32)).collect() };
+                let still: Vec<Still> = if full { still } else if c == Content::Outputs { [1, 3, 5].into_iter().map(|n| (s.bitmap(&format!("o{n}"), 0, &app_icon(n)), None, 1.0)).collect() } else { (0..2).map(|n| (s.bitmap("a", 0, &px), s.bitmap("b", 0, &crate::peek::wash(&px)), n as f32)).collect() };
                 let paint = |i: &Ink, li: f32| {
                     i.view(view);
                     crate::pop::draw(i, view, &c, &m, (at[2], at[3]), &f, li, 1.0, &still)

@@ -14,12 +14,19 @@ let view = null;
 // Names of places
 
 const pinName = p => TEXT[p.id] ? tr(p.id) : p.name;
-const isPath = at => !VIRTUAL.includes(at);
+const isPath = at => !VIRTUAL.includes(at) && !isMap(at);
 const parentOf = p => { const d = p.replace(/\\+$/, ""), i = d.lastIndexOf("\\"); return i < 0 ? null : d.startsWith("\\\\") && i < 3 ? null : i === 2 ? d.slice(0, 3) : d.slice(0, i); };
 const same = (a, b) => a?.toLowerCase().replace(/\\+$/, "") === b?.toLowerCase().replace(/\\+$/, "");
 const under = (p, root) => same(p, root) || p.toLowerCase().startsWith(root.toLowerCase().replace(/\\+$/, "") + "\\");
 /** The way to a place, beginning with the nearest one that has a name in the sidebar. */
 function crumbs(at) {
+  if (isMap(at)) {
+    const path = mapped(at), d = side.drives.find(d => under(path, d.path)), root = d?.path ?? path;
+    const out = [{ name: tr("pc"), at: "pc" }, { name: tr("map") + " " + (d ? d.path.slice(0, 2) : base(root)), at: "map:" + root }];
+    let p = root.replace(/\\+$/, "");
+    for (const s of path.slice(p.length).split("\\").filter(Boolean)) out.push({ name: s, at: "map:" + (p += "\\" + s) });
+    return out;
+  }
   if (!isPath(at)) return [{ name: tr(at), at }];
   const roots = [...side.pins.filter(p => p.path).map(p => ({ name: pinName(p), at: p.path })), ...KNOWN.map(p => ({ name: tr(p.id), at: p.path })), ...side.others.map(o => ({ name: placeName(o), at: o.path }))];
   const root = roots.filter(r => under(at, r.at)).sort((a, b) => b.at.length - a.at.length)[0];
@@ -125,6 +132,11 @@ async function go(at, way = null, keep = false) {
   bars();
   // A place that answers slowly says so; the old one stays until then.
   const wait = setTimeout(() => n === turn && stage(el("div", { class: "loading" }, el("i"), tr("loading")), 0), 250);
+  if (isMap(at)) {
+    const p = mapped(at), f = from && isMap(from) && mapped(from);
+    clearTimeout(wait);
+    return openMap(at, way || (f && !same(p, f) ? (under(p, f) ? 1 : under(f, p) ? -1 : 0) : 0), n);
+  }
   if (look(at).mode === "columns") {
     const ok = await openColumns(at, way, n);
     if (ok) return clearTimeout(wait);
@@ -142,7 +154,7 @@ async function go(at, way = null, keep = false) {
     v.items = at === "home" ? data : [];
   } else {
     v.files = new Files();
-    v.el = el("div", { class: "place" }, v.files.box);
+    v.el = el("div", { class: "place" + (at === "apps" ? " apps" : "") }, at === "apps" && newsPart(), v.files.box);
   }
   dispose();
   view = v;
@@ -173,6 +185,7 @@ async function refresh() {
   const v = view, n = turn;
   if (!v || v.at === "pc") return;
   if (v.columns) return refreshColumns(v, n);
+  if (v.map) return refreshMap(v);
   let data;
   try { data = await load(v.at); } catch (e) { return String(e) === "gone" && n === turn && go(parentOf(v.at) ?? "home", -1, true); }
   if (v !== view || n !== turn) return;
@@ -241,7 +254,7 @@ function bars() {
     return [i ? icon("forward") : null, el("button", { class: last ? "here" : "", title: c.name, "data-drop": isPath(c.at) && c.at, onclick: e => !last && crumb(c.at, e.detail) }, c.name)].filter(Boolean);
   }));
   backend.title(way.at(-1)?.name ?? t.at);
-  const o = look(t.at), files = !["home", "pc"].includes(t.at);
+  const o = look(t.at), files = !["home", "pc"].includes(t.at) && !isMap(t.at);
   for (const b of $("views").children) if (b.dataset.mode) b.setAttribute("aria-checked", String(b.dataset.mode === o.mode));
   $("views").classList.toggle("off", !files);
   $("sort").classList.toggle("off", !files || t.at === "recents");
@@ -294,14 +307,20 @@ function drawSide() {
       ...side.drives.map(d => row(d.path, d.kind === "usb" ? "usb" : "drive", driveName(d), { "data-drop": d.path, "data-drive": d.path }, d.kind === "usb" && el("span", { class: "eject", title: tr("eject"), onclick: e => { e.stopPropagation(); eject(d.path); } }, icon("eject")))),
       ...side.others.map(o => row(o.path, o.kind, placeName(o), { "data-drop": o.kind === "network" ? null : o.path }))));
   list.scrollTop = top;
+  newsBadge();
   markSide(true);
 }
-const eject = path => { if (isPath(tab().at) && under(tab().at, path)) go("pc", 0); backend.call("eject", { path }).catch(fail); };
+async function eject(path) {
+  const at = isMap(tab().at) ? mapped(tab().at) : tab().at;
+  if (at.includes("\\") && under(at, path)) await go("pc", 0);
+  // Asked before Windows would only say that the drive is in use.
+  if (await holders([path])) backend.call("eject", { path }).catch(fail);
+}
 /** One mark floats behind the row of the place on show, or of the nearest one above it, and glides from row to row. */
 function markSide(still) {
   const m = $("mark"), at = here(), nav = $("nav");
   const rows = [...nav.querySelectorAll(".row[data-at]")];
-  const r = rows.find(r => same(r.dataset.at, at)) ?? (isPath(at) ? rows.filter(r => isPath(r.dataset.at) && under(at, r.dataset.at)).sort((a, b) => b.dataset.at.length - a.dataset.at.length)[0] : null);
+  const r = rows.find(r => same(r.dataset.at, isMap(at) ? crumbs(at)[1].at.slice(4) : at)) ?? (isPath(at) ? rows.filter(r => isPath(r.dataset.at) && under(at, r.dataset.at)).sort((a, b) => b.dataset.at.length - a.dataset.at.length)[0] : null);
   for (const x of rows) x.toggleAttribute("aria-current", x === r);
   const seen = !!m.style.transform && !m.classList.contains("off");
   m.classList.toggle("off", !r || !!r.closest(".shut"));
@@ -428,8 +447,14 @@ async function work(kind, paths, to = "", clash = "") {
   try {
     return await backend.call("work", { job: { id, kind, paths, to, clash } });
   } catch (e) {
-    fail(e);
-    return null;
+    running.delete(id);
+    b.end();
+    const again = await inTheWay(e, paths);
+    if (again === null) fail(e);
+    if (!again) return null;
+    // What has gone through already is not there any more.
+    const left = (await Promise.all(paths.map(async p => await backend.call("what", { path: p }) && p))).filter(Boolean);
+    return left.length ? work(kind, left, to, clash) : null;
   } finally {
     running.delete(id);
     b.end();
@@ -536,7 +561,12 @@ function renameChosen() {
       if (spots?.[it.n] && isPath(at) && same(parentOf(p), at)) savePlaces(at, { ...spots, [base(p)]: spots[it.n] });
       await refresh();
       selectPaths([p]);
-    } catch (e) { was.textContent = it.n; fail(e); }
+    } catch (e) {
+      was.textContent = it.n;
+      const again = await inTheWay(e, [it.p]);
+      if (again === null) fail(e);
+      if (again) backend.call("rename", { path: it.p, name: to }).then(refresh, fail);
+    }
   };
   const input = el("input", { value: it.n, spellcheck: "false", onblur: () => end(true), onpointerdown: e => e.stopPropagation(), ondblclick: e => e.stopPropagation(), onkeydown: e => { e.stopPropagation(); if (e.key === "Enter") end(true); if (e.key === "Escape") end(false); } });
   was.replaceWith(input);
@@ -552,10 +582,13 @@ async function uninstall(it) {
   removing.add(it.remove);
   view.files?.marks();
   const b = island(tr("uninstalling", it.n));
-  try { toast(tr(await backend.call("remove_program", { what: it.remove }) ? "uninstalled" : "notUninstalled", it.n)); } catch (e) { fail(e); }
+  const trace = await backend.call("trace", { what: it.remove, name: it.n, exe: it.exe }).catch(() => null);
+  let gone = false;
+  try { gone = await backend.call("remove_program", { what: it.remove }); toast(tr(gone ? "uninstalled" : "notUninstalled", it.n)); } catch (e) { fail(e); }
   removing.delete(it.remove);
   b.end();
-  if (view.at === "apps") { await refresh(); view.files.marks(); }
+  if (view.at === "apps") { await refresh(); view.files?.marks(); }
+  if (gone && trace) leftovers(trace, it.n);
 }
 
 // Pins
@@ -599,6 +632,8 @@ function fileMenu(l) {
     one && { icon: "rename", text: tr("rename"), note: "F2", act: renameChosen },
     dirs && { icon: "pin", text: tr(one && isPinned(i.p) ? "unpin" : "pin"), act: () => one && isPinned(i.p) ? unpin(prefs.pins.find(p => same(p, pinId(i.p)))) : pin(l.map(x => x.p)) },
     null,
+    { icon: "lock", text: tr("whoHolds"), act: () => holders(l.map(x => x.p), { asked: true }) },
+    one && i.d && { icon: "map", text: tr("mapOf"), act: () => go("map:" + i.p) },
     one && { icon: "info", text: tr("properties"), note: "Alt+Enter", act: () => backend.call("properties", { path: i.p }).catch(fail) },
     { icon: "more", text: tr("windowsMenu"), act: () => inWindows(l.map(x => x.p)) },
     null,
@@ -651,6 +686,8 @@ function sideMenu(r) {
     { icon: "tab", text: tr("openTab"), act: () => addTab(at) },
     { icon: "window", text: tr("openWindow"), act: () => backend.call("new_window", { at }).catch(fail) },
     isPath(at) && !at.startsWith("::") && { icon: "info", text: tr("properties"), act: () => backend.call("properties", { path: at }).catch(fail) },
+    drive?.ready && { icon: "map", text: tr("map"), act: () => go("map:" + drive.path) },
+    drive?.kind === "usb" && { icon: "lock", text: tr("whoHolds"), act: () => holders([drive.path], { asked: true }) },
     drive?.kind === "usb" && { icon: "eject", text: tr("eject"), act: () => eject(drive.path) },
     !id && isPath(at) && !at.startsWith("::") && !isPinned(at) && { icon: "pin", text: tr("pin"), act: () => pin([at]) },
     id && null,
@@ -662,7 +699,9 @@ addEventListener("contextmenu", e => {
   if (e.target.tagName === "INPUT") return;
   e.preventDefault();
   if (e.target.closest(".menu, .veil")) return;
-  const x = e.clientX, y = e.clientY;
+  const x = e.clientX, y = e.clientY, t = e.target.closest(".tilebox")?.it;
+  if (t) return t.rest ? null : mapMenu(t, e.target.closest(".tilebox"), x, y);
+  if (view?.map && e.target.closest("#stage")) return;
   const c = e.target.closest(".cell"), r = e.target.closest(".row[data-at], .tile[data-go], .drive"), f = e.target.closest(".file");
   if (c) {
     if (!tab().sel.has(c.it.k)) select(view.items.indexOf(c.it));
@@ -748,7 +787,7 @@ $("q").addEventListener("input", () => {
     Object.assign(view, { found: [], searching: true });
     tab().sel.clear();
     searchId = Date.now() % 1e9 + 1;
-    backend.call("search", { id: searchId, dir: at === "home" ? S.home : at === "pc" ? side.drives.find(d => d.windows)?.path ?? "C:\\" : at, q, hidden: prefs.hidden }).catch(fail);
+    backend.call("search", { id: searchId, dir: at === "home" ? S.home : at === "pc" ? side.drives.find(d => d.windows)?.path ?? "C:\\" : isMap(at) ? mapped(at) : at, q, hidden: prefs.hidden }).catch(fail);
     arrange(view);
     foot();
   }, 180);
@@ -778,7 +817,7 @@ function crumb(at, clicks) {
 }
 function typePath() {
   const w = $("where"), at = here();
-  const input = el("input", { value: isPath(at) ? at : "", spellcheck: "false", onblur: () => bars(), onkeydown: async e => {
+  const input = el("input", { value: isMap(at) ? mapped(at) : isPath(at) ? at : "", spellcheck: "false", onblur: () => bars(), onkeydown: async e => {
     e.stopPropagation();
     if (e.key === "Escape") bars();
     if (e.key !== "Enter") return;
@@ -970,6 +1009,7 @@ async function reload() {
     const [, dir, end] = /^select:(.*\\)([^\\]+)\\?$/.exec(S.at) ?? [];
     tabs = [newTab(dir ? dir.replace(/([^:])\\$/, "$1") : KNOWN.find(k => k.id === S.at)?.path ?? (S.at || "home"))];
     drawSide();
+    findNews("known");
     await go(tab().at, 0, true);
     if (dir) select(view.items.findIndex(i => i.n.toLowerCase() === end.toLowerCase()));
   } catch (e) { fail(e); }

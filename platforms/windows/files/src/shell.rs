@@ -140,6 +140,11 @@ fn wallpaper(path: &str) -> Result<Vec<u8>> {
     }
 }
 
+/// The same for another window of ours, as a picture any page can show.
+pub fn wall_picture(path: String) -> Res<Vec<u8>> {
+    sta(move || wallpaper(&path).map_err(text))
+}
+
 /// The picture of a file, or only its icon, at most `side` pixels large.
 fn picture(path: &str, side: i32, only_icon: bool) -> Result<Vec<u8>> {
     if let Some(p) = path.strip_prefix("wall:") {
@@ -280,7 +285,7 @@ pub fn open(path: &str, verb: &str) -> Res<Option<String>> {
 /// Starts a file, and gives back the process if one was made.
 pub fn execute(file: &str, args: &str, verb: &str) -> Res<HANDLE> {
     let (f, a, v) = (HSTRING::from(file), HSTRING::from(args), HSTRING::from(verb));
-    let dir = HSTRING::from(Path::new(file).parent().filter(|_| !file.starts_with("shell:")).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default());
+    let dir = HSTRING::from(Path::new(file).parent().filter(|_| file.contains(":\\") || file.starts_with("\\\\")).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default());
     let mut i = SHELLEXECUTEINFOW {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
         fMask: SEE_MASK_NOASYNC | SEE_MASK_NOCLOSEPROCESS | if verb == "properties" { SEE_MASK_INVOKEIDLIST } else { 0 },

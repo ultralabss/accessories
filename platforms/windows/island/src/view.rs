@@ -28,6 +28,8 @@ pub enum Mode {
     Power,
     /// The headphones started to charge.
     Headset,
+    /// What was open before the restart can be opened again.
+    Offer,
     Ring,
     /// Music, or the time when nothing plays, and batteries of connected devices.
     Main,
@@ -62,6 +64,8 @@ pub enum Action {
     ClearFiles,
     /// The microphone, for the whole system.
     Mute,
+    Reopen,
+    Dismiss,
 }
 
 pub struct Model {
@@ -71,6 +75,8 @@ pub struct Model {
     pub battery: Option<(u8, bool)>,
     /// Battery of the headphones.
     pub headset: Option<(u8, bool)>,
+    /// How many things were open before the restart.
+    pub offer: usize,
     /// Programs that use the microphone, and how brightly its icon is lit by the voice.
     pub mic: Vec<String>,
     /// It is muted for the whole system.
@@ -212,6 +218,7 @@ pub fn size(m: Mode, d: &Model) -> (f32, f32, f32) {
         Mode::Volume => (264.0, 40.0, 20.0),
         Mode::Power => (250.0, 40.0, 20.0),
         Mode::Headset => (264.0, 40.0, 20.0),
+        Mode::Offer => (if d.sk { 304.0 } else { 312.0 }, 52.0, 26.0),
         Mode::Ring => (250.0, 48.0, 24.0),
         Mode::Main => (if lines(d).is_empty() { LEFT } else { LEFT + RIGHT }, if d.media.is_some() { 168.0 } else { 160.0 }, 34.0),
         Mode::System => (480.0, 178.0, 34.0),
@@ -255,7 +262,7 @@ pub fn tip_row(d: &Model, y: f32) -> Option<usize> {
 
 /// Whether the small island for VPNs is out on the left.
 pub fn left(m: Mode, d: &Model) -> bool {
-    !expanded(m) && !d.vpn.is_empty()
+    !expanded(m) && m != Mode::Offer && !d.vpn.is_empty()
 }
 pub fn left_size(d: &Model) -> (f32, f32) {
     if d.vpn_tip && !d.vpn.is_empty() { (d.vpn_tip_w, list_height(&d.vpn)) } else { (62.0, SIDE_H) }
@@ -281,6 +288,17 @@ fn tip_title(d: &Model) -> &str {
         _ => d.t("Mikrofón používa", "Microphone used by"),
     }
 }
+/// How many windows and folders, in the right form.
+fn things(d: &Model) -> String {
+    let n = d.offer;
+    let word = match n {
+        1 => d.t("vec", "item"),
+        2..=4 => d.t("veci", "items"),
+        _ => d.t("vecí", "items"),
+    };
+    format!("{n} {word}")
+}
+
 fn tip_hint(d: &Model) -> &str {
     if d.mic_muted { d.t("Kliknutím ho zapneš", "Click to unmute") } else { d.t("Kliknutím ho stlmíš", "Click to mute") }
 }
@@ -291,7 +309,7 @@ pub fn tip_width(g: &Gfx, d: &Model) -> f32 {
 /// Whether the small island is out beside this state. The pages show its contents themselves, and
 /// it waits while the big one tells about the headphones, so that their battery is not there twice.
 pub fn side(m: Mode, d: &Model) -> bool {
-    !expanded(m) && m != Mode::Headset && (d.headset.is_some() || mic_on(d))
+    !expanded(m) && !matches!(m, Mode::Headset | Mode::Offer) && (d.headset.is_some() || mic_on(d))
 }
 
 /// Artwork place inside a state, so that it can glide from one to another.
@@ -371,6 +389,11 @@ fn inner_buttons(m: Mode, d: &Model) -> Vec<(Action, [f32; 4])> {
                 timer_buttons(&mut v, d, 104.0);
                 v.push((Action::Page(Mode::Clock), [326.0, 104.0, 32.0, 32.0]));
             }
+        }
+        Mode::Offer => {
+            let w = size(m, d).0;
+            v.push((Action::Reopen, [w - 126.0, 11.0, 82.0, 30.0]));
+            v.push((Action::Dismiss, [w - 40.0, 12.0, 28.0, 28.0]));
         }
         Mode::Files => {
             let s = &d.shelf;
@@ -887,7 +910,7 @@ impl Pen<'_> {
                 Action::File(_) if !on => {}
                 Action::File(_) => self.fill(r, 16.0, self.ink(), 0.10),
                 Action::Page(_) if d.media.is_some() && !on => {}
-                Action::Prev | Action::Next | Action::Toggle | Action::Shift(..) => {
+                Action::Prev | Action::Next | Action::Toggle | Action::Shift(..) | Action::Dismiss => {
                     if on {
                         self.fill(r, r[2].min(r[3]) / 2.0, self.ink(), 0.13);
                     }
@@ -963,6 +986,15 @@ impl Pen<'_> {
                 self.text(if c { d.t("Nabíja sa", "Charging") } else { d.t("Slabá batéria", "Low battery") }, [42.0, 0.0, 110.0, h], 13.0, 600, -1, 1.0);
                 self.text(&format!("{p} %"), [134.0, 0.0, w - 134.0 - 52.0, h], 13.0, 600, 1, 1.0);
                 self.battery(w - 43.0, h / 2.0, p, c);
+            }
+            Mode::Offer => {
+                // An arrow that goes back round a window.
+                self.arc((28.0, h / 2.0), 8.5, 0.08, 0.8, 1.8, self.ink(), 1.0);
+                self.poly(&[(23.6, h / 2.0 - 11.6), (30.2, h / 2.0 - 8.6), (24.6, h / 2.0 - 4.2)], 0.5, 1.0);
+                self.text(d.t("Obnoviť prácu?", "Reopen your work?"), [50.0, 8.0, w - 180.0, 19.0], 13.5, 600, -1, 1.0);
+                self.text(&things(d), [50.0, 26.0, w - 180.0, 17.0], 12.0, 400, -1, 0.68);
+                self.text(d.t("Obnoviť", "Reopen"), [w - 126.0, 11.0, 82.0, 30.0], 13.0, 600, 0, 1.0);
+                self.cross((w - 26.0, h / 2.0), 0.8);
             }
             Mode::Ring => {
                 let c = self.accent(ORANGE);
@@ -1122,7 +1154,7 @@ mod tests {
 
     #[test]
     fn the_battery_is_told_once() {
-        let mut d = Model { sk: true, time: String::new(), date: String::new(), battery: None, headset: None, mic: vec![], mic_muted: false, voice: 0.0, tip: false, tip_w: 0.0, roll: 0.0, sharing: false, vpn: vec![], vpn_time: vec![], vpn_turn: 0.0, vpn_tip: false, vpn_tip_w: 0.0, devices: vec![], shelf: Shelf::default(), volume: 0.0, muted: false, media: None, art: None, bars: [0.0; 5], timer: None, glass: true, stopwatch: None, load: Default::default(), alarms: vec![], setting: (7, 0), ring: String::new() };
+        let mut d = Model { sk: true, time: String::new(), date: String::new(), battery: None, headset: None, offer: 0, mic: vec![], mic_muted: false, voice: 0.0, tip: false, tip_w: 0.0, roll: 0.0, sharing: false, vpn: vec![], vpn_time: vec![], vpn_turn: 0.0, vpn_tip: false, vpn_tip_w: 0.0, devices: vec![], shelf: Shelf::default(), volume: 0.0, muted: false, media: None, art: None, bars: [0.0; 5], timer: None, glass: true, stopwatch: None, load: Default::default(), alarms: vec![], setting: (7, 0), ring: String::new() };
         (d.headset, d.mic) = (Some((85, true)), vec!["Discord".into()]);
         assert!(side(Mode::Compact, &d));
         assert!(!side(Mode::Headset, &d));
@@ -1131,7 +1163,7 @@ mod tests {
 
     #[test]
     fn parts_follow_the_pointer() {
-        let d = Model { sk: true, time: String::new(), date: String::new(), battery: None, headset: None, mic: vec![], mic_muted: false, voice: 0.0, tip: false, tip_w: 0.0, roll: 0.0, sharing: false, vpn: vec![], vpn_time: vec![], vpn_turn: 0.0, vpn_tip: false, vpn_tip_w: 0.0, devices: vec![], shelf: Shelf::default(), volume: 0.0, muted: false, media: None, art: None, bars: [0.0; 5], timer: None, glass: true, stopwatch: None, load: Default::default(), alarms: vec![], setting: (7, 0), ring: String::new() };
+        let d = Model { sk: true, time: String::new(), date: String::new(), battery: None, headset: None, offer: 0, mic: vec![], mic_muted: false, voice: 0.0, tip: false, tip_w: 0.0, roll: 0.0, sharing: false, vpn: vec![], vpn_time: vec![], vpn_turn: 0.0, vpn_tip: false, vpn_tip_w: 0.0, devices: vec![], shelf: Shelf::default(), volume: 0.0, muted: false, media: None, art: None, bars: [0.0; 5], timer: None, glass: true, stopwatch: None, load: Default::default(), alarms: vec![], setting: (7, 0), ring: String::new() };
         let (w, h, _) = size(Mode::Pick, &d);
         let at = |x: f32, y: f32| part_at(&d, (x, y));
         assert_eq!([at(-200.0, 9.0), at(10.0, 9.0), at(w / 2.0, h), at(w + 300.0, 9.0)], [Some(0), Some(0), Some(1), Some(2)]);

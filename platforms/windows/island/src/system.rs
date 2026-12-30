@@ -39,6 +39,9 @@ pub struct Load {
 static LAST: Mutex<Option<Load>> = Mutex::new(None);
 static WANTED: Mutex<bool> = Mutex::new(false);
 static WAKE: Condvar = Condvar::new();
+/// Milliseconds between samples.
+#[allow(dead_code)] // the widgets look less often
+pub static PACE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1000);
 
 /// The newest sample.
 pub fn latest() -> Load {
@@ -73,7 +76,7 @@ pub fn start(hwnd: HWND, msg: u32) {
                 drop(on);
                 *LAST.lock().unwrap() = Some(s.sample(&mut zones));
                 let _ = unsafe { PostMessageW(Some(HWND(hwnd as _)), msg, WPARAM(0), LPARAM(0)) };
-                pause = Duration::from_secs(1);
+                pause = Duration::from_millis(PACE.load(std::sync::atomic::Ordering::Relaxed));
                 first = false;
             }
         }

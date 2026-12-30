@@ -132,9 +132,11 @@ const menu = (() => {
 
 // Questions
 
-/** Asks in the middle of the window. Resolves with the key of the button; Escape and a click beside it are `null`. */
-function ask({ picture, title, text, buttons }) {
-  return new Promise(done => {
+/** Asks in the middle of the window. Resolves with the key of the button; Escape and a click beside it are `null`.
+ * `body` is an element of the caller, and `close(key)` of what comes back ends it from there. */
+function ask({ picture, title, text, body, wide, buttons }) {
+  let close;
+  const answer = new Promise(done => {
     const before = document.activeElement;
     const end = v => {
       if (veil.inert) return;
@@ -144,21 +146,24 @@ function ask({ picture, title, text, buttons }) {
       before?.focus?.({ preventScroll: true });
       done(v);
     };
-    const box = el("div", { class: "ask glass", role: "alertdialog", "aria-modal": "true", "aria-label": title }, picture, el("strong", {}, title), text && el("p", {}, text),
+    close = end;
+    const box = el("div", { class: "ask glass" + (wide ? " wide" : ""), role: "alertdialog", "aria-modal": "true", "aria-label": title }, picture, el("strong", {}, title), text && el("p", {}, text), body,
       el("div", { class: "buttons" }, ...buttons.map(b => el("button", { class: ["gbtn", b.red && "red", b.main && "main"].filter(Boolean).join(" "), onclick: () => end(b.key) }, b.text))));
     const veil = el("div", { class: "veil", onpointerdown: e => e.target === veil && end(null) }, box);
     veil.addEventListener("keydown", e => {
       e.stopPropagation();
       if (e.key === "Escape") return end(null);
-      const all = [...box.querySelectorAll("button")], at = all.indexOf(document.activeElement);
+      const all = [...box.querySelectorAll("button:not(:disabled)")], at = all.indexOf(document.activeElement);
       if (["Tab", "ArrowRight", "ArrowLeft"].includes(e.key)) { e.preventDefault(); all[(at + (e.key === "ArrowLeft" || e.shiftKey ? -1 : 1) + all.length) % all.length].focus(); }
     });
     document.body.append(veil);
     lens(box, 28);
     run(veil, [{ opacity: 0 }, { opacity: 1 }], { duration: 180 });
     run(box, [{ opacity: 0, transform: "scale(.86) translateY(8px)" }, { opacity: 1, offset: .45 }, { opacity: 1, transform: "none" }], { duration: 380, easing: SPRING });
-    box.querySelector(".main, button:last-child").focus({ preventScroll: true });
+    (box.querySelector(".buttons .main") ?? box.querySelector(".buttons button:last-child")).focus({ preventScroll: true });
   });
+  answer.close = close;
+  return answer;
 }
 
 // Messages
@@ -212,7 +217,7 @@ function date(t) {
 }
 /** Errors of the program are words of `TEXT` or sentences of Windows. An empty one means the user said no. */
 function fail(e) {
-  e = String(e);
+  e = String(e).replace(/^held\|/, "");
   const known = { denied: "denied", gone: "gone", name: "badName", taken: "taken", inside: "inside" }[e];
   if (e) toast(known ? tr(known) : tr("failed") + e);
 }
