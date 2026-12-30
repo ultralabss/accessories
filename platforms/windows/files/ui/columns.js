@@ -38,7 +38,7 @@ function arrangeColumn(c) {
   c.files.set(c.items, { ...o, mode: "list", narrow: true, columns: [] }, c.drawn);
   c.drawn = true;
   c.el.querySelector(".empty")?.remove();
-  if (!c.items.length) c.el.append(el("div", { class: "empty" }, el("span", {}, tr("empty"))));
+  if (!c.items.length) c.el.append(c.wait ? el("div", { class: "empty wait turning" }, icon("undo")) : el("div", { class: "empty" }, el("span", {}, tr("empty"))));
 }
 /** Every column shows what leads on to the next one. */
 function marks(v = view) {
@@ -63,11 +63,11 @@ async function openColumns(at, way, n, rise = 0) {
   if (fresh) { dispose(); view = v; stage(v.el, way, rise); }
   v.token = {};
   const gone = cutColumns(v, keep), added = got.map(g => column(...g));
-  swap(v, gone, added);
+  swap(v, gone, added, null, fresh);
   v.col = -1;
   tab().open = null;
   focusColumn(v.columns.length - 1);
-  if (fresh) v.el.scrollLeft = 1e6; else end(v);
+  if (fresh) v.el.scrollLeft = 1e6; else if (!added.length) grow(v);
   bars();
   watched(v);
   return true;
@@ -81,9 +81,10 @@ function cutColumns(v, n) {
   return [...(v.leaving ?? []), ...l].filter((e, i, a) => a.indexOf(e) === i);
 }
 /** The new come where the old were; without new ones the old close. */
-function swap(v, old, added, pane) {
+function swap(v, old, added, pane, fresh) {
   v.leaving = null;
-  for (const e of old) if (added.length || pane) e.remove(); else if (e.isConnected && !e.inert) {
+  const left = v.el.scrollLeft, here = old.filter(e => e.isConnected), had = here.reduce((n, e) => n + e.offsetWidth, 0);
+  for (const e of here) if (added.length || pane) e.remove(); else if (!e.inert) {
     e.inert = true;
     run(e, [{ width: e.offsetWidth + "px", opacity: 1 }, { width: 0, opacity: 0 }], { duration: 260, easing: EASE, fill: "forwards" }).finished.finally(() => e.remove());
   }
@@ -94,26 +95,31 @@ function swap(v, old, added, pane) {
     arrangeColumn(c);
   }
   if (pane) { v.pane = pane; v.el.append(pane.el); }
-  const box = e => run(e, [{ opacity: 0, transform: "translateX(-14px)" }, { opacity: 1, transform: "none" }], { duration: 240, easing: "cubic-bezier(.4, 0, .1, 1)" });
-  for (const c of added) box(c.el.firstElementChild);
-  if (pane) box(pane.el.firstElementChild);
+  const all = [...added.map(c => c.el), pane?.el].filter(Boolean);
+  if (all.length && !fresh) grow(v, all, had, left);
 }
-/** The row glides to its end. A moment later, so a second click still meets what the first one did. */
-function end(v) {
-  clearTimeout(end.wait);
-  end.wait = setTimeout(() => {
-    if (view !== v || carry) return;
-    const from = v.el.scrollLeft, to = v.el.scrollWidth - v.el.clientWidth, begin = performance.now();
-    if (to - from < 1) return;
-    if (calm.matches) { v.el.scrollLeft = to; return; }
-    const token = v.glide = {}, step = now => {
-      if (v.glide !== token) return;
-      const p = Math.min(1, (now - begin) / 380), e = p < .35 ? 1.9 * p * p : 1 - Math.pow(1 - p, 3) * (1 - 1.9 * .1225) / Math.pow(.65, 3);
-      v.el.scrollLeft = from + (to - from) * e;
-      if (p < 1) requestAnimationFrame(step);
-    };
-    requestAnimationFrame(step);
-  }, 260);
+/** New columns open out of the width `had` of those they replace, and the row runs to its end with them, as one movement. */
+function grow(v, all = [], had = 0, left = v.el.scrollLeft) {
+  const shut = [...v.el.children].reduce((n, e) => n + (e.inert ? e.offsetWidth : 0), 0), to = Math.max(0, v.el.scrollWidth - shut - v.el.clientWidth), token = v.glide = {};
+  const parts = all.map((e, i) => { const w = e.offsetWidth, from = i < all.length - 1 ? Math.min(had, w) : had; had -= from; return { e, box: e.firstElementChild, from, w }; });
+  const set = p => {
+    // What is inside keeps its width, so nothing in it is laid out again on the way.
+    for (const { e, box, from, w } of parts) { e.style.width = p < 1 ? from + (w - from) * p + "px" : e.col ? w + "px" : ""; box.style.minWidth = p < 1 ? w + "px" : ""; }
+    if (v.glide === token && !carry) v.el.scrollLeft = left + (to - left) * p;
+  };
+  if (calm.matches) return set(1);
+  const clock = new Animation(new KeyframeEffect(null, null, { duration: 300, easing: EASE, fill: "forwards" }));
+  const step = () => { const p = clock.playState === "finished" ? 1 : clock.effect.getComputedTiming().progress ?? 0; set(p); if (p < 1 && v === view) requestAnimationFrame(step); };
+  clock.play();
+  set(0);
+  requestAnimationFrame(step);
+  for (const { box } of parts) run(box, [{ opacity: 0, translate: "-12px" }, { opacity: 1, translate: "0" }], { duration: 260, easing: "cubic-bezier(.3, 0, .1, 1)" });
+}
+/** Reads a folder for a column. It begins when the button goes down, so it is mostly there when it is let go. */
+let ahead = null;
+function read(at) {
+  if (ahead?.at !== at || performance.now() - ahead.t > 1500) ahead = { at, t: performance.now(), got: load(at, true).then(all => [at, all], e => [at, null, String(e)]) };
+  return ahead.got;
 }
 /** Moves the focus; what is open stays open. */
 function focusColumn(i) {
@@ -152,30 +158,46 @@ async function branch() {
     swap(v, old, [], it && pane(it));
     marks();
     bars();
-    if (it) end(v);
     return watched(v);
   }
   bars();
   marks();
   // The old column stays until the new one is read.
   v.leaving = old;
-  const c = await load(it.p).then(all => [it.p, all], e => [it.p, null, String(e)]);
+  const got = read(it.p), quick = await Promise.race([got, new Promise(r => setTimeout(r, 90))]);
+  ahead = null;
   if (v.token !== token || view !== v) return;
-  swap(v, old, [column(...c)]);
+  // A slow place opens at once and fills when it is read.
+  const c = quick ? column(...quick) : column(it.p);
+  c.wait = !quick;
+  swap(v, old, [c]);
   marks();
-  end(v);
   watched(v);
+  if (quick) return;
+  const full = column(...await got), i = v.columns.indexOf(c);
+  if (view !== v || i < 0) return;
+  c.files.gone();
+  full.el.style.width = c.el.style.width;
+  v.columns[i] = full;
+  c.el.replaceWith(full.el);
+  arrangeColumn(full);
+  run(full.el.firstElementChild, [{ opacity: 0 }, { opacity: 1 }], { duration: 200 });
+  if (v.col === i) { v.col = -1; focusColumn(i); }
+  marks();
 }
 /** What a file is, at the end of the row. */
 function pane(it) {
   const row = (k, x) => x && el("div", {}, el("span", {}, tr(k)), el("b", {}, x));
-  return { at: it.p, el: el("div", { class: "column pane" }, el("div", { class: "about" }, el("div", { class: "shown", ondblclick: () => openItem(it) }, thing(it, 176, true)), el("strong", {}, it.n), el("small", {}, [kinds[ext(it.n)], bytes(it.s)].filter(Boolean).join(" · ")), row("created", date(it.c)), row("modified", date(it.m)), el("button", { class: "gbtn", onclick: () => openItem(it) }, tr("open")))) };
+  const small = el("small"), say = () => { small.textContent = [kinds[ext(it.n)], bytes(it.s)].filter(Boolean).join(" · "); };
+  say();
+  if (!(ext(it.n) in kinds)) learnKinds([it]).then(say);
+  return { at: it.p, el: el("div", { class: "column pane" }, el("div", { class: "about" }, el("div", { class: "shown", ondblclick: () => openItem(it) }, thing(it, 176, true)), el("strong", {}, it.n), small, row("created", date(it.c)), row("modified", date(it.m)), el("button", { class: "gbtn", onclick: () => openItem(it) }, tr("open")))) };
 }
 async function refreshColumns(v, n) {
   const l = [...v.columns], got = await Promise.all(l.map(c => load(c.at).then(all => ({ all }), e => ({ error: String(e) }))));
   if (v !== view || n !== turn) return;
   if (got[0].error === "gone") return go(parentOf(l[0].at) ?? "home", -1, true);
-  l.forEach((c, i) => { if (got[i].all && c.files) c.all = got[i].all; });
+  l.forEach((c, i) => { if (got[i].all && c.files) c.wait = false, c.all = got[i].all; });
   const bad = l.findIndex((c, i) => got[i].error === "gone" && v.columns[i] === c);
   if (bad > 0) {
     if (v.col >= bad) focusColumn(bad - 1);

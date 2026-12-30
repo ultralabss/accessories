@@ -289,6 +289,40 @@ const tests = {
     await p.mouse.move(b.x + 4, b.y + 9); await p.mouse.down(); await p.mouse.move(b.x + 304, b.y + 9, { steps: 4 }); await p.mouse.up(); assert.equal(await f(), 300);
     assert.deepEqual(await p.evaluate(() => prefs.views), {});
   },
+  async "the whole field of a heading sorts"(p) {
+    await p.locator("#views button").nth(1).click(); await p.locator(".heads:not([hidden])").waitFor(); await p.waitForTimeout(400);
+    const how = () => p.evaluate(() => [look(view.at).by, look(view.at).down].join()), at = async (i, f, y) => { const b = await p.locator(".heads button").nth(i).boundingBox(); await p.mouse.move(b.x + b.width * f, b.y + y); };
+    await at(3, .1, 28); await p.mouse.down(); await p.evaluate(() => refresh()); await p.waitForTimeout(80); await p.mouse.up(); assert.equal(await how(), "size,true");
+    await at(2, .9, 2); await p.mouse.down(); await p.mouse.up(); assert.equal(await how(), "kind,false"); await p.mouse.down(); await p.mouse.up(); assert.equal(await how(), "kind,true");
+    await p.locator(".heads button").nth(1).focus(); await p.keyboard.press("Enter"); assert.equal(await how(), "modified,true");
+    // Down on one and up on another is no click.
+    await at(0, .7, 15); await p.mouse.down(); await at(2, .5, 15); await p.mouse.up(); assert.equal(await how(), "modified,true");
+  },
+  async "light answers a press where it was"(p) {
+    for (const s of ["#sort", "#find", "#views button"]) {
+      const b = await p.locator(s).first().boundingBox(); await p.mouse.move(b.x + 9, b.y + 12); await p.mouse.down();
+      assert.deepEqual(await p.evaluate(s => { const l = document.querySelectorAll(s + " .press"); return [l.length, l[0]?.style.getPropertyValue("--y")]; }, s), [1, "12px"]);
+      await p.mouse.up(); await p.waitForFunction(() => !document.querySelector(".press")); await p.keyboard.press("Escape");
+    }
+    await p.emulateMedia({ reducedMotion: "reduce" }); await p.mouse.down(); assert.equal(await p.locator(".press").count(), 0); await p.mouse.up();
+  },
+  async "a column opens at once, the row runs along"(p) {
+    await p.evaluate(() => go("C:\\")); await p.locator("#views button").nth(2).click(); await p.waitForFunction(() => view.columns); await p.waitForTimeout(400); await p.evaluate(() => widths.push(420, 420, 420, 420));
+    const row = (i, t) => p.locator(".column:not([inert])").nth(i).locator(".cell", { hasText: t }).first(), wide = () => p.evaluate(() => view.el.lastElementChild.offsetWidth);
+    await row(0, "Riot Games").click(); await p.waitForTimeout(450); const spot = await mid(row(1, "VALORANT"));
+    await p.evaluate(() => { window.seen = []; const f = () => { if (view.columns?.length === 3) seen.push([view.el.lastElementChild.offsetWidth, view.el.scrollWidth - view.el.clientWidth - view.el.scrollLeft]); if (seen.length < 40) requestAnimationFrame(f); }; f(); });
+    await p.mouse.click(spot.x, spot.y); await p.waitForFunction(() => seen.length === 40);
+    const seen = await p.evaluate(() => window.seen); assert.ok(seen.some(([w]) => w > 20 && w < 400), "it opens out"); assert.ok(seen.every(([, r]) => r < 3), "its edge stays in view: " + Math.max(...seen.map(s => s[1]))); assert.equal(await wide(), 420);
+    // The second click of a double click means what the first one did, wherever the row is by then.
+    const live = await mid(row(2, "live")); await p.evaluate(() => { window.gone = []; const g = go; go = (...a) => (gone.push(a[0]), g(...a)); });
+    await p.mouse.click(live.x, live.y); await p.waitForTimeout(190); await p.mouse.down({ clickCount: 2 }); await p.mouse.up({ clickCount: 2 });
+    assert.deepEqual(await p.evaluate(() => gone.map(a => a.split("\\").at(-1))), ["live"]);
+  },
+  async "a slow folder opens empty and fills"(p) {
+    await p.goto(p.url() + "&slow=700"); await p.waitForFunction(() => typeof view !== "undefined" && view?.drawn); await p.locator("#views button").nth(2).click(); await p.waitForFunction(() => view.columns); await p.waitForTimeout(400);
+    await cell(p, "Ultra Accessories").click(); await p.waitForTimeout(250); assert.deepEqual(await p.evaluate(() => [view.columns.length, !!view.columns[1]?.el.querySelector(".wait")]), [2, true]);
+    await cell(p, "v21").waitFor(); assert.equal(await p.locator(".wait").count(), 0); assert.equal(await p.evaluate(() => view.columns.length), 2);
+  },
   async "20 000 files stay quick"(p) {
     const ms = await p.evaluate(async () => { const t = performance.now(); await go("C:\\Big"); return performance.now() - t; });
     await cell(p, "file 0.txt").waitFor(); await p.evaluate(() => { view.files.box.scrollTop = 1e9; }); await cell(p, "file 19999.txt").waitFor();

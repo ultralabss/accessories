@@ -74,7 +74,8 @@ async function learnKinds(items) {
   if (new_.length) Object.assign(kinds, await backend.call("kinds", { exts: new_ }).catch(() => ({})));
 }
 const keyed = l => { for (const i of l) i.k = i.p; return l; };
-async function load(at) {
+/** `soon`: does not wait for the names of the kinds. */
+async function load(at, soon) {
   if (at === "home") return keyed(await backend.call("recents", { n: 6 }));
   if (at === "pc") return backend.call("pc");
   if (at === "recents") { const l = keyed(await backend.call("recents", { n: 200 })); await learnKinds(l); return l; }
@@ -82,7 +83,8 @@ async function load(at) {
   const [list, spots] = await Promise.all([backend.call("list", { path: at }), backend.call("places", { path: at }).catch(() => ({}))]);
   const l = keyed(list);
   places.set(viewKey(at), spots);
-  await learnKinds(l);
+  const named = learnKinds(l);
+  if (!soon) await named;
   return l;
 }
 

@@ -3,6 +3,8 @@
 // by itself; past its edge Windows takes over, so files can go to any program and come from there.
 
 let press = null;
+/** The last click in columns: the row runs on at once, so the second click of a double click can meet something else. */
+let once = null, twice = false;
 $("stage").addEventListener("pointerdown", e => {
   if (!view?.files || carry || e.target.closest(".heads, input")) return;
   const f = view.files, b = f.box, big = f.mode === "icons";
@@ -12,12 +14,16 @@ $("stage").addEventListener("pointerdown", e => {
   b.focus({ preventScroll: true });
   if (e.button === 1 && c?.it.d) { e.preventDefault(); return addTab(c.it.p); }
   if (e.button !== 0) return;
+  twice = !!once && once.cell !== c && e.timeStamp - once.t < 450 && Math.hypot(e.clientX - once.x, e.clientY - once.y) < 5;
+  if (twice) { const { it } = once; once = null; return void openItem(it); }
+  once = view.columns && c && !e.ctrlKey && !e.shiftKey ? { cell: c, it: c.it, x: e.clientX, y: e.clientY, t: e.timeStamp } : null;
   // The button is down: columns stay as they are until it is let go.
   press = {};
   if (c) {
     const i = view.items.indexOf(c.it), was = tab().sel.has(c.it.k);
     if (e.shiftKey) select(i, f.loose ? "add" : "range"); else if (e.ctrlKey) select(i, "toggle"); else if (!was) select(i);
     press = { x: e.clientX, y: e.clientY, cell: c, i, only: was && !e.ctrlKey && !e.shiftKey };
+    if (once && !was && c.it.d) read(c.it.p);
   } else {
     if (!e.ctrlKey && !e.shiftKey) none();
     const r = f.canvas.getBoundingClientRect();
@@ -57,7 +63,7 @@ for (const n of ["pointerup", "pointercancel"]) addEventListener(n, e => {
   press = null;
   if (view?.columns) branch();
 });
-$("stage").addEventListener("dblclick", e => { const c = e.target.closest(".cell"); if (c && !e.ctrlKey && !e.shiftKey) openItem(c.it); });
+$("stage").addEventListener("dblclick", e => { if (twice) return; const c = e.target.closest(".cell"); if (c && !e.ctrlKey && !e.shiftKey) openItem(c.it); });
 
 // Dragging
 

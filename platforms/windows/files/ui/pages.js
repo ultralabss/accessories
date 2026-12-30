@@ -49,6 +49,9 @@ const NAMED = { why: "sort", where: "folder" };
 class Files {
   constructor() {
     this.head = el("div", { class: "heads", role: "row" });
+    let down = null;
+    this.head.addEventListener("pointerdown", e => { down = e.button ? null : this.headAt(e.clientX); });
+    this.head.addEventListener("pointerup", e => { const b = down; down = null; if (b && b === this.headAt(e.clientX)) this.sort(b.dataset.by); });
     this.canvas = el("div", { class: "canvas" });
     this.box = el("div", { class: "files", tabindex: -1 }, this.head, this.canvas);
     this.cells = new Map();
@@ -71,17 +74,31 @@ class Files {
   heads() {
     this.head.hidden = this.mode !== "list" || this.narrow;
     this.box.classList.toggle("narrow", !!this.narrow);
-    const edge = el("i", { class: "edge", title: "",
-      onpointerdown: e => { e.stopPropagation(); edge.setPointerCapture(e.pointerId); edge.from = [e.clientX, this.cw - this.others]; },
-      onpointermove: e => { if (edge.from) { Files.wide = Math.max(160, Math.min(1200, edge.from[1] + e.clientX - edge.from[0])); this.place(); } },
-      onpointerup: () => { edge.from = null; },
-      onclick: e => e.stopPropagation(),
-      // Makes room for the longest name, or fits the window again.
-      ondblclick: e => { e.stopPropagation(); Files.wide = Files.wide ? 0 : this.longest(); this.place(); } });
-    this.head.replaceChildren(...["name", ...this.columns].map(c => el("button", {
-      style: `width:var(--c-${c})`, class: COLUMNS[c]?.right && "right", disabled: !!NAMED[c] || !this.by, "aria-sort": this.by === c ? (this.down ? "descending" : "ascending") : null,
-      onclick: () => sortBy(c, this.by === c ? !this.down : c === "modified" || c === "size"),
-    }, c === "why" ? "" : c === "where" ? tr("folder") : TEXT[c] ? tr(c) : c === "version" ? (sk() ? "Verzia" : "Version") : sk() ? "Vydavateľ" : "Publisher", this.by === c && icon("down"), c === "name" && edge)));
+    // The same buttons stay: a click is not lost when the folder is read again between down and up.
+    const key = sk() + this.columns.join();
+    if (this.named !== key) {
+      this.named = key;
+      const edge = el("i", { class: "edge", title: "",
+        onpointerdown: e => { e.stopPropagation(); edge.setPointerCapture(e.pointerId); edge.from = [e.clientX, this.cw - this.others]; },
+        onpointermove: e => { if (edge.from) { Files.wide = Math.max(160, Math.min(1200, edge.from[1] + e.clientX - edge.from[0])); this.place(); } },
+        onpointerup: () => { edge.from = null; },
+        onclick: e => e.stopPropagation(),
+        // Makes room for the longest name, or fits the window again.
+        ondblclick: e => { e.stopPropagation(); Files.wide = Files.wide ? 0 : this.longest(); this.place(); } });
+      this.head.replaceChildren(...["name", ...this.columns].map(c => el("button", { style: `width:var(--c-${c})`, class: COLUMNS[c]?.right && "right", "data-by": c, onclick: e => { if (!e.detail) this.sort(c); } },
+        c === "why" ? "" : c === "where" ? tr("folder") : TEXT[c] ? tr(c) : c === "version" ? (sk() ? "Verzia" : "Version") : sk() ? "Vydavateľ" : "Publisher", icon("down"), c === "name" && edge)));
+    }
+    for (const b of this.head.children) {
+      const c = b.dataset.by;
+      b.disabled = !!NAMED[c] || !this.by;
+      if (this.by === c) b.setAttribute("aria-sort", this.down ? "descending" : "ascending"); else b.removeAttribute("aria-sort");
+    }
+  }
+  sort(c) { sortBy(c, this.by === c ? !this.down : c === "modified" || c === "size"); }
+  /** The heading at a place, whatever of it lies there: its whole field counts, and so do the ends of the row. */
+  headAt(x) {
+    const l = [...this.head.children], b = l.find(b => x < b.getBoundingClientRect().right) ?? l.at(-1);
+    return b && !b.disabled ? b : null;
   }
   longest() {
     const g = Files.pen ??= el("canvas").getContext("2d");

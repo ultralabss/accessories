@@ -75,6 +75,12 @@ that stops half way.
 - Do not draw a part anew while it moves. Preferences saved by a window come back to it as an event if it listens through
   `getCurrentWindow().listen` (its kind is `Window`, not `WebviewWindow`); this had ended the movement of the sections.
 - A press shrinks to .94 to .97 and springs back.
+- Icon buttons, the search field and glass buttons also answer with light: it runs out from the pointer inside their shape and
+  fades (440 to 620 ms), and the glass swells by 3 px and settles. White in the dark look, the accent in the light one. Shared:
+  `glow` in `../files/ui/glass.js` with `.press` in `../files/ui/style.css`. It starts on `pointerdown`, never waits for the click.
+- What opens beside something starts at once and takes the scrolling with it: one clock for the width and the row (`grow` in
+  `../files/ui/columns.js`). Never first open, then wait, then scroll. Slow data come into the place that is already open.
+- The whole field of a heading, row or button is pressed, not its text, and it shows that under the pointer.
 - The hand cursor is over everything that can be clicked.
 - Pages that take a while are read ahead; waiting is shown only where it cannot be avoided.
 - `prefers-reduced-motion` turns all of it off.

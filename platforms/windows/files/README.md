@@ -40,6 +40,8 @@ The window is made in `../settings/src/main.rs`, which embeds `tauri.conf.json` 
 - Columns (`ui/columns.js`, Ctrl+3, offered beside the list) are saved on the place of the sidebar a folder lies in and hold
   for all below it. One column has the focus and is what `view.files`, `view.items` and `tab().at` mean; `tab().open` is the
   deepest open folder, `here()` the one the path shows. While the mouse button is down no column opens or closes.
+  A folder is read from the moment the button goes down and its column opens on release; after 90 ms without an answer it opens
+  empty. The row scrolls with it at once, so the second click of a double click may land elsewhere: `drag.js` keeps the first.
 - A click on a folder in the path waits 230 ms, because a double click there types the path instead.
 - Who holds it: all open handles of the system are read once and named (on a thread that is given up when a pipe does not
   answer), then loaded programs and libraries, then Windows is asked file by file, which also shows programs run as
