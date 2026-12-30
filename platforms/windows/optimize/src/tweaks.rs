@@ -248,7 +248,7 @@ pub const TWEAKS: &[Tweak] = &[
         machine(EDGE, "HideFirstRunExperience", 1),
     ]),
     // Running in the background
-    tweak("background", "widgets", true, Restart, 0, &[machine(r"SOFTWARE\Policies\Microsoft\Dsh", "AllowNewsAndInterests", 0)]),
+    tweak("background", "widgets", true, Restart, 22000, &[machine(r"SOFTWARE\Policies\Microsoft\Dsh", "AllowNewsAndInterests", 0)]),
     tweak("background", "edgebackground", true, Restart, 0, &[machine(EDGE, "StartupBoostEnabled", 0), machine(EDGE, "BackgroundModeEnabled", 0)]),
     tweak("background", "delivery", true, Restart, 0, &[machine(r"SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization", "DODownloadMode", 0)]),
     tweak("background", "maps", true, Restart, 0, &[
@@ -297,14 +297,15 @@ pub const TWEAKS: &[Tweak] = &[
         machine(r"SOFTWARE\Policies\Microsoft\Power\PowerSettings\f15576e8-98b7-4186-b944-eafa664402d9", "DCSettingIndex", 0),
     ]),
     // Look and control
-    tweak("comfort", "font", false, Restart, 0, &[Font]),
+    // Not for Windows 10: it has no Segoe UI Variable, and the change was made for the fonts of 11.
+    tweak("comfort", "font", false, Restart, 22000, &[Font]),
     tweak("comfort", "transparency", false, Now, 0, &[user(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "EnableTransparency", 0, Num(1))]),
     tweak("comfort", "animations", false, Restart, 0, &[
         text(Root::User, r"Control Panel\Desktop\WindowMetrics", "MinAnimate", "0", Text("1")),
         user(ADVANCED, "TaskbarAnimations", 0, Num(1)),
     ]),
     tweak("comfort", "extensions", false, Now, 0, &[user(ADVANCED, "HideFileExt", 0, Num(1))]),
-    tweak("comfort", "classicmenu", false, Restart, 0, &[
+    tweak("comfort", "classicmenu", false, Restart, 22000, &[
         text(Root::User, r"Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32", "", "", Unset),
         text(Root::User, r"Software\Classes\CLSID\{51668040-5e31-4023-bbe3-149163bd80f1}\InprocServer32", "", "", Unset),
     ]),

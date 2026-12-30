@@ -5,6 +5,7 @@ use windows::{
     core::{w, BOOL},
     Win32::{
         Foundation::*,
+        Globalization::GetUserDefaultUILanguage,
         UI::{Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
     },
 };
@@ -128,6 +129,25 @@ pub fn rename_device(name: &str) -> Result<(), String> {
 /// Nobody while signing in does not exist.
 pub fn account() -> Option<serde_json::Value> {
     ultra_drop::account::state().and_then(|a| serde_json::to_value(a).ok())
+
+/// Our windows are web pages. Windows 11 always has what shows them, a few computers with Windows 10 do not.
+/// Without it the user is asked to get it from Microsoft, instead of nothing happening.
+pub fn webview() -> bool {
+    if tauri::webview_version().is_ok() {
+        return true;
+    }
+    let sk = unsafe { GetUserDefaultUILanguage() } & 0x3ff == 0x1b;
+    let ask = if sk {
+        w!("Toto okno potrebuje Microsoft Edge WebView2, ktorý v tomto počítači chýba.\n\nOtvoriť stránku Microsoftu, kde sa dá stiahnuť? Po inštalácii otvor okno znova.")
+    } else {
+        w!("This window needs Microsoft Edge WebView2, which is missing on this computer.\n\nOpen Microsoft's page to download it? Open the window again after installing it.")
+    };
+    unsafe {
+        if MessageBoxW(None, ask, w!("Ultra Accessories"), MB_YESNO | MB_ICONINFORMATION | MB_SETFOREGROUND) == IDYES {
+            ShellExecuteW(None, w!("open"), w!("https://developer.microsoft.com/microsoft-edge/webview2/consumer/"), None, None, SW_SHOWNORMAL);
+        }
+    }
+    false
 }
 
 pub fn accent() -> Option<String> {

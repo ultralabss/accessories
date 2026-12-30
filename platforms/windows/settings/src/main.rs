@@ -40,7 +40,13 @@ fn main() {
         std::process::exit(code);
     }
     match std::env::args().nth(1).as_deref() {
-        Some("--settings") => settings::main(),
+        Some("--settings") => {
+            #[cfg(windows)]
+            if !os::webview() {
+                return;
+            }
+            settings::main()
+        }
         #[cfg(windows)]
         Some("--bar") => ultra_bar::main(&["--bar"], &std::env::args().skip(2).collect::<Vec<_>>()),
         #[cfg(windows)]
@@ -49,6 +55,8 @@ fn main() {
         Some("--desktop") => ultra_desktop::main(&["--desktop"], &std::env::args().skip(2).collect::<Vec<_>>()),
         #[cfg(windows)]
         Some("--search") => ultra_search::main(&std::env::args().skip(2).collect::<Vec<_>>()),
+        #[cfg(windows)]
+        Some("--files") if !os::webview() => {}
         #[cfg(windows)]
         Some("--files") => ultra_files::main(tauri::generate_context!("../files/tauri.conf.json"), &std::env::args().skip(2).collect::<Vec<_>>()),
         #[cfg(windows)]

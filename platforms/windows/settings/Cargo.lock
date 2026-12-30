@@ -3752,6 +3752,7 @@ dependencies = [
  "windows-core",
  "windows-future",
  "windows-numerics",
+ "windows-version",
  "winresource",
 ]
 
@@ -3802,6 +3803,7 @@ name = "ultra-frames"
 version = "0.1.0"
 dependencies = [
  "windows",
+ "windows-version",
  "winresource",
 ]
 
