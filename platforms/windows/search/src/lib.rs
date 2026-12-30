@@ -38,6 +38,8 @@ mod apps;
 #[allow(dead_code)]
 #[path = "../../bar/src/draw.rs"]
 mod draw;
+#[path = "../../ui/accent.rs"]
+mod accent;
 #[path = "../../ui/controls.rs"]
 mod controls;
 #[path = "../../ui/pointer.rs"]
@@ -1527,10 +1529,13 @@ impl App {
     }
 }
 
-/// The colour chosen in Windows, or its lighter shade when it would be lost on dark glass, as in
+/// The colour chosen in our settings or in Windows, there its lighter shade when it would be lost on dark glass, as in
 /// the bar.
 fn accent_color() -> Option<[u8; 3]> {
     use windows::UI::ViewManagement::{UIColorType, UISettings};
+    if let Some(c) = accent::chosen(&std::fs::read_to_string(data_dir().join("island.cfg")).unwrap_or_default()) {
+        return Some(c);
+    }
     let s = UISettings::new().ok()?;
     let get = |k| s.GetColorValue(k).ok().map(|c| [c.R, c.G, c.B]);
     let c = get(UIColorType::Accent)?;
