@@ -59,6 +59,7 @@ Kto funkciu dokončí alebo zmení, upraví tu jej riadok. Číslo verzie dopĺ�
 | Zvyšky po odinštalovaní (Uninstall leftovers) | Po odinštalovaní appky nájde priečinky, ktoré po nej ostali, a po potvrdení ich presunie do koša. | Prieskumník › Aplikácie | v38 | nie | len priečinky, nie registre |
 | Mapa disku (Disk map) | Celý disk ako dlaždice podľa veľkosti, takže hneď vidno, čo zaberá miesto. | Prieskumník › Tento počítač | v38 | nie | |
 | Aktualizovať všetky appky (Update all apps) | Ukáže, ktoré programy majú novú verziu, a aktualizuje ich naraz alebo po jednom. | Prieskumník › Aplikácie | v38 | nie | len programy, ktoré pozná winget, nie appky z Microsoft Store |
+| Ultra View (Picture and video viewer) | Obrázky aj videá otvoríš v jednom peknom okne, šípkami prejdeš celý priečinok a fotku otočíš bez straty kvality. | Obrázky a videá | pripravuje sa | nie | predvolenú appku si vo Windowse potvrdíš sám, HEIC a HEVC môžu chcieť doplnok od Microsoftu, AVI, WMV a MPG neotvára |
 | Ultra Drop (Ultra Drop) | Pošli súbory na iný počítač alebo telefón v tej istej Wi-Fi, šifrovane a bez cloudu. | Ultra Drop | v33 | nie | nie je to AirDrop, Mac a iPhone idú cez QR kód |
 | Rýchle vysypanie koša (Fast bin emptying) | Kôš s tisíckami súborov vysype naraz viacerými vláknami. | kôš v docku | v20 | nie | |
 
