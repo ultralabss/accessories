@@ -722,7 +722,7 @@ pub fn restore_app(package: &str) -> Res<bool> {
 
 #[path = "win_startup.rs"]
 mod startup;
-pub use startup::{elevated_startup, set_startup, startup};
+pub use startup::{about, elevated_startup, set_startup, startup};
 
 // Load
 

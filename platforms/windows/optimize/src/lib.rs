@@ -19,7 +19,7 @@ use sample as os;
 #[cfg(windows)]
 use win as os;
 
-pub use startup::Startup;
+pub use startup::{Entry, Startup};
 use engine::{changed, has, run, status, Change, Part, Status, Val};
 use tweaks::{After, APPS, TWEAKS};
 
@@ -201,6 +201,11 @@ pub fn rebuild_index() -> Result<(), String> {
 /// What starts with Windows and what loads the PC now. Takes over a second.
 pub fn startup() -> Result<Startup, String> {
     os::startup()
+}
+/// What a program says about itself, such as `FileDescription`.
+#[cfg(windows)]
+pub fn about(exe: &str, what: &str) -> Option<String> {
+    os::about(exe, what)
 }
 /// Lets programs start with Windows or not, as Task Manager does. Asks for administrator rights when one is not the user's own.
 pub fn set_startup(ids: &[String], on: bool) -> Result<(), String> {
