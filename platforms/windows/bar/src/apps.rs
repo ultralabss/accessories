@@ -40,12 +40,15 @@ fn explorer() -> String {
 fn is_explorer(what: &str) -> bool {
     what.rsplit('\\').next().is_some_and(|f| f.eq_ignore_ascii_case("explorer.exe"))
 }
-/// The part of our program a process runs, such as `--files`, empty without one. `None` for other programs.
-fn part(exe: &str, p: HANDLE) -> Option<String> {
-    let me = std::env::current_exe().ok()?;
-    if !me.to_string_lossy().trim_start_matches(r"\\?\").eq_ignore_ascii_case(exe) {
-        return None;
-    }
+/// Whether an exe is our program, in any version: a window opened by the one before stays open after an
+/// update, and later windows join it there, so its folder is not that of the dock.
+fn ours(exe: &str) -> bool {
+    let name = |p: &str| p.rsplit('\\').next().unwrap_or_default().to_lowercase();
+    let it = name(exe);
+    has_files() && (it.starts_with("ultraaccessories") && it.ends_with(".exe") || std::env::current_exe().is_ok_and(|me| name(&me.to_string_lossy()) == it))
+}
+/// The part of our program a process runs, such as `--files`, empty without one. `None` if Windows does not tell.
+fn part(p: HANDLE) -> Option<String> {
     #[link(name = "ntdll")]
     extern "system" {
         fn NtQueryInformationProcess(p: HANDLE, what: u32, to: *mut core::ffi::c_void, size: u32, got: *mut u32) -> i32;
@@ -252,9 +255,14 @@ fn identify(h: HWND) -> Ident {
             if QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(b.as_mut_ptr()), &mut n).is_ok() {
                 id.exe = String::from_utf16_lossy(&b[..n as usize]);
             }
-            if let Some(o) = part(&id.exe, p).filter(|_| has_files()).and_then(|a| own::of(&a)) {
+            if ours(&id.exe) {
+                let part = part(p);
                 let _ = CloseHandle(p);
-                return Ident::own(o.key);
+                // The program as a whole is no place in the dock: what has no name of its own belongs to the settings.
+                return Ident::own(part.as_deref().and_then(own::of).map_or_else(|| {
+                    crate::log(&format!("a window of ours without a name: {part:?}"));
+                    "settings"
+                }, |o| o.key));
             }
             let mut n = 512;
             // Wine, where the test build runs, does not have this function.
@@ -300,11 +308,13 @@ impl Apps {
             Err(_) => windows_pins(),
         };
         // Kept before our programs had names: the exe of some version, whichever part it was.
-        let me = std::env::current_exe().ok().and_then(|e| Some(e.file_name()?.to_string_lossy().to_lowercase())).filter(|_| has_files());
-        for a in list.iter_mut().filter(|a| a.id.aumid.is_none() && me.is_some() && a.id.exe.rsplit('\\').next().map(str::to_lowercase) == me) {
+        for a in list.iter_mut().filter(|a| a.own().is_none() && ours(&a.id.exe)) {
             a.id = Ident::own("settings");
             a.open = a.id.source();
+            a.name.clear();
         }
+        let mut seen: Vec<String> = vec![];
+        list.retain(|a| a.own().is_none_or(|o| !seen.contains(&o.key.to_string()) && { seen.push(o.key.into()); true }));
         stand_in(&mut list, OWN_FILES.load(Ordering::Relaxed));
         let a = Apps { list, known: Default::default() };
         a.save();
@@ -744,13 +754,13 @@ mod tests {
         assert_eq!(second(r"C:\a\Ultra.exe --settings").as_deref(), Some("--settings"));
         assert!(second(r#""C:\a b\Ultra.exe""#).is_none() && second("Ultra.exe").is_none());
         assert!(is_explorer("explorer.exe") && is_explorer(r"C:\Windows\Explorer.EXE") && !is_explorer(r"C:\x\myexplorer.exe"));
-        // This very process, started as the tests are.
-        let me = std::env::current_exe().unwrap().to_string_lossy().trim_start_matches(r"\\?\").to_string();
         // Wine does not tell the command line.
-        if let Some(p) = part(&me, unsafe { GetCurrentProcess() }) {
+        if let Some(p) = part(unsafe { GetCurrentProcess() }) {
             assert_eq!(p, std::env::args().nth(1).map_or(String::new(), |a| a.trim_matches('"').to_string()));
         }
-        assert!(part(r"C:\Windows\notepad.exe", unsafe { GetCurrentProcess() }).is_none());
+        // An older version in another folder is ours as well.
+        assert!(ours(r"C:\Users\a\Downloads\Ultra Accessories\v49\UltraAccessories.exe") && ours(r"D:\ultraaccessories (1).exe"));
+        assert!(!ours(r"C:\Windows\notepad.exe") && !ours(r"C:\UltraAccessories\other.exe") && !ours(""));
     }
 
     #[test]

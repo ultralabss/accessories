@@ -419,7 +419,7 @@ impl Flight {
             }
             room = room.saturating_sub(px.len());
             let h = (px.len() / 4 / w) as i32;
-            match Still::new(RECT { left: edge - w as i32 - 64, top: 0, right: edge - 64, bottom: h }, &px, still::UNSEEN) {
+            match Still::new(RECT { left: edge - w as i32 - 64, top: 0, right: edge - 64, bottom: h }, &px, still::KEPT) {
                 Ok(mut s) => {
                     s.strength(1.0);
                     s.show(HWND_BOTTOM);

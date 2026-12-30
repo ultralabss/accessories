@@ -7,13 +7,16 @@ use windows::{
     Win32::{Foundation::*, Graphics::Gdi::*, Storage::Xps::*, System::LibraryLoader::GetModuleHandleW, UI::WindowsAndMessaging::*},
 };
 
-/// Left out of the glass of the dock, as if it was not there.
+/// Left out of the glass of the dock, as if it was not there. The island (`../island`) does not hide for
+/// windows below one that is visible, so nothing else may have this name.
 pub const UNSEEN: PCWSTR = w!("UltraBarStill");
+/// Holds the picture of a window that is away, beside all monitors.
+pub const KEPT: PCWSTR = w!("UltraBarKept");
 /// Seen through the glass like any other window.
 pub const SEEN: PCWSTR = w!("UltraReveal");
 
 pub fn register_classes() -> Result<()> {
-    for name in [UNSEEN, SEEN] {
+    for name in [UNSEEN, KEPT, SEEN] {
         unsafe {
             RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(crate::plainproc), hInstance: GetModuleHandleW(None)?.into(), lpszClassName: name, hbrBackground: HBRUSH(GetStockObject(BLACK_BRUSH).0), ..Default::default() });
         }
