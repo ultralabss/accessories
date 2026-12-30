@@ -24,6 +24,7 @@ In `island.cfg`, shared with the other parts, default first. After a change, bro
 | Key | Values |
 | --- | --- |
 | `switch` | `1`, `0` (Alt+Tab of Windows) |
+| `switch_look` | `icons`, `previews` (a picture of the window used last, with the icon in its corner) |
 | `switch_windows` | `1`, `0` (Alt with the key above Tab goes through the windows of one program) |
 
 `style` and `lang` are the island's, `accent` is that of the settings.

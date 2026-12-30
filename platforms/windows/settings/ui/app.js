@@ -272,9 +272,14 @@ const PAGES = {
   switcher: {
     color: "#34c759",
     icon: '<rect x="1.8" y="4.4" width="7.4" height="7.4" rx="2.2"/><path d="M11.4 5h.6c1.2 0 2.2 1 2.2 2.2v1.8c0 1.2-1 2.2-2.2 2.2h-.6"/>',
-    finds: ["switch_on", "switch_windows"],
+    finds: ["switch_on", "switch_look", "switch_windows"],
     intro: true,
-    body: () => [card(flag("switch", "switch_on", "switch_onNote"), val("switch") === "1" ? flag("switch_windows", "switch_windows", "switch_windowsNote") : null)],
+    body: () => [
+      card(flag("switch", "switch_on", "switch_onNote"),
+        ...(val("switch") === "1" ? [
+          row("switch_look", tr("switch_look"), tr("switch_lookNote"), segments("switch_look", tr("switch_look"), [["icons", tr("switchIcons")], ["previews", tr("switchPreviews")]])),
+          flag("switch_windows", "switch_windows", "switch_windowsNote")] : [])),
+    ],
   },
   find: {
     color: "#ff375f",
