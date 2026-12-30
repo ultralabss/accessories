@@ -29,9 +29,10 @@ Kto funkciu dokončí alebo zmení, upraví tu jej riadok. Číslo verzie dopĺ�
 | Upozornenia na ikonkách (Icon badges) | Počet neprečítaných správ priamo na ikonke. | dock | v25 | nie | niektoré programy číslo neprezradia |
 | Plocha jedným klikom (Desktop in one click) | Klik vedľa docku odprace všetky okná, ďalší ich vráti. | dock | v7 | nie | |
 | Ovládacie centrum (Control center) | Wi-Fi, Bluetooth, zvuk a jas pokope v tekutom skle. | horná lišta, Win + A | v7 | nie | |
+| Plocha jedným klikom (Desktop with one click) | Klikneš na prázdnu plochu a okná odletia do strán, ďalší klik ich vráti. | plocha, vedľa docku | v44 | nie | |
 | Hlasitosť a výstup pre každú appku (Volume and output per app) | Každá hrajúca appka má vlastný posuvník a vyberieš, či hrá do slúchadiel alebo do reproduktorov. | ovládacie centrum › Zvuk | v38 | nie | |
-| Nezaspať (Keep awake) | Jedna dlaždica a počítač ani monitor nezaspí. | ovládacie centrum | v38 | nie | platí, len kým appka beží |
-| Správca úloh po ruke (Task Manager at hand) | Otvoríš ho pravým klikom na dock alebo dlaždicou. | dock, ovládacie centrum | v38 | nie | zatiaľ otvára ten z Windowsu |
+| Nezaspať (Keep awake) | Jedna dlaždica a počítač ani monitor nezaspí, aj len na čas od 15 minút po 8 hodín. | ovládacie centrum | v38 | nie | platí, len kým appka beží |
+| Správca úloh po ruke (Task Manager at hand) | Otvoríš ho pravým klikom na dock alebo dlaždicou. | dock, ovládacie centrum | v38 | nie | |
 | Správca úloh (Task Manager) | Vidíš, čo beží a čo počítač práve spomaľuje, a jedným klikom to ukončíš, aj programy s právami správcu. | pravý klik na dock | v39 | nie | Ctrl + Shift + Esc otvorí ten z Windowsu, sieť pre každý program chce práva správcu |
 | Ponuka appky hore (App menu) | Ponuky appky vľavo hore ako na Macu. | horná lišta | v22 | nie | nie každá appka svoju ponuku prezradí |
 | Menu hodín (Clock panel) | Oznámenia, hodiny a kalendár na jednom mieste. | klik na dátum | v24 | nie | |
