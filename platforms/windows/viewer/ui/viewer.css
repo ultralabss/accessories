@@ -1,9 +1,14 @@
 /* On top of the style of the file manager, which has the colours, menus, questions and window buttons. */
-:root { background: #141416; }
-body { display: block; background: #141416; }
+/* Colours are those of the file manager, light or dark. A video and the full screen are always dark (viewer.js, dress). */
+:root { --room: #ececee; --ink: 29,29,31; }
+:root[data-theme=dark] { --room: #141416; --ink: 255,255,255; }
+:root:not([data-theme=dark]) { --glass: linear-gradient(135deg, rgba(255,255,255,.84), rgba(255,255,255,.66) 45%, rgba(255,255,255,.78)); }
+:root { background: var(--room); }
+body { display: block; background: var(--room); }
 button { color: inherit; }
-#light { position: fixed; inset: 0; overflow: hidden; background: #141416; }
-#light i { position: absolute; inset: -90px; background: center / cover no-repeat; filter: blur(56px) saturate(1.5) brightness(.42); }
+#light { position: fixed; inset: 0; overflow: hidden; background: var(--room); }
+#light i { position: absolute; inset: -90px; background: center / cover no-repeat; filter: blur(56px) saturate(1.5) brightness(1.12); opacity: .5; }
+:root[data-theme=dark] #light i { filter: blur(56px) saturate(1.5) brightness(.42); opacity: 1; }
 #view { position: fixed; inset: 0; overflow: hidden; outline: none; display: block; background: none; }
 :root[data-video] #view, :root[data-full] #view { background: #000; }
 :root[data-full]:not([data-video]) #view { background: rgba(0,0,0,.72); }
@@ -12,20 +17,21 @@ button { color: inherit; }
 .shot { position: absolute; inset: 0; }
 .it { position: absolute; left: 50%; top: 50%; max-width: none; transform-origin: 50% 50%; }
 .it[data-near]:not([data-vector]) { image-rendering: pixelated; }
-#view::after { content: ""; position: absolute; left: 50%; top: 50%; width: 30px; height: 30px; margin: -15px; border-radius: 50%; border: 3px solid rgba(255,255,255,.16); border-top-color: #fff; opacity: 0; transition: opacity .2s; pointer-events: none; }
+#view::after { content: ""; position: absolute; left: 50%; top: 50%; width: 30px; height: 30px; margin: -15px; border-radius: 50%; border: 3px solid rgba(var(--ink),.16); border-top-color: rgb(var(--ink)); opacity: 0; transition: opacity .2s; pointer-events: none; }
 #view[data-wait]::after { opacity: 1; animation: turn .8s linear infinite; }
 
 /* Head of the window */
 #top { position: fixed; z-index: 6; left: 0; right: 0; top: 0; height: 54px; display: flex; align-items: center; gap: 12px; padding: 0 12px; background: linear-gradient(rgba(0,0,0,.46), rgba(0,0,0,.2) 55%, transparent); }
 #top::after { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 22px; pointer-events: none; }
-#top #lights { margin: 0 0 0 2px; align-self: center; display: flex; }
+#top #lights { flex-direction: row; margin: 0 0 0 2px; align-self: center; display: flex; z-index: 1; }
 :root[data-lights=right] #lights { order: 3; flex-direction: row-reverse; }
-:root[data-lights=right] #tools { order: 2; }
+:root[data-lights=right] #tools { order: 0; margin: 0 auto 0 0; }
 :root[data-full] #lights { visibility: hidden; }
-#title { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; line-height: 1.25; color: #fff; text-shadow: 0 1px 4px rgba(0,0,0,.6); }
+#title { position: absolute; left: 104px; right: 104px; top: 0; height: 54px; justify-content: center; display: flex; flex-direction: column; align-items: center; line-height: 1.25; color: #fff; text-shadow: 0 1px 4px rgba(0,0,0,.6); }
+#title:hover, #title * { cursor: default; }
 #title strong { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; font-weight: 640; }
 #title small { font-size: 11px; opacity: .75; font-variant-numeric: tabular-nums; }
-#tools { display: flex; gap: 8px; }
+#tools { display: flex; gap: 8px; margin-left: auto; z-index: 1; }
 #tools button { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 16px; transition: transform .34s cubic-bezier(.3,1.7,.5,1); }
 #tools button:active, .side:active, .tool:active { transform: scale(.88); transition-duration: .08s; }
 #tools button[data-on] { color: var(--on); background: var(--accent); }
@@ -46,13 +52,13 @@ button { color: inherit; }
 /* Buttons at the bottom */
 #low { position: fixed; z-index: 5; left: 14px; right: 14px; bottom: 14px; display: flex; flex-direction: column; align-items: center; pointer-events: none; }
 #low > * { pointer-events: auto; }
-#bar { max-width: 100%; height: 44px; display: flex; align-items: center; gap: 2px; padding: 0 6px; border-radius: 22px; overflow: hidden; color: #fff; }
+#bar { max-width: 100%; height: 44px; display: flex; align-items: center; gap: 2px; padding: 0 6px; border-radius: 22px; overflow: hidden; }
 :root[data-video] #bar { width: min(860px, 100%); padding: 0 8px; }
-#bar hr { width: 1px; height: 18px; margin: 0 5px; border: 0; background: rgba(255,255,255,.18); }
+#bar hr { width: 1px; height: 18px; margin: 0 5px; border: 0; background: rgba(var(--ink),.18); }
 .tool { flex: none; width: 34px; height: 34px; display: grid; place-items: center; border-radius: 17px; transition: background .15s, transform .34s cubic-bezier(.3,1.7,.5,1); }
-.tool:hover, .tool[data-open] { background: rgba(255,255,255,.14); }
+.tool:hover, .tool[data-open] { background: rgba(var(--ink),.12); }
 .tool[hidden] { display: none; }
-.tool[data-on] { background: rgba(255,255,255,.2); box-shadow: inset 0 0 0 .6px rgba(255,255,255,.25); }
+.tool[data-on] { background: rgba(var(--ink),.16); }
 .tool .i { width: 17px; height: 17px; }
 .tool.main .i { width: 21px; height: 21px; }
 .tool.main .i { fill: currentColor; stroke-width: 1.4; }
@@ -65,9 +71,9 @@ button { color: inherit; }
 
 /* Sliders */
 .slide { --p: 0; position: relative; flex: 1; min-width: 60px; height: 34px; margin: 0 8px; cursor: pointer; touch-action: none; outline-offset: -4px; border-radius: 12px; }
-.slide i { position: absolute; left: 0; right: 0; top: 50%; height: 5px; margin-top: -2.5px; border-radius: 3px; background: rgba(255,255,255,.2); transition: height .2s, margin .2s; }
+.slide i { position: absolute; left: 0; right: 0; top: 50%; height: 5px; margin-top: -2.5px; border-radius: 3px; background: rgba(var(--ink),.2); transition: height .2s, margin .2s; }
 .slide .part { right: auto; width: calc(var(--b, 0) * 100%); }
-.slide .full { right: auto; width: calc(var(--p) * 100%); background: #fff; }
+.slide .full { right: auto; width: calc(var(--p) * 100%); background: rgb(var(--ink)); }
 .slide.time .full { background: var(--accent); }
 .slide:hover i, .slide[data-held] i { height: 7px; margin-top: -3.5px; }
 .slide b { position: absolute; left: calc(var(--p) * 100%); top: 50%; width: 20px; height: 14px; margin: -7px 0 0 -10px; border-radius: 8px; background: linear-gradient(#fff, #f4f4f7); box-shadow: 0 0 0 .5px rgba(0,0,0,.12), 0 1px 4px rgba(0,0,0,.35); transition: transform .34s cubic-bezier(.3,1.5,.5,1), background .2s, box-shadow .2s; }
@@ -88,8 +94,8 @@ button { color: inherit; }
 :root[data-strip]:not([data-rest]) #words { transform: translateY(-122px); }
 
 /* Small pictures */
-#strip { position: relative; width: 100%; height: 0; display: flex; gap: 6px; padding: 0 calc(50% - 32px); overflow: auto hidden; scrollbar-width: none; opacity: 0; visibility: hidden; transition: height .36s cubic-bezier(.45,0,.1,1), opacity .26s, visibility 0s .36s; mask: linear-gradient(90deg, transparent, #000 60px, #000 calc(100% - 60px), transparent); }
-:root[data-strip] #strip { height: 76px; opacity: 1; visibility: visible; transition: height .36s cubic-bezier(.45,0,.1,1), opacity .3s .06s; }
+#strip { position: relative; width: 100%; height: 0; display: flex; gap: 6px; padding: 0 calc(50% - 32px) 4px; overflow: auto hidden; scrollbar-width: none; opacity: 0; visibility: hidden; transition: height .36s cubic-bezier(.45,0,.1,1), opacity .26s, visibility 0s .36s; mask: linear-gradient(90deg, transparent, #000 60px, #000 calc(100% - 60px), transparent); }
+:root[data-strip] #strip { height: 78px; opacity: 1; visibility: visible; transition: height .36s cubic-bezier(.45,0,.1,1), opacity .3s .06s; }
 #strip button { position: relative; flex: none; align-self: flex-end; width: 46px; height: 56px; border-radius: 9px; overflow: hidden; background: rgba(255,255,255,.12); box-shadow: 0 2px 8px rgba(0,0,0,.35); opacity: .72; transition: width .34s cubic-bezier(.3,1.25,.45,1), opacity .2s, box-shadow .2s, margin .34s cubic-bezier(.3,1.25,.45,1); }
 #strip button:hover { opacity: 1; }
 #strip [aria-selected] { width: 64px; margin: 0 6px; opacity: 1; box-shadow: 0 0 0 2px #fff, 0 3px 12px rgba(0,0,0,.5); }
@@ -101,7 +107,7 @@ button { color: inherit; }
 :root[data-info] #info { opacity: 1; transform: none; visibility: visible; transition: opacity .3s, transform .42s cubic-bezier(.3,1.2,.4,1); }
 :root[data-info] #next { right: 298px; }
 #info strong { display: block; font-size: 14px; font-weight: 650; overflow-wrap: anywhere; user-select: text; }
-#info section { margin-top: 10px; padding-top: 4px; border-top: 1px solid rgba(255,255,255,.12); }
+#info section { margin-top: 10px; padding-top: 4px; border-top: 1px solid rgba(var(--ink),.12); }
 #info section > div { display: flex; justify-content: space-between; gap: 14px; padding: 5px 0; font-size: 12px; }
 #info span { flex: none; opacity: .66; }
 #info b { min-width: 0; text-align: right; font-weight: 540; overflow-wrap: anywhere; user-select: text; }
@@ -111,10 +117,14 @@ button { color: inherit; }
 #toast, #work { left: 50%; }
 #toast { bottom: 74px; }
 :root[data-strip] #toast { bottom: 150px; }
-.wrong { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 60px 40px; text-align: center; color: #f0f0f2; }
+.wrong { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 60px 40px; text-align: center; color: var(--text); }
 .wrong > .i { width: 52px; height: 52px; margin-bottom: 8px; stroke-width: 1.1; opacity: .6; }
 .wrong strong { font-size: 17px; font-weight: 660; letter-spacing: -.015em; }
 .wrong p { max-width: 380px; margin: 0; opacity: .72; line-height: 1.45; }
 .wrong .buttons { display: flex; gap: 8px; margin-top: 14px; }
 .wrong .gbtn { height: 34px; padding: 0 18px; border-radius: 17px; }
 @media (max-width: 640px) { :root[data-info] #next { right: 14px; opacity: 0; } }
+
+/* Nothing dark behind the title: written as in other windows of the light look */
+:root:not([data-theme=dark])[data-bad] #top { background: none; }
+:root:not([data-theme=dark])[data-bad] #title { color: var(--text); text-shadow: none; }

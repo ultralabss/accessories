@@ -363,16 +363,13 @@ fn show(app: &AppHandle, at: String) -> Res<()> {
     Ok(())
 }
 
-/// Whether the viewer is switched on in our settings.
-pub fn on() -> bool {
-    values().get("viewer").is_none_or(|v| v != "0")
-}
-
 /// `args`: the path of a picture or video. Opens the first or one more window. `context` is made only when it is needed.
 pub fn main(context: impl FnOnce() -> Option<tauri::Context>, args: &[String]) {
     let Some(first) = args.first().cloned() else { return };
     // Switched off, or a file of a type we do not know: whatever opened it before opens it now.
-    let context = (on() && model::kind(&first).is_some()).then(context).flatten();
+    let context = (crate::on() && model::kind(&first).is_some()).then(context).flatten();
+    // A window of a process that already runs may come to the front.
+    let _ = unsafe { AllowSetForegroundWindow(u32::MAX) };
     let Some(context) = context else {
         if let Err(e) = defaults::hand_on(&first) {
             eprintln!("open: {e}");

@@ -349,6 +349,9 @@ pub fn open(what: &str) {
     if is_explorer(what) && OWN_FILES.load(Ordering::Relaxed) {
         return files("home");
     }
+    if crate::viewer::view(what) {
+        return;
+    }
     run(what);
 }
 /// A folder, in our file manager or the Explorer.

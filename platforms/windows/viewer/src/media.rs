@@ -64,11 +64,12 @@ pub fn answer(q: &Request<Vec<u8>>) -> Response<Vec<u8>> {
 unsafe fn side_up(f: &IWICBitmapFrameDecode) -> u16 {
     unsafe {
         let Ok(q) = f.GetMetadataQueryReader() else { return 1 };
-        let mut v = PROPVARIANT::default();
-        if q.GetMetadataByName(w!("System.Photo.Orientation"), &mut v).is_err() {
-            return 1;
-        }
-        u16::try_from(&v).ok().filter(|o| (1..=8).contains(o)).unwrap_or(1)
+        // The second is where a TIFF keeps it, for decoders that do not know the name.
+        [w!("System.Photo.Orientation"), w!("/ifd/{ushort=274}")].into_iter().find_map(|name| {
+            let mut v = PROPVARIANT::default();
+            q.GetMetadataByName(name, &mut v).ok()?;
+            u16::try_from(&v).ok().filter(|o| (1..=8).contains(o))
+        }).unwrap_or(1)
     }
 }
 /// Width and height of the small picture that Explorer shows.
@@ -108,16 +109,12 @@ pub fn jpeg(path: &str) -> Result<Vec<u8>> {
         }
         let c = f.CreateFormatConverter()?;
         c.Initialize(&pic, &GUID_WICPixelFormat24bppBGR, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)?;
-        // Turning asks for the pixels in an order no decoder likes, so they lie in memory first.
-        pic = f.CreateBitmapFromSource(&c, WICBitmapCacheOnLoad)?.cast()?;
-        // Turned first and then mirrored
-        let t = [0, 0, 8, 2, 16, 9, 1, 11, 3][o as usize];
-        if t != 0 {
-            let r = f.CreateBitmapFlipRotator()?;
-            r.Initialize(&pic, WICBitmapTransformOptions(t))?;
-            pic = r.cast()?;
-        }
-        pic.GetSize(&mut w, &mut h)?;
+        c.GetSize(&mut w, &mut h)?;
+        let mut px = vec![0u8; (w * 3 * h) as usize];
+        c.CopyPixels(std::ptr::null(), w * 3, &mut px)?;
+        (px, w, h) = model::upright(px, w, h, o);
+        let pic = f.CreateBitmapFromMemory(w, h, &GUID_WICPixelFormat24bppBGR, w * 3, &px)?;
+        drop(px);
         let out = SHCreateMemStream(None).ok_or(E_FAIL)?;
         let e = f.CreateEncoder(&GUID_ContainerFormatJpeg, std::ptr::null())?;
         e.Initialize(&out, WICBitmapEncoderNoCache)?;

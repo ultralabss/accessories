@@ -320,3 +320,8 @@ input[type=range]:active::-webkit-slider-thumb { transform: scale(1.42); backgro
 ::-webkit-scrollbar-thumb { border: 3.5px solid transparent; border-radius: 6px; background: var(--track) content-box; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 @media (forced-colors: active) { .sw, .seg button, .tile, .swatch, #nav button { border: 1px solid; } [aria-checked=true], [aria-current] { forced-color-adjust: none; background: Highlight !important; color: HighlightText !important; } }
+
+/* Types of files, lit where they are ours */
+.row.chips { flex-wrap: wrap; justify-content: flex-start; gap: 6px; height: auto; padding-top: 10px; padding-bottom: 12px; }
+.chip { padding: 3px 9px; border-radius: 11px; font-size: 11px; font-weight: 600; background: color-mix(in srgb, var(--text) 8%, transparent); color: var(--dim); transition: background .3s, color .3s; }
+.chip.on { background: color-mix(in srgb, var(--accent) 24%, transparent); color: var(--text); }

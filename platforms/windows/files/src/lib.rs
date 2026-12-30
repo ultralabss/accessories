@@ -16,6 +16,9 @@ pub mod shell;
 #[cfg(windows)]
 mod updates;
 #[cfg(windows)]
+#[path = "../../viewer/src/types.rs"]
+mod viewer;
+#[cfg(windows)]
 mod window;
 #[cfg(windows)]
 pub use window::main;

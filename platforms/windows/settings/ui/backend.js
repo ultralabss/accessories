@@ -12,7 +12,7 @@ const backend = (() => {
     };
   }
   const q = new URLSearchParams(location.search);
-  const s = { values: {}, setup: q.has("new"), version: "0.1.0", running: true, autostart: false, headset: { state: "unsupported", name: "Sample Wireless Headset", level: "", charging: "0" }, glass: false, windows_accent: "#0078d4", device: "Sample PC", account: null };
+  const s = { values: {}, setup: q.has("new"), version: "0.1.0", running: true, autostart: false, headset: { state: "unsupported", name: "Sample Wireless Headset", level: "", charging: "0" }, glass: false, windows_accent: "#0078d4", device: "Sample PC", account: null, viewer_types: ["jpg", "jpeg", "png", "webp", "gif", "heic", "bmp", "mp4", "mov", "mkv", "webm"].map((ext, i) => ({ ext, video: i > 6, ours: i < 3 })) };
   const calls = {
     state: () => structuredClone(s),
     set: a => { for (const [k, v] of a.values) s.values[k] = v; },
@@ -27,6 +27,7 @@ const backend = (() => {
     open_data() {},
     open_files() {},
     open_drop() {},
+    viewer_ask: () => { s.viewer_types.forEach(t => { t.ours = true; }); },
     rename_device: a => { s.device = a.name.trim(); },
     look() {},
   };

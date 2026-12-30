@@ -2,57 +2,7 @@
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, fs, io, path::Path};
 
-#[derive(Clone, Copy, PartialEq, Debug, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Kind {
-    Picture,
-    Video,
-}
-/// A type of file the viewer opens.
-pub struct Type {
-    pub ext: &'static str,
-    pub kind: Kind,
-    /// Counted among the defaults; the rest are only offered in "Open with".
-    pub main: bool,
-    /// What the page gets. Empty where the page cannot show it and Windows has to read it.
-    pub mime: &'static str,
-}
-const fn t(ext: &'static str, kind: Kind, main: bool, mime: &'static str) -> Type {
-    Type { ext, kind, main, mime }
-}
-use Kind::*;
-pub const TYPES: &[Type] = &[
-    t("jpg", Picture, true, "image/jpeg"),
-    t("jpeg", Picture, true, "image/jpeg"),
-    t("png", Picture, true, "image/png"),
-    t("webp", Picture, true, "image/webp"),
-    t("gif", Picture, true, "image/gif"),
-    t("heic", Picture, true, ""),
-    t("bmp", Picture, true, "image/bmp"),
-    t("jfif", Picture, false, "image/jpeg"),
-    t("avif", Picture, false, "image/avif"),
-    t("svg", Picture, false, "image/svg+xml"),
-    t("ico", Picture, false, "image/x-icon"),
-    t("heif", Picture, false, ""),
-    t("tif", Picture, false, ""),
-    t("tiff", Picture, false, ""),
-    t("jxl", Picture, false, ""),
-    t("dng", Picture, false, ""),
-    t("cr2", Picture, false, ""),
-    t("cr3", Picture, false, ""),
-    t("nef", Picture, false, ""),
-    t("arw", Picture, false, ""),
-    t("mp4", Video, true, "video/mp4"),
-    t("mov", Video, true, "video/mp4"),
-    t("mkv", Video, true, "video/x-matroska"),
-    t("webm", Video, true, "video/webm"),
-    t("m4v", Video, false, "video/mp4"),
-    t("ogv", Video, false, "video/ogg"),
-];
-pub fn kind(path: &str) -> Option<&'static Type> {
-    let (stem, ext) = path.rsplit(['\\', '/']).next()?.rsplit_once('.')?;
-    TYPES.iter().find(|t| !stem.is_empty() && t.ext.eq_ignore_ascii_case(ext))
-}
+pub use crate::types::{kind, Kind, TYPES};
 
 /// Undoes `encodeURIComponent`.
 pub fn decode(s: &str) -> String {
@@ -171,6 +121,32 @@ pub fn turn(b: &[u8], quarters: u32) -> Option<Turn> {
     Some(Turn::Insert(after, p))
 }
 
+/// Pixels of three bytes with the right side up, where `o` is the note of the camera, and their new width and height.
+pub fn upright(px: Vec<u8>, w: u32, h: u32, o: u16) -> (Vec<u8>, u32, u32) {
+    let (wide, high) = (w as usize, h as usize);
+    let (nw, nh) = if o >= 5 { (high, wide) } else { (wide, high) };
+    if !(2..=8).contains(&o) || px.len() < wide * high * 3 {
+        return (px, w, h);
+    }
+    let mut out = vec![0u8; px.len()];
+    for (y, row) in out.chunks_exact_mut(nw * 3).enumerate().take(nh) {
+        for (x, p) in row.chunks_exact_mut(3).enumerate() {
+            let (sx, sy) = match o {
+                2 => (wide - 1 - x, y),
+                3 => (wide - 1 - x, high - 1 - y),
+                4 => (x, high - 1 - y),
+                5 => (y, x),
+                6 => (y, high - 1 - x),
+                7 => (wide - 1 - y, high - 1 - x),
+                _ => (wide - 1 - y, x),
+            };
+            let i = (sy * wide + sx) * 3;
+            p.copy_from_slice(&px[i..i + 3]);
+        }
+    }
+    (out, nw as u32, nh as u32)
+}
+
 // What is remembered
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -233,6 +209,7 @@ pub fn order(files_json: &[u8], dir: &str, downloads: &str, pictures: &str) -> (
 #[cfg(test)]
 mod tests {
     use super::*;
+    use Kind::*;
 
     #[test]
     fn types() {
@@ -295,6 +272,24 @@ mod tests {
         b.extend(b"Exif\0\0II*\0\x08\0\0\0\0\0");
         b.extend([0; 4]);
         assert_eq!(turn(&b, 1), None);
+    }
+    #[test]
+    fn right_side_up() {
+        // 1 2 3
+        // 4 5 6
+        let px: Vec<u8> = (1..=6).flat_map(|n| [n; 3]).collect();
+        let look = |o| {
+            let (p, w, h) = upright(px.clone(), 3, 2, o);
+            (p.chunks(3).map(|c| c[0]).collect::<Vec<_>>(), w, h)
+        };
+        assert_eq!(look(1), (vec![1, 2, 3, 4, 5, 6], 3, 2));
+        assert_eq!(look(2), (vec![3, 2, 1, 6, 5, 4], 3, 2));
+        assert_eq!(look(3), (vec![6, 5, 4, 3, 2, 1], 3, 2));
+        assert_eq!(look(4), (vec![4, 5, 6, 1, 2, 3], 3, 2));
+        assert_eq!(look(5), (vec![1, 4, 2, 5, 3, 6], 2, 3));
+        assert_eq!(look(6), (vec![4, 1, 5, 2, 6, 3], 2, 3));
+        assert_eq!(look(7), (vec![6, 3, 5, 2, 4, 1], 2, 3));
+        assert_eq!(look(8), (vec![3, 6, 2, 5, 1, 4], 2, 3));
     }
     #[test]
     fn places_in_videos() {

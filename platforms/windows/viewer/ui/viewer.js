@@ -105,6 +105,8 @@ async function open(n, way = 0, quick = false) {
   if (!open.first) { open.first = true; await backend.call("fit", bad ? { w: 620, h: 420 } : { w, h }).catch(() => {}); }
   shot.lay?.fit(true);
   if (!quick) run(box, way ? [{ opacity: 0, transform: `translateX(${way * 30}px)` }, { opacity: 1, transform: "none" }] : [{ opacity: 0, transform: "scale(.96)" }, { opacity: 1, transform: "none" }], { duration: way ? 260 : 340, easing: "cubic-bezier(.2, .8, .3, 1)" });
+  theme();
+  document.documentElement.toggleAttribute("data-bad", bad);
   glow(i, bad);
   tools();
   mark();
@@ -328,6 +330,7 @@ async function setFull(on) {
   if (!on) endSlides();
   full = on;
   document.documentElement.toggleAttribute("data-full", on);
+  theme();
   try { await backend.full(on); } catch (e) { fail(e); }
   const b = $("wide");
   if (b) { swapIcon(b, on ? "small" : "full"); b.title = tr(on ? "small" : "full"); }
@@ -425,12 +428,19 @@ addEventListener("mousedown", e => e.button && e.button !== 2 && e.preventDefaul
 
 // Start
 
+const systemDark = matchMedia("(prefers-color-scheme: dark)");
+/** Light or dark as our other windows; films and the whole monitor are dark in any case. */
+function theme() {
+  const t = S.values.settings_theme ?? "auto";
+  document.documentElement.dataset.theme = full || it()?.video || (t === "auto" ? systemDark.matches : t === "dark") ? "dark" : "light";
+}
+systemDark.addEventListener("change", theme);
 const ACCENTS = { blue: "#3478f6", purple: "#9a55a3", pink: "#e55a9c", red: "#ec5f5d", orange: "#e8883a", yellow: "#f6c844", green: "#6fb24c", gray: "#8c8c8c" };
-/** Colours as in the file manager. The room around pictures is always dark. */
+/** Colours as in the file manager. */
 function dress() {
   const r = document.documentElement, rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)), vivid = h => Math.max(...rgb(h)) - Math.min(...rgb(h)) >= .14 * 255;
   r.lang = lang();
-  r.dataset.theme = "dark";
+  theme();
   const a = ACCENTS[S.values.accent] ?? (S.accent && vivid(S.accent) ? S.accent : ACCENTS.blue), [x, g, b] = rgb(a);
   r.style.setProperty("--accent", a);
   r.style.setProperty("--on", .299 * x + .587 * g + .114 * b > .7 * 255 ? "#1d1d1f" : "#fff");

@@ -14,7 +14,7 @@ use windows::{
         UI::{Shell::*, WindowsAndMessaging::*},
     },
 };
-use windows_registry::CURRENT_USER;
+use windows_registry::{CLASSES_ROOT, CURRENT_USER};
 
 pub const NAME: &str = "Ultra View";
 const OURS: &str = "UltraAccessories.";
@@ -30,9 +30,13 @@ fn now(ext: &str) -> Option<String> {
     let mut b = [0u16; 260];
     let mut n = b.len() as u32;
     let e = HSTRING::from(format!(".{ext}"));
-    unsafe { AssocQueryStringW(ASSOCF_NONE, ASSOCSTR_PROGID, &e, None, Some(windows::core::PWSTR(b.as_mut_ptr())), &mut n) }.ok().ok()?;
-    let s = String::from_utf16_lossy(&b[..b.iter().position(|c| *c == 0)?]);
-    (!s.is_empty()).then_some(s)
+    if unsafe { AssocQueryStringW(ASSOCF_NONE, ASSOCSTR_PROGID, &e, None, Some(windows::core::PWSTR(b.as_mut_ptr())), &mut n) }.is_ok() {
+        let s = String::from_utf16_lossy(&b[..b.iter().position(|c| *c == 0)?]);
+        return (!s.is_empty()).then_some(s);
+    }
+    // What the user chose, then what programs entered
+    let choice = CURRENT_USER.open(format!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.{ext}\UserChoice")).and_then(|k| k.get_string("ProgId"));
+    choice.or_else(|_| CURRENT_USER.open(format!(r"{CLASSES}\.{ext}")).and_then(|k| k.get_string(""))).or_else(|_| CLASSES_ROOT.open(format!(".{ext}")).and_then(|k| k.get_string(""))).ok().filter(|s| !s.is_empty())
 }
 fn is_ours(class: &str) -> bool {
     class.to_lowercase().starts_with(&OURS.to_lowercase())
@@ -113,12 +117,12 @@ pub fn leave(all: bool) {
 #[derive(Serialize)]
 pub struct Default {
     pub ext: &'static str,
-    pub kind: Kind,
+    pub video: bool,
     pub ours: bool,
 }
 /// The main types, and whether Windows opens them with us.
 pub fn state() -> Vec<Default> {
-    TYPES.iter().filter(|t| t.main).map(|t| Default { ext: t.ext, kind: t.kind, ours: now(t.ext).is_some_and(|c| is_ours(&c)) }).collect()
+    TYPES.iter().filter(|t| t.main).map(|t| Default { ext: t.ext, video: t.kind == Kind::Video, ours: now(t.ext).is_some_and(|c| is_ours(&c)) }).collect()
 }
 /// Opens the page of the viewer in the settings of Windows. Only the user can choose there.
 pub fn ask() -> Res<()> {

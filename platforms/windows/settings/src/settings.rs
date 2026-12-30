@@ -36,6 +36,8 @@ struct State {
     /// The name of this computer for devices nearby.
     device: Option<String>,
     account: Option<serde_json::Value>,
+    /// Types of pictures and videos: `ext`, `video`, and `ours` if Windows opens them with us.
+    viewer_types: Vec<serde_json::Value>,
 }
 
 #[tauri::command]
@@ -55,6 +57,7 @@ fn state() -> Result<State, String> {
         setup,
         device: os::device(),
         account: os::account(),
+        viewer_types: os::viewer_types(),
     })
 }
 
@@ -65,6 +68,9 @@ fn set(values: Vec<(String, String)>) -> Result<(), String> {
     }
     config::set(&cfg(), &values).map_err(|e| e.to_string())?;
     os::broadcast();
+    if let Some((_, v)) = values.iter().find(|(k, _)| k == "viewer") {
+        os::viewer(v == "1");
+    }
     Ok(())
 }
 
@@ -159,6 +165,12 @@ fn open_drop(hidden: bool) -> Result<(), String> {
 #[tauri::command]
 fn open_files() -> Result<(), String> {
     std::env::current_exe().and_then(|e| std::process::Command::new(e).arg("--files").spawn()).map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// Only the user can choose what opens files, in the settings of Windows.
+#[tauri::command(async)]
+fn viewer_ask() -> Result<(), String> {
+    os::viewer_ask()
 }
 
 /// The backdrop behind the sidebar follows the theme of the page.
@@ -277,7 +289,7 @@ fn run(context: tauri::Context) {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![state, set, set_running, finish_setup, open_setup, quit, set_autostart, hotkey_free, headset_report, open_data, open_files, open_drop, rename_device, look, licenses, optimize_state, optimize_set, optimize_basic, optimize_undo, optimize_remove_app, optimize_restore_app, optimize_index, optimize_rebuild_index, optimize_startup, optimize_set_startup, optimize_sleep, optimize_awake, optimize_onedrive, optimize_onedrive_back, optimize_onedrive_stop])
+        .invoke_handler(tauri::generate_handler![state, set, set_running, finish_setup, open_setup, quit, set_autostart, hotkey_free, headset_report, open_data, open_files, open_drop, viewer_ask, rename_device, look, licenses, optimize_state, optimize_set, optimize_basic, optimize_undo, optimize_remove_app, optimize_restore_app, optimize_index, optimize_rebuild_index, optimize_startup, optimize_set_startup, optimize_sleep, optimize_awake, optimize_onedrive, optimize_onedrive_back, optimize_onedrive_stop])
         .run(context)
         .expect("the window could not start");
 }

@@ -5,6 +5,8 @@ mod appmenu;
 mod agenda;
 mod apps;
 mod aside;
+#[path = "../../viewer/src/types.rs"]
+mod viewer;
 mod away;
 /// Which VPNs are connected, as the island finds out.
 #[path = "../../island/src/vpn.rs"]
