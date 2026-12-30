@@ -3823,6 +3823,7 @@ dependencies = [
  "ultra-search",
  "ultra-trash",
  "ultra-vpn",
+ "ultra-widgets",
  "windows",
  "windows-registry",
  "windows-version",
@@ -3961,6 +3962,18 @@ dependencies = [
  "windows-registry",
  "x25519-dalek",
  "zeroize",
+]
+
+[[package]]
+name = "ultra-widgets"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "windows",
+ "windows-core",
+ "windows-numerics",
+ "windows-registry",
+ "winresource",
 ]
 
 [[package]]

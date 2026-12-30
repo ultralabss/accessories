@@ -12,6 +12,8 @@
 //! - `--empty-bin`: asks and empties the Recycle Bin, then ends
 //! - `--drop [files]`: sends files to devices nearby; `--drop --background` waits hidden for others,
 //!   and ends at once where it is switched off
+//! - `--widgets [--gallery]`: widgets on the desktop, and the window where they are added; ends at once where
+//!   they are switched off
 //! - `--settings`: settings window
 //! - `--setup`: the first setup. It opens by itself before the first start, and until it is finished nothing else runs
 //! - `--autostart`: everything, as Windows starts it at sign-in
@@ -70,6 +72,8 @@ fn main() {
         #[cfg(windows)]
         Some("--drop") => ultra_drop::main(&std::env::args().skip(2).collect::<Vec<_>>()),
         #[cfg(windows)]
+        Some("--widgets") => ultra_widgets::main(&["--widgets"], &std::env::args().skip(2).collect::<Vec<_>>()),
+        #[cfg(windows)]
         Some("--island") => island(),
         #[cfg(windows)]
         how => {
@@ -95,6 +99,7 @@ fn main() {
             let _ = start("--search");
             let _ = start("--helpers");
             let _ = start("--drop --background");
+            let _ = start("--widgets");
             if settings::on("island") {
                 island();
             } else if how != Some("--autostart") && !settings::on("bar") && !settings::on("dock") {

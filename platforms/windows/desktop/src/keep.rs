@@ -79,6 +79,7 @@ pub fn restore() -> bool {
 pub fn leave(bar_too: bool) {
     menu::remove();
     if bar_too {
+        menu::remove_widgets();
         wait_for_bar();
     }
     restore();

@@ -129,6 +129,7 @@ message `UltraAccessories.SettingsChanged`; the others then reread the file.
 | `keys_fixed` | `0`, `1`: Alt + Shift and Ctrl + Shift do not change the layout |
 | `keys_clean` | `0`, `1`: layouts missing in Windows' list are removed |
 | `corner_tl`, `corner_tr`, `corner_bl`, `corner_br` | `none`, `desktop`, `windows`, `search`, `lock`, `off` (the screen) |
+| `widgets` | `1`, `0`: widgets on the desktop. After setting `1` start `--widgets`; `0` ends it. Which there are is in `widgets.json` |
 | `settings_theme` | `auto`, `light`, `dark`: this window only |
 | `accent` | `windows` (the Windows accent color), `blue`, `purple`, `pink`, `red`, `orange`, `yellow`, `green`, `gray`: what is switched on in all parts |
 | `island` | `1`, `0`: Dynamic Island starts with the others |

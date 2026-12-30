@@ -24,7 +24,7 @@ mod app {
         config::{self, Config},
         facts::{self, Added},
         keep,
-        layout::{order, Snapshot, Sort, ALL, SNAP},
+        layout::{order, Snapshot, Sort, ALL, AUTO_ARRANGE, SNAP},
         menu,
         view::{self, View},
     };
@@ -66,6 +66,8 @@ mod app {
     /// A newer copy takes over; the layout of Windows stays in its note.
     const HAND_OVER: PCWSTR = w!("UltraAccessories.DesktopHandOver");
     const SETTINGS: PCWSTR = w!("UltraAccessories.SettingsChanged");
+    /// Widgets came, went or moved.
+    const AREAS: PCWSTR = w!("UltraAccessories.WidgetAreas");
 
     enum Event {
         Chosen(Sort),
@@ -74,6 +76,7 @@ mod app {
         Files,
         /// Windows may have moved the icons: other resolution or another free area.
         Moved,
+        Widgets,
         Explorer,
         Tick,
         Quit { back: bool },
@@ -82,7 +85,7 @@ mod app {
     thread_local!(static QUEUE: RefCell<Vec<Event>> = const { RefCell::new(vec![]) });
 
     extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-        thread_local!(static IDS: [u32; 4] = [CHOSEN, HAND_OVER, SETTINGS, w!("TaskbarCreated")].map(message));
+        thread_local!(static IDS: [u32; 5] = [CHOSEN, HAND_OVER, SETTINGS, w!("TaskbarCreated"), AREAS].map(message));
         let e = match m {
             WM_TIMER => Event::Tick,
             FILES => Event::Files,
@@ -104,6 +107,7 @@ mod app {
                     Some(1) => Event::Quit { back: false },
                     Some(2) => Event::Settings,
                     Some(3) => Event::Explorer,
+                    Some(4) => Event::Widgets,
                     _ => return unsafe { DefWindowProcW(h, m, w, l) },
                 }
             }
@@ -182,8 +186,18 @@ mod app {
             if let Some(sort) = self.cfg.sort.filter(|s| s.orders()) {
                 let mut l = facts::collect(&v.items()?, sort, &self.added);
                 order(&mut l, sort, facts::names);
-                let n = v.place(&v.grid(self.cfg.dock)?.lay(l.into_iter().map(|i| i.id)), SNAP)?;
+                let n = v.place(&v.grid(self.cfg.dock)?.without(&v.widgets()).lay(l.into_iter().map(|i| i.id)), SNAP)?;
                 log(&format!("{}: {n} moved, {} ms", sort.key(), t.elapsed().as_millis()));
+            }
+            // An order went around them already.
+            let widgets = v.widgets();
+            if !widgets.is_empty() && !self.cfg.sort.is_some_and(|s| s.orders()) {
+                let now = v.snapshot()?;
+                let to = v.grid(self.cfg.dock)?.without(&widgets).uncover(&now.at, &widgets);
+                // Where Windows lines them up itself they would only jump back.
+                if !to.is_empty() && now.flags & AUTO_ARRANGE == 0 {
+                    log(&format!("{} icons gave way to widgets", v.place(&to, now.flags)?));
+                }
             }
             self.save(v)
         }
@@ -193,7 +207,7 @@ mod app {
                     v.place(&Default::default(), 0)?;
                 }
                 Sort::Grid => {
-                    let g = v.grid(self.cfg.dock)?;
+                    let g = v.grid(self.cfg.dock)?.without(&v.widgets());
                     v.place(&g.snap(&v.snapshot()?.at), SNAP)?;
                 }
                 _ => {}
@@ -294,6 +308,7 @@ mod app {
                 }
                 // The last saved positions come back once Windows is done.
                 Event::Moved => self.later(1500, true),
+                Event::Widgets if self.cfg.on => self.later(300, false),
                 Event::Explorer if self.cfg.on => self.again(),
                 _ => {}
             }

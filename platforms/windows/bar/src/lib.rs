@@ -3,6 +3,7 @@
 
 mod appmenu;
 mod agenda;
+mod links;
 mod apps;
 mod aside;
 mod away;
@@ -152,6 +153,11 @@ fn tray_menu_message() -> u32 {
     static ID: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     *ID.get_or_init(|| unsafe { RegisterWindowMessageW(w!("UltraAccessories.TrayMenu")) })
 }
+/// Opens the panel of the clock (WPARAM 0) or of the weather (1), for the widgets.
+fn panel_message() -> u32 {
+    static ID: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *ID.get_or_init(|| unsafe { RegisterWindowMessageW(w!("UltraAccessories.BarPanel")) })
+}
 /// What the shell tells windows that ask for it; `HSHELL_FLASH` is a redraw with the top bit set.
 fn shell_message() -> u32 {
     static ID: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
@@ -262,7 +268,7 @@ extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                 let p = ICONS.with_borrow(|i| i.iter().find(|i| i.0 == w.0 as isize).copied());
                 return LRESULT(p.map_or(0, |(_, x, y)| 1 << 32 | (y as u16 as isize) << 16 | x as u16 as isize));
             }
-            _ if win == Win::Bar && (m == taskbar_created() || m == config::changed_message() || m == microphone_message() || m == tray_menu_message() || m == shell_message() && w.0 == HSHELL_FLASH) => push(Event::Input(win, m, w, l)),
+            _ if win == Win::Bar && (m == taskbar_created() || m == config::changed_message() || m == microphone_message() || m == tray_menu_message() || m == panel_message() || m == shell_message() && w.0 == HSHELL_FLASH) => push(Event::Input(win, m, w, l)),
             _ => {}
         }
     }
@@ -2984,6 +2990,11 @@ impl App {
             }
             WM_AUDIODEV => _ = self.sound_tx.send(sound::Cmd::Renew),
             _ if m == microphone_message() && !tray::look_elsewhere() => {}
+            _ if m == panel_message() => {
+                if self.bar_on() {
+                    self.bar_click(if w.0 == 1 && self.cfg.weather { Hit::Weather } else { Hit::Clock });
+                }
+            }
             _ if m == tray_menu_message() => {
                 // Another process of the same program may use the microphone.
                 let name = traymenu::name_of(w.0 as u32);
