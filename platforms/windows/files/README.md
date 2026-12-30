@@ -14,7 +14,7 @@ or the path of a folder. `--files --select <path>` opens the folder of a file or
 - `src/apps.rs`: Start's list joined with the registry's uninstall entries and Store packages
 - `src/places.rs`: folders, drives, clouds, Linux, recent files, search below a folder, watching a folder
 - `src/model.rs`: everything that needs no Windows, with tests
-- `ui/`: the page. `drag.js` has the pointer on the files, `glass.js` has the liquid glass, menus and questions, `pages.js` what stands in the window, `app.js` the rest
+- `ui/`: the page. `columns.js` has folders side by side, `drag.js` has the pointer on the files, `glass.js` has the liquid glass, menus and questions, `pages.js` what stands in the window, `app.js` the rest
 
 The window is made in `../settings/src/main.rs`, which embeds `tauri.conf.json` and the page. Its rights are in
 `../settings/capabilities/files.json`. The font comes from `../settings/ui/font`.
@@ -33,6 +33,10 @@ The window is made in `../settings/src/main.rs`, which embeds `tauri.conf.json` 
 - Icons of a folder lie as `lay` says: `snap` (default, each in a cell of the grid), `none` (anywhere) or `sort`. As long as
   nothing was moved they lie in rows; the first move writes down the place of every icon (`places.json`, column and row by
   name), and the canvas reaches as far as they lie. What is new takes the first free cell. "Clean up" forgets the places.
+- Columns (`ui/columns.js`, Ctrl+3, offered beside the list) are saved on the place of the sidebar a folder lies in and hold
+  for all below it. One column has the focus and is what `view.files`, `view.items` and `tab().at` mean; `tab().open` is the
+  deepest open folder, `here()` the one the path shows. While the mouse button is down no column opens or closes.
+- A click on a folder in the path waits 230 ms, because a double click there types the path instead.
 - Dragging inside the window is the page's own (`ui/drag.js`): pictures under the pointer, folders that open under resting
   files, scrolling at the edges, Escape. Past the edge of the window Windows drags, so files can go to any program. Dropping: within one drive it moves, else copies;
   Ctrl copies, Shift moves. A folder dropped between the pins is pinned.

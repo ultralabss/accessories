@@ -58,9 +58,9 @@ class Files {
     this.watch.observe(this.box);
   }
   /** `groups`: [title, number of items] in order, or null. */
-  set(items, { mode, groups = null, columns, by, down, free = null, spots = {}, onspots }, moving) {
+  set(items, { mode, groups = null, columns, by, down, narrow = false, free = null, spots = {}, onspots }, moving) {
     const fresh = this.mode !== mode || this.icon !== prefs.icon || this.columns?.join() !== columns.join();
-    Object.assign(this, { items, mode, columns, by, down, free, spots, onspots, icon: prefs.icon, groups: groups ?? [["", items.length]] });
+    Object.assign(this, { items, mode, columns, by, down, narrow, free, spots, onspots, icon: prefs.icon, groups: groups ?? [["", items.length]] });
     this.at = new Map(items.map((i, n) => [i.k, n]));
     if (fresh) { this.canvas.replaceChildren(); this.cells.clear(); }
     this.box.dataset.mode = mode;
@@ -69,7 +69,8 @@ class Files {
     this.place(moving && !fresh);
   }
   heads() {
-    this.head.hidden = this.mode !== "list";
+    this.head.hidden = this.mode !== "list" || this.narrow;
+    this.box.classList.toggle("narrow", !!this.narrow);
     const edge = el("i", { class: "edge", title: "",
       onpointerdown: e => { e.stopPropagation(); edge.setPointerCapture(e.pointerId); edge.from = [e.clientX, this.cw - this.others]; },
       onpointermove: e => { if (edge.from) { Files.wide = Math.max(160, Math.min(1200, edge.from[1] + e.clientX - edge.from[0])); this.place(); } },
@@ -101,7 +102,12 @@ class Files {
       this.canvas.style.width = this.head.style.width = "";
     } else {
       this.cols = 1;
-      this.ch = 32;
+      this.ch = this.narrow ? 28 : 32;
+      if (this.narrow) {
+        this.cw = w;
+        this.box.style.setProperty("--c-name", w - 34 + "px");
+        this.canvas.style.width = "";
+      } else {
       const others = this.others = this.columns.reduce((n, c) => n + COLUMNS[c].w, 0) + 24;
       // It fits the window until the user pulls the column wider; then the list scrolls sideways.
       const name = Math.max(Files.wide || 0, Files.wide ? 160 : 240, w - others);
@@ -109,6 +115,7 @@ class Files {
       for (const c of this.columns) this.box.style.setProperty("--c-" + c, COLUMNS[c].w + "px");
       this.box.style.setProperty("--c-name", name + "px");
       this.canvas.style.width = this.head.style.width = this.cw + "px";
+      }
     }
     this.grid = this.free ? this.lay() : null;
     let y = this.mode === "list" ? 4 : 8, n = 0;
@@ -241,7 +248,7 @@ class Files {
         const [x, y] = this.spot(i);
         e.style.transform = `translate(${x}px, ${y}px)`;
         e.style.width = this.cw + "px";
-        e.classList.toggle("odd", this.mode === "list" && !!((i - s.start) % 2));
+        e.classList.toggle("odd", this.mode === "list" && !this.narrow && !!((i - s.start) % 2));
         this.mark(e);
       }
     }
@@ -257,18 +264,20 @@ class Files {
     const pic = el("span", { class: "pic" }, big ? el("span", { class: "hug" }, thing(it, prefs.icon, true)) : thing(it, 20));
     const e = el("div", { class: "cell" + (it.h ? " faint" : ""), "data-k": it.k, "data-drop": it.d && it.p, role: "option" });
     if (big) e.append(el("div", { class: "in" }, pic, name));
-    else e.append(el("div", { class: "in" }, el("span", { class: "col", style: "width:var(--c-name)" }, pic, name), ...this.columns.map(c => el("span", { class: "col dim" + (COLUMNS[c].right ? " right" : ""), style: `width:var(--c-${c})` }, el("span", {}, COLUMNS[c].text(it))))));
+    else e.append(el("div", { class: "in" }, el("span", { class: "col", style: "width:var(--c-name)" }, pic, name), ...this.columns.map(c => el("span", { class: "col dim" + (COLUMNS[c].right ? " right" : ""), style: `width:var(--c-${c})` }, el("span", {}, COLUMNS[c].text(it)))), this.narrow && it.d && icon("forward")));
     return e;
   }
   mark(e) {
     if (!e.it) return;
-    e.classList.toggle("sel", tab().sel.has(e.it.k));
-    this.whole(e, this.mode === "icons" && tab().sel.size === 1 && tab().sel.has(e.it.k));
-    e.setAttribute("aria-selected", tab().sel.has(e.it.k));
+    const sel = this.picked();
+    e.classList.toggle("sel", sel.has(e.it.k));
+    this.whole(e, this.mode === "icons" && sel.size === 1 && sel.has(e.it.k));
+    e.setAttribute("aria-selected", sel.has(e.it.k));
     e.classList.toggle("cut", cut.has(e.it.p));
     e.classList.toggle("away", removing.has(e.it.remove));
   }
   /** The one selected icon shows its whole name, over what lies below it. */
+  picked() { return tab().sel; }
   whole(e, on) {
     if (e.classList.contains("only") === on) return;
     const name = e.querySelector(".name"), was = name.offsetHeight;
@@ -281,7 +290,7 @@ class Files {
   }
   marks() { for (const e of this.cells.values()) this.mark(e); }
   reveal(i) {
-    const [x, y] = this.spot(i), top = this.mode === "list" ? 34 : 0, b = this.box;
+    const [x, y] = this.spot(i), top = this.mode === "list" && !this.narrow ? 34 : 0, b = this.box;
     if (y < b.scrollTop) b.scrollTop = y < this.ch ? 0 : y - 6;
     else if (y + this.ch + top > b.scrollTop + b.clientHeight) b.scrollTop = y + this.ch + top - b.clientHeight + 6;
     if (this.grid) { if (x < b.scrollLeft) b.scrollLeft = x < this.cw ? 0 : x - 6; else if (x + this.cw > b.scrollLeft + b.clientWidth) b.scrollLeft = x + this.cw - b.clientWidth + 6; }

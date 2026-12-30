@@ -5,7 +5,7 @@ const TEXT = {
   apps: ["Aplikácie", "Applications"], desktop: ["Pracovná plocha", "Desktop"], downloads: ["Stiahnuté", "Downloads"], documents: ["Dokumenty", "Documents"], pictures: ["Fotky", "Photos"], music: ["Hudba", "Music"], videos: ["Videá", "Videos"],
   network: ["Sieť", "Network"], disk: ["Disk", "Disk"], usb: ["USB disk", "USB drive"], netdisk: ["Sieťový disk", "Network drive"], cd: ["Mechanika", "Disc drive"],
   close: ["Zavrieť", "Close"], minimize: ["Minimalizovať", "Minimize"], maximize: ["Maximalizovať", "Maximize"], back: ["Dozadu", "Back"], forward: ["Dopredu", "Forward"],
-  icons: ["Ikonky", "Icons"], list: ["Zoznam", "List"], sort: ["Zoradiť", "Sort"], more: ["Viac", "More"], search: ["Hľadať", "Search"],
+  icons: ["Ikonky", "Icons"], list: ["Zoznam", "List"], columns: ["Stĺpce", "Columns"], sort: ["Zoradiť", "Sort"], more: ["Viac", "More"], search: ["Hľadať", "Search"],
   name: ["Názov", "Name"], modified: ["Upravené", "Modified"], created: ["Pridané", "Added"], kind: ["Druh", "Kind"], size: ["Veľkosť", "Size"], folder: ["Priečinok", "Folder"],
   ascending: ["Vzostupne", "Ascending"], descending: ["Zostupne", "Descending"],
   none: ["Žiadne", "None"], snap: ["Zarovnať do mriežky", "Snap to grid"], cleanUp: ["Upratať", "Clean up"], cleaned: ["Ikonky sú znova v radoch", "Icons are in rows again"], rawPath: ["Vypísať surovú cestu", "Show raw path"],

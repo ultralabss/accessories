@@ -164,28 +164,29 @@ fn search(window: WebviewWindow, id: u32, dir: String, q: String, hidden: bool) 
 
 // Watching the folder on show
 
-static WATCHES: Mutex<Option<HashMap<String, usize>>> = Mutex::new(None);
+static WATCHES: Mutex<Option<HashMap<String, Vec<usize>>>> = Mutex::new(None);
 fn unwatch(label: &str) {
-    if let Some(h) = WATCHES.lock().unwrap().get_or_insert_default().remove(label) {
+    for h in WATCHES.lock().unwrap().get_or_insert_default().remove(label).unwrap_or_default() {
         let _ = unsafe { SetEvent(HANDLE(h as _)) };
     }
 }
+/// Tells the page about changes in the folders on show; there are several in columns.
 #[tauri::command(async)]
-fn watch(window: WebviewWindow, path: String) -> Res<()> {
+fn watch(window: WebviewWindow, paths: Vec<String>) -> Res<()> {
     let label = window.label().to_string();
     unwatch(&label);
-    if path.get(1..3) != Some(":\\") {
-        return Ok(());
+    for path in paths.into_iter().filter(|p| p.get(1..3) == Some(":\\")).take(24) {
+        let stop = unsafe { CreateEventW(None, true, false, None) }.map_err(shell::text)?.0 as usize;
+        WATCHES.lock().unwrap().get_or_insert_default().entry(label.clone()).or_default().push(stop);
+        let (window, label) = (window.clone(), label.clone());
+        std::thread::spawn(move || {
+            places::watch(&path, HANDLE(stop as _), || drop(window.emit_to(&label, "touched", &path)));
+            // Not closed while `unwatch` could still use it.
+            let mut l = WATCHES.lock().unwrap();
+            l.get_or_insert_default().values_mut().for_each(|v| v.retain(|h| *h != stop));
+            let _ = unsafe { CloseHandle(HANDLE(stop as _)) };
+        });
     }
-    let stop = unsafe { CreateEventW(None, true, false, None) }.map_err(shell::text)?.0 as usize;
-    WATCHES.lock().unwrap().get_or_insert_default().insert(label.clone(), stop);
-    std::thread::spawn(move || {
-        places::watch(&path, HANDLE(stop as _), || drop(window.emit_to(&label, "touched", &path)));
-        // Not closed while `unwatch` could still use it.
-        let mut l = WATCHES.lock().unwrap();
-        l.get_or_insert_default().retain(|_, h| *h != stop);
-        let _ = unsafe { CloseHandle(HANDLE(stop as _)) };
-    });
     Ok(())
 }
 

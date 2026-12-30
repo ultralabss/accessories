@@ -47,6 +47,8 @@ function look(at) {
   const o = { mode: "list", by: "name", down: false, ...DEFAULT[known ?? at], ...prefs.views[viewKey(at)] };
   // How icons lie: `snap` to a grid, `none` for anywhere, or `sort`.
   o.lay = isPath(at) ? o.lay || "snap" : "sort";
+  // Columns belong to a whole tree: they hold for every folder below the place they were chosen in.
+  if (isPath(at) && prefs.views[viewKey(rootOf(at))]?.mode === "columns") o.mode = "columns";
   return o;
 }
 function sorted(items, { by, down }) {
@@ -79,6 +81,7 @@ async function load(at) {
 
 /** The items of the place as they are shown now: searched, sorted and in groups. */
 function arrange(v) {
+  if (v.columns) { v.columns.forEach(arrangeColumn); const c = v.columns[v.col]; v.items = c.items; v.all = c.all; return; }
   const o = look(v.at), words = $("q").value.trim().toLowerCase();
   let items = v.found ?? v.all, groups = null, columns = v.found ? ["where", "modified", "size"] : ["modified", "kind", "size"];
   if (v.at === "apps") {
@@ -98,6 +101,7 @@ function arrange(v) {
   }
   v.items = items;
   const free = o.mode === "icons" && o.lay !== "sort" && !v.found && isPath(v.at) ? o.lay : null;
+  if (o.mode === "columns") o.mode = "list";
   v.files.set(items, { ...o, groups, columns, by: o.by, free, spots: places.get(viewKey(v.at)) ?? {}, onspots: s => savePlaces(v.at, s) }, v.drawn);
   v.drawn = true;
   v.el.querySelector(".empty")?.remove();
@@ -109,17 +113,22 @@ let turn = 0;
 async function go(at, way = null, keep = false) {
   menu.close();
   preview.close();
-  const t = tab(), from = t.at, n = ++turn;
+  const t = tab(), from = here(), n = ++turn;
   if (!keep && view && !same(from, at)) { t.past.push(from); t.future = []; }
   if (way == null) way = !view || !isPath(at) || !isPath(from) ? 0 : same(at, from) ? 0 : under(at, from) ? 1 : under(from, at) ? -1 : 0;
   if (view) t.scroll[view.at] = view.files?.box.scrollTop ?? view.el.scrollTop;
   t.at = at;
+  t.open = null;
   if (!same(from, at)) { t.sel = new Set(); t.focus = t.anchor = -1; }
   endSearch();
   $("q").value = "";
   bars();
   // A place that answers slowly says so; the old one stays until then.
   const wait = setTimeout(() => n === turn && stage(el("div", { class: "loading" }, el("i"), tr("loading")), 0), 250);
+  if (look(at).mode === "columns") {
+    const ok = await openColumns(at, way, n);
+    if (ok) return clearTimeout(wait);
+  }
   let data, error;
   try { data = await load(at); } catch (e) { error = String(e); }
   clearTimeout(wait);
@@ -135,7 +144,7 @@ async function go(at, way = null, keep = false) {
     v.files = new Files();
     v.el = el("div", { class: "place" }, v.files.box);
   }
-  view?.files?.gone();
+  dispose();
   view = v;
   stage(v.el, way);
   if (v.files) arrange(v);
@@ -146,7 +155,7 @@ async function go(at, way = null, keep = false) {
     if (i >= 0) select(i);
   }
   bars();
-  backend.call("watch", { path: isPath(at) && !error ? at : "" }).catch(() => {});
+  backend.call("watch", { paths: isPath(at) && !error ? [at] : [] }).catch(() => {});
 }
 /** Changes what stands in the window: the old goes, then the new comes, never both at once. */
 function stage(e, way) {
@@ -163,6 +172,7 @@ function stage(e, way) {
 async function refresh() {
   const v = view, n = turn;
   if (!v || v.at === "pc") return;
+  if (v.columns) return refreshColumns(v, n);
   let data;
   try { data = await load(v.at); } catch (e) { return String(e) === "gone" && n === turn && go(parentOf(v.at) ?? "home", -1, true); }
   if (v !== view || n !== turn) return;
@@ -181,10 +191,10 @@ async function refresh() {
 const step = d => {
   const t = tab(), [from, to] = d < 0 ? [t.past, t.future] : [t.future, t.past];
   if (!from.length) return;
-  to.push(t.at);
+  to.push(here());
   go(from.pop(), d, true);
 };
-const up = () => { const t = tab().at, p = isPath(t) ? parentOf(t) ?? "pc" : t === "home" ? null : "home"; if (p) go(p, -1); };
+const up = () => { const t = here(), p = isPath(t) ? parentOf(t) ?? "pc" : t === "home" ? null : "home"; if (p) go(p, -1); };
 
 // Tabs
 
@@ -198,23 +208,23 @@ function showTab(i) {
   if (i === now) return;
   if (view) tab().scroll[view.at] = view.files?.box.scrollTop ?? view.el.scrollTop;
   now = i;
-  view.files?.gone();
+  dispose();
   // The place is new to the tab, not one step on from the last.
   view = null;
-  go(tab().at, 0, true);
+  go(here(), 0, true);
 }
 function closeTab(i = now) {
   if (tabs.length === 1) return backend.close();
   tabs.splice(i, 1);
   const shown = i === now;
   if (i < now || now === tabs.length) now--;
-  if (shown) { view?.files?.gone(); view = null; go(tab().at, 0, true); } else drawTabs();
+  if (shown) { dispose(); view = null; go(here(), 0, true); } else drawTabs();
 }
 function drawTabs() {
   const box = $("tabs");
   box.classList.toggle("on", tabs.length > 1);
-  const nameOf = t => crumbs(t.at).at(-1)?.name ?? t.at;
-  box.replaceChildren(...tabs.map((t, i) => el("button", { class: "tab", role: "tab", "aria-selected": String(i === now), "data-drop": isPath(t.at) && t.at, onclick: () => showTab(i), onauxclick: e => e.button === 1 && closeTab(i) },
+  const nameOf = t => crumbs(t.open ?? t.at).at(-1)?.name ?? t.at;
+  box.replaceChildren(...tabs.map((t, i) => el("button", { class: "tab", role: "tab", "aria-selected": String(i === now), "data-drop": isPath(t.at) && (t.open ?? t.at), onclick: () => showTab(i), onauxclick: e => e.button === 1 && closeTab(i) },
     el("span", { class: "x", title: tr("close"), onclick: e => { e.stopPropagation(); closeTab(i); } }, icon("cross")), el("span", {}, nameOf(t)))));
 }
 
@@ -222,20 +232,22 @@ function drawTabs() {
 
 function bars() {
   if (!side) return;
-  const t = tab(), way = crumbs(t.at);
+  const t = tab(), way = crumbs(here());
   $("back").disabled = !t.past.length;
   $("forward").disabled = !t.future.length;
   $("where").classList.remove("typing");
   $("where").replaceChildren(...way.flatMap((c, i) => {
     const last = i === way.length - 1;
-    return [i ? icon("forward") : null, el("button", { class: last ? "here" : "", title: c.name, "data-drop": isPath(c.at) && c.at, onclick: () => !last && go(c.at, -1) }, c.name)].filter(Boolean);
+    return [i ? icon("forward") : null, el("button", { class: last ? "here" : "", title: c.name, "data-drop": isPath(c.at) && c.at, onclick: e => !last && crumb(c.at, e.detail) }, c.name)].filter(Boolean);
   }));
   backend.title(way.at(-1)?.name ?? t.at);
   const o = look(t.at), files = !["home", "pc"].includes(t.at);
   for (const b of $("views").children) if (b.dataset.mode) b.setAttribute("aria-checked", String(b.dataset.mode === o.mode));
   $("views").classList.toggle("off", !files);
   $("sort").classList.toggle("off", !files || t.at === "recents");
-  $("views").style.setProperty("--at", o.mode === "list" ? 1 : 0);
+  $("views").style.setProperty("--at", ["icons", "list", "columns"].indexOf(o.mode));
+  // Columns are a way of the list.
+  $("views").classList.toggle("more", isPath(t.at) && o.mode !== "icons");
   $("q").placeholder = tr("search");
   drawTabs();
   markSide();
@@ -255,6 +267,7 @@ function foot() {
   range.classList.toggle("off", !icons);
   range.value = prefs.icon;
   range.style.setProperty("--p", (prefs.icon - 40) / 104);
+  if (view.columns) branch();
 }
 
 const savePrefs = change => { Object.assign(prefs, change); return backend.call("set_prefs", { change }).catch(fail); };
@@ -286,7 +299,7 @@ function drawSide() {
 const eject = path => { if (isPath(tab().at) && under(tab().at, path)) go("pc", 0); backend.call("eject", { path }).catch(fail); };
 /** One mark floats behind the row of the place on show, or of the nearest one above it, and glides from row to row. */
 function markSide(still) {
-  const m = $("mark"), at = tab().at, nav = $("nav");
+  const m = $("mark"), at = here(), nav = $("nav");
   const rows = [...nav.querySelectorAll(".row[data-at]")];
   const r = rows.find(r => same(r.dataset.at, at)) ?? (isPath(at) ? rows.filter(r => isPath(r.dataset.at) && under(at, r.dataset.at)).sort((a, b) => b.dataset.at.length - a.dataset.at.length)[0] : null);
   for (const x of rows) x.toggleAttribute("aria-current", x === r);
@@ -351,8 +364,24 @@ function sortBy(by, down) {
   setLook(look(tab().at).mode === "icons" ? { by, down, lay: "sort" } : { by, down });
 }
 function setLook(change) {
-  const at = tab().at, o = { ...look(at), ...change };
   if (view.found) return;
+  const mode = look(tab().at).mode;
+  if (mode === "columns" || change.mode === "columns") {
+    const to = here(), root = rootOf(to), views = { ...prefs.views };
+    const put = (p, c) => { const o = { ...look(p), ...c }; views[viewKey(p)] = { mode: o.mode, by: o.by ?? "", down: o.down, lay: o.lay }; };
+    if (!change.mode || change.mode === mode) {
+      // One order for all that is on show.
+      for (const c of view.columns ?? []) put(c.at, { ...change, mode: same(c.at, root) ? "columns" : "list" });
+      savePrefs({ views });
+      return arrange(view), marks(), bars();
+    }
+    const on = change.mode === "columns";
+    put(root, { mode: on ? "columns" : "list" });
+    if (!same(root, to) || !on) put(to, { ...change, mode: on ? "list" : change.mode });
+    savePrefs({ views });
+    return go(to, 0, true);
+  }
+  const at = tab().at, o = { ...look(at), ...change };
   // Pages without an order of their own keep a word there.
   savePrefs({ views: { ...prefs.views, [viewKey(at)]: { mode: o.mode, by: o.by ?? "", down: o.down, lay: isPath(at) ? o.lay : "" } } });
   const modes = change.mode && view.files.mode !== change.mode;
@@ -410,10 +439,10 @@ async function work(kind, paths, to = "", clash = "") {
 const undo = async () => { try { toast(tr(await backend.call("undo") ? "undone" : "nothingUndo")); } catch (e) { fail(e); } refresh(); };
 /** Copies or moves into a folder, and asks when something of the same name is there. */
 async function bring(kind, paths, to, placed) {
-  const here = paths.filter(p => same(parentOf(p), to));
-  if (kind === "move") paths = paths.filter(p => !here.includes(p) && !same(p, to));
+  const own = paths.filter(p => same(parentOf(p), to));
+  if (kind === "move") paths = paths.filter(p => !own.includes(p) && !same(p, to));
   if (!paths.length) return;
-  let clash = kind === "copy" && here.length ? "both" : "";
+  let clash = kind === "copy" && own.length ? "both" : "";
   const taken = clash ? [] : await backend.call("clashes", { paths, to }).catch(() => []);
   if (taken.length) {
     const k = await ask({ picture: folderIcon(to), title: taken.length === 1 ? tr("clashQ", taken[0]) : tr("clashMany", taken.length), text: tr("clashText"), buttons: [{ key: "replace", text: tr("replace"), red: true }, { key: "skip", text: tr(paths.length === taken.length ? "cancel" : "skip") }, { key: "both", text: tr("both"), main: true }] });
@@ -424,6 +453,7 @@ async function bring(kind, paths, to, placed) {
   if (!done?.length) return;
   await refresh();
   placed?.(done);
+  if (same(here(), to)) enter(to);
   if (same(tab().at, to)) selectPaths(done);
   if (kind === "move") toast(tr("moved", naming(paths)), clash === "replace" ? null : [tr("undo"), undo]);
 }
@@ -466,7 +496,7 @@ async function clip(cutting) {
   view.files.marks();
   await backend.call("clip_set", { paths: l, cut: cutting }).catch(fail);
 }
-async function paste(to = tab().at) {
+async function paste(to = here()) {
   if (!isPath(to)) return;
   const [paths, cutting] = await backend.call("clip_get");
   if (!paths.length) return;
@@ -475,11 +505,12 @@ async function paste(to = tab().at) {
 }
 const copyPath = l => navigator.clipboard.writeText(l.map(i => i.p).join("\r\n")).then(() => toast(tr("pathCopied")), fail);
 async function make(folder) {
-  const at = tab().at;
+  const at = here();
   if (!isPath(at)) return;
   try {
     const p = await backend.call("make", { dir: at, name: tr(folder ? "newFolder" : "textName"), folder });
     await refresh();
+    enter(at);
     selectPaths([p]);
     renameChosen();
   } catch (e) { fail(e); }
@@ -589,7 +620,7 @@ function cleanUp() {
   toast(tr("cleaned"), [tr("undo"), () => lay(was)]);
 }
 function placeMenu() {
-  const at = tab().at, path = isPath(at) && !view.found && !at.startsWith("::"), files = !!view.files;
+  const at = here(), path = isPath(at) && !view.found && !at.startsWith("::"), files = !!view.files;
   return [
     path && { icon: "newFolder", text: tr("newFolder"), note: "Ctrl+Shift+N", act: () => make(true) },
     path && { icon: "newFile", text: tr("newText"), act: () => make(false) },
@@ -641,7 +672,7 @@ addEventListener("contextmenu", e => {
     const it = view.items.find(i => i.p === f.dataset.file);
     menu([{ icon: "open", text: tr("open"), act: () => openItem(it) }, { icon: "folder", text: tr("showIn"), act: async () => { await go(parentOf(it.p)); selectPaths([it.p]); } }, { icon: "eye", text: tr("preview"), act: () => preview(it) }, { icon: "link", text: tr("copyPath"), act: () => copyPath([it]) }, null, { icon: "trash", text: tr("trash"), red: true, act: () => trash([it]) }], x, y);
   } else if (r) menu(sideMenu(r), x, y);
-  else if (e.target.closest("#where")) menu([{ icon: "rename", text: tr("rawPath"), note: "Ctrl+L", act: typePath }, isPath(tab().at) && { icon: "link", text: tr("copyPath"), act: () => copyPath([{ p: tab().at }]) }].filter(Boolean), x, y);
+  else if (e.target.closest("#where")) menu([{ icon: "rename", text: tr("rawPath"), note: "Ctrl+L", act: typePath }, isPath(tab().at) && { icon: "link", text: tr("copyPath"), act: () => copyPath([{ p: here() }]) }].filter(Boolean), x, y);
   else if (e.target.closest("#stage")) { if (view.files) none(); menu(placeMenu(), x, y); }
   else if (e.target.closest("#side")) menu([{ icon: "undo", text: tr("pinDefaults"), act: () => setPins([...new Set(["apps", ...KNOWN.map(k => k.id), ...prefs.pins])]) }], x, y);
 });
@@ -700,11 +731,13 @@ function endSearch() {
 }
 $("q").addEventListener("input", () => {
   endSearch();
-  const q = $("q").value.trim(), at = tab().at, v = view;
+  const q = $("q").value.trim(), at = here(), v = view;
   if (["apps", "recents"].includes(at)) return arrange(v), foot();
   if (!q) { if (v.found && v.started) return go(at, 0, true); v.found = null; v.searching = false; if (v.files) arrange(v); return foot(); }
   searchWait = setTimeout(() => {
-    if (!view.files) {
+    if (!view.files || view.columns) {
+      dispose();
+      Object.assign(tab(), { at, open: null });
       // Home searches the user's own folder, the computer its system drive.
       const files = new Files();
       const e = el("div", { class: "place" }, files.box);
@@ -733,8 +766,17 @@ $("q").addEventListener("keydown", e => {
 });
 
 // Typing a path
+/** A click on a folder of the path waits a moment: with a second one the path is typed instead, and nobody goes anywhere. */
+function crumb(at, clicks) {
+  clearTimeout(crumb.wait);
+  if (!clicks) return go(at, -1);
+  if (clicks > 1) return;
+  const from = here();
+  crumb.gone = null;
+  crumb.wait = setTimeout(() => { crumb.gone = from; go(at, -1); }, 230);
+}
 function typePath() {
-  const w = $("where"), at = tab().at;
+  const w = $("where"), at = here();
   const input = el("input", { value: isPath(at) ? at : "", spellcheck: "false", onblur: () => bars(), onkeydown: async e => {
     e.stopPropagation();
     if (e.key === "Escape") bars();
@@ -746,10 +788,21 @@ function typePath() {
   } });
   w.classList.add("typing");
   w.replaceChildren(input);
+  typePath.at = performance.now();
   input.focus();
   input.select();
 }
-$("where").addEventListener("dblclick", e => e.stopPropagation());
+$("where").addEventListener("dblclick", async e => {
+  e.stopPropagation();
+  clearTimeout(crumb.wait);
+  const from = crumb.gone, input = $("where").querySelector("input");
+  crumb.gone = null;
+  // The first click has opened the field already.
+  if (input) { if (performance.now() - typePath.at < 600) input.select(); return; }
+  // A slow double click: the way is taken back.
+  if (from) { tab().past.pop(); await go(from, 1, true); }
+  typePath();
+});
 $("where").addEventListener("click", e => e.target === $("where") && typePath());
 
 // Keyboard
@@ -763,8 +816,8 @@ addEventListener("keydown", e => {
     if (!k.startsWith("Arrow")) return;
   }
   const keys = {
-    "c+c": () => clip(false), "c+x": () => clip(true), "c+v": () => paste(), "c+a": selectAll, "c+z": undo, "c+h": toggleHidden, "c+t": () => addTab(), "c+w": () => closeTab(), "c+l": typePath, "c+f": () => $("q").focus(), "c+e": () => $("q").focus(), "c+r": refresh, "c+n": () => backend.call("new_window", { at: t.at }).catch(fail),
-    "c+s+n": () => make(true), "c+s+c": () => copyPath(chosen()), "c+1": () => f && setLook({ mode: "icons" }), "c+2": () => f && setLook({ mode: "list" }),
+    "c+c": () => clip(false), "c+x": () => clip(true), "c+v": () => paste(), "c+a": selectAll, "c+z": undo, "c+h": toggleHidden, "c+t": () => addTab(), "c+w": () => closeTab(), "c+l": typePath, "c+f": () => $("q").focus(), "c+e": () => $("q").focus(), "c+r": refresh, "c+n": () => backend.call("new_window", { at: here() }).catch(fail),
+    "c+s+n": () => make(true), "c+s+c": () => copyPath(chosen()), "c+1": () => f && setLook({ mode: "icons" }), "c+2": () => f && setLook({ mode: "list" }), "c+3": () => f && isPath(t.at) && setLook({ mode: "columns" }),
     "c+tab": () => showTab((now + 1) % tabs.length), "c+s+tab": () => showTab((now + tabs.length - 1) % tabs.length),
     "a+arrowleft": () => step(-1), "a+arrowright": () => step(1), "a+arrowup": up, "backspace": up, "f5": refresh, "f2": renameChosen, "a+d": typePath, "f4": typePath, "f3": () => $("q").focus(),
     "a+enter": () => chosen()[0] && backend.call("properties", { path: chosen()[0].p }).catch(fail),
@@ -777,6 +830,14 @@ addEventListener("keydown", e => {
     if ((k === "Enter" || k === " ") && e.target.closest("button")) return;
     e.preventDefault();
     return keys[name]();
+  }
+  if (view?.columns && !c && !e.altKey && (k === "ArrowRight" || k === "ArrowLeft")) {
+    e.preventDefault();
+    const i = view.col + (k === "ArrowRight" ? 1 : -1);
+    if (!view.columns[i]?.files || k === "ArrowRight" && !chosen().length) return;
+    focusColumn(i);
+    if (!chosen().length) select(0); else view.files.reveal(tab().focus);
+    return view.columns[i].el.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
   }
   if (!f || !view.items.length || e.altKey) return;
   if (f.loose && !c && ["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "Home", "End", "PageDown", "PageUp"].includes(k)) {
@@ -869,7 +930,7 @@ function dress() {
   if (lights === "right") $("winbuttons").after($("lights")); else $("side").prepend($("lights"));
   for (const [id, k] of [["min", "minimize"], ["max", "maximize"], ["close", "close"], ["yellowlight", "minimize"], ["greenlight", "maximize"], ["redlight", "close"], ["back", "back"], ["forward", "forward"], ["sort", "sort"], ["more", "more"]]) { $(id).title = tr(k); $(id).setAttribute("aria-label", tr(k)); }
   $("side").style.width = prefs.side + "px";
-  $("views").replaceChildren(el("i"), ...["icons", "list"].map(m => el("button", { role: "radio", "data-mode": m, title: tr(m), "aria-label": tr(m), onclick: () => setLook({ mode: m }) }, icon(m === "icons" ? "grid" : "list"))));
+  $("views").replaceChildren(el("i"), ...["icons", "list", "columns"].map(m => el("button", { role: "radio", "data-mode": m, title: tr(m), "aria-label": tr(m), onclick: () => setLook({ mode: m }) }, icon(m === "icons" ? "grid" : m))));
 }
 
 $("back").append(icon("back"));
@@ -914,7 +975,7 @@ async function reload() {
   await document.fonts.ready;
   if (side) markSide(true);
   backend.show();
-  backend.on("touched", p => same(p, tab().at) && touched());
+  backend.on("touched", p => (same(p, tab().at) || view?.columns?.some(c => same(p, c.at))) && touched());
   backend.on("changed", async () => { await reload(); drawSide(); bars(); if (view?.files) arrange(view); });
   let leaving;
   backend.on("moved", ([x, y]) => {

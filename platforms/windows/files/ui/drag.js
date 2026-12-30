@@ -12,6 +12,8 @@ $("stage").addEventListener("pointerdown", e => {
   b.focus({ preventScroll: true });
   if (e.button === 1 && c?.it.d) { e.preventDefault(); return addTab(c.it.p); }
   if (e.button !== 0) return;
+  // The button is down: columns stay as they are until it is let go.
+  press = {};
   if (c) {
     const i = view.items.indexOf(c.it), was = tab().sel.has(c.it.k);
     if (e.shiftKey) select(i, f.loose ? "add" : "range"); else if (e.ctrlKey) select(i, "toggle"); else if (!was) select(i);
@@ -30,7 +32,7 @@ addEventListener("pointermove", e => {
   const { x, y } = press;
   press = null;
   lift_(x, y);
-  if (carry) carried(e);
+  if (carry) carried(e); else if (view?.columns) branch();
 });
 function band(x, y) {
   const f = view.files, r = f.canvas.getBoundingClientRect(), b = f.box.getBoundingClientRect();
@@ -53,6 +55,7 @@ for (const n of ["pointerup", "pointercancel"]) addEventListener(n, e => {
   press.box?.remove();
   if (press.only && n === "pointerup") select(press.i);
   press = null;
+  if (view?.columns) branch();
 });
 $("stage").addEventListener("dblclick", e => { const c = e.target.closest(".cell"); if (c && !e.ctrlKey && !e.shiftKey) openItem(c.it); });
 
@@ -106,7 +109,7 @@ function outside() {
   c.outside = true;
   c.layer.classList.add("off");
   leave();
-  backend.call("drag", { paths: c.paths }).catch(fail).finally(() => { if (carry === c) { load_ = null; leave(); c.layer.remove(); carry = null; } refresh(); });
+  backend.call("drag", { paths: c.paths }).catch(fail).finally(() => { if (carry === c) { load_ = null; leave(); c.layer.remove(); carry = null; } if (view?.columns) branch(); refresh(); });
 }
 addEventListener("keydown", e => { if (carry && e.key === "Escape") { e.preventDefault(); e.stopPropagation(); back(); } }, true);
 
@@ -116,6 +119,7 @@ async function back() {
   carry = load_ = null;
   leave();
   document.documentElement.removeAttribute("data-drag");
+  if (view?.columns) branch();
   if (!same(c.from, tab().at)) { c.layer.remove(); return go(c.from, -1); }
   await run(c.layer, [{}, { transform: "none", opacity: .5 }], { duration: 300, easing: EASE, fill: "forwards" }).finished;
   c.layer.remove();
@@ -148,6 +152,7 @@ async function drop(t, x, y, paths, c) {
   if (here) c?.layer.remove(); else inward();
   // The new ones get their places before they are shown.
   await bring(moves ? "move" : "copy", paths, t.to, f && (done => { if (view.files === f && same(at, tab().at)) f.land(done.map((p, n) => [base(p), ...spots[n] ?? spots.at(-1)])); }));
+  if (view?.columns) branch();
 }
 
 function leave() {
@@ -171,21 +176,26 @@ function target(x, y) {
   // Between icons is the place itself, not the nearest folder.
   const d = e?.closest(".cell") && view.files?.mode === "icons" && !e.closest(".hug, .name") ? null : e?.closest("[data-drop]");
   if (d && !(load_?.paths ?? []).some(p => same(p, d.dataset.drop))) return { to: d.dataset.drop, el: d };
+  const col = e?.closest(".column")?.col;
+  if (col?.files) return { to: col.at, el: col.el };
+  if (view?.columns) return null;
   if (e?.closest("#stage") && isPath(tab().at) && !view.found) return { to: tab().at, el: $("stage") };
   return null;
 }
+/** The place itself, not a folder in it. */
+const whole = t => t?.el === $("stage") || !!t?.el?.col;
 /** Shows where the files would go. */
 function hover(x, y) {
   const t = load_ && target(x, y), old = document.querySelector(".into");
   // In their own place files only change where they lie.
-  const mark = carry && t?.el === $("stage") && same(carry.from, tab().at) ? null : t?.el;
+  const mark = carry && whole(t) && same(carry.from, t.to) ? null : t?.el;
   if (old !== mark) { old?.classList.remove("into"); mark?.classList.add("into"); }
   if (t?.pin != null) {
     const line = $("line") ?? el("i", { id: "line" }), last = t.rows.at(-1), r = t.rows[t.pin] ?? last, n = $("nav").getBoundingClientRect(), b = r?.getBoundingClientRect() ?? n;
     if (!line.isConnected) $("nav").append(line);
     line.style.transform = `translateY(${(t.rows[t.pin] ? b.top : b.bottom) - n.top + $("nav").scrollTop - 1}px)`;
   } else $("line")?.remove();
-  spring(t?.to && t.el !== $("stage") ? t : null, x, y);
+  spring(t?.to && !whole(t) ? t : null, x, y);
   edge(x, y);
 }
 /** A folder under resting files blinks and opens. */
@@ -206,16 +216,16 @@ function spring(t, x, y) {
 /** Near an edge the files scroll. Where icons lie freely, there is always more room to the right and below. */
 function edge(x, y) {
   cancelAnimationFrame(edge.more);
-  const f = view?.files;
+  const wrap = view?.columns && view.el, f = wrap ? document.elementFromPoint(x, y)?.closest(".column")?.col?.files : view?.files;
   if (!f) return;
-  const b = f.box.getBoundingClientRect(), near = (p, a, z) => p < a || p > z ? 0 : p < a + 36 ? p - a - 36 : p > z - 36 ? p - z + 36 : 0;
+  const b = (wrap || f.box).getBoundingClientRect(), near = (p, a, z) => p < a || p > z ? 0 : p < a + 36 ? p - a - 36 : p > z - 36 ? p - z + 36 : 0;
   if (x < b.left || x > b.right || y < b.top || y > b.bottom) return;
-  const dx = near(x, b.left, b.right) / 3, dy = near(y, b.top + (f.mode === "list" ? 30 : 0), b.bottom) / 3;
+  const dx = near(x, b.left, b.right) / 3, dy = near(y, b.top + (f.mode === "list" && !wrap ? 30 : 0), b.bottom) / 3;
   if (!dx && !dy) return;
   edge.more = requestAnimationFrame(() => {
-    if (!load_ || view.files !== f) return;
+    if (!load_ || !f.box.isConnected) return;
     if (f.free) f.grow(dx > 0 ? f.box.scrollLeft + f.box.clientWidth + dx : 0, dy > 0 ? f.box.scrollTop + f.box.clientHeight + dy : 0);
-    f.box.scrollLeft += dx;
+    (wrap || f.box).scrollLeft += dx;
     f.box.scrollTop += dy;
     hover(x, y);
   });
