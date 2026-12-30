@@ -12,6 +12,11 @@ Who can be reached:
 | anything with the free app LocalSend (Mac, iPhone, Android, Linux, Windows) | shows up by itself while LocalSend is open |
 | a phone or computer without any app | "QR pre telefón": the camera opens a page in the browser, both directions |
 
+Real AirDrop is not offered. It runs over Apple's own radio link (AWDL), which Windows cannot speak. The way around it
+over the ordinary network (`BrowseAllInterfaces` on the Mac) is closed: the project Veer (MIT,
+github.com/TheLastOxygen/veer, `docs/PROTOCOL.md`) tried it with macOS 26.2, where the Mac finds the computer and then
+drops everything that did not come over that link, and offers nothing on the network itself. An iPhone never did.
+
 ## Rules
 
 - Nothing is received without a yes on this computer. There is no setting for "always".
