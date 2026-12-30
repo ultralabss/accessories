@@ -140,6 +140,11 @@ fn wallpaper(path: &str) -> Result<Vec<u8>> {
     }
 }
 
+/// The same for another window of ours, as a picture any page can show.
+pub fn wall_picture(path: String) -> Res<Vec<u8>> {
+    sta(move || wallpaper(&path).map_err(text))
+}
+
 /// The picture of a file, or only its icon, at most `side` pixels large.
 fn picture(path: &str, side: i32, only_icon: bool) -> Result<Vec<u8>> {
     if let Some(p) = path.strip_prefix("wall:") {

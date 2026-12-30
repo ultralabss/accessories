@@ -1,5 +1,7 @@
 # Shared controls
 
+How windows of ours look, whatever they are made with: [DESIGN.md](DESIGN.md).
+
 Liquid glass buttons, tiles, switches, sliders and list rows for every Windows part of Ultra
 Accessories. New controls belong here, not in the part that needs them first.
 
