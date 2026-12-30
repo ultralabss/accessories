@@ -65,7 +65,7 @@ Object.assign(TEXT, {
   s_wantUpdates: ["Chcem dostávať aktualizácie", "I want to get updates"],
   s_wantNote: ["Aktualizácie ešte pripravujeme. Voľbu si zapamätáme.", "Updates are still being prepared. We remember your choice."],
   s_account: ["Ultra Labs účet", "Ultra Labs account"],
-  s_accountText: ["Cez účet prídu aktualizácie a prepoja sa tvoje zariadenia. Prihlásenie ešte pripravujeme.", "The account brings updates and links your devices. Signing in is still being prepared."],
+  s_accountText: ["Účet prepojí tvoje zariadenia. Aktualizácie prídu aj bez neho. Prihlásenie ešte pripravujeme.", "The account links your devices. Updates come without it too. Signing in is still being prepared."],
   s_soon: ["Pripravujeme", "Coming soon"],
 
   s_files: ["Súbory", "Files"],
