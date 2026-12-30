@@ -100,7 +100,7 @@ pub struct Model {
     /// How many things were open before the restart.
     pub offer: usize,
     pub shot: Option<Shot>,
-    /// The text that was copied from the screen, or none.
+    /// The text that was copied from the screen, or none; a title and a line when it has two lines.
     pub note: String,
     /// Programs that use the microphone, and how brightly its icon is lit by the voice.
     pub mic: Vec<String>,
@@ -1079,6 +1079,18 @@ impl Pen<'_> {
                     self.text(name, r, 13.0, 600, 0, 1.0);
                 }
                 self.cross((w - 24.0, 24.0), 0.8);
+            }
+            Mode::Note if d.note.contains('\n') => {
+                // A box with a lid
+                self.fill([18.0, h / 2.0 - 9.5, 20.0, 6.5], 2.0, self.ink(), 1.0);
+                for x in [19.5, 34.5] {
+                    self.fill([x, h / 2.0 - 1.6, 2.0, 11.0], 1.0, self.ink(), 1.0);
+                }
+                self.fill([19.5, h / 2.0 + 7.6, 17.0, 2.0], 1.0, self.ink(), 1.0);
+                self.fill([25.0, h / 2.0 + 0.8, 6.0, 2.0], 1.0, self.ink(), 1.0);
+                let (title, line) = d.note.split_once('\n').unwrap_or_default();
+                self.text(title, [48.0, 6.0, w - 64.0, 19.0], 13.5, 600, -1, 1.0);
+                self.text(line, [48.0, 24.0, w - 64.0, 17.0], 12.0, 400, -1, 0.68);
             }
             Mode::Note => {
                 let none = d.note.is_empty();

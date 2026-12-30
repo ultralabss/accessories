@@ -60,6 +60,11 @@ const backend = (() => {
     "C:\\Program Files": { "NVIDIA Corporation": 14 * G, "Adobe": 26 * G, "Docker": 12 * G, "WindowsApps": 9 * G }, "C:\\Windows": { "WinSxS": 14 * G, "System32": 17 * G, "Installer": 11 * G }, "C:\\Riot Games": { "VALORANT": 38 * G }, "C:\\XboxGames": { "Forza Horizon 5": 74 * G },
     [U + "\\Downloads"]: { "fotky-vianoce.zip": 22 * G, "Ultra Accessories": 12 * G, "Fonty": 5 * G },
   };
+  const M = 60e3, inside = [["Vianoce 2026", 0, 1], ...Array.from({ length: 48 }, (_, i) => [`Vianoce 2026/IMG_${2401 + i}.jpg`, 3.1e6 + i * 7e4]), ["Vianoce 2026/video/koledy.mp4", 212e6], ["Vianoce 2026/video/ohňostroj.mp4", 148e6], ["Vianoce 2026/recepty/kapustnica.docx", 38e3], ["Vianoce 2026/recepty/medovníky.pdf", 412e3], ["zoznam.txt", 1200]].map(([n, s, d], i) => ({ n, s, d: !!d, m: now - 5 * D - i * 3 * M }));
+  const news_ = (dir, n, s, d) => { let m = n, k = 2; while ((tree[dir] ??= []).some(x => x.n === m)) m = d ? `${n} ${k++}` : n.replace(/(?=\.[^.]*$)/, " " + k++); put(dir, m, s, 0, d); const i = tree[dir].at(-1); if (d) tree[i.p] = []; touch(dir); return i.p; };
+  const slowly = async id => { for (let i = 1; i <= 5; i++) { say("step", { id, done: i, total: 5 }); await sleep(+q.get("work") || 10); } };
+  const undoes = l => { back.push(() => l.forEach(p => { tree[dir(p)] = tree[dir(p)].filter(i => i.p !== p); touch(dir(p)); })); return l; };
+  const archived = a => { if (/poškodený/.test(a.path)) throw "damaged"; if (/tajne/.test(a.path) && a.password !== "heslo") throw a.password ? "wrong" : "password"; };
   let mapAt = 0, fresh = [["Discord", "Discord.Discord", "1.0.9170", "1.0.9181"], ["Steam", "Valve.Steam", "2.10.91", "3.1.0"], ["7-Zip 24.08 (x64)", "7zip.7zip", "24.08", "26.01"], ["Visual Studio Code", "Microsoft.VisualStudioCode", "1.107.0", "1.108.1"], ["Opera GX Stable 124.0", "Opera.OperaGX", "124.0.5705", "125.0.5729"]].map(([name, id, version, new_]) => ({ name, id, version, new: new_ }));
   let holding = [{ name: "Microsoft Word", exe: "C:\\Office\\WINWORD.EXE", kind: "app", processes: [{ id: 1, began: "1" }], files: ["E:\\Zmluva o spolupráci 2027.pdf"] }, { name: "Spotify", exe: "C:\\x\\Spotify.exe", kind: "app", processes: [{ id: 2, began: "1" }], files: ["E:\\Hudba\\song demo v3.mp3"] }];
   const put_ = {};
@@ -106,6 +111,10 @@ const backend = (() => {
       back.push(() => { undo.forEach(f => f()); j.paths.forEach(p => touch(dir(p))); if (j.to) touch(j.to); });
       return out;
     },
+    archive_list: a => { archived(a); return { entries: inside, size: inside.reduce((n, e) => n + e.s, 0), packed: 5e8, locked: /tajne/.test(a.path), files: /part/.test(a.path) ? [1, 2, 3] : [a.path], more: false }; },
+    archive_set: a => { if (/chýba/.test(a.path)) throw "missing|chýba.part2.rar"; const m = a.path.match(/(.*)\.part\d+\.rar$/); return m ? tree[dir(a.path)].map(i => i.p).filter(p => p.startsWith(m[1] + ".part")) : [a.path]; },
+    archive_unpack: async a => { archived(a); await slowly(a.id); return undoes(a.only ? a.only.map(n => { const e = inside.find(i => i.n === n); return news_(a.to, n.split("/").pop(), e?.s ?? 0, !e || e.d); }) : [news_(a.to, name(a.path).replace(/(\.part\d+)?\.\w+$/, ""), 0, true)]); },
+    archive_make: async a => { await slowly(a.id); const n = `${a.plan.name}.${a.plan.kind}`; return undoes(a.plan.part ? [1, 2, 3].map(i => news_(a.to, `${n}.00${i}`, a.plan.part)) : [news_(a.to, n, 4e7)]); },
     clashes: a => a.paths.filter(p => dir(p) !== a.to).map(name).filter(n => tree[a.to]?.some(i => i.n === n)),
     rename: a => { const i = find(a.path), to = a.path.slice(0, a.path.lastIndexOf("\\") + 1) + a.name; if (find(to) && to !== a.path) throw "taken"; if (/[?*]/.test(a.name)) throw "name"; if (tree[i.p]) { tree[to] = tree[i.p]; delete tree[i.p]; } i.n = a.name; i.p = to; touch(dir(to)); return to; },
     make: a => { const l = tree[a.dir]; let n = a.name, k = 2; while (l.some(i => i.n === n)) n = a.name + " " + k++; put(a.dir, n, 0, 0, a.folder); const p = l.at(-1).p; if (a.folder) tree[p] = []; back.push(() => { tree[a.dir] = tree[a.dir].filter(i => i.p !== p); touch(a.dir); }); touch(a.dir); return p; },

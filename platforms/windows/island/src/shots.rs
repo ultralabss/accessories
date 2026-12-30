@@ -92,6 +92,7 @@ pub fn run(dir: &str) -> Result<()> {
             ("shot-tall", Mode::Shot, true, false),
             ("note", Mode::Note, true, false),
             ("note-none", Mode::Note, true, false),
+            ("note-box", Mode::Note, true, false),
             ("share-timer", Mode::Compact, true, true),
             ("att-vpn-share-mic", Mode::Compact, true, false),
             ("vpn-share-mic-main", Mode::Main, true, false),
@@ -142,7 +143,7 @@ pub fn run(dir: &str) -> Result<()> {
                 let px: Vec<u8> = (0..w * h).flat_map(|i| if i / w < h / 9 { [236, 230, 228, 255] } else if (i / w / 14) % 2 == 0 && i % w > w / 8 && i % w < w * 5 / 8 { [120, 112, 104, 255] } else { [252, 250, 250, 255] }).collect();
                 Shot { path: "a.png".into(), size: "1 280 × 720".into(), bmp: g.bitmap(w, h, &px).ok(), px: (w, h, px), send: name == "shot" }
             });
-            d.note = if name == "note" { "Faktúra č. 2026-118, Kaviareň Pod lipou".into() } else { String::new() };
+            d.note = if name == "note-box" { "Rozbalené\nfotky z Vianoc 2026".into() } else if name == "note" { "Faktúra č. 2026-118, Kaviareň Pod lipou".into() } else { String::new() };
             d.mic_muted = name.contains("muted");
             d.voice = name.contains("mic-on") as u8 as f32;
             (d.tip, d.sharing) = (name.contains("tip"), name.contains("share"));

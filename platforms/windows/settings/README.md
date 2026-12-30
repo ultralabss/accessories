@@ -15,6 +15,7 @@ libraries from the neighbouring folders. Each part runs as its own process of th
 | `--files [where]` | the file manager, only while a window of it is open, see `../files` |
 | `--view <path>` | a picture or video, only while a window of it is open, see `../viewer` |
 | `--helpers` | small fixes of how Windows behaves; `--helpers --restore` gives back by hand what they changed, see `../helpers` |
+| `--archive` | opens or makes one archive for the file manager or the helpers; the job comes on its input, see `../archive` |
 | `--shot [area, window, screen or text]` | takes a picture of the screen; `--shot --edit <path>` marks one up, `--pin <path>` keeps it over other windows, see `../shots` |
 | `--empty-bin` | asks, then empties the Recycle Bin of the user and shows the progress, see `../trash` |
 | `--dictate` | typing by voice; ends where it is off, see `../dictate` |
@@ -156,6 +157,8 @@ message `UltraAccessories.SettingsChanged`; the others then reread the file.
 | `reopen` | `1`, `0`: what was open is noted and offered after the next sign-in |
 | `win_return` | `1`, `0`: windows go back to their places when the same monitors are there again |
 | `focus_keep` | `0`, `1`: no other window takes the keyboard while the user types |
+| `unzip` | `0`, `1`: archives are taken out as soon as they are downloaded |
+| `unzip_bin` | `0`, `1`: and then go to the bin; only with `unzip` |
 | `sound_keep`, `mic_keep` | `0`, `1`: sound and the microphone stay on their device when another one is connected |
 | `mic_hotkey` | empty (none) or a shortcut as in `shelf_hotkey`: mutes the microphone everywhere |
 | `keys_app` | `0`, `1`: every program remembers its keyboard layout |

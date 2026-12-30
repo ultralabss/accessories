@@ -1,6 +1,7 @@
 //! Small fixes of how Windows behaves, each with a switch of its own. See README.md.
 #![cfg_attr(not(windows), allow(dead_code))]
 mod config;
+mod downloads;
 #[cfg(windows)]
 mod corners;
 #[cfg(windows)]
@@ -19,6 +20,8 @@ mod shot;
 #[cfg(windows)]
 mod sound;
 #[cfg(windows)]
+mod unzip;
+#[cfg(windows)]
 mod win;
 
 #[cfg(windows)]
@@ -35,6 +38,7 @@ mod app {
         keyboards::{self, Cleaner, Memory},
         places::Places,
         session, shot, sound,
+        unzip::Unzip,
     };
     use std::{
         cell::RefCell,
@@ -163,6 +167,7 @@ mod app {
         corners: Corners,
         sound: Option<Sender<sound::Cmd>>,
         session: Option<Sender<()>>,
+        unzip: Option<Unzip>,
         look: Instant,
         typed: Option<Instant>,
     }
@@ -217,6 +222,12 @@ mod app {
             }
             if c.reopen != self.session.is_some() {
                 self.session = c.reopen.then(session::start);
+            }
+            if c.unzip != self.unzip.is_some() {
+                self.unzip = c.unzip.then(|| Unzip::start(c.unzip_bin));
+            }
+            if let Some(u) = &self.unzip {
+                u.bin(c.unzip_bin);
             }
             if !c.reopen {
                 session::forget();
@@ -342,6 +353,7 @@ mod app {
         }
         /// Windows gets everything back as it was.
         fn stop(mut self) {
+            self.unzip = None;
             self.memory.take().into_iter().for_each(Memory::stop);
             keyboards::free_shortcuts();
             shot::free_print();
@@ -376,7 +388,7 @@ mod app {
             // Not a message-only window: these get no broadcasts.
             let input = CreateWindowExW(WS_EX_TOOLWINDOW, INPUT, None, WS_POPUP, 0, 0, 0, 0, None, None, Some(module), None)?;
             let hooks = [EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MOVESIZEEND].map(hook);
-            let mut a = App { input, cfg: read(), places: Places::default(), guard: None, memory: None, cleaner: None, corners: Corners::default(), sound: None, session: None, look: Instant::now(), typed: None };
+            let mut a = App { input, cfg: read(), places: Places::default(), guard: None, memory: None, cleaner: None, corners: Corners::default(), sound: None, session: None, unzip: None, look: Instant::now(), typed: None };
             a.apply(None);
             loop {
                 let wait = a.wait(Instant::now()).map_or(u32::MAX, |d| d.as_millis() as u32 + 1);

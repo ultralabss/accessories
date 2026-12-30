@@ -1,5 +1,5 @@
-//! What the screenshots tell the island: a new picture, text that was copied, or that there was
-//! none. They send it with `WM_COPYDATA`, see `../../shots/src/output.rs`.
+//! What other parts tell the island: a new screenshot, text that was copied from one, that there was
+//! none, or a title with a line, such as an archive that was taken out. They send it with `WM_COPYDATA`, see `../../shots/src/output.rs`.
 use crate::{config, gfx, view::Shot, WM_SHOT};
 use std::{
     path::Path,
@@ -16,7 +16,7 @@ use windows::Win32::{
 
 pub enum News {
     Picture(Shot),
-    /// Empty when no text was found.
+    /// Empty when no text was found; a title and a line below it when there is a line break.
     Text(String),
 }
 static LAST: Mutex<Option<News>> = Mutex::new(None);
@@ -38,7 +38,7 @@ fn tell(h: isize, n: News) {
 /// Answers 1 when it will be shown, 2 when it must not be, 0 to anything else.
 pub fn take(h: HWND, l: LPARAM) -> isize {
     let d = unsafe { &*(l.0 as *const COPYDATASTRUCT) };
-    if l.0 == 0 || !(0x5501..=0x5503).contains(&d.dwData) || d.cbData > 1 << 22 || d.lpData.is_null() && d.cbData > 0 {
+    if l.0 == 0 || !(0x5501..=0x5504).contains(&d.dwData) || d.cbData > 1 << 22 || d.lpData.is_null() && d.cbData > 0 {
         return 0;
     }
     if HIDDEN.load(Ordering::Relaxed) {
@@ -46,6 +46,12 @@ pub fn take(h: HWND, l: LPARAM) -> isize {
     }
     let s = if d.cbData == 0 { String::new() } else { String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(d.lpData as *const u16, d.cbData as usize / 2) }) };
     let h = h.0 as isize;
+    // Any other part of ours: a title and a line.
+    if d.dwData == 0x5504 {
+        let (a, b) = s.split_once('\n').unwrap_or((&s, ""));
+        tell(h, News::Text(format!("{}\n{}", short(a), short(b))));
+        return 1;
+    }
     if d.dwData != 0x5501 {
         tell(h, News::Text(if d.dwData == 0x5502 { short(&s) } else { String::new() }));
         return 1;
@@ -91,6 +97,10 @@ mod tests {
         (d.dwData, d.cbData, d.lpData) = (0x5502, s.len() as u32 * 2, s.as_ptr() as _);
         assert_eq!(ask(&d), 1);
         assert!(matches!(next(), Some(News::Text(t)) if t == "Dobrý deň"));
+        let s: Vec<u16> = "Rozbalené\nfotky  2026".encode_utf16().collect();
+        (d.dwData, d.cbData, d.lpData) = (0x5504, s.len() as u32 * 2, s.as_ptr() as _);
+        assert_eq!(ask(&d), 1);
+        assert!(matches!(next(), Some(News::Text(t)) if t == "Rozbalené\nfotky 2026"));
         HIDDEN.store(true, Ordering::Relaxed);
         assert_eq!(ask(&d), 2);
         HIDDEN.store(false, Ordering::Relaxed);

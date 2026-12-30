@@ -323,6 +323,38 @@ const tests = {
     await cell(p, "Ultra Accessories").click(); await p.waitForTimeout(250); assert.deepEqual(await p.evaluate(() => [view.columns.length, !!view.columns[1]?.el.querySelector(".wait")]), [2, true]);
     await cell(p, "v21").waitFor(); assert.equal(await p.locator(".wait").count(), 0); assert.equal(await p.evaluate(() => view.columns.length), 2);
   },
+  async "an archive opens, and only what is ticked comes out"(p) {
+    await cell(p, "fotky-vianoce").dblclick(); const box = p.locator(".inside"), row = t => p.locator(".inrow", { hasText: t }).first();
+    assert.match(await box.locator("footer small").textContent(), /^53 .* · \d+ MB$/);
+    await row("Vianoce 2026").locator(".inname").click(); await row("recepty").waitFor(); assert.equal(await p.locator(".inrow").count() < 40, true);
+    await p.locator(".inlist").evaluate(e => { e.scrollTop = 1e5; }); await row("IMG_2448").waitFor(); await p.locator(".inlist").evaluate(e => { e.scrollTop = 0; });
+    await row("recepty").locator(".ticker").click(); await row("IMG_2401").locator(".inname").click();
+    assert.equal(await p.locator(".tickall").getAttribute("aria-checked"), "mixed"); await p.waitForTimeout(300);
+    await box.locator("button", { hasText: "Rozbaliť vybrané" }).click(); await cell(p, "recepty").waitFor();
+    assert.deepEqual((await calls(p, "archive_unpack")).map(a => [a.to, a.only]), [[U + "\\Downloads", ["Vianoce 2026/recepty", "Vianoce 2026/IMG_2401.jpg"]]]);
+    assert.deepEqual((await selected(p)).sort(), ["IMG_2401.jpg", "recepty"]);
+    await p.locator("#toast button").click(); await p.waitForFunction(() => !view.items.some(i => i.n === "recepty"));
+    await cell(p, "fotky-vianoce").dblclick(); await row("Vianoce").waitFor(); await row("Vianoce").locator(".inname").click(); await row("recepty").waitFor();
+    await p.keyboard.press("Backspace"); await row("zoznam.txt").waitFor(); await p.keyboard.press("Escape"); await p.waitForFunction(() => !document.querySelector(".inside")); assert.ok((await names(p)).includes("Fonty"));
+  },
+  async "parts come out once, with a password, and errors are told"(p) {
+    await p.evaluate(async U => { for (const n of ["tajne.part1.rar", "tajne.part2.rar", "chýba.part1.rar", "poškodený.7z"]) await backend.call("make", { dir: U + "\\Downloads", name: n, folder: false }); refresh(); }, U);
+    await cell(p, "tajne.part1").click(); await cell(p, "tajne.part2").click({ modifiers: ["Control"] }); await cell(p, "tajne.part2").click({ button: "right" });
+    await p.locator(".menu button", { hasText: "Rozbaliť" }).click();
+    await p.locator(".ask input").fill("zle"); await p.keyboard.press("Enter"); await p.locator(".ask", { hasText: "nesedí" }).locator("input").waitFor();
+    await p.keyboard.type("heslo"); await p.keyboard.press("Enter"); await p.waitForFunction(() => view.items.some(i => i.n === "tajne" && i.d));
+    assert.equal((await calls(p, "archive_unpack")).filter(a => a.password === "heslo").length, 1); assert.deepEqual(await selected(p), ["tajne"]);
+    for (const [n, t] of [["chýba", "Chýba časť chýba.part2.rar"], ["poškodený", "poškodený"]]) { await cell(p, n).click({ button: "right" }); await p.locator(".menu:not([inert]) button", { hasText: "Rozbaliť" }).click(); await p.locator("#toast.on", { hasText: t }).waitFor(); }
+  },
+  async "compressing asks for a name, a format, parts and a password"(p) {
+    await cell(p, "Fonty").click(); await cell(p, "poznámky").click({ modifiers: ["Control"] }); await cell(p, "poznámky").click({ button: "right" });
+    await p.locator(".menu button", { hasText: "Skomprimovať" }).click(); assert.equal(await p.evaluate(() => getSelection().toString()), "Downloads");
+    await p.keyboard.type("a?b"); await p.keyboard.press("Enter"); await p.locator("#toast.on", { hasText: "nedovolí" }).waitFor();
+    await p.locator(".field input").first().fill("moje"); await p.locator(".seg button", { hasText: "7Z" }).click(); await p.locator(".pick").click(); await p.locator(".menu button", { hasText: "100 MB" }).click();
+    await p.locator(".field input").nth(1).fill("tajné"); await p.locator(".ask .main").click(); await cell(p, "moje.7z.003").waitFor();
+    assert.deepEqual((await calls(p, "archive_make")).map(a => [a.paths.map(x => x.split("\\").pop()), a.plan]), [[["Fonty", "poznámky.txt"], { name: "moje", kind: "7z", password: "tajné", part: 100e6 }]]);
+    await p.waitForFunction(() => chosen().length === 3); await p.locator("#toast button").click(); await p.waitForFunction(() => !view.items.some(i => i.n.startsWith("moje")));
+  },
   async "20 000 files stay quick"(p) {
     const ms = await p.evaluate(async () => { const t = performance.now(); await go("C:\\Big"); return performance.now() - t; });
     await cell(p, "file 0.txt").waitFor(); await p.evaluate(() => { view.files.box.scrollTop = 1e9; }); await cell(p, "file 19999.txt").waitFor();

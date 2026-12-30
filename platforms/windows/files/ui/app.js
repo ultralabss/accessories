@@ -516,6 +516,7 @@ async function openItem(it, verb = "") {
     return;
   }
   if (it.d && !verb) return go(it.p, 1);
+  if (!verb && isArchive(it)) return openArchive(it);
   try {
     const to = await backend.call("open", { path: it.p, verb });
     if (to) go(to, 1);
@@ -631,6 +632,7 @@ function fileMenu(l) {
   ].filter(x => x !== "" && x !== undefined);
   return [
     { icon: "open", text: tr("open"), note: "Enter", act: openChosen },
+    l.every(isArchive) && { icon: "unpack", text: tr("unpack"), act: () => unpack(l.map(x => x.p)) },
     one && !i.d && { icon: "apps", text: tr("openWith"), act: () => openItem(i, "openas") },
     exe && { icon: "shield", text: tr("runas"), act: () => openItem(i, "runas") },
     dirs && { icon: "tab", text: tr("openTab"), act: () => l.forEach(x => addTab(x.p)) },
@@ -645,6 +647,7 @@ function fileMenu(l) {
     { icon: "send", text: tr("send"), act: () => backend.call("send", { paths: l.map(x => x.p) }).catch(fail) },
     one && { icon: "rename", text: tr("rename"), note: "F2", act: renameChosen },
     dirs && { icon: "pin", text: tr(one && isPinned(i.p) ? "unpin" : "pin"), act: () => one && isPinned(i.p) ? unpin(prefs.pins.find(p => same(p, pinId(i.p)))) : pin(l.map(x => x.p)) },
+    { icon: "archive", text: tr("pack") + "…", act: () => pack(l) },
     null,
     { icon: "lock", text: tr("whoHolds"), act: () => holders(l.map(x => x.p), { asked: true }) },
     one && i.d && { icon: "map", text: tr("mapOf"), act: () => go("map:" + i.p) },

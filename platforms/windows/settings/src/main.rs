@@ -11,6 +11,7 @@
 //! - `--files [place or folder]`, `--files --select <path>`: file manager, only while a window of it is open
 //! - `--view <path>`: a picture or video, only while a window of it is open
 //! - `--helpers`: small fixes of how Windows behaves
+//! - `--archive`: opens or makes one archive for the file manager or the helpers, then ends; the job comes on its input
 //! - `--empty-bin`: asks and empties the Recycle Bin, then ends
 //! - `--drop [files]`: sends files to devices nearby; `--drop --background` waits hidden for others,
 //!   and ends at once where it is switched off
@@ -66,6 +67,8 @@ fn main() {
         Some("--frames") => ultra_frames::main(&["--frames"], &std::env::args().skip(2).collect::<Vec<_>>()),
         #[cfg(windows)]
         Some("--desktop") => ultra_desktop::main(&["--desktop"], &std::env::args().skip(2).collect::<Vec<_>>()),
+        #[cfg(windows)]
+        Some("--archive") => std::process::exit(ultra_archive::worker::main()),
         #[cfg(windows)]
         Some("--helpers") => ultra_helpers::main(&std::env::args().skip(2).collect::<Vec<_>>()),
         #[cfg(windows)]

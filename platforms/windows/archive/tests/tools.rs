@@ -148,6 +148,13 @@ fn parts_that_are_missing() {
             assert_eq!(unpack(&d.join(open), &to, "", None), Err(Why::Missing(told.into())), "{c}");
         }
     }
+    // The first part all alone, as while the others are still being downloaded
+    for (from, name, told) in [("a.part1.rar", "x.part1.rar", "x.part2.rar"), ("b.part1.rar", "old.rar", "old.r00"), ("a.7z.001", "x.7z.001", "x.7z.002")] {
+        if d.join(from).exists() {
+            fs::rename(d.join(from), d.join(name)).unwrap();
+            assert_eq!(unpack(&d.join(name), &to, "", None), Err(Why::Missing(told.into())), "{name}");
+        }
+    }
     fs::remove_dir_all(d).unwrap();
 }
 

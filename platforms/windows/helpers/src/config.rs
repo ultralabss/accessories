@@ -36,6 +36,9 @@ pub struct Config {
     pub shot: Option<(u32, u32)>,
     /// Print Screen does the same.
     pub shot_print: bool,
+    /// Archives are taken out as soon as they are downloaded, and then go to the bin.
+    pub unzip: bool,
+    pub unzip_bin: bool,
     pub focus_keep: bool,
     pub keys_app: bool,
     pub keys_clean: bool,
@@ -57,6 +60,8 @@ impl Config {
             mic_hotkey: get("mic_hotkey").and_then(hotkey),
             shot: hotkey(get("shot_hotkey").unwrap_or("Win+Shift+A")).filter(|_| get("shot") != Some("0")),
             shot_print: on("shot_print") && get("shot") != Some("0"),
+            unzip: on("unzip"),
+            unzip_bin: on("unzip_bin"),
             focus_keep: on("focus_keep"),
             keys_app: on("keys_app"),
             keys_clean: on("keys_clean"),
@@ -93,15 +98,15 @@ mod tests {
     #[test]
     fn values() {
         let c = Config::parse("");
-        assert!(c.win_return && c.reopen && !c.sound_keep && !c.mic_keep && !c.focus_keep && !c.keys_app && !c.keys_clean && !c.keys_fixed);
+        assert!(c.win_return && c.reopen && !c.sound_keep && !c.mic_keep && !c.focus_keep && !c.keys_app && !c.keys_clean && !c.keys_fixed && !c.unzip && !c.unzip_bin);
         assert_eq!((c.mic_hotkey, c.corners), (None, [Act::None; 4]));
         assert_eq!((c.shot, c.shot_print), (Some((12, 0x41)), false));
         let c = Config::parse("shot_hotkey=\nshot_print=1\n");
         assert_eq!((c.shot, c.shot_print), (None, true));
         let c = Config::parse("shot=0\nshot_hotkey=Ctrl+Alt+S\nshot_print=1\n");
         assert_eq!((c.shot, c.shot_print), (None, false));
-        let c = Config::parse("\u{feff}win_return=0\r\nmic_hotkey = Ctrl+Alt+M\r\ncorner_tl=desktop\ncorner_br=off\ncorner_bl=nonsense\nfocus_keep=1\n");
-        assert!(!c.win_return && c.focus_keep);
+        let c = Config::parse("\u{feff}win_return=0\r\nmic_hotkey = Ctrl+Alt+M\r\ncorner_tl=desktop\ncorner_br=off\ncorner_bl=nonsense\nfocus_keep=1\nunzip=1\n");
+        assert!(!c.win_return && c.focus_keep && c.unzip && !c.unzip_bin);
         assert_eq!((c.mic_hotkey, c.corners), (Some((3, 0x4d)), [Act::Desktop, Act::None, Act::None, Act::ScreenOff]));
         assert_eq!((hotkey("Win+F9"), hotkey("M"), hotkey("Win+"), hotkey("Win+F25")), (Some((8, 0x78)), None, None, None));
     }

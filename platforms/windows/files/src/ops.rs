@@ -39,8 +39,15 @@ static STOP: Mutex<Option<HashSet<u32>>> = Mutex::new(None);
 pub fn stop(id: u32) {
     STOP.lock().unwrap().get_or_insert_default().insert(id);
 }
-fn stopped(id: u32) -> bool {
+pub fn stopped(id: u32) -> bool {
     STOP.lock().unwrap().as_ref().is_some_and(|s| s.contains(&id))
+}
+
+/// The work `id` is over.
+pub fn forget(id: u32) {
+    if let Some(s) = STOP.lock().unwrap().as_mut() {
+        s.remove(&id);
+    }
 }
 
 #[derive(Default)]
@@ -169,6 +176,12 @@ fn result(s: &Seen) -> Res<()> {
     let held = [ERROR_SHARING_VIOLATION.to_hresult(), ERROR_LOCK_VIOLATION.to_hresult(), E_ACCESSDENIED, COPYENGINE_E_SHARING_VIOLATION_SRC, COPYENGINE_E_SHARING_VIOLATION_DEST, COPYENGINE_E_ACCESS_DENIED_SRC].contains(r);
     Err(format!("{}{name}{more}: {why}", if held { "held|" } else { "" }))
 }
+/// Things made without Windows' help. Undoing puts them into the bin.
+pub fn made(paths: Vec<String>) {
+    if !paths.is_empty() {
+        keep(Back::Drop(paths));
+    }
+}
 fn keep(b: Back) {
     let mut l = BACK.lock().unwrap();
     l.push(b);
@@ -224,9 +237,7 @@ pub fn start(id: u32, kind: Kind, paths: Vec<String>, to: String, clash: String,
         result(&s)?;
         Ok(done.into_iter().map(|d| d.1).collect())
     });
-    if let Some(s) = STOP.lock().unwrap().as_mut() {
-        s.remove(&id);
-    }
+    forget(id);
     r
 }
 

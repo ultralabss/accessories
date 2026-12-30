@@ -111,7 +111,11 @@ fn picture(path: &str, side: i32, only_icon: bool) -> Result<Vec<u8>> {
 }
 
 /// The shell sometimes refuses at first, while it is still taking the icon out. What has none gets that of its kind.
+/// `*.txt` is any file of that kind, for what lies in an archive.
 fn sure_picture(path: &str, side: i32, only_icon: bool) -> Option<Vec<u8>> {
+    if let Some(e) = path.strip_prefix('*') {
+        return kind_icon(&format!("x{e}")).ok();
+    }
     for wait in [0, 60, 200] {
         std::thread::sleep(std::time::Duration::from_millis(wait));
         if let Ok(b) = picture(path, side, only_icon) {

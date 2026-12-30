@@ -1,6 +1,6 @@
 //! The windows and what their page may ask for. One process holds all windows and ends with the last.
 use crate::{
-    apps, holders, map, model,
+    apps, archives, holders, map, model,
     model::{Places, Prefs, Spots, Trace},
     ops,
     places::{self, Item, Pin},
@@ -214,16 +214,21 @@ fn work(window: WebviewWindow, job: Job) -> Res<Vec<String>> {
         "delete" => ops::Kind::Delete,
         _ => return Err("?".into()),
     };
+    let tell = steps(window, job.id);
+    ops::start(job.id, kind, job.paths, job.to, job.clash, move |done, total, _| tell(done, total))
+}
+/// Tells the page how far a work is, but not too often.
+fn steps(window: WebviewWindow, id: u32) -> impl Fn(u32, u32) + Send + 'static {
     let last = AtomicU64::new(0);
     let begin = Instant::now();
     let label = window.label().to_string();
-    ops::start(job.id, kind, job.paths, job.to, job.clash, move |done, total, _| {
+    move |done, total| {
         let now = begin.elapsed().as_millis() as u64;
         if now.saturating_sub(last.load(SeqCst)) > 60 {
             last.store(now, SeqCst);
-            let _ = window.emit_to(&label, "step", Step { id: job.id, done, total });
+            let _ = window.emit_to(&label, "step", Step { id, done, total });
         }
-    })
+    }
 }
 #[tauri::command]
 fn stop(id: u32) {
@@ -385,6 +390,25 @@ fn held_by(app: AppHandle, paths: Vec<String>) -> Res<Vec<holders::Holder>> {
 #[tauri::command(async)]
 fn close_program(exe: String, processes: Vec<holders::Process>, force: bool) -> Res<bool> {
     holders::close(exe, processes, force)
+}
+
+// Archives
+
+#[tauri::command(async)]
+fn archive_list(path: String, password: String) -> Res<serde_json::Value> {
+    archives::list(path, password)
+}
+#[tauri::command(async)]
+fn archive_set(path: String) -> Res<Vec<String>> {
+    archives::set(path)
+}
+#[tauri::command(async)]
+fn archive_unpack(window: WebviewWindow, id: u32, path: String, to: String, password: String, only: Option<Vec<String>>) -> Res<Vec<String>> {
+    archives::unpack(id, path, to, password, only, steps(window, id))
+}
+#[tauri::command(async)]
+fn archive_make(window: WebviewWindow, id: u32, paths: Vec<String>, to: String, plan: archives::Plan) -> Res<Vec<String>> {
+    archives::make(id, paths, to, plan, steps(window, id))
 }
 
 // The map of a drive
@@ -549,7 +573,7 @@ pub fn main(context: tauri::Context, args: &[String]) {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![state, set_prefs, look, side, pc, list, places, set_places, recents, kinds, what, read_text, search, watch, work, stop, clashes, rename, make, undo, has_bin, clip_set, clip_get, clip_clear, open, explorer, properties, menu, drag, drop_moves, eject, new_window, send, programs, remove_program, trace, leftovers, new_versions, update_program, held_by, close_program, map_start, map_level, map_forget])
+        .invoke_handler(tauri::generate_handler![state, set_prefs, look, side, pc, list, places, set_places, recents, kinds, what, read_text, search, watch, work, stop, clashes, rename, make, undo, has_bin, clip_set, clip_get, clip_clear, open, explorer, properties, menu, drag, drop_moves, eject, new_window, send, programs, remove_program, trace, leftovers, new_versions, update_program, held_by, close_program, map_start, map_level, map_forget, archive_list, archive_set, archive_unpack, archive_make])
         .run(context)
         .expect("the window of files could not start");
 }

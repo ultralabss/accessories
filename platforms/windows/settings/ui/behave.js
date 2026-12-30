@@ -2,7 +2,7 @@
 // The page about how Windows behaves. What it switches is in platforms/windows/helpers.
 // Loaded after app.js; it adds itself to PAGES, TEXT and DEFAULTS.
 {
-  Object.assign(DEFAULTS, { win_return: "1", reopen: "1", focus_keep: "0", sound_keep: "0", mic_keep: "0", mic_hotkey: "", keys_app: "0", keys_fixed: "0", keys_clean: "0", corner_tl: "none", corner_tr: "none", corner_bl: "none", corner_br: "none" });
+  Object.assign(DEFAULTS, { win_return: "1", reopen: "1", focus_keep: "0", sound_keep: "0", mic_keep: "0", mic_hotkey: "", unzip: "0", unzip_bin: "0", keys_app: "0", keys_fixed: "0", keys_clean: "0", corner_tl: "none", corner_tr: "none", corner_bl: "none", corner_br: "none" });
   Object.assign(TEXT, {
     behave: ["Správanie", "Behavior"],
     behaveIntro: ["Opraví, čo na Windowse najviac hnevá.", "Fixes what annoys most about Windows."],
@@ -10,6 +10,10 @@
     win_returnNote: ["Keď sa monitor znova zapne alebo pripojí, okná sa vrátia tam, kde boli.", "When a monitor turns on or is connected again, windows go back to where they were."],
     focus_keep: ["Nepustiť iné okno pred písanie", "Keep other windows away while typing"],
     focus_keepNote: ["Keď píšeš a iná appka sa otvorí pred tebou, klávesnica sa hneď vráti a tá appka len upozorní, že niečo chce.", "If another app opens in front of you while you type, you get the keyboard back at once and that app only signals that it wants something."],
+    unzip: ["Rozbaliť archív hneď po stiahnutí", "Extract archives right after download"],
+    unzipNote: ["ZIP, 7Z, RAR a TAR sa rozbalia do priečinka v Stiahnutých. Keď má archív viac častí, počká sa na všetky. Archív s heslom ostane tak, ako je.", "ZIP, 7Z, RAR and TAR are extracted into a folder in Downloads. If an archive has several parts, all of them are awaited. One with a password stays as it is."],
+    unzip_bin: ["Rozbalený archív presunúť do koša", "Move the extracted archive to the bin"],
+    unzip_binNote: ["Ostane len priečinok. Archív sa dá z koša vrátiť.", "Only the folder stays. The archive can be brought back from the bin."],
     behave_reopen: ["Obnovenie práce", "Pick up where you left off"],
     reopen: ["Ponúknuť po reštarte, čo bolo otvorené", "Offer what was open after a restart"],
     reopenNote: ["Po prihlásení sa island spýta, či má znova otvoriť appky, priečinky a dokumenty. Neuložený text sa nevráti. Zoznam ostáva len v tomto počítači.", "After you sign in, the island asks whether to open your apps, folders and documents again. Unsaved text does not come back. The list stays on this computer."],
@@ -49,10 +53,11 @@
   PAGES.behave = {
     color: "#ff9f0a",
     icon: '<path d="M2.4 5.2h6.2M12.4 5.2h1.2M2.4 10.8h1.2M7.4 10.8h6.2"/><circle cx="10.5" cy="5.2" r="1.9"/><circle cx="5.5" cy="10.8" r="1.9"/>',
-    finds: ["win_return", "focus_keep"],
+    finds: ["win_return", "focus_keep", "unzip"],
     intro: true,
     body: () => [
       card(flag("win_return", "win_return", "win_returnNote"), flag("focus_keep", "focus_keep", "focus_keepNote")),
+      card(flag("unzip", "unzip", "unzipNote"), ...(val("unzip") === "1" ? [flag("unzip_bin", "unzip_bin", "unzip_binNote")] : [])),
       card(link("behave_reopen"), link("behave_sound"), link("behave_keys"), link("behave_corners")),
     ],
   };

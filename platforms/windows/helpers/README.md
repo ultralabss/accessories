@@ -14,6 +14,8 @@ In `%APPDATA%\Ultra Accessories\island.cfg`, read again after the message `Ultra
 | `win_return` | `1` | windows go back to their places when the same monitors are there again |
 | `reopen` | `1` | programs, folders and documents that were open are offered after the next sign-in |
 | `focus_keep` | `0` | another window that takes the keyboard while the user types is sent back |
+| `unzip` | `0` | archives are taken out as soon as they are downloaded |
+| `unzip_bin` | `0` | and then go to the bin; only with `unzip` |
 | `sound_keep`, `mic_keep` | `0` | sound and the microphone stay on their device when another one is connected |
 | `mic_hotkey` | empty | mutes all microphones, with `../island/src/micmute.rs`; the island shows it |
 | `keys_app` | `0` | every program remembers its keyboard layout |
@@ -37,6 +39,11 @@ Nothing is injected and there is no keyboard or mouse hook. Riot's games are nev
 - **Focus** (`focus.rs`): Windows has no permitted way to forbid it from outside, so the other window is in front for a
   moment. Typing means a writing key within 1.5 s and no mouse after it. Raw input tells about keys; only the time of the
   last one is kept, never which it was. A program that insists a third time within ten seconds is let through.
+- **Downloads** (`unzip.rs`, what counts as one in `downloads.rs`): Windows tells of changes in the downloads folder, folders inside it are
+  not watched. An archive is taken out when it carries the mark of the internet and is less than ten minutes old, or when a
+  file under way (`.crdownload`, `.part` …) went as it came. So nothing happens to those that were there before, that the user made or
+  moved there, or got back from the bin. It must rest for 1.5 s and be free. Of several parts all are awaited, for up to
+  a day. One with a password, broken or too large stays, and the island says so. Only drives with a bin send archives there.
 - **Sound** (`sound.rs`): Windows does not say who switched. A change within six seconds after a device came counts as
   Windows' own and is undone once; any other is the user's choice. Whoever lets the
   user choose a device posts the registered message `UltraAccessories.SoundChosen` to `UltraHelpers` just before the change. `IPolicyConfig` is undocumented, as in the bar.
@@ -55,5 +62,5 @@ Nothing is injected and there is no keyboard or mouse hook. Riot's games are nev
 
 `cargo test --lib --target x86_64-pc-windows-gnu`, also under Wine. Wine reports no foreground changes of other programs;
 the feature `poll` asks for them instead. Under Wine the return of the keyboard was tried with two programs. Reopening was tried
-there with Notepad; documents, folders and programs from the Store were not, Wine does not tell them. Monitors, sound
+there with Notepad; downloads of one and of several parts were, but not the bin, which Wine does not have; documents, folders and programs from the Store were not, Wine does not tell them. Monitors, sound
 devices, `keys_app`, `keys_clean` and the actions of the corners need a real Windows and have not been tried there yet.

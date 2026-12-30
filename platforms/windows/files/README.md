@@ -12,6 +12,7 @@ or the path of a folder. `--files --select <path>` opens the folder of a file or
 - `src/shell.rs`: what the shell of Windows does: icons, opening, its own menu, dragging, clipboard
 - `src/ops.rs`: copy, move, rename, bin, with progress, stop and undo, through `IFileOperation` without its windows
 - `src/apps.rs`: Start's list joined with the registry's uninstall entries and Store packages
+- `src/archives.rs`, `ui/archive.js`: looking into archives, taking things out and making new ones, with `../archive`
 - `src/holders.rs`: which programs hold a file, a folder or a drive, and closing them
 - `src/map.rs`: the sizes of all folders of a drive, for the map
 - `src/updates.rs`: new versions of programs through winget

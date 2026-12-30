@@ -4,6 +4,8 @@ pub mod model;
 #[cfg(windows)]
 mod apps;
 #[cfg(windows)]
+mod archives;
+#[cfg(windows)]
 mod holders;
 #[cfg(windows)]
 mod map;

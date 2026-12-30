@@ -7,6 +7,7 @@ description = "File manager of Ultra Accessories"
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+ultra-archive = { path = "../archive" }
 
 [target.'cfg(windows)'.dependencies]
 tauri = { version = "2", default-features = false, features = ["wry"] }

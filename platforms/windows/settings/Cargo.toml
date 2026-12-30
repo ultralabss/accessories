@@ -18,6 +18,7 @@ ultra-system = { path = "../system" }
 ultra-vpn = { path = "../vpn" }
 
 [target.'cfg(windows)'.dependencies]
+ultra-archive = { path = "../archive" }
 ultra-bar = { path = "../bar", default-features = false }
 ultra-desktop = { path = "../desktop", default-features = false }
 ultra-drop = { path = "../drop", default-features = false }
@@ -39,6 +40,46 @@ windows-version = "0.1"
 
 [build-dependencies]
 tauri-build = { version = "2", default-features = false }
+
+[profile.release.package.ultra-archive]
+opt-level = 3
+
+# What packs, unpacks and checks; small code would be far slower here.
+[profile.release.package.aes]
+opt-level = 3
+
+[profile.release.package.bzip2]
+opt-level = 3
+
+[profile.release.package.crc32fast]
+opt-level = 3
+
+[profile.release.package.deflate64]
+opt-level = 3
+
+[profile.release.package.libbz2-rs-sys]
+opt-level = 3
+
+[profile.release.package.libzstd-rs-sys]
+opt-level = 3
+
+[profile.release.package.ppmd-rust]
+opt-level = 3
+
+[profile.release.package.rars]
+opt-level = 3
+
+[profile.release.package.sevenz-rust2]
+opt-level = 3
+
+[profile.release.package.sha1]
+opt-level = 3
+
+[profile.release.package.sha2]
+opt-level = 3
+
+[profile.release.package.zlib-rs]
+opt-level = 3
 
 [profile.release.package.ultra-bar]
 opt-level = 3

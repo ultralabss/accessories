@@ -64,15 +64,19 @@ fn seven_why(e: sevenz_rust2::Error) -> Why {
         _ => Why::Damaged,
     }
 }
+/// The name of part `i`, counted from 0, as the first one is named.
+fn rar_part(files: &[PathBuf], i: usize) -> Why {
+    let p = files.first().and_then(|f| match rars::volume_name::parse(f)?.naming {
+        rars::volume_name::VolumeNaming::Part => rars::volume_name::part_style(f, i, rars::volume_name::part_width(f)?),
+        _ => rars::volume_name::old_style(f, i),
+    });
+    Why::Missing(p.and_then(|p| Some(p.file_name()?.to_string_lossy().into_owned())).unwrap_or_default())
+}
 fn rar_why(e: rars::Error, files: &[PathBuf]) -> Why {
     use rars::ErrorKind::*;
     if let rars::Error::InVolume { index, source } = &e {
         if matches!(**source, rars::Error::MissingVolume) {
-            let next = files.first().and_then(|f| match rars::volume_name::parse(f)?.naming {
-                rars::volume_name::VolumeNaming::Part => rars::volume_name::part_style(f, *index, rars::volume_name::part_width(f)?),
-                _ => rars::volume_name::old_style(f, *index),
-            });
-            return Why::Missing(next.and_then(|p| Some(p.file_name()?.to_string_lossy().into_owned())).unwrap_or_default());
+            return rar_part(files, *index);
         }
     }
     if matches!(e.root_cause(), rars::Error::MissingVolume) {
@@ -267,6 +271,10 @@ fn extract(set: &Set, password: &str, out: &mut Out) -> Res<()> {
         }
         Kind::Rar => {
             let a = rar(set, password)?;
+            // Told before the work, not at its end.
+            if a.last().and_then(|a| a.has_next_volume()) == Some(true) {
+                return Err(rar_part(&set.files, a.len()));
+            }
             let how = rars::detect_volume_legacy_name_encoding(&a);
             let (mut need, mut dirs, mut links) = (0u64, vec![], std::collections::HashSet::new());
             for m in rars::volume_members(&a).map_err(|e| rar_why(e, &set.files))? {

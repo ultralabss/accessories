@@ -45,7 +45,7 @@ pub const EPOCH: i64 = 11_644_473_600_000;
 pub fn from_dos(date: u16, time: u16) -> Option<i64> {
     #[cfg(windows)]
     {
-        use windows::Win32::{Foundation::*, Storage::FileSystem::*, System::Time::*};
+        use windows::Win32::{Foundation::*, System::{Time::*, WindowsProgramming::*}};
         unsafe {
             let (mut f, mut local, mut utc) = (FILETIME::default(), SYSTEMTIME::default(), SYSTEMTIME::default());
             DosDateTimeToFileTime(date, time, &mut f).ok()?;
@@ -70,7 +70,7 @@ pub fn from_dos(date: u16, time: u16) -> Option<i64> {
 pub fn to_dos(ms: i64) -> Option<(u16, u16)> {
     #[cfg(windows)]
     {
-        use windows::Win32::{Foundation::*, Storage::FileSystem::*, System::Time::*};
+        use windows::Win32::{Foundation::*, System::{Time::*, WindowsProgramming::*}};
         unsafe {
             let t = (ms + EPOCH) * 10_000;
             let mut f = FILETIME { dwLowDateTime: t as u32, dwHighDateTime: (t >> 32) as u32 };

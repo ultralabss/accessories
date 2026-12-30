@@ -14,6 +14,7 @@ Small, fast tools that improve the desktop. One repository for all platforms.
 | `platforms/windows/lock` | Ultra Lock, chosen apps open only after Windows Hello or a PIN (Rust, prototype) |
 | `platforms/windows/switch` | Ultra Switch, Alt+Tab as on the Mac (Rust, prototype) |
 | `platforms/windows/helpers` | Ultra Helpers, small fixes of how Windows behaves: windows, sound, focus, keyboards, corners (Rust, prototype) |
+| `platforms/windows/archive` | Ultra Archive, reads ZIP, 7Z, RAR and TAR with their parts, makes ZIP and 7Z (Rust) |
 | `docs/FEATURES.md` | what the app can do, in words for people; the source for marketing |
 | `platforms/linux` | not started |
 | `platforms/mac` | not started |
