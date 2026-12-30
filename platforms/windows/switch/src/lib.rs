@@ -40,6 +40,7 @@ mod snap;
 #[allow(dead_code)]
 #[path = "../../bar/src/surface.rs"]
 mod surface;
+mod tap;
 mod view;
 
 /// What `peek.rs` needs of the bar's file of this name.

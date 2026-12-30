@@ -226,7 +226,7 @@ pub fn draw(i: &Ink, v: &Look, light: f32, pic: &dyn Fn(&str) -> Option<ID2D1Bit
         let r = p.icon(n);
         if p.previews {
             let on = v.pick.app == n;
-            preview(i, [r[0] + 9.0, r[1] + 9.0, r[2] - 18.0, r[3] - 18.0], pic(&a.0), peek(a.3), if on { 1.0 } else { 0.86 });
+            preview(i, [r[0] + 9.0, r[1] + 9.0, r[2] - 18.0, r[3] - 18.0], pic(&a.0), &a.1, peek(a.3), if on { 1.0 } else { 0.86 });
             continue;
         }
         let m = r[2] * 0.12;
@@ -236,8 +236,7 @@ pub fn draw(i: &Ink, v: &Look, light: f32, pic: &dyn Fn(&str) -> Option<ID2D1Bit
             // Until the icon is there.
             None => {
                 g.rrect(at, at[2] * 0.24, c, 0.12);
-                let first = a.1.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
-                g.text(&first, at, at[2] * 0.42, 600, 0, c, 0.7);
+                g.text(&first(&a.1), at, at[2] * 0.42, 600, 0, c, 0.7);
             }
         }
     }
@@ -296,7 +295,7 @@ pub fn draw(i: &Ink, v: &Look, light: f32, pic: &dyn Fn(&str) -> Option<ID2D1Bit
 }
 
 /// The window a program was used in last, with its icon in the corner.
-fn preview(i: &Ink, r: [f32; 4], icon: Option<ID2D1Bitmap1>, peek: Option<(ID2D1Bitmap1, bool)>, a: f32) {
+fn preview(i: &Ink, r: [f32; 4], icon: Option<ID2D1Bitmap1>, name: &str, peek: Option<(ID2D1Bitmap1, bool)>, a: f32) {
     i.g.rrect(r, 10.0, [0.12; 3], a);
     let sharp = peek.is_some_and(|(b, sharp)| {
         i.cover(&b, r, 10.0, a);
@@ -307,7 +306,12 @@ fn preview(i: &Ink, r: [f32; 4], icon: Option<ID2D1Bitmap1>, peek: Option<(ID2D1
         let s = if sharp { 30.0 } else { 46.0f32.min(r[3] * 0.6) };
         let at = if sharp { [r[0] + r[2] - s - 5.0, r[1] + r[3] - s - 5.0, s, s] } else { [r[0] + (r[2] - s) / 2.0, r[1] + (r[3] - s) / 2.0, s, s] };
         i.picture(&b, at, 1.0);
+    } else if !sharp {
+        i.g.text(&first(name), r, r[3] * 0.4, 600, 0, [1.0; 3], 0.7);
     }
+}
+fn first(name: &str) -> String {
+    name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default()
 }
 
 /// Size and visibility of the box on its way in and out.

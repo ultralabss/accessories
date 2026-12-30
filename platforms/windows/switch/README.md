@@ -15,7 +15,7 @@ The renderer, desktop capture and full screen rule are the island's files, the l
 
 The crate is a library: `ultra_switch::main(args)`. The feature `standalone` (default) embeds the icon and manifest. `--shots <folder>` with the feature `shots` writes review pictures; it needs `dark.png` and `light.png`, best 1980 x 780.
 
-The window has the class `UltraSwitch`; `WM_CLOSE` on it quits the program and gives Alt+Tab back to Windows, which also happens when it crashes. The log is `%APPDATA%\Ultra Accessories\switch.log`.
+The window has the class `UltraSwitch`; `WM_CLOSE` on it quits the program and gives Alt+Tab back to Windows, which also happens when it crashes. The log is `%APPDATA%\Ultra Accessories\switch.log`; it says how Alt+Tab was taken.
 
 ## Settings
 
@@ -45,8 +45,10 @@ Letting go of Alt, Enter or a click goes to what is chosen. An Alt+Tab shorter t
 
 ## How it works
 
-- `keys.rs`: `RegisterHotKey` for Alt+Tab, which Windows gives preference over its own switcher. No keyboard hook, nothing is loaded into other programs and no key presses are made, because of anticheats. Ctrl+Alt+Tab and Win+Tab stay with Windows.
-- As long as a program fills its monitor (`fullscreen.rs`), and always while a program of Riot is in front, the keys are given back, so there Alt+Tab is that of Windows. This also means videos in full screen, remote desktops and virtual machines.
+- `keys.rs`: asks for Alt+Tab with `RegisterHotKey`. Windows 11 refuses it, as Explorer has it already (seen on a real PC, version 42).
+- `tap.rs`: then a low level keyboard hook, as in PowerToys, takes the Tab while Alt is held and presses a key without a meaning, which is our hotkey. The user allowed this on 2026-12-30 on one condition: **never with Valorant**. It looks at nothing but Tab, keeps nothing and is loaded into no other program. Ctrl+Alt+Tab and Win+Tab stay with Windows.
+- Hook and hotkeys are gone as long as a program fills its monitor (`fullscreen.rs`), while a program of Riot is in front, and as long as Valorant or League of Legends runs at all, also in the background (`Judge::game_runs`, looked at every two seconds). There Alt+Tab is that of Windows. This also means videos in full screen, remote desktops and virtual machines.
+- Windows does not tell a program without administrator rights about keys while a program with them is in front; there the switcher of Windows comes.
 - The box takes the keyboard while it is open. That is how it learns that Alt was let go, and why the program behind it does not open its menu.
 - `order.rs`: which program was used last. It is learned from the changes of the window in front; after a start the order on the screen counts.
 - `view.rs`: places and drawing. The window always has the same size on a monitor, as the renderer is made anew for another one.
@@ -54,4 +56,4 @@ Letting go of Alt, Enter or a click goes to what is chosen. An Alt+Tab shorter t
 
 ## Not yet tried on real Windows
 
-Tried under Wine: Alt+Tab long and short, Alt with the key above Tab, the arrows, Q, Esc, the mouse, and that nothing of it happens over a program in full screen. A real Windows has to show: icons, glass, pictures of windows, programs with administrator rights, several monitors, and games, Valorant above all.
+Tried under Wine, with `ULTRA_TEST_TAP` set also by the hook: Alt+Tab long and short, Alt with the key above Tab, the arrows, Q, Esc, the mouse, and that nothing of it happens over a program in full screen. A real Windows has to show: the hook beside the switcher of Windows, icons, glass, pictures of windows, programs with administrator rights, several monitors, and games, Valorant above all.
