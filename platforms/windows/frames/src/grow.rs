@@ -4,7 +4,7 @@
 //! take its place: what it looked like before, turning into what it looks like now. Windows
 //! scales and mixes them itself (DWM thumbnails), nothing is redrawn. While it grows, a still
 //! picture of the desktop hides the real window, which is already large underneath.
-use crate::{keep, layer::*, paint, probe};
+use crate::{keep, layer::*, paint, probe, strip};
 use std::time::Instant;
 use windows::{
     core::*,
@@ -69,6 +69,8 @@ pub struct Grow {
     start: Instant,
     /// When the program has taken its new size.
     settled: Option<Instant>,
+    /// Room for our title bar above the window.
+    low: i32,
 }
 
 fn shift(r: RECT, b: (i32, i32)) -> RECT {
@@ -104,9 +106,10 @@ fn icon(h: HWND) -> Option<RECT> {
 
 impl Grow {
     /// Maximizes or restores the window. With an error the caller leaves the change to Windows.
-    pub fn size(target: HWND) -> Result<Grow> {
+    pub fn size(target: HWND, low: i32) -> Result<Grow> {
         let info = probe::monitor(target);
-        if unsafe { IsZoomed(target) }.as_bool() { Self::start(target, Way::Smaller, common(restored(target)?, info.rcMonitor)) } else { Self::start(target, Way::Bigger, info.rcWork) }
+        let full = RECT { top: info.rcWork.top + low, ..info.rcWork };
+        if unsafe { IsZoomed(target) }.as_bool() { Self::start(target, Way::Smaller, common(restored(target)?, info.rcMonitor), low) } else { Self::start(target, Way::Bigger, full, low) }
     }
     /// Minimizes it into the dock, if there is one that knows its icon.
     pub fn away(target: HWND) -> Result<Grow> {
@@ -114,10 +117,10 @@ impl Grow {
         let (f, half) = (probe::frame(target), (22.0 * probe::scale(target)) as i32);
         // As wide as the icon and in the shape of the window.
         let high = half * (f.bottom - f.top) / (f.right - f.left).max(1);
-        Self::start(target, Way::Away, RECT { left: i.left - half, top: i.top - high, right: i.left + half, bottom: i.top + high })
+        Self::start(target, Way::Away, RECT { left: i.left - half, top: i.top - high, right: i.left + half, bottom: i.top + high }, 0)
     }
 
-    fn start(target: HWND, way: Way, to: RECT) -> Result<Grow> {
+    fn start(target: HWND, way: Way, to: RECT, low: i32) -> Result<Grow> {
         unsafe {
             let m = probe::monitor(target).rcMonitor;
             // A window may hang over the side; only what is on the screen has a picture.
@@ -146,7 +149,7 @@ impl Grow {
             for s in [Some(&was), now.as_ref()].into_iter().flatten() {
                 let _ = ShowWindow(s.hwnd, SW_SHOWNOACTIVATE);
             }
-            let mut g = Grow { target, way, from, to, base, still, was, now, start: Instant::now(), settled: None };
+            let mut g = Grow { target, way, from, to, base, still, was, now, start: Instant::now(), settled: None, low };
             stack(target, &g.layers());
             // The pictures have to be on the screen before the window under them changes.
             DwmFlush()?;
@@ -193,7 +196,9 @@ impl Grow {
             return None;
         }
         let now = common(probe::frame(self.target), probe::monitor(self.target).rcMonitor);
-        if self.settled.is_none() && now != self.from {
+        // Still hidden, it makes room at once, so that nothing jumps in the end.
+        let ready = self.low == 0 || now == self.from || !strip::lower(self.target, self.low, false, || true) || t > 0.15;
+        if self.settled.is_none() && now != self.from && ready {
             self.settled = Some(Instant::now());
             // The program may end up elsewhere than expected, for instance with a largest size.
             self.to = now;
