@@ -1,8 +1,9 @@
 //! A window that shows a picture with transparency, and a glass panel made of such a window.
 use crate::{
-    draw::{Ink, WHITE},
+    draw::*,
     gfx::*,
     paint::brightness,
+    wall::Picture,
     surface::{consts, Shape},
 };
 use windows::{
@@ -50,7 +51,7 @@ pub fn push(hwnd: HWND, (x, y): (i32, i32), (w, h): (i32, i32), px: &[u8], alpha
     }
 }
 /// What is on the screen right now.
-fn screen(r: RECT) -> Option<Vec<u8>> {
+pub fn screen(r: RECT) -> Option<Vec<u8>> {
     let (w, h) = (r.right - r.left, r.bottom - r.top);
     let d = Dib::new(w, h)?;
     unsafe {
@@ -67,7 +68,7 @@ fn screen(r: RECT) -> Option<Vec<u8>> {
 }
 
 /// Glass over a picture of what was there when it opened. It is open only for a moment, so nothing
-/// is taken from the screen again and again.
+/// is taken from the screen again and again, except once when it is picked up.
 pub struct Pane {
     pub hwnd: HWND,
     pub area: RECT,
@@ -75,17 +76,44 @@ pub struct Pane {
     pub ink: Ink,
     pub light: f32,
     glass: bool,
+    /// What lies behind it, and while it is moved, behind every place it can come to.
+    back: Vec<u8>,
+    all: Option<Picture>,
 }
 impl Pane {
     pub fn new(hwnd: HWND, area: RECT, s: f32, glass: bool) -> Result<Pane> {
         let (w, h) = (area.right - area.left, area.bottom - area.top);
         let mut ink = Ink::new(Gfx::new(Target::Offscreen, w as u32, h as u32)?, s);
-        let mut light = 0.0;
-        if let Some(px) = screen(area).filter(|_| glass) {
+        let (mut light, mut back) = (0.0, vec![]);
+        let n = |i| unsafe { GetSystemMetrics(i) };
+        let (l, t) = (n(SM_XVIRTUALSCREEN), n(SM_YVIRTUALSCREEN));
+        // Past the edge of the screen there would only be black.
+        let out = area.left < l || area.top < t || area.right > l + n(SM_CXVIRTUALSCREEN) || area.bottom > t + n(SM_CYVIRTUALSCREEN);
+        let there = || if out { Picture::screen(area, &[]).map(|p| p.cut(area.left, area.top, w, h)) } else { screen(area) };
+        if let Some(px) = glass.then(there).flatten() {
             light = brightness(&px, w as usize, w as usize, h as usize, 0.0);
             ink.g.set_background(&px);
+            back = px;
         }
-        Ok(Pane { hwnd, area, s, ink, light, glass })
+        Ok(Pane { hwnd, area, s, ink, light, glass, back, all: None })
+    }
+    pub fn lift(&mut self) {
+        if !self.back.is_empty() {
+            self.all = Picture::screen(self.area, &self.back);
+        }
+    }
+    pub fn rest(&mut self) {
+        self.all = None;
+    }
+    /// The picture follows with the next frame.
+    pub fn go(&mut self, x: i32, y: i32) {
+        let (w, h) = (self.area.right - self.area.left, self.area.bottom - self.area.top);
+        self.area = RECT { left: x, top: y, right: x + w, bottom: y + h };
+        if let Some(p) = &self.all {
+            self.back = p.cut(x, y, w, h);
+            self.light = brightness(&self.back, w as usize, w as usize, h as usize, self.light);
+            self.ink.g.set_background(&self.back);
+        }
     }
     /// The colour of letters on it.
     pub fn text(&self) -> [f32; 3] {
@@ -97,4 +125,71 @@ impl Pane {
         push(self.hwnd, (self.area.left, self.area.top), (self.ink.g.w as i32, self.ink.g.h as i32), &px, alpha);
         Ok(())
     }
+}
+
+/// Shows where a widget will come to lie in the grid.
+pub struct Mark {
+    pub hwnd: HWND,
+    /// Left and top in pixels.
+    pub at: [Spring; 2],
+    pub show: Spring,
+    size: (i32, i32),
+    px: Vec<u8>,
+}
+impl Mark {
+    pub fn new(hwnd: HWND) -> Mark {
+        Mark { hwnd, at: [Spring::at(0.0); 2], show: Spring::at(0.0), size: (0, 0), px: vec![] }
+    }
+    pub fn to(&mut self, x: f32, y: f32, (w, h): (f32, f32), s: f32) {
+        let size = ((w * s).round() as i32, (h * s).round() as i32);
+        let to = [x, y];
+        if size != self.size {
+            self.size = size;
+            self.px = outline(size, crate::paint::ROUND * s, 1.5 * s);
+            self.at = to.map(Spring::at);
+        }
+        self.at.iter_mut().zip(to).for_each(|(a, t)| a.to = t);
+        self.show.to = 1.0;
+    }
+    pub fn step(&mut self, dt: f32, still: bool) -> bool {
+        let mut moving = false;
+        for v in self.at.iter_mut().chain([&mut self.show]) {
+            if still {
+                moving |= v.x != v.to;
+                *v = Spring::at(v.to);
+            }
+        }
+        for v in &mut self.at {
+            moving |= v.step(dt, 420.0, 34.0, 0.2);
+        }
+        moving |= self.show.step(dt, 300.0, 30.0, 0.004);
+        if moving && !self.px.is_empty() {
+            push(self.hwnd, (self.at[0].x.round() as i32, self.at[1].x.round() as i32), self.size, &self.px, self.show.x);
+        }
+        moving
+    }
+}
+impl Drop for Mark {
+    fn drop(&mut self) {
+        let _ = unsafe { DestroyWindow(self.hwnd) };
+    }
+}
+/// A light, rounded frame with a dark rim that is seen on any wallpaper.
+fn outline((w, h): (i32, i32), r: f32, thick: f32) -> Vec<u8> {
+    let (hw, hh) = (w as f32 / 2.0, h as f32 / 2.0);
+    let mut out = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let q = ((x as f32 + 0.5 - hw).abs() - hw + r, (y as f32 + 0.5 - hh).abs() - hh + r);
+            // Distance from the edge, inwards.
+            let d = r - q.0.max(0.0).hypot(q.1.max(0.0)) - q.0.max(q.1).min(0.0);
+            let band = |a: f32, b: f32| ((d - a + 0.5).clamp(0.0, 1.0) - (d - b + 0.5).clamp(0.0, 1.0)).max(0.0);
+            let (line, rim) = (0.8 * band(thick * 0.7, thick * 1.7), 0.35 * (band(0.0, thick * 0.7) + band(thick * 1.7, thick * 2.4)));
+            let fill = 0.12 * (d + 0.5).clamp(0.0, 1.0);
+            let white = line + fill * (1.0 - line - rim);
+            let c = (white * 255.0) as u8;
+            out.extend([c, c, c, ((white + rim) * 255.0).min(255.0) as u8]);
+        }
+    }
+    out
 }

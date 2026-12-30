@@ -20,6 +20,8 @@ pub struct Config {
     pub tasks: bool,
     /// The colour chosen in our settings; `None` takes the one of Windows.
     pub accent: Option<[u8; 3]>,
+    /// `Sort By > Snap to Grid` of the desktop.
+    pub grid: bool,
 }
 impl Config {
     pub fn parse(s: &str) -> Config {
@@ -43,6 +45,7 @@ impl Config {
             files: get("files") != Some("0"),
             tasks: get("tasks") != Some("0"),
             accent: crate::accent::chosen(s),
+            grid: get("desktop_sort") == Some("grid") && get("desktop") != Some("0"),
         }
     }
 }
@@ -60,5 +63,7 @@ mod tests {
         assert!(!c.on && !c.glass && !c.files && c.place == Some((48.15, 17.11)) && c.dock == Some((Edge::Left, 80.0)));
         assert!(Config::parse("dock=0\nweather_place=99,1").dock.is_none());
         assert_eq!(Config::parse("weather_place=99,1").place, None);
+        let grid = |s| Config::parse(s).grid;
+        assert!(grid("desktop_sort=grid") && !grid("") && !grid("desktop_sort=none") && !grid("desktop_sort=name") && !grid("desktop=0\ndesktop_sort=grid"));
     }
 }

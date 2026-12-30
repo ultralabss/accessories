@@ -1,6 +1,6 @@
 //! Which widgets there are and where they lie. No Windows calls. Positions are in dips from the
 //! top and the nearer side of a monitor, so they survive another resolution.
-use crate::format::{Size, GAP};
+use crate::format::{Size, CELL, GAP};
 use serde_json::{json, Map, Value};
 
 /// Left, top, width, height in dips of a monitor.
@@ -72,21 +72,36 @@ fn places(size: (f32, f32), a: R, taken: &[R]) -> Vec<(f32, f32)> {
     ys.sort_by(f32::total_cmp);
     xs.iter().flat_map(|x| ys.iter().map(move |y| (*x, *y))).filter(|(x, y)| !taken.iter().any(|t| meets([*x, *y, size.0, size.1], *t, GAP - 0.5))).collect()
 }
+/// The same in the grid, where a small one takes a cell, a medium one two and a large one four. It begins in the
+/// upper right corner, where new widgets come.
+fn cells(size: (f32, f32), a: R, taken: &[R]) -> Vec<(f32, f32)> {
+    let n = |room: f32| ((room + 0.01) / (CELL + GAP)).floor() as i32;
+    let at = |i: i32| i as f32 * (CELL + GAP);
+    let all = (0..=n(a[2] - size.0)).flat_map(|i| (0..=n(a[3] - size.1)).map(move |j| (a[0] + a[2] - size.0 - at(i), a[1] + at(j))));
+    all.filter(|(x, y)| !taken.iter().any(|t| meets([*x, *y, size.0, size.1], *t, GAP - 0.5))).collect()
+}
 /// The first free place for a new widget. `icons` of the desktop are avoided while that is possible.
-pub fn free(size: (f32, f32), a: R, taken: &[R], icons: &[R]) -> R {
-    let p = places(size, a, taken);
+pub fn free(size: (f32, f32), a: R, taken: &[R], icons: &[R], grid: bool) -> R {
+    let mut p = if grid { cells(size, a, taken) } else { vec![] };
+    if p.is_empty() {
+        p = places(size, a, taken);
+    }
     let clear = |p: &&(f32, f32)| !icons.iter().any(|i| meets([p.0, p.1, size.0, size.1], *i, 0.0));
     let (x, y) = p.iter().find(clear).or(p.first()).copied().unwrap_or((a[0] + a[2] - size.0, a[1]));
     [x, y, size.0, size.1]
 }
-/// The place nearest to `r` where it covers no other widget.
-pub fn nearest(r: R, a: R, taken: &[R]) -> R {
+/// The place nearest to `r` where it covers no other widget. A full grid is left rather than covering one.
+pub fn nearest(r: R, a: R, taken: &[R], grid: bool) -> R {
     let r = inside(r, a);
+    let far = |p: &(f32, f32)| (p.0 - r[0]).powi(2) + (p.1 - r[1]).powi(2);
+    let first = |l: Vec<(f32, f32)>| l.into_iter().min_by(|a, b| far(a).total_cmp(&far(b))).map(|p| [p.0, p.1, r[2], r[3]]);
+    if let Some(r) = first(if grid { cells((r[2], r[3]), a, taken) } else { vec![] }) {
+        return r;
+    }
     if !taken.iter().any(|t| meets(r, *t, GAP / 2.0)) {
         return r;
     }
-    let far = |p: &(f32, f32)| (p.0 - r[0]).powi(2) + (p.1 - r[1]).powi(2);
-    places((r[2], r[3]), a, taken).into_iter().min_by(|a, b| far(a).total_cmp(&far(b))).map_or(r, |p| [p.0, p.1, r[2], r[3]])
+    first(places((r[2], r[3]), a, taken)).unwrap_or(r)
 }
 
 /// Close to an edge or another widget it falls into line.
@@ -143,22 +158,22 @@ mod tests {
     #[test]
     fn new_ones_line_up() {
         let (w, h) = Size::Medium.dips();
-        let one = free((w, h), A, &[], &[]);
+        let one = free((w, h), A, &[], &[], false);
         assert_eq!((one[0] + one[2], one[1]), (1904.0, 56.0));
-        let two = free((w, h), A, &[one], &[]);
+        let two = free((w, h), A, &[one], &[], false);
         assert_eq!((two[0], two[1]), (one[0], one[1] + h + GAP));
         // An icon lies in the way.
-        assert!(free((w, h), A, &[], &[[1880.0, 60.0, 10.0, 10.0]])[1] >= 70.0);
+        assert!(free((w, h), A, &[], &[[1880.0, 60.0, 10.0, 10.0]], false)[1] >= 70.0);
         // Everything full of icons is still better than nowhere.
-        assert_eq!(free((w, h), A, &[], &[[0.0, 0.0, 3000.0, 3000.0]]), one);
+        assert_eq!(free((w, h), A, &[], &[[0.0, 0.0, 3000.0, 3000.0]], false), one);
     }
     #[test]
     fn never_covers_another() {
         let other = [500.0, 300.0, 336.0, 160.0];
-        let r = nearest([520.0, 310.0, 160.0, 160.0], A, &[other]);
+        let r = nearest([520.0, 310.0, 160.0, 160.0], A, &[other], false);
         assert!(!meets(r, other, GAP - 1.0) && (r[0] - 520.0).abs() < 220.0, "{r:?}");
         let r = [900.0, 300.0, 160.0, 160.0];
-        assert_eq!(nearest(r, A, &[other]), r);
+        assert_eq!(nearest(r, A, &[other], false), r);
     }
     #[test]
     fn snaps() {
@@ -166,6 +181,25 @@ mod tests {
         assert_eq!(snap([846.0, 306.0, 160.0, 160.0], A, &[other]), [852.0, 300.0, 160.0, 160.0]);
         assert_eq!(snap([20.0, 700.0, 160.0, 160.0], A, &[other]), [16.0, 700.0, 160.0, 160.0]);
         assert_eq!(snap([1200.0, 700.0, 160.0, 160.0], A, &[]), [1200.0, 700.0, 160.0, 160.0]);
+    }
+    #[test]
+    fn grid() {
+        let (s, m) = (Size::Small.dips(), Size::Medium.dips());
+        let one = free(m, A, &[], &[], true);
+        assert_eq!((one[0], one[1]), (1568.0, 56.0));
+        // The nearest cell, and the next one when that is taken.
+        let r = nearest([1500.0, 240.0, s.0, s.1], A, &[one], true);
+        assert_eq!(r, [1568.0, 232.0, 160.0, 160.0]);
+        assert_eq!(nearest([1500.0, 240.0, s.0, s.1], A, &[one, r], true), [1392.0, 232.0, 160.0, 160.0]);
+        // Who lies in it stays, also at the far corner.
+        assert_eq!(nearest(r, A, &[one], true), r);
+        let far = nearest([16.0, 900.0, m.0, m.1], A, &[], true);
+        assert!(far[0] >= A[0] && far[1] + far[3] <= A[1] + A[3] && nearest(far, A, &[], true) == far);
+        // No cell left: somewhere free, but not over another.
+        let a = [0.0, 0.0, 400.0, 160.0];
+        let t = [120.0, 0.0, 160.0, 160.0];
+        assert!(cells(s, a, &[t]).is_empty());
+        nearest([0.0, 0.0, s.0, s.1], a, &[t], true);
     }
     #[test]
     fn hidden_by_several() {
