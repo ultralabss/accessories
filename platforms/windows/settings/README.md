@@ -15,6 +15,7 @@ libraries from the neighbouring folders. Each part runs as its own process of th
 | `--files [where]` | the file manager, only while a window of it is open, see `../files` |
 | `--view <path>` | a picture or video, only while a window of it is open, see `../viewer` |
 | `--helpers` | small fixes of how Windows behaves; `--helpers --restore` gives back by hand what they changed, see `../helpers` |
+| `--shot [area, window, screen or text]` | takes a picture of the screen; `--shot --edit <path>` marks one up, `--pin <path>` keeps it over other windows, see `../shots` |
 | `--empty-bin` | asks, then empties the Recycle Bin of the user and shows the progress, see `../trash` |
 | `--drop [files]` | sends files to devices nearby; `--drop --background` waits hidden for others and ends where it is off, see `../drop` |
 | `--lock` | keeps chosen programs locked, ends at once where none is; `--lock --ask confirm`, `pin` or `hello` asks one question for the settings, see `../lock` |
@@ -123,6 +124,11 @@ message `UltraAccessories.SettingsChanged`; the others then reread the file.
 | `files` | `1`, `0`: the dock, bar and search open folders in our file manager (`--files <folder>`), or in Explorer |
 | `tasks` | `1`, `0`: the dock opens our Task Manager (`--tasks`), or the one of Windows |
 | `viewer` | `1`, `0`: pictures and videos open in our viewer (`--view <path>`) from the file manager, dock, search and island. Whoever changes it calls `ultra_viewer::defaults::enter` or `leave(false)`, as `set` does |
+| `shot` | `1`, `0`: our screenshots by the shortcut and the tile, or the tool of Windows |
+| `shot_hotkey` | `Win+Shift+A`, empty (none) or a shortcut as in `shelf_hotkey` |
+| `shot_print` | `0`, `1`: Print Screen starts it too; the helpers take it from Windows and give it back |
+| `shot_save` | `1`, `0`: into the folder Screenshots, or only the clipboard and a day in our own folder |
+| `shot_after` | `island`, `editor`, `none`: where the finished picture shows up |
 | `search_look` | `mac`, `windows` |
 | `dock_look` | `floating`, `full`: full width at the edge |
 | `dock_badges` | `1`, `0`: what is new in a program, on its icon in the dock |

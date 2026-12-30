@@ -46,11 +46,41 @@ fn pressed(key: VIRTUAL_KEY, down: bool) -> bool {
     down && held == 3
 }
 
+/// Our own screenshots say it themselves, as they need no key.
+pub fn message() -> u32 {
+    static ID: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *ID.get_or_init(|| unsafe { RegisterWindowMessageW(w!("UltraAccessories.Shot")) })
+}
+/// The windows that listen to the keys and to that message.
+const LISTEN: [PCWSTR; 3] = [w!("UltraIslandInput"), w!("UltraBarInput"), w!("UltraAppMenu")];
+/// Tells all glass to let itself be seen. False when there is none.
+#[allow(dead_code)]
+pub fn announce() -> bool {
+    unsafe {
+        let mut any = false;
+        for class in LISTEN {
+            let mut h = HWND::default();
+            while let Ok(n) = FindWindowExW(None, Some(h), class, None) {
+                any |= PostMessageW(Some(n), message(), WPARAM(0), LPARAM(0)).is_ok();
+                h = n;
+            }
+        }
+        any
+    }
+}
+
 /// Whether a screenshot program is in front.
 pub fn tool_in_front() -> bool {
     unsafe {
+        let front = GetForegroundWindow();
+        let mut c = [0u16; 32];
+        let n = GetClassNameW(front, &mut c).max(0) as usize;
+        // Ours, see `shots/src/overlay.rs`.
+        if String::from_utf16_lossy(&c[..n]) == "UltraShot" {
+            return true;
+        }
         let mut pid = 0;
-        GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid));
+        GetWindowThreadProcessId(front, Some(&mut pid));
         let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return false };
         let (mut b, mut n) = ([0u16; 512], 512);
         let ok = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(b.as_mut_ptr()), &mut n).is_ok();

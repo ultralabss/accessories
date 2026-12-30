@@ -3822,6 +3822,7 @@ dependencies = [
  "ultra-lock",
  "ultra-optimize",
  "ultra-search",
+ "ultra-shots",
  "ultra-switch",
  "ultra-system",
  "ultra-tasks",
@@ -3956,6 +3957,21 @@ dependencies = [
  "windows-numerics",
  "windows-registry",
  "winresource",
+]
+
+[[package]]
+name = "ultra-shots"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tauri",
+ "ultra-files",
+ "windows",
+ "windows-core",
+ "windows-numerics",
+ "windows-registry",
+ "windows-version",
 ]
 
 [[package]]

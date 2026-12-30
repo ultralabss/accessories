@@ -357,6 +357,18 @@ pub fn open(what: &str) {
     }
     run(what);
 }
+/// Our screenshots in place of the tool of Windows. Set with the settings.
+pub static OWN_SHOTS: AtomicBool = AtomicBool::new(false);
+/// Lets the user choose a part of the screen, once the panel is gone from it.
+pub fn shot() {
+    if !OWN_SHOTS.load(Ordering::Relaxed) {
+        return open("ms-screenclip:");
+    }
+    match std::env::current_exe().and_then(|e| std::process::Command::new(e).args(["--shot", "area", "--wait", "350"]).spawn()) {
+        Ok(c) => drop(unsafe { windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(c.id()) }),
+        Err(e) => crate::log(&format!("screenshot: {e}")),
+    }
+}
 /// A folder, in our file manager or the Explorer.
 pub fn folder(path: &std::path::Path) {
     if OWN_FILES.load(Ordering::Relaxed) { files(&path.to_string_lossy()) } else { run(&path.to_string_lossy()) }

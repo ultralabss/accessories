@@ -181,6 +181,22 @@ fn open_widgets(gallery: bool) -> Result<(), String> {
     c.spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
+/// Lets the user take a picture of the screen, as the shortcut does.
+#[tauri::command]
+fn shot_take() -> Result<(), String> {
+    crate::start("--shot area --wait 200").map_err(|e| e.to_string())
+}
+/// Whether Windows can read Slovak letters in a picture.
+#[tauri::command(async)]
+fn shot_slovak() -> bool {
+    os::reads_slovak()
+}
+/// Windows gets the letters from Microsoft; it takes a while. `false` when the user said no.
+#[tauri::command(async)]
+fn shot_add_slovak() -> Result<bool, String> {
+    os::add_slovak()
+}
+
 /// Our own file manager, in a process of its own; `place` is one of its pages.
 #[tauri::command]
 fn open_files(place: Option<String>) -> Result<(), String> {
@@ -355,7 +371,7 @@ fn run(context: tauri::Context) {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![state, set, set_running, finish_setup, open_setup, quit, set_autostart, hotkey_free, headset_report, open_data, open_files, system_read, system_set, system_open, empty_bin, visit, open_drop, reopen, open_widgets, viewer_ask, rename_device, look, wall, wall_picture, licenses, optimize_state, optimize_set, optimize_basic, optimize_undo, optimize_remove_app, optimize_restore_app, optimize_index, optimize_rebuild_index, optimize_startup, optimize_set_startup, optimize_sleep, optimize_awake, optimize_onedrive, optimize_onedrive_back, optimize_onedrive_stop, account_sign_in, account_cancel, account_refresh, account_rename, account_remove, account_sign_out, lock_state, lock_programs, lock_add, lock_remove, lock_turn, lock_again, lock_hello, lock_pin])
+        .invoke_handler(tauri::generate_handler![state, set, set_running, finish_setup, open_setup, quit, set_autostart, hotkey_free, headset_report, open_data, open_files, system_read, system_set, system_open, empty_bin, visit, open_drop, reopen, open_widgets, shot_take, shot_slovak, shot_add_slovak, viewer_ask, rename_device, look, wall, wall_picture, licenses, optimize_state, optimize_set, optimize_basic, optimize_undo, optimize_remove_app, optimize_restore_app, optimize_index, optimize_rebuild_index, optimize_startup, optimize_set_startup, optimize_sleep, optimize_awake, optimize_onedrive, optimize_onedrive_back, optimize_onedrive_stop, account_sign_in, account_cancel, account_refresh, account_rename, account_remove, account_sign_out, lock_state, lock_programs, lock_add, lock_remove, lock_turn, lock_again, lock_hello, lock_pin])
         .run(context)
         .expect("the window could not start");
 }

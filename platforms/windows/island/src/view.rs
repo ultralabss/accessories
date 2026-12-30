@@ -30,6 +30,10 @@ pub enum Mode {
     Headset,
     /// What was open before the restart can be opened again.
     Offer,
+    /// A picture of the screen has just been taken.
+    Shot,
+    /// What came of the text in it.
+    Note,
     Ring,
     /// Music, or the time when nothing plays, and batteries of connected devices.
     Main,
@@ -66,6 +70,24 @@ pub enum Action {
     Mute,
     Reopen,
     Dismiss,
+    /// The small picture, which can be dragged away, and what else to do with it.
+    ShotPicture,
+    ShotEdit,
+    ShotText,
+    ShotPin,
+    ShotSend,
+}
+
+/// The last picture of the screen.
+pub struct Shot {
+    pub path: std::path::PathBuf,
+    /// Its size in words.
+    pub size: String,
+    /// Small, in the ratio of the whole.
+    pub px: (u32, u32, Vec<u8>),
+    pub bmp: Option<ID2D1Bitmap1>,
+    /// Sending to devices nearby is turned on.
+    pub send: bool,
 }
 
 pub struct Model {
@@ -77,6 +99,9 @@ pub struct Model {
     pub headset: Option<(u8, bool)>,
     /// How many things were open before the restart.
     pub offer: usize,
+    pub shot: Option<Shot>,
+    /// The text that was copied from the screen, or none.
+    pub note: String,
     /// Programs that use the microphone, and how brightly its icon is lit by the voice.
     pub mic: Vec<String>,
     /// It is muted for the whole system.
@@ -219,6 +244,8 @@ pub fn size(m: Mode, d: &Model) -> (f32, f32, f32) {
         Mode::Power => (250.0, 40.0, 20.0),
         Mode::Headset => (264.0, 40.0, 20.0),
         Mode::Offer => (if d.sk { 304.0 } else { 312.0 }, 52.0, 26.0),
+        Mode::Shot => (shot_buttons(d).last().map_or(300.0, |b| b.1[0] + b.1[2] + 12.0), 92.0, 26.0),
+        Mode::Note => (264.0, 48.0, 24.0),
         Mode::Ring => (250.0, 48.0, 24.0),
         Mode::Main => (if lines(d).is_empty() { LEFT } else { LEFT + RIGHT }, if d.media.is_some() { 168.0 } else { 160.0 }, 34.0),
         Mode::System => (480.0, 178.0, 34.0),
@@ -260,9 +287,34 @@ pub fn tip_row(d: &Model, y: f32) -> Option<usize> {
     (d.tip && i >= 0.0 && (i as usize) < d.mic.len().min(ROWS)).then_some(i as usize)
 }
 
+/// Where the small picture goes, and the buttons beside it.
+const PICTURE: [f32; 4] = [12.0, 12.0, 112.0, 68.0];
+fn shot_buttons(d: &Model) -> Vec<(Action, [f32; 4])> {
+    let mut x = PICTURE[0] + PICTURE[2] + 12.0;
+    let mut v = vec![];
+    for (a, w) in [(Action::ShotEdit, if d.sk { 76.0 } else { 54.0 }), (Action::ShotText, 56.0), (Action::ShotPin, if d.sk { 76.0 } else { 50.0 }), (Action::ShotSend, 66.0)] {
+        if a != Action::ShotSend || d.shot.as_ref().is_some_and(|s| s.send) {
+            v.push((a, [x, 49.0, w, 30.0]));
+            x += w + 6.0;
+        }
+    }
+    v
+}
+/// The picture itself inside that place, with the ratio it has.
+fn picture_rect(s: &Shot) -> [f32; 4] {
+    let (w, h) = (s.px.0.max(1) as f32, s.px.1.max(1) as f32);
+    let k = (PICTURE[2] / w).min(PICTURE[3] / h);
+    let (w, h) = ((w * k).max(6.0), (h * k).max(6.0));
+    [PICTURE[0] + (PICTURE[2] - w) / 2.0, PICTURE[1] + (PICTURE[3] - h) / 2.0, w, h]
+}
+/// Told in passing: it opens nothing under the pointer, and the small islands wait.
+fn aside(m: Mode) -> bool {
+    matches!(m, Mode::Offer | Mode::Shot | Mode::Note)
+}
+
 /// Whether the small island for VPNs is out on the left.
 pub fn left(m: Mode, d: &Model) -> bool {
-    !expanded(m) && m != Mode::Offer && !d.vpn.is_empty()
+    !expanded(m) && !aside(m) && !d.vpn.is_empty()
 }
 pub fn left_size(d: &Model) -> (f32, f32) {
     if d.vpn_tip && !d.vpn.is_empty() { (d.vpn_tip_w, list_height(&d.vpn)) } else { (62.0, SIDE_H) }
@@ -309,7 +361,7 @@ pub fn tip_width(g: &Gfx, d: &Model) -> f32 {
 /// Whether the small island is out beside this state. The pages show its contents themselves, and
 /// it waits while the big one tells about the headphones, so that their battery is not there twice.
 pub fn side(m: Mode, d: &Model) -> bool {
-    !expanded(m) && !matches!(m, Mode::Headset | Mode::Offer) && (d.headset.is_some() || mic_on(d))
+    !expanded(m) && m != Mode::Headset && !aside(m) && (d.headset.is_some() || mic_on(d))
 }
 
 /// Artwork place inside a state, so that it can glide from one to another.
@@ -394,6 +446,11 @@ fn inner_buttons(m: Mode, d: &Model) -> Vec<(Action, [f32; 4])> {
             let w = size(m, d).0;
             v.push((Action::Reopen, [w - 126.0, 11.0, 82.0, 30.0]));
             v.push((Action::Dismiss, [w - 40.0, 12.0, 28.0, 28.0]));
+        }
+        Mode::Shot => {
+            v.push((Action::Dismiss, [size(m, d).0 - 38.0, 10.0, 28.0, 28.0]));
+            v.extend(shot_buttons(d));
+            v.push((Action::ShotPicture, PICTURE));
         }
         Mode::Files => {
             let s = &d.shelf;
@@ -906,7 +963,7 @@ impl Pen<'_> {
         for (act, r) in inner_buttons(m, d) {
             let on = hot == Some(act);
             match act {
-                Action::Seek | Action::AllFiles | Action::ClearFiles | Action::RemoveFile(_) => {}
+                Action::Seek | Action::AllFiles | Action::ClearFiles | Action::RemoveFile(_) | Action::ShotPicture => {}
                 Action::File(_) if !on => {}
                 Action::File(_) => self.fill(r, 16.0, self.ink(), 0.10),
                 Action::Page(_) if d.media.is_some() && !on => {}
@@ -995,6 +1052,52 @@ impl Pen<'_> {
                 self.text(&things(d), [50.0, 26.0, w - 180.0, 17.0], 12.0, 400, -1, 0.68);
                 self.text(d.t("Obnoviť", "Reopen"), [w - 126.0, 11.0, 82.0, 30.0], 13.0, 600, 0, 1.0);
                 self.cross((w - 26.0, h / 2.0), 0.8);
+            }
+            Mode::Shot => {
+                if let Some(s) = &d.shot {
+                    let r = picture_rect(s);
+                    let on = hot == Some(Action::ShotPicture);
+                    // Under the pointer it comes a little closer.
+                    let n = if on { 1.5 } else { 0.0 };
+                    let r = [r[0] - n, r[1] - n, r[2] + 2.0 * n, r[3] + 2.0 * n];
+                    let rad = 9.0f32.min(r[2].min(r[3]) / 4.0);
+                    self.fill([r[0] - 1.0, r[1] - 1.0, r[2] + 2.0, r[3] + 2.0], rad + 1.0, self.ink(), if on { 0.5 } else { 0.22 });
+                    if let Some(b) = &s.bmp {
+                        self.g.image(b, self.at(r), rad, self.a);
+                    }
+                    let x = PICTURE[0] + PICTURE[2] + 12.0;
+                    self.text(d.t("Snímka je v schránke", "Screenshot copied"), [x + 1.0, 9.0, w - x - 40.0, 19.0], 13.5, 600, -1, 1.0);
+                    self.text(&s.size, [x + 1.0, 27.0, w - x - 40.0, 17.0], 12.0, 400, -1, 0.68);
+                }
+                for (a, r) in shot_buttons(d) {
+                    let name = match a {
+                        Action::ShotEdit => d.t("Upraviť", "Edit"),
+                        Action::ShotText => "Text",
+                        Action::ShotPin => d.t("Pripnúť", "Pin"),
+                        _ => "uDrop",
+                    };
+                    self.text(name, r, 13.0, 600, 0, 1.0);
+                }
+                self.cross((w - 24.0, 24.0), 0.8);
+            }
+            Mode::Note => {
+                let none = d.note.is_empty();
+                // Lines of a text between the corners of a frame.
+                for (x, y) in [(19.0, 15.0), (19.0, h - 17.0), (30.0, 15.0), (30.0, h - 17.0)] {
+                    self.fill([x, y, 6.0, 2.0], 1.0, self.ink(), 1.0);
+                }
+                for x in [19.0, 34.0] {
+                    self.fill([x, 15.0, 2.0, 5.5], 1.0, self.ink(), 1.0);
+                    self.fill([x, h - 20.5, 2.0, 5.5], 1.0, self.ink(), 1.0);
+                }
+                self.fill([23.0, h / 2.0 - 3.4, 9.0, 2.0], 1.0, self.ink(), if none { 0.4 } else { 1.0 });
+                self.fill([23.0, h / 2.0 + 1.4, 6.0, 2.0], 1.0, self.ink(), if none { 0.4 } else { 1.0 });
+                if none {
+                    self.text(d.t("Nenašiel sa žiadny text", "No text was found"), [48.0, 0.0, w - 64.0, h], 13.5, 600, -1, 1.0);
+                } else {
+                    self.text(d.t("Text je v schránke", "Text copied"), [48.0, 6.0, w - 64.0, 19.0], 13.5, 600, -1, 1.0);
+                    self.text(&d.note, [48.0, 24.0, w - 64.0, 17.0], 12.0, 400, -1, 0.68);
+                }
             }
             Mode::Ring => {
                 let c = self.accent(ORANGE);
@@ -1154,7 +1257,7 @@ mod tests {
 
     #[test]
     fn the_battery_is_told_once() {
-        let mut d = Model { sk: true, time: String::new(), date: String::new(), battery: None, headset: None, offer: 0, mic: vec![], mic_muted: false, voice: 0.0, tip: false, tip_w: 0.0, roll: 0.0, sharing: false, vpn: vec![], vpn_time: vec![], vpn_turn: 0.0, vpn_tip: false, vpn_tip_w: 0.0, devices: vec![], shelf: Shelf::default(), volume: 0.0, muted: false, media: None, art: None, bars: [0.0; 5], timer: None, glass: true, stopwatch: None, load: Default::default(), alarms: vec![], setting: (7, 0), ring: String::new() };
+        let mut d = Model { sk: true, time: String::new(), date: String::new(), battery: None, headset: None, offer: 0, shot: None, note: String::new(), mic: vec![], mic_muted: false, voice: 0.0, tip: false, tip_w: 0.0, roll: 0.0, sharing: false, vpn: vec![], vpn_time: vec![], vpn_turn: 0.0, vpn_tip: false, vpn_tip_w: 0.0, devices: vec![], shelf: Shelf::default(), volume: 0.0, muted: false, media: None, art: None, bars: [0.0; 5], timer: None, glass: true, stopwatch: None, load: Default::default(), alarms: vec![], setting: (7, 0), ring: String::new() };
         (d.headset, d.mic) = (Some((85, true)), vec!["Discord".into()]);
         assert!(side(Mode::Compact, &d));
         assert!(!side(Mode::Headset, &d));
@@ -1162,8 +1265,26 @@ mod tests {
     }
 
     #[test]
+    fn buttons_of_a_screenshot_stay_apart() {
+        for (sk, send) in [(true, true), (true, false), (false, true), (false, false)] {
+            let mut d = Model { sk, time: String::new(), date: String::new(), battery: None, headset: Some((50, false)), offer: 0, shot: None, note: String::new(), mic: vec![], mic_muted: false, voice: 0.0, tip: false, tip_w: 0.0, roll: 0.0, sharing: false, vpn: vec!["a".into()], vpn_time: vec![], vpn_turn: 0.0, vpn_tip: false, vpn_tip_w: 0.0, devices: vec![], shelf: Shelf::default(), volume: 0.0, muted: false, media: None, art: None, bars: [0.0; 5], timer: None, glass: true, stopwatch: None, load: Default::default(), alarms: vec![], setting: (7, 0), ring: String::new() };
+            d.shot = Some(Shot { path: "a".into(), size: String::new(), px: (400, 20, vec![]), bmp: None, send });
+            let (w, h, _) = size(Mode::Shot, &d);
+            let all = buttons(Mode::Shot, &d);
+            assert_eq!(all.iter().any(|b| b.0 == Action::ShotSend), send);
+            assert!(!side(Mode::Shot, &d) && !left(Mode::Shot, &d));
+            for (n, (a, r)) in all.iter().enumerate() {
+                assert!(r[0] >= 8.0 && r[1] >= 8.0 && r[0] + r[2] <= w - 8.0 && r[1] + r[3] <= h - 8.0, "{a:?}");
+                assert!(all[..n].iter().all(|(_, q)| r[0] >= q[0] + q[2] || q[0] >= r[0] + r[2] || r[1] >= q[1] + q[3] || q[1] >= r[1] + r[3]), "{a:?}");
+            }
+            let r = picture_rect(d.shot.as_ref().unwrap());
+            assert!(r[2] <= PICTURE[2] && r[3] == 6.0);
+        }
+    }
+
+    #[test]
     fn parts_follow_the_pointer() {
-        let d = Model { sk: true, time: String::new(), date: String::new(), battery: None, headset: None, offer: 0, mic: vec![], mic_muted: false, voice: 0.0, tip: false, tip_w: 0.0, roll: 0.0, sharing: false, vpn: vec![], vpn_time: vec![], vpn_turn: 0.0, vpn_tip: false, vpn_tip_w: 0.0, devices: vec![], shelf: Shelf::default(), volume: 0.0, muted: false, media: None, art: None, bars: [0.0; 5], timer: None, glass: true, stopwatch: None, load: Default::default(), alarms: vec![], setting: (7, 0), ring: String::new() };
+        let d = Model { sk: true, time: String::new(), date: String::new(), battery: None, headset: None, offer: 0, shot: None, note: String::new(), mic: vec![], mic_muted: false, voice: 0.0, tip: false, tip_w: 0.0, roll: 0.0, sharing: false, vpn: vec![], vpn_time: vec![], vpn_turn: 0.0, vpn_tip: false, vpn_tip_w: 0.0, devices: vec![], shelf: Shelf::default(), volume: 0.0, muted: false, media: None, art: None, bars: [0.0; 5], timer: None, glass: true, stopwatch: None, load: Default::default(), alarms: vec![], setting: (7, 0), ring: String::new() };
         let (w, h, _) = size(Mode::Pick, &d);
         let at = |x: f32, y: f32| part_at(&d, (x, y));
         assert_eq!([at(-200.0, 9.0), at(10.0, 9.0), at(w / 2.0, h), at(w + 300.0, 9.0)], [Some(0), Some(0), Some(1), Some(2)]);

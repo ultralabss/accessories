@@ -38,6 +38,12 @@ pub fn accent() -> Option<String> {
 pub fn make_device(_: Option<&str>) -> Result<(), String> {
     Ok(())
 }
+pub fn reads_slovak() -> bool {
+    true
+}
+pub fn add_slovak() -> Result<bool, String> {
+    Ok(true)
+}
 pub fn viewer(_: bool) {}
 pub fn viewer_types() -> Vec<serde_json::Value> {
     vec![]

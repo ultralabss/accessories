@@ -58,6 +58,10 @@ const backend = (() => {
     open_files() {},
     open_drop() {},
     reopen: a => { const n = s.closed ?? 5; if (a.open) s.closed = 0; return n; },
+    shot_take() {},
+    // `?letters` is a Windows that reads Slovak already.
+    shot_slovak: () => !!s.letters || q.has("letters"),
+    shot_add_slovak: () => { s.letters = true; return true; },
     viewer_ask: () => { s.viewer_types.forEach(t => { t.ours = true; }); },
     open_widgets() {},
     rename_device: a => { s.device = a.name.trim(); },

@@ -258,9 +258,9 @@ fn fills(h: HWND, m: RECT) -> bool {
     }
 }
 
-/// Desktop, taskbar, Start, search, task view and the Alt+Tab list also fill the screen.
+/// Desktop, taskbar, Start, search, task view, the Alt+Tab list and our screenshots also fill the screen.
 fn shell(class: &str) -> bool {
-    matches!(class, "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "Windows.UI.Core.CoreWindow" | "XamlExplorerHostIslandWindow" | "MultitaskingViewFrame" | "TaskSwitcherWnd" | "ForegroundStaging")
+    matches!(class, "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "Windows.UI.Core.CoreWindow" | "XamlExplorerHostIslandWindow" | "MultitaskingViewFrame" | "TaskSwitcherWnd" | "ForegroundStaging" | "UltraShot")
 }
 
 /// Start, which may hand the keyboard to search at once; that has another name in Windows 10.

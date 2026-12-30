@@ -14,6 +14,7 @@
 //! - `--empty-bin`: asks and empties the Recycle Bin, then ends
 //! - `--drop [files]`: sends files to devices nearby; `--drop --background` waits hidden for others,
 //!   and ends at once where it is switched off
+//! - `--shot`: takes a picture of the screen, `--shot --edit <path>` marks one up; ends with its windows
 //! - `--lock`: keeps chosen programs locked, and ends at once where none is; `--lock --ask …` asks one question
 //! - `--widgets [--gallery]`: widgets on the desktop, and the window where they are added; ends at once where
 //!   they are switched off
@@ -76,6 +77,8 @@ fn main() {
         Some("--files") => ultra_files::main(tauri::generate_context!("../files/tauri.conf.json"), &std::env::args().skip(2).collect::<Vec<_>>()),
         #[cfg(windows)]
         Some("--view") => ultra_viewer::main(|| os::webview().then(|| tauri::generate_context!("../viewer/tauri.conf.json")), &std::env::args().skip(2).collect::<Vec<_>>()),
+        #[cfg(windows)]
+        Some("--shot") => ultra_shots::main(|| os::webview().then(|| tauri::generate_context!("../shots/tauri.conf.json")), &std::env::args().skip(2).collect::<Vec<_>>()),
         #[cfg(windows)]
         Some("--empty-bin") => ultra_trash::main(&std::env::args().skip(2).collect::<Vec<_>>()),
         #[cfg(windows)]
