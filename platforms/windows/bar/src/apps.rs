@@ -361,6 +361,16 @@ fn files(at: &str) {
         run(if at == "home" { "explorer.exe" } else { at });
     }
 }
+/// Our own task manager where the program has one, otherwise that of Windows.
+pub fn task_manager(own: bool) {
+    if own && has_files() {
+        match std::env::current_exe().and_then(|e| std::process::Command::new(e).arg("--tasks").spawn()) {
+            Ok(_) => return,
+            Err(e) => crate::log(&format!("task manager: {e}")),
+        }
+    }
+    run("taskmgr.exe");
+}
 /// As it is, so the Explorer is the Explorer.
 pub fn run(what: &str) {
     let what = HSTRING::from(what);

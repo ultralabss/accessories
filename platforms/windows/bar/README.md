@@ -47,6 +47,7 @@ In `%APPDATA%\Ultra Accessories\island.cfg`, shared with the island, default fir
 | `control_look` | `mac`, `windows` (how our own control centre is laid out; `windows` also shows what plays) |
 | `app_menu` | `1`, `0` (the logo of Windows, the program in front and its menus at the top left; needs the bar) |
 | `files` | `1`, `0` (folders and the icon of the Explorer open in our own file manager, `../files`, whose windows stand at that icon; the bin and Windows' own windows stay with the Explorer) |
+| `tasks` | `1`, `0` ("Task Manager" in the dock's right-click menu and in the control center opens our own, `--tasks` of the single exe; with `0` or without the key it is Windows' own) |
 | `bar_date` | `ddd dd MM` |
 | `bar_tray` | `open`, `closed` |
 | `tray_icons` | `row`, `menu` (behind the arrow, like in Windows; `bar_tray` then means nothing) |
@@ -102,6 +103,8 @@ In `%APPDATA%\Ultra Accessories\island.cfg`, shared with the island, default fir
 - `peek.rs` has windows paint themselves (`PrintWindow`) when the pointer reaches their icon, on its own thread. 24 pictures at most, dropped with their window. Full screen windows and Riot games are left out. Until the live preview is there, the picture sharpens out of a blur.
 - The accent colour comes from Windows (`status.rs`), a lighter shade of it if it is very dark.
 - `output.rs` lists the sound devices and switches between them with `IPolicyConfig`, which is not documented.
+- `mixer.rs` is the list of programs on the sound page: volume and silence through the sessions of Windows' own volume mixer (all sessions of a program on all devices as one), and the device a program plays on through `AudioPolicyConfig`, which is not documented (method known from EarTrumpet, MIT). Where that interface is missing, the arrow opens the page of Windows' settings. It works on a thread of its own and reads only while the page is open, twice a second. Windows remembers both choices, also after we quit. Wine cannot list sessions: `ULTRA_TEST_MIX` (feature `shots`) stands in with two programs, and the ignored test `turns_a_program_down` needs real Windows.
+- The tile "Keep awake" asks Windows with `SetThreadExecutionState` to leave the PC and the screen on. It ends with the program and is not remembered.
 - `weather.rs` asks MET Norway (CC BY 4.0, credited in the panel) with the position rounded to two decimals.
 - `icons.rs` are Lucide icons (ISC, `assets/LUCIDE.txt`).
 
