@@ -77,6 +77,7 @@ Kto funkciu dokončí alebo zmení, upraví tu jej riadok. Číslo verzie dopĺ�
 | Uspávanie počítača (What keeps the PC awake) | Jedným klikom zistíš, čo nenechá počítač zaspať. | Optimalizácia › Spúšťanie a záťaž | v37 | nie | príčinu ukáže, nevypne ju |
 | Priečinky z OneDrivu (Folders back from OneDrive) | Plochu, Dokumenty a Obrázky vráti z OneDrivu na disk, nič nezmaže. | Optimalizácia | v37 | nie | treba bežiaci OneDrive a miesto na disku |
 | OneDrive nech neberie Plochu a Dokumenty (Keep OneDrive off your folders) | OneDrive prestane ponúkať, že si tieto priečinky vezme. | Optimalizácia › Na pozadí | v37 | nie | |
+| Zámok appiek (App lock) | Vybrané appky sa otvoria až po Windows Hello alebo PIN-e, takže ti ich nikto neotvorí na odomknutom počítači. | Zámok appiek | v40 | nie | nie je to šifrovanie: kto ukončí Ultra Accessories, zámok obíde; hry a súčasti Windowsu sa zamknúť nedajú |
 
 ## Správanie Windowsu
 
@@ -92,9 +93,3 @@ Kto funkciu dokončí alebo zmení, upraví tu jej riadok. Číslo verzie dopĺ�
 | Nastavenia Windowsu (Windows settings) | Sieť, obrazovky, zvuk, napájanie a ďalšie na jednom mieste, len to, čo naozaj niečo mení, s jedným hľadaním. | nastavenia, prepínač Windows / Accessories | v39 | nie | |
 | Obnovenie práce (Pick up where you left off) | Po reštarte jedným klikom otvoríš appky, priečinky a dokumenty, ktoré si mal otvorené, a okná sa vrátia na miesto. | Správanie › Obnovenie práce | v39 | nie | neuložený text nevráti, stránky v prehliadači len ak si ich pamätá prehliadač |
 | Rohy obrazovky (Hot corners) | Prídeš myšou do rohu a ukáže sa plocha, hľadanie alebo sa počítač zamkne. | Správanie › Rohy obrazovky | v37 | nie | |
-
-## Objednané, názov ešte príde
-
-| Funkcia | Kde bude |
-| --- | --- |
-| Zámok appiek cez Windows Hello | nastavenia |

@@ -24,6 +24,7 @@ ultra-files = { path = "../files" }
 ultra-frames = { path = "../frames", default-features = false }
 ultra-helpers = { path = "../helpers", default-features = false }
 ultra-island = { path = "../island", default-features = false }
+ultra-lock = { path = "../lock", default-features = false }
 ultra-search = { path = "../search", default-features = false }
 ultra-tasks = { path = "../tasks", default-features = false }
 ultra-viewer = { path = "../viewer" }
@@ -53,6 +54,9 @@ opt-level = 3
 opt-level = 3
 
 [profile.release.package.ultra-island]
+opt-level = 3
+
+[profile.release.package.ultra-lock]
 opt-level = 3
 
 [profile.release.package.ultra-search]

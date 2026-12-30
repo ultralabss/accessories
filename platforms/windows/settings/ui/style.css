@@ -158,6 +158,12 @@ h2 { display: flex; align-items: center; margin: 20px 4px 9px; font-size: 15px; 
 .intro > .avatar + span:last-child { align-self: center; }
 .row { position: relative; display: flex; align-items: center; gap: 12px; min-height: 46px; padding: 8px 15px; }
 .row + .row::before { content: ""; position: absolute; top: 0; left: 15px; right: 15px; height: 1px; background: var(--line); }
+.row[hidden] { display: none; }
+.say .l { display: grid; gap: 2px; }
+.say strong { font-weight: 600; }
+.say span { color: var(--dim); font-size: 12.5px; line-height: 1.4; }
+.appicon { flex: none; width: 26px; height: 26px; border-radius: 6px; object-fit: contain; }
+.appicon:not(img) { background: var(--field); }
 .row > .l { flex: 1; min-width: 0; }
 .row.top { align-items: flex-start; padding-block: 12px 10px; }
 .link { width: 100%; gap: 11px; text-align: left; border-radius: 16px; transition: background .2s; }

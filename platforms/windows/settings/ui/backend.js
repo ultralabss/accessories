@@ -14,7 +14,19 @@ const backend = (() => {
   }
   const q = new URLSearchParams(location.search);
   const s = { values: {}, setup: q.has("new"), version: "0.1.0", running: true, autostart: false, headset: { state: "unsupported", name: "Sample Wireless Headset", level: "", charging: "0" }, glass: false, windows_accent: "#0078d4", device: "Sample PC", account: null, viewer_types: ["jpg", "jpeg", "png", "webp", "gif", "heic", "bmp", "mp4", "mov", "mkv", "webm"].map((ext, i) => ({ ext, video: i > 6, ours: i < 3 })) };
+  // Pretends that everybody is let in.
+  const paint = c => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect x="3" y="3" width="42" height="42" rx="11" fill="${c}"/><circle cx="24" cy="24" r="9" fill="#fff"/></svg>`)}`;
+  const apps = [["Discord", "#5865f2", true], ["Spotify", "#1db954", true], ["1Password", "#0a6cff"], ["Fotky", "#e5679a"], ["Google Chrome", "#f2a600"], ["Obsidian", "#7c3aed"], ["Poznámkový blok", "#4aa8d8"], ["Signal", "#3a76f0"], ["WhatsApp", "#25d366"]].map(([name, c, open]) => ({ key: "exe:" + name, name, source: "", icon: paint(c), open: !!open }));
+  const lock = { on: true, again: "one", hello: false, ready: true, pin: false, reset: null, apps: [] };
   const calls = {
+    lock_state: () => structuredClone(lock),
+    lock_programs: () => structuredClone(apps),
+    lock_add: a => { if (!lock.pin) lock.hello = true; lock.apps.push(apps.find(b => b.key === a.app.key)); return true; },
+    lock_remove: a => { lock.apps = lock.apps.filter(b => b.key !== a.key); return true; },
+    lock_turn: a => { lock.on = a.on; return true; },
+    lock_again: a => { lock.again = a.when; return true; },
+    lock_hello: a => { lock.hello = a.on; lock.pin ||= !a.on; return true; },
+    lock_pin: () => { lock.pin = true; return true; },
     state: () => structuredClone(s),
     set: a => { for (const [k, v] of a.values) s.values[k] = v; },
     set_running: a => { s.running = a.on; },
