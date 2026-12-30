@@ -11,6 +11,14 @@ const RADIUS: f32 = 30.0;
 const BIG: f32 = 98.0;
 const SMALL: f32 = 66.0;
 const ROWS: usize = 3;
+/// The same for the picture of a window, its height by width, and the width from which on
+/// another row is not needed.
+const BIG_PICTURE: f32 = 224.0;
+const SMALL_PICTURE: f32 = 132.0;
+const FLAT: f32 = 0.66;
+const FINE: f32 = 178.0;
+/// No more programs than pictures are kept.
+const MOST: usize = 24;
 const NAME: f32 = 30.0;
 /// The windows with the space above them.
 pub const WINDOWS: f32 = 156.0;
@@ -20,29 +28,52 @@ const GAP: f32 = 14.0;
 const WIDEST: f32 = 1240.0;
 const LEAST: f32 = 240.0;
 
+/// Everything above, between and below the rows.
+const REST: f32 = 2.0 * (MARGIN + PAD) + NAME + WINDOWS;
+
 /// Size of the window the box is drawn in. Always the same on one monitor, as the renderer is
 /// made anew for another size.
-pub fn area(monitor: (f32, f32)) -> (f32, f32) {
-    ((monitor.0 * 0.94).min(WIDEST + 2.0 * MARGIN), (2.0 * (MARGIN + PAD) + ROWS as f32 * SMALL + NAME + WINDOWS).min(monitor.1))
+pub fn area(monitor: (f32, f32), previews: bool) -> (f32, f32) {
+    let icons = if previews { 2.0 * FINE * FLAT * 1.2 } else { ROWS as f32 * SMALL };
+    ((monitor.0 * 0.94).min(WIDEST + 2.0 * MARGIN), (REST + icons).min(monitor.1))
 }
 
 /// Where everything is, in dips of the window. The box grows from its middle to the sides.
 #[derive(Clone, Default, Debug)]
 pub struct Plan {
     pub cell: f32,
+    /// Height of a row; as high as wide for icons.
+    pub tall: f32,
+    pub previews: bool,
     per_row: usize,
     count: usize,
     middle: f32,
     room: f32,
 }
 impl Plan {
-    /// `width` is that of the window.
-    pub fn new(count: usize, width: f32) -> Plan {
+    /// `size` is that of the window.
+    pub fn new(count: usize, (width, height): (f32, f32), previews: bool) -> Plan {
         let room = (width - 2.0 * (MARGIN + PAD)).max(SMALL);
+        if previews {
+            return Plan::pictures(count, width, room, (height - REST).max(SMALL_PICTURE * FLAT));
+        }
         let fit = ((room / SMALL) as usize).max(1);
         let count = count.min(fit * ROWS);
         let (cell, per_row) = if count <= fit { ((room / count.max(1) as f32).min(BIG), count.max(1)) } else { (SMALL, count.div_ceil(count.div_ceil(fit))) };
-        Plan { cell, per_row, count, middle: width / 2.0, room }
+        Plan { cell, tall: cell, previews, per_row, count, middle: width / 2.0, room }
+    }
+    /// As few rows as leave the pictures large enough to tell the windows apart.
+    fn pictures(count: usize, middle: f32, room: f32, high: f32) -> Plan {
+        let across = ((room / SMALL_PICTURE) as usize).max(1);
+        let rows = ((high / (SMALL_PICTURE * FLAT)) as usize).clamp(1, ROWS);
+        let count = count.min(across * rows).min(MOST);
+        let size = |r: usize| {
+            let per_row = count.div_ceil(r).max(1);
+            ((room / per_row as f32).min(high / r as f32 / FLAT).min(BIG_PICTURE), per_row)
+        };
+        let all = (1..=rows).map(size).filter(|s| s.1 <= across);
+        let (cell, per_row) = all.clone().find(|s| s.0 >= FINE).or_else(|| all.max_by(|a, b| a.0.total_cmp(&b.0))).unwrap_or(size(rows));
+        Plan { cell, tall: cell * FLAT, previews: true, per_row, count, middle: middle / 2.0, room }
     }
     /// How many programs there is room for.
     pub fn count(&self) -> usize {
@@ -54,14 +85,14 @@ impl Plan {
     pub fn icon(&self, n: usize) -> [f32; 4] {
         let (row, col) = (n / self.per_row, n % self.per_row);
         let here = (self.count - row * self.per_row).min(self.per_row) as f32;
-        [self.middle - here * self.cell / 2.0 + col as f32 * self.cell, MARGIN + PAD + row as f32 * self.cell, self.cell, self.cell]
+        [self.middle - here * self.cell / 2.0 + col as f32 * self.cell, MARGIN + PAD + row as f32 * self.tall, self.cell, self.tall]
     }
     /// Without the windows.
     pub fn height(&self) -> f32 {
-        2.0 * PAD + self.rows() as f32 * self.cell + NAME - 6.0
+        2.0 * PAD + self.rows() as f32 * self.tall + NAME - 6.0
     }
     fn name_top(&self) -> f32 {
-        MARGIN + PAD + self.rows() as f32 * self.cell
+        MARGIN + PAD + self.rows() as f32 * self.tall
     }
     fn cards_top(&self) -> f32 {
         self.name_top() + NAME + 10.0
@@ -139,8 +170,8 @@ pub struct Card {
 
 pub struct Look<'a> {
     pub plan: &'a Plan,
-    /// Icon and name of each program and how many windows it has.
-    pub apps: &'a [(String, String, usize)],
+    /// Icon and name of each program, how many windows it has and the one used last.
+    pub apps: &'a [(String, String, usize, isize)],
     pub cards: &'a [Card],
     pub pick: Pick,
     /// Behind the chosen icon and the chosen window.
@@ -183,14 +214,21 @@ pub fn draw(i: &Ink, v: &Look, light: f32, pic: &dyn Fn(&str) -> Option<ID2D1Bit
     let c = [ink, ink, ink + 0.01 * light];
     let (g, p) = (&i.g, v.plan);
     let [mx, my, ms] = v.mark;
-    let soft = p.cell * 0.24;
+    // As high as its row, also while it still glides to another size.
+    let mt = ms * p.tall / p.cell.max(1.0);
+    let soft = if p.previews { 17.0 } else { p.cell * 0.24 };
     let in_windows = v.pick.window.is_some();
     // The chosen one lies in a piece of glass of its own, quieter while a window is chosen.
     let strong = 1.0 - 0.45 * v.shown.clamp(0.0, 1.0) * in_windows as u8 as f32;
-    g.rrect([mx + 2.0, my + 2.0, ms - 4.0, ms - 4.0], soft, c, (0.15 - 0.04 * light) * strong);
-    g.rrect_line([mx + 2.5, my + 2.5, ms - 5.0, ms - 5.0], soft - 0.5, 1.0, c, 0.13 * strong);
+    g.rrect([mx + 2.0, my + 2.0, ms - 4.0, mt - 4.0], soft, c, (0.15 - 0.04 * light) * strong);
+    g.rrect_line([mx + 2.5, my + 2.5, ms - 5.0, mt - 5.0], soft - 0.5, 1.0, c, 0.13 * strong);
     for (n, a) in v.apps.iter().enumerate() {
         let r = p.icon(n);
+        if p.previews {
+            let on = v.pick.app == n;
+            preview(i, [r[0] + 9.0, r[1] + 9.0, r[2] - 18.0, r[3] - 18.0], pic(&a.0), &a.1, peek(a.3), if on { 1.0 } else { 0.86 });
+            continue;
+        }
         let m = r[2] * 0.12;
         let at = [r[0] + m, r[1] + m, r[2] - 2.0 * m, r[3] - 2.0 * m];
         match pic(&a.0) {
@@ -198,8 +236,7 @@ pub fn draw(i: &Ink, v: &Look, light: f32, pic: &dyn Fn(&str) -> Option<ID2D1Bit
             // Until the icon is there.
             None => {
                 g.rrect(at, at[2] * 0.24, c, 0.12);
-                let first = a.1.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
-                g.text(&first, at, at[2] * 0.42, 600, 0, c, 0.7);
+                g.text(&first(&a.1), at, at[2] * 0.42, 600, 0, c, 0.7);
             }
         }
     }
@@ -257,6 +294,26 @@ pub fn draw(i: &Ink, v: &Look, light: f32, pic: &dyn Fn(&str) -> Option<ID2D1Bit
     unsafe { g.d2d.PopAxisAlignedClip() };
 }
 
+/// The window a program was used in last, with its icon in the corner.
+fn preview(i: &Ink, r: [f32; 4], icon: Option<ID2D1Bitmap1>, name: &str, peek: Option<(ID2D1Bitmap1, bool)>, a: f32) {
+    i.g.rrect(r, 10.0, [0.12; 3], a);
+    let sharp = peek.is_some_and(|(b, sharp)| {
+        i.cover(&b, r, 10.0, a);
+        sharp
+    });
+    if let Some(b) = icon {
+        // Minimized, locked, or not painted yet: the icon in the middle says whose it is.
+        let s = if sharp { 30.0 } else { 46.0f32.min(r[3] * 0.6) };
+        let at = if sharp { [r[0] + r[2] - s - 5.0, r[1] + r[3] - s - 5.0, s, s] } else { [r[0] + (r[2] - s) / 2.0, r[1] + (r[3] - s) / 2.0, s, s] };
+        i.picture(&b, at, 1.0);
+    } else if !sharp {
+        i.g.text(&first(name), r, r[3] * 0.4, 600, 0, [1.0; 3], 0.7);
+    }
+}
+fn first(name: &str) -> String {
+    name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default()
+}
+
 /// Size and visibility of the box on its way in and out.
 pub fn pose(x: f32, open: bool) -> (f32, f32) {
     let far = if open { 0.92 } else { 0.96 };
@@ -274,10 +331,11 @@ mod tests {
 
     #[test]
     fn icons_fill_the_room() {
-        let (w, _) = area((1920.0, 1080.0));
+        let size = area((1920.0, 1080.0), false);
+        let w = size.0;
         assert_eq!(w, WIDEST + 2.0 * MARGIN);
         for n in 1..120 {
-            let p = Plan::new(n, w);
+            let p = Plan::new(n, size, false);
             assert!(p.count() == n || n > 50, "{n}");
             assert!(p.cell >= SMALL && p.cell <= BIG && p.rows() <= ROWS);
             let all: Vec<_> = (0..p.count()).map(|n| p.icon(n)).collect();
@@ -288,15 +346,37 @@ mod tests {
                 assert!(r[1] + r[3] <= MARGIN + p.height());
                 assert_eq!(p.at((r[0] + 5.0, r[1] + 5.0), None), Some(Hit::App(k)));
             }
-            assert!(p.height() + WINDOWS + 2.0 * MARGIN <= area((1920.0, 1080.0)).1 + 0.1, "{n}");
+            assert!(p.height() + WINDOWS + 2.0 * MARGIN <= size.1 + 0.1, "{n}");
         }
         // Even a small screen has room for something.
-        assert!(Plan::new(30, area((640.0, 480.0)).0).count() >= 20);
+        assert!(Plan::new(30, area((640.0, 480.0), false), false).count() >= 20);
+    }
+
+    #[test]
+    fn pictures_fill_the_room() {
+        for monitor in [(1920.0, 1080.0), (3440.0, 1440.0), (1280.0, 720.0), (1024.0, 600.0)] {
+            let size = area(monitor, true);
+            for n in 1..60 {
+                let p = Plan::new(n, size, true);
+                assert!(p.count() == n || n > 12, "{monitor:?} {n} {p:?}");
+                assert!(p.cell >= SMALL_PICTURE - 0.1 && p.cell <= BIG_PICTURE && p.rows() <= ROWS, "{monitor:?} {n} {p:?}");
+                assert!(p.height() + WINDOWS + 2.0 * MARGIN <= size.1 + 0.1, "{monitor:?} {n} {p:?}");
+                let half = p.width(0.0) / 2.0;
+                for k in 0..p.count() {
+                    let r = p.icon(k);
+                    assert!(r[0] >= size.0 / 2.0 - half - 0.1 && r[0] + r[2] <= size.0 / 2.0 + half + 0.1);
+                    assert_eq!(p.at((r[0] + 5.0, r[1] + 5.0), None), Some(Hit::App(k)));
+                }
+            }
+        }
+        // Six fit beside each other, seven are nicer in two rows.
+        let size = area((1920.0, 1080.0), true);
+        assert_eq!((Plan::new(6, size, true).rows(), Plan::new(8, size, true).rows()), (1, 2));
     }
 
     #[test]
     fn windows_in_a_row() {
-        let p = Plan::new(5, 1000.0);
+        let p = Plan::new(5, (1000.0, 500.0), false);
         let few = row(&[1.6, 0.5, 9.0]);
         assert!(few[0] == [0.0, 169.6] && few[1] == [169.6 + GAP, 84.0] && (few[2][0] - 281.6).abs() < 0.01 && few[2][1] == 220.0);
         assert_eq!(p.deepest(span(&few)), 0.0);

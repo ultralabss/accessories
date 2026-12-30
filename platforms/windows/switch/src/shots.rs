@@ -36,7 +36,7 @@ fn page(n: isize) -> (u32, u32, Vec<u8>) {
 pub fn run(dir: &str) -> Result<()> {
     unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED).ok()? };
     let names = ["Opera GX", "Discord", "Spotify", "Visual Studio Code", "Prieskumník", "Steam", "Nastavenia", "Poznámkový blok"];
-    let list = |n: usize| (0..n).map(|k| (k.to_string(), names[k % 8].to_string(), [3, 1, 1, 7, 2, 1, 1, 1][k % 8])).collect::<Vec<_>>();
+    let list = |n: usize| (0..n).map(|k| (k.to_string(), names[k % 8].to_string(), [3, 1, 1, 7, 2, 1, 1, 1][k % 8], k as isize)).collect::<Vec<_>>();
     // Name, programs, choice, how far the windows are out, visibility.
     let cases = [
         ("apps", 8, Pick { app: 3, window: None }, 0.0, 1.0),
@@ -46,6 +46,8 @@ pub fn run(dir: &str) -> Result<()> {
         ("one", 1, Pick { app: 0, window: None }, 0.0, 1.0),
         ("full", 26, Pick { app: 19, window: None }, 0.0, 1.0),
         ("coming", 5, Pick { app: 1, window: None }, 0.0, 0.4),
+        ("previews", 6, Pick { app: 1, window: None }, 0.0, 1.0),
+        ("previews-two", 11, Pick { app: 3, window: Some(1) }, 1.0, 1.0),
         ("solid", 8, Pick { app: 3, window: None }, 0.0, 1.0),
     ];
     for back in ["dark", "light"] {
@@ -53,7 +55,7 @@ pub fn run(dir: &str) -> Result<()> {
         let light = (back == "light") as u8 as f32;
         for (name, n, pick, shown, x) in cases {
             let apps = list(n);
-            let plan = Plan::new(n, w as f32 / S);
+            let plan = Plan::new(n, (w as f32 / S, h as f32 / S), name.starts_with("previews"));
             let ats = view::row(&[1.6, 0.7, 1.9, 1.5, 1.7, 1.3, 1.6][..if pick.app == 0 { 3 } else { 7 }]);
             let titles = ["GitHub – ultralabss/accessories", "YouTube", "Dokumentácia Windows API", "main.rs", "Terminál", "README.md", "Nastavenia"];
             let cards: Vec<Card> = ats.iter().enumerate().map(|(k, at)| Card { at: *at, title: titles[k].into(), icon: apps[pick.app].0.clone(), key: k as isize }).collect();
