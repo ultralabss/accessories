@@ -25,9 +25,6 @@ mod backdrop;
 /// The blur of Windows behind a window, for every window of ours.
 #[cfg(windows)]
 pub use backdrop::backdrop;
-/// The wallpaper under a window, for every window of ours that makes its own glass.
-#[cfg(windows)]
-pub use shell::{wall, wall_picture, Wall};
 #[cfg(windows)]
 pub use window::main;
 
