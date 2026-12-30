@@ -13,6 +13,7 @@ Object.assign(ICONS, {
   full: "M8 3H5a2 2 0 0 0-2 2v3 M21 8V5a2 2 0 0 0-2-2h-3 M3 16v3a2 2 0 0 0 2 2h3 M16 21h3a2 2 0 0 0 2-2v-3", small: "M8 3v3a2 2 0 0 1-2 2H3 M21 8h-3a2 2 0 0 1-2-2V3 M3 16h3a2 2 0 0 1 2 2v3 M16 21v-3a2 2 0 0 1 2-2h3",
   strip: "M5 3h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z M4 21h1 M9 21h1 M14 21h1 M19 21h1", gauge: "M12 14l4-4 M3.34 19a10 10 0 1 1 17.32 0",
   repeat: "M17 2l4 4-4 4 M3 11v-1a4 4 0 0 1 4-4h14 M7 22l-4-4 4-4 M21 13v1a4 4 0 0 1-4 4H3",
+  text: "M3 7V5a2 2 0 0 1 2-2h2 M17 3h2a2 2 0 0 1 2 2v2 M21 17v2a2 2 0 0 1-2 2h-2 M7 21H5a2 2 0 0 1-2-2v-2 M7 8h8 M7 12h10 M7 16h6",
   printer: "M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2 M6 9V3a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v6 M7 14h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1z",
   wallpaper: "M12 17v4 M8 21h8 M9 17l6.1-6.1a2 2 0 0 1 2.81.01L22 15 M6 9a2 2 0 1 0 4 0a2 2 0 1 0-4 0z M4 3h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z",
   slides: "M2 3h20 M21 3v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V3 M7 21l5-5 5 5",
@@ -312,11 +313,13 @@ const appItems = (i, l) => {
 async function allItems() {
   const i = it();
   if (!i) return [];
-  const l = await backend.call("apps", { path: i.p }).catch(() => []), good = shot && !shot.bad;
+  const l = await backend.call("apps", { path: i.p }).catch(() => []), good = shot && !shot.bad, still = good && editable(i);
   return [
     good && { icon: "copy", text: tr(i.video ? "copyFrame" : "copyPicture"), note: "Ctrl C", act: copyPicture },
+    still && { icon: "text", text: tr("readText"), act: () => backend.call("read", { path: i.p }).catch(fail) },
     { icon: "file", text: tr("copyFile"), note: "Ctrl Shift C", act: copyFile },
     { icon: "send", text: tr("send"), act: () => backend.call("send", { path: i.p }).catch(fail) }, null,
+    still && { icon: "rename", text: tr("edit"), note: "E", act: edit },
     { icon: "apps", text: tr("openWith"), sub: appItems(i, l) },
     { icon: "folder", text: tr("showIn"), act: () => backend.call("reveal", { path: i.p }).catch(fail) },
     !i.video && ["jpg", "jpeg", "png", "bmp"].includes(ext(i.n)) && { icon: "wallpaper", text: tr("wallpaper"), act: () => backend.call("wallpaper", { path: i.p }).then(() => toast(tr("wallpaperSet")), fail) },
@@ -326,6 +329,9 @@ async function allItems() {
     { icon: "trash", text: tr("trash"), note: "Delete", red: true, act: trash },
   ].filter(x => x !== false && x != null || x === null).filter((x, n, a) => x !== null || a[n - 1] !== null);
 }
+/** Drawings and moving pictures would lose what makes them so. */
+const editable = i => !i.video && !["svg", "gif"].includes(ext(i.n));
+const edit = () => it() && shot?.i === it() && !shot.bad && editable(it()) && backend.call("edit", { path: it().p }).catch(fail);
 const copyFile = () => it() && backend.call("copy_file", { path: it().p }).then(() => toast(tr("fileCopied")), fail);
 const print = () => it() && !it().video && backend.call("print", { path: it().p }).catch(fail);
 
@@ -415,7 +421,7 @@ addEventListener("keydown", e => {
   const acts = c ? {
     ArrowRight: () => go(1), ArrowLeft: () => go(-1), c: () => e.shiftKey ? copyFile() : copyPicture(), p: print, w: () => backend.close(), 0: () => l?.fit(), 1: () => l?.zoom(l.real), "+": () => l?.by(1.4), "=": () => l?.by(1.4), "-": () => l?.by(1 / 1.4), z: () => {},
   } : {
-    PageDown: () => go(1), PageUp: () => go(-1), Delete: trash, F11: () => setFull(!full), f: () => setFull(!full), F5: slides, i: () => setInfo(!S.info), t: () => setStrip(!S.strip), r: () => turn(e.shiftKey ? -90 : 90), "+": () => l?.by(1.4), "=": () => l?.by(1.4), "-": () => l?.by(1 / 1.4),
+    PageDown: () => go(1), PageUp: () => go(-1), Delete: trash, F11: () => setFull(!full), f: () => setFull(!full), F5: slides, i: () => setInfo(!S.info), t: () => setStrip(!S.strip), e: edit, r: () => turn(e.shiftKey ? -90 : 90), "+": () => l?.by(1.4), "=": () => l?.by(1.4), "-": () => l?.by(1 / 1.4),
     Escape: () => full ? setFull(false) : backend.close(), ContextMenu: () => {},
     ...(p ? {
       " ": p.toggle, k: p.toggle, ArrowRight: () => p.seek(5), ArrowLeft: () => p.seek(-5), l: () => p.seek(10), j: () => p.seek(-10), ArrowUp: () => p.sound(Math.min(1, (S.muted ? 0 : S.volume) + .05), true), ArrowDown: () => p.sound(Math.max(0, (S.muted ? 0 : S.volume) - .05), true), m: () => p.sound(null, true),
@@ -423,7 +429,7 @@ addEventListener("keydown", e => {
     } : { ArrowRight: () => go(1), ArrowLeft: () => go(-1), " ": () => go(1), Backspace: () => go(-1), ArrowUp: () => l?.loose ? l.glide(0, 90) : go(-1), ArrowDown: () => l?.loose ? l.glide(0, -90) : go(1), Home: () => open(0, -1), End: () => open(items.length - 1, 1), 0: () => l?.fit(), 1: () => l?.zoom(l.real), Enter: () => l?.swap() }),
   };
   const f = acts[k];
-  if (!f || e.repeat && ["f", "F11", "Delete", "i", "t", "Escape", " ", "k"].includes(k) && (p || k !== " ")) return f && e.preventDefault();
+  if (!f || e.repeat && ["e", "f", "F11", "Delete", "i", "t", "Escape", " ", "k"].includes(k) && (p || k !== " ")) return f && e.preventDefault();
   e.preventDefault();
   if (!["Escape"].includes(k) && p) awake();
   f();
