@@ -71,6 +71,9 @@ pub fn tell() {
 /// The same shade as in the search.
 pub fn accent_color() -> Option<[u8; 3]> {
     use windows::UI::ViewManagement::{UIColorType, UISettings};
+    if let Some(c) = crate::accent::chosen(&config::read(&data_dir().join("island.cfg")).unwrap_or_default()) {
+        return Some(c);
+    }
     let s = UISettings::new().ok()?;
     let get = |k| s.GetColorValue(k).ok().map(|c| [c.R, c.G, c.B]);
     let c = get(UIColorType::Accent)?;
