@@ -35,7 +35,7 @@ In `%APPDATA%\Ultra Accessories\island.cfg`, shared with the island, default fir
 | `dock_pos` | `bottom`, `left`, `right` |
 | `dock_size` | `48`, from 28 to 80 |
 | `dock_zoom` | `1`, `0` (the icon under the pointer grows) |
-| `dock_preview` | `1`, `0` (windows of the program after a longer hover, with the name below; the last pictures are kept, so a second look needs no loading; after a click neither name nor preview comes until the pointer has been on another icon or away from the dock) |
+| `dock_preview` | `1`, `0` (windows of the program after a longer hover, with the name below; the last pictures are kept, so a second look needs no loading; resting on one shows that window in its place with the rest out of focus; after a click neither name nor preview comes until the pointer has been on another icon or away from the dock) |
 | `dock_desktop` | `1`, `0` (a click on the empty desktop or in the dock's strip beside it sends all windows away, another click there or on the dock, Esc, or going to any program brings all windows back, that program on top) |
 | `dock_look` | `floating`, `full` (as wide as the screen and without a gap, like the taskbar; the bar with `bar_place=dock` lies in its glass at the end, the last pixels in the corner show the desktop) |
 | `dock_bin` | `1`, `0` (the bin; its icon says whether something is in it) |
@@ -57,7 +57,7 @@ In `%APPDATA%\Ultra Accessories\island.cfg`, shared with the island, default fir
 | `weather_place` | empty for the location from Windows, or `lat,lon` |
 | `taskbar` | `hide`, `keep` |
 | `block` | `1`, `0` (a strip as deep as the island stays free at the top wherever the bar is; windows cannot be dragged into it. New and maximized ones end above the dock, by hand they can be moved under it. When the dock comes to another edge, windows it would cover become smaller beside it). Holding a dragged window at the top maximizes it, and the bar of layouts Windows shows there is switched off while we run. Explorer reads that only at its start, so it stays off over a restart of the PC where we start with Windows, and until then the bar is moved off the screen as it comes up. During a drag Windows' own arranging is off as well (`snapbar.rs`), so left and right halves come from us; Win+arrows keep working |
-| `block_top` | `1`, `0` (whether the strip at the top stays free; with `0` windows go up to the edge, behind the island and everything else in that row. Without the key: `0` with `dock_look=full`, else `1`) |
+| `block_top` | `1`, `0` (whether the strip at the top stays free; with `0` windows go up to the edge, behind the island and everything else in that row. Without the key: `0` with `dock_look=full`, else `1`. With the bar at the top right, `bar_place=corner`, it is always free, whatever the key says) |
 
 `style`, `placement`, `lang` and `fullscreen_hide` are the island's.
 
@@ -108,7 +108,8 @@ In `%APPDATA%\Ultra Accessories\island.cfg`, shared with the island, default fir
 - The tile "Keep awake" asks Windows with `SetThreadExecutionState` to leave the PC and the screen on, for the time chosen behind its arrow (`pop::AWAKE`). It ends with the program and is not remembered.
 - `weather.rs` asks MET Norway (CC BY 4.0, credited in the panel) with the position rounded to two decimals.
 - All our programs run from one exe. `apps.rs` asks a process of ours for its command line and gives each part its own place, name and icon (`own:tasks`, from `../ui/own.rs`), also in `../switch` and the app menu. `own:<key>` works wherever a program's path does: `apps::open`, the icon loader, `dock.txt`. A new part with a window needs a line in `own.rs` and an icon from `../ui/apps/make.mjs`. Wine does not tell the command line; with `shots` a window titled `own:tasks` stands for it.
-- `away.rs` shows the desktop. `fly.rs` draws the way out and back: DWM thumbnails of the windows on one clear window right below the dock, the bar and the island, moved by a thread of its own, while the windows are minimized and restored behind them. Without thumbnails (Wine) or with animations off they go at once. Windows of Riot and locked ones have no picture. `deskclick.rs` finds clicks on the empty desktop: only while the desktop is in front it looks at the mouse button every 20 ms, and asks the list of icons whether one is chosen. No hook.
+- `reveal.rs` shows a window in its place while the pointer rests on its preview (650 ms, 110 ms for the next one), everything else out of focus. `still.rs` makes the soft picture out of what the screen shows, without the dock, the bar and the island in it; the window itself is a DWM thumbnail above. Nothing is raised or restored before the click.
+- `away.rs` shows the desktop. `fly.rs` draws the way out and back: DWM thumbnails of the windows on one clear window right below the dock, the bar and the island, moved by a thread of its own, while the windows are minimized and restored behind them. Restored windows are empty until they have painted, so after landing a still of the pictures covers them for a moment and fades (`no still over` in `bar.log` when that fails). Without thumbnails (Wine) or with animations off they go at once. Windows of Riot and locked ones have no picture. `deskclick.rs` finds clicks on the empty desktop: only while the desktop is in front it looks at the mouse button every 20 ms, and asks the list of icons whether one is chosen. No hook.
 - `icons.rs` are Lucide icons (ISC, `assets/LUCIDE.txt`).
 
 ## App menu

@@ -113,7 +113,7 @@ impl Ink {
                 f.CreateStrokeStyle(&D2D1_STROKE_STYLE_PROPERTIES1 { startCap: D2D1_CAP_STYLE_ROUND, endCap: D2D1_CAP_STYLE_ROUND, lineJoin: D2D1_LINE_JOIN_ROUND, ..Default::default() }, None)
             })();
             if let Ok(style) = style {
-                self.g.d2d.DrawGeometry(&map[&key], self.g.paint(rgb, a), weight / k, &style);
+                self.g.d2d.DrawGeometry(&map[&key], self.g.paint(rgb, self.g.firm(rgb, a)), weight / k, &style);
             }
             self.g.d2d.SetTransform(&old);
         }

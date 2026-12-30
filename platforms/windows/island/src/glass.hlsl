@@ -94,6 +94,9 @@ float4 matter(float2 px, float up, float d, float2 n, float half_h, float tnt, f
   g = saturate(lerp(lum.xxx, g, 1.4));
   float k = lerp(0.36, 0.52, tnt) * lerp(0.72, 1, t);
   g = lerp(g, lerp(float3(0.045, 0.05, 0.065), float3(1, 1, 1), light), k);
+  // Black writing has to be readable also over the dark parts of a mostly bright picture.
+  float now = dot(g, float3(0.2126, 0.7152, 0.0722));
+  g = lerp(g, 1, light * saturate((0.70 - now) / (1.0001 - now)));
   float ga = 1;
   if (hasbg < 0.5) { g = float3(0.10, 0.105, 0.125); ga = 0.86; }
 

@@ -139,6 +139,16 @@ pub fn slot(cells: &[Cell], skip: usize, p: f32) -> usize {
     cells.iter().enumerate().filter(|(i, c)| matches!(c.kind, Kind::App(_)) && *i != skip && c.at.to < p).count()
 }
 
+/// The least width of a bar below a dock at the side.
+const COLUMN: f32 = 58.0;
+/// The most a margin can be, see `pad`.
+pub const PAD_MOST: f32 = (COLUMN - crate::config::SIZES.0) / 2.0;
+/// Between the glass and the icons, across the edge. With the bar below it, both are equally
+/// wide, so that their icons lie on one line.
+pub fn pad(size: f32, column: bool) -> f32 {
+    if column { PAD.max((COLUMN - size) / 2.0) } else { PAD }
+}
+
 /// Where the dock is inside its window.
 #[derive(Clone, Copy)]
 pub struct Stand {
@@ -150,12 +160,14 @@ pub struct Stand {
     pub size: f32,
     /// From the edge of the screen to the glass.
     pub gap: f32,
+    /// From the glass to the icons, across the edge.
+    pub pad: f32,
     /// Length of the edge, for a dock that is as long as the edge.
     pub full: Option<f32>,
 }
 impl Stand {
     pub fn thick(&self) -> f32 {
-        self.size + PAD * 2.0
+        self.size + self.pad * 2.0
     }
     /// A rectangle given along the edge and by its distance from it.
     pub fn rect(&self, from: f32, to: f32, near: f32, far: f32) -> [f32; 4] {
@@ -193,12 +205,12 @@ pub fn draw(s: &Surface, i: &Ink, d: &Scene, light: f32) {
         }
         let a = g.min(1.0);
         if cell.kind == Kind::Divider {
-            i.g.rrect(st.rect(at - 0.6, at + 0.6, st.gap + PAD + 4.0, st.gap + st.thick() - PAD - 4.0), 0.6, c, 0.28 * a);
+            i.g.rrect(st.rect(at - 0.6, at + 0.6, st.gap + st.pad + 4.0, st.gap + st.thick() - st.pad - 4.0), 0.6, c, 0.28 * a);
             continue;
         }
         let size = st.size * k * g * (1.0 - PRESS * cell.press.x);
         // Icons stand on the inner margin and grow away from the screen edge.
-        let foot = st.gap + PAD + (st.size * k * (1.0 - g * (1.0 - PRESS * cell.press.x))) / 2.0 + cell.hop.x * st.size;
+        let foot = st.gap + st.pad + (st.size * k * (1.0 - g * (1.0 - PRESS * cell.press.x))) / 2.0 + cell.hop.x * st.size;
         let mut r = st.rect(at - size / 2.0, at + size / 2.0, foot, foot + size);
         if let Some((_, p)) = d.drag.filter(|x| x.0 == n) {
             r = [p.0 - size * 0.54, p.1 - size * 0.54, size * 1.08, size * 1.08];
@@ -332,7 +344,7 @@ mod tests {
 
     #[test]
     fn stands_on_every_side() {
-        let st = |edge| Stand { edge, mid: 500.0, depth: 120.0, size: 48.0, gap: GAP, full: None };
+        let st = |edge| Stand { edge, mid: 500.0, depth: 120.0, size: 48.0, gap: GAP, pad: PAD, full: None };
         assert_eq!(st(Edge::Bottom).rect(-10.0, 10.0, 8.0, 72.0), [490.0, 48.0, 20.0, 64.0]);
         let l = Lens { cells: vec![], from: -10.0, to: 10.0 };
         let g = Stand { gap: 0.0, full: Some(1000.0), ..st(Edge::Bottom) }.glass(&l);

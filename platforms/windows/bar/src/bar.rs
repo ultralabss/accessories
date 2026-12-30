@@ -307,8 +307,7 @@ pub fn tray_picture(s: &Surface, t: &Icon) -> Option<windows::Win32::Graphics::D
     t.px.as_ref().and_then(|p| s.bitmap(&key, t.rev, p))
 }
 pub fn fg(light: f32) -> [f32; 3] {
-    let k = 1.0 - light * 0.92;
-    [k, k, k + 0.01 * light]
+    [1.0 - light; 3]
 }
 
 /// Draws the items; `out` is how far each tray icon has come out (all of them if empty), `at` is the upper left corner of the bubble.

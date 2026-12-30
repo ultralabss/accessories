@@ -123,6 +123,8 @@ pub struct Gfx {
     /// Fonts of our own; otherwise those of Windows.
     fonts: Option<IDWriteFontCollection>,
     formats: RefCell<HashMap<(u32, i32, i32), IDWriteTextFormat>>,
+    /// How light the glass of this frame is.
+    light: std::cell::Cell<f32>,
     pub w: u32,
     pub h: u32,
     pub has_bg: bool,
@@ -333,6 +335,7 @@ impl Gfx {
 
                 fonts: None,
                 formats: Default::default(),
+                light: Default::default(),
                 w,
                 h,
                 has_bg: false,
@@ -563,6 +566,7 @@ impl Gfx {
     }
 
     fn compose(&self, ps: &ID3D11PixelShader, mut c: Consts, sync: bool, draw: impl FnOnce(&Gfx)) -> Result<()> {
+        self.light.set(c.light * c.glass);
         unsafe {
             self.ctx.PSSetShaderResources(0, Some(&[None, None, None]));
             self.d2d.SetTarget(&self.target);
@@ -639,11 +643,26 @@ impl Gfx {
         &self.brush
     }
 
+    /// On light glass what is dark counts for more, so that also the fainter lines are nearly
+    /// black. Nothing changes for white, on dark glass and for what is not there at all.
+    pub fn firm(&self, rgb: [f32; 3], a: f32) -> f32 {
+        if !dark(rgb) {
+            return a;
+        }
+        let a = a.clamp(0.0, 1.0);
+        a + (1.0 - (1.0 - a).powi(3) - a) * self.light.get().clamp(0.0, 1.0)
+    }
+
     /// align: -1 left, 0 centre, 1 right. Vertically centred, one line, trimmed with an ellipsis.
     pub fn text(&self, s: &str, r: [f32; 4], size: f32, weight: i32, align: i32, rgb: [f32; 3], a: f32) {
         if a <= 0.004 || s.is_empty() {
             return;
         }
+        let a = self.firm(rgb, a);
+        // Dark letters look thinner than white ones. Not where they would then be cut off.
+        let bold = self.light.get() > 0.5 && dark(rgb) && weight < 700;
+        let sure = s.chars().count() as f32 * size * 0.8 < r[2];
+        let weight = if bold && (sure || self.text_width(s, size, weight + 100) <= r[2] || self.text_width(s, size, weight) > r[2]) { weight + 100 } else { weight };
         let key = ((size * 10.0) as u32, weight, align);
         let mut formats = self.formats.borrow_mut();
         if !formats.contains_key(&key) {
@@ -846,6 +865,9 @@ fn read_texture(dev: &ID3D11Device, ctx: &ID3D11DeviceContext, t: &ID3D11Texture
     Ok(v)
 }
 
+fn dark(rgb: [f32; 3]) -> bool {
+    rgb.iter().all(|c| *c < 0.35)
+}
 fn rect(r: [f32; 4]) -> D2D_RECT_F {
     D2D_RECT_F { left: r[0], top: r[1], right: r[0] + r[2], bottom: r[1] + r[3] }
 }
