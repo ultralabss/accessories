@@ -30,6 +30,8 @@ pub struct Look {
     pub has: [bool; 3],
     /// Found by their looks, because the program does not tell.
     pub drawn: bool,
+    /// In a title bar of the program's own: how much of its left side our buttons may take.
+    pub room: Option<i32>,
 }
 
 pub fn class(h: HWND) -> String {
@@ -212,6 +214,51 @@ pub fn look(h: HWND, s: f32) -> Asked<Option<Look>> {
     Ok(seen(h, r, s))
 }
 
+/// How much of the left side of a title bar may be covered, `need` dips or more. Programs with a title bar of
+/// their own have menus and tabs there, and covering those would take them away from the user. An empty
+/// place or a mere icon and title may go.
+pub fn room(h: HWND, s: f32, height: i32, need: f32) -> Asked<Option<i32>> {
+    let r = frame(h);
+    let (w, cell) = (((r.right - r.left) / 2).min((300.0 * s) as i32), (8.0 * s) as i32);
+    let uncovered = |x: i32, y: i32| unsafe { GetAncestor(WindowFromPoint(POINT { x: r.left + x, y: r.top + y }), GA_ROOT) == h };
+    let zone = (need * s) as i32;
+    if ![(3, height / 2), (zone / 2, 4), (zone, height - 4)].iter().all(|(x, y)| uncovered(*x, *y)) {
+        return Err(Busy);
+    }
+    let px = paint::screen(r.left, r.top, w, height).ok_or(Busy)?;
+    // Beside the rounded corner, the border and the line under the bar.
+    let edge = (4.0 * s) as i32;
+    let bg = paint::main_colour(&px[(edge * w) as usize..((height - edge).max(edge + 1) * w) as usize]).ok_or(Busy)?;
+    let empty = |x: i32| (x.max(edge)..(x + cell).min(w)).all(|x| (edge..height - edge).all(|y| px[(y * w + x) as usize].iter().zip(bg).all(|(a, b)| a.abs_diff(b) < 24)));
+    // The part that drags the window does nothing else.
+    let handle = |x: i32| -> Asked<bool> {
+        for y in [height / 3, height * 2 / 3] {
+            if !matches!(hit(h, r.left + x + cell / 2, r.top + y)?, HTCAPTION | HTSYSMENU) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    };
+    free(zone, w, cell, &empty, &handle)
+}
+fn free(need: i32, most: i32, cell: i32, empty: &dyn Fn(i32) -> bool, handle: &dyn Fn(i32) -> Asked<bool>) -> Asked<Option<i32>> {
+    let mut x = 0;
+    while x < need {
+        if !empty(x) && !handle(x)? {
+            return Ok(None);
+        }
+        x += cell;
+    }
+    // A title is not cut in the middle.
+    while x + cell <= most && !(empty(x - cell) && empty(x)) {
+        if !empty(x) && !handle(x)? {
+            break;
+        }
+        x += cell;
+    }
+    Ok((x <= most).then_some(x.max(need)))
+}
+
 /// Whether the corner with the buttons is in sight.
 pub fn in_sight(h: HWND, s: f32) -> bool {
     let r = frame(h);
@@ -267,7 +314,7 @@ fn symbols(px: &[Rgb], w: i32, n: i32, s: f32) -> Option<Look> {
         return None;
     }
     let left = (w - ((line[0] - pitch / 2.0) * s) as i32).min(w);
-    Some(Look { plain: false, left, right: 0, height: (cross[2].min(22.0) * 2.0 * s) as i32, has, drawn: true })
+    Some(Look { plain: false, left, right: 0, height: (cross[2].min(22.0) * 2.0 * s) as i32, has, drawn: true, room: None })
 }
 
 fn find(h: HWND, r: RECT, s: f32, at: &dyn Fn(POINT) -> POINT) -> Asked<Option<Look>> {
@@ -339,7 +386,7 @@ fn search(r: RECT, s: f32, client: i32, ask: &dyn Fn(i32, i32) -> Asked<u32>) ->
         }
         height = height.max(b + 1 - r.top);
     }
-    Ok(Some(Look { plain, left: r.right - left, right: r.right - right, height, has, drawn: false }))
+    Ok(Some(Look { plain, left: r.right - left, right: r.right - right, height, has, drawn: false, room: None }))
 }
 
 #[cfg(test)]
@@ -361,7 +408,7 @@ mod tests {
     #[test]
     fn windows_title_bar() {
         let l = search(R, 1.0, 31, &|x, y| Ok(bar(x, y, HTCAPTION)));
-        assert_eq!(l, Ok(Some(Look { plain: true, left: 138, right: 0, height: 30, has: [true; 3], drawn: false })));
+        assert_eq!(l, Ok(Some(Look { plain: true, left: 138, right: 0, height: 30, has: [true; 3], drawn: false, room: None })));
     }
     #[test]
     fn own_title_bar_with_tabs() {
@@ -402,6 +449,17 @@ mod tests {
         let l = page(1.25, 46.0, true, false).unwrap();
         assert_eq!(l.has, [true, true, false]);
         assert!((l.left as f32 / 1.25 - 92.0).abs() < 2.0);
+    }
+    #[test]
+    fn room_on_the_left() {
+        let ask = |empty: &dyn Fn(i32) -> bool, handle: bool| free(74, 300, 8, empty, &|_| Ok(handle)).unwrap();
+        assert_eq!(ask(&|_| true, false), Some(80));
+        // An icon and a title up to 160 go as a whole, a menu or tabs stay.
+        let title = |x: i32| x < 8 || x >= 160;
+        assert_eq!((ask(&title, true), ask(&title, false)), (Some(168), None));
+        // A menu further right is not touched.
+        assert_eq!(ask(&|x| x < 88, false), Some(80));
+        assert_eq!(free(74, 300, 8, &|_| false, &|_| Err(Busy)), Err(Busy));
     }
     #[test]
     fn games() {

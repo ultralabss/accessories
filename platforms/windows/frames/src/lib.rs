@@ -176,6 +176,10 @@ mod app {
         mark: Option<(i32, i32, Rgb)>,
         corners: Vec<Layer>,
         colour: Option<Rgb>,
+        /// The same on the left side, where a program's own title bar may look different.
+        tone: Option<Rgb>,
+        /// Whether there is room on the left could not be seen yet.
+        unsure: bool,
         sample_at: Vec<Instant>,
         hover: Option<usize>,
         inside: bool,
@@ -207,11 +211,14 @@ mod app {
     /// Radius, distance between the middles, distance of the outer one from the side, in dips.
     const LIGHT: (f32, f32, f32) = (6.0, 20.0, 19.0);
 
+    /// What the buttons need on the left side.
+    const WIDE: f32 = LIGHT.2 + 2.0 * LIGHT.1 + 15.0;
+
     fn row(f: RECT, s: f32, l: &Look, left: bool) -> Row {
         let (_, pitch, side) = LIGHT;
         let y = l.height as f32 / 2.0;
-        if left && l.plain {
-            let wide = ((side + 2.0 * pitch + 15.0) * s) as i32;
+        if left {
+            let wide = l.room.unwrap_or((WIDE * s) as i32);
             return Row { rect: RECT { left: f.left, top: f.top, right: f.left + wide, bottom: f.top + l.height }, mids: [CLOSE, MIN, MAX].iter().enumerate().map(|(i, b)| (*b, (side + pitch * i as f32) * s)).collect(), y, left };
         }
         // In place of the old ones, close stays in the corner where the hand expects it.
@@ -267,7 +274,7 @@ mod app {
     impl Frame {
         fn new(h: HWND) -> Frame {
             let now = Instant::now();
-            Frame { h, rect: probe::frame(h), zoomed: false, square: false, s: probe::scale(h), look: None, tries: 0, ask_at: Some(now), glass: None, system: glass::wanted(h), refused: false, born: None, cover: None, guard: None, lights: None, mark: None, corners: vec![], colour: None, sample_at: vec![], hover: None, inside: false, down: None, active: false, title: probe::title(h), show_at: Some(now + SETTLE), fade: None, dirty: true, desk_dirty: true }
+            Frame { h, rect: probe::frame(h), zoomed: false, square: false, s: probe::scale(h), look: None, tries: 0, ask_at: Some(now), glass: None, system: glass::wanted(h), refused: false, born: None, cover: None, guard: None, lights: None, mark: None, corners: vec![], colour: None, tone: None, unsure: false, sample_at: vec![], hover: None, inside: false, down: None, active: false, title: probe::title(h), show_at: Some(now + SETTLE), fade: None, dirty: true, desk_dirty: true }
         }
         fn layers(&self) -> Vec<HWND> {
             // From the lowest up.
@@ -296,7 +303,20 @@ mod app {
             self.tries += 1;
             self.ask_at = None;
             match found {
-                Ok(Some(l)) => self.look = Some(l),
+                Ok(Some(mut l)) => {
+                    self.unsure = false;
+                    if cfg.buttons == Buttons::Left && !l.plain {
+                        let had = old.and_then(|o| o.room);
+                        // Under our own buttons nothing can be seen.
+                        l.room = if had.is_some() && self.lights.is_some() { had } else {
+                            probe::room(self.h, self.s, l.height, WIDE).unwrap_or_else(|_| {
+                                (self.unsure, self.ask_at) = (true, wait);
+                                had
+                            })
+                        };
+                    }
+                    self.look = Some(l);
+                }
                 // Drawn buttons cannot be seen under ours; the place from the right side is the same.
                 Ok(None) if old.is_some_and(|l| l.drawn) && cfg.buttons != Buttons::Off => {}
                 Ok(None) => (self.look, self.ask_at) = (None, wait),
@@ -313,7 +333,7 @@ mod app {
             self.dirty = true;
         }
         fn left(&self, cfg: &Config) -> bool {
-            cfg.buttons == Buttons::Left && self.look.is_some_and(|l| l.plain)
+            cfg.buttons == Buttons::Left && self.look.is_some_and(|l| l.plain || l.room.is_some())
         }
 
         /// Middles of our buttons in the window.
@@ -341,11 +361,17 @@ mod app {
             }
             // Whether pictures of the screen show the glass; between our buttons it lies on a known colour.
             let glass = self.glass.as_ref().filter(|g| self.mark.is_none_or(|(x, y, bg)| paint::screen(x, y, 1, 1).is_some_and(|v| g.lies_on(x, y, bg, v[0]))));
-            let c = paint::screen(x, y, 1, n).and_then(|mut v| {
+            let read = |x: i32| paint::screen(x, y, 1, n).and_then(|mut v| {
                 // The glass lies over our title bar as well, so its own colour is needed.
                 glass.iter().for_each(|g| g.without(x, y, &mut v));
                 paint::main_colour(&v)
             });
+            let c = read(x);
+            let beside = l.room.map(|r| self.rect.left + r + 2).filter(|x| seen(*x, y) && seen(*x, y + n - 1));
+            let tone = beside.and_then(read);
+            if tone.is_some() && tone != self.tone {
+                (self.tone, self.dirty) = (tone, true);
+            }
             if c.is_some() && c != self.colour {
                 self.colour = c;
                 self.dirty = true;
@@ -360,7 +386,9 @@ mod app {
             // Windows' own rounding under ours, and its thin border at the top.
             let round = if self.square || !probe::rounds() { 0.0 } else { 8.0 * s - 1.0 };
             let edge = if self.zoomed { 0 } else { 1 };
-            if left {
+            // In a title bar of the program's own the old ones are painted over and ours lie on the left.
+            let own = left && !l.plain;
+            if left && !own {
                 let mut p = Pic::new(w(f) - 2 * edge, l.height - edge);
                 p.fill(bg);
                 p.round_top(round, true, true);
@@ -379,14 +407,27 @@ mod app {
                     None => self.guard.insert(Layer::new(true)?),
                 };
                 g.draw(f.right - l.left, f.top + edge, Pic::catcher(l.left - l.right, l.height - edge), 255);
-            } else {
-                (self.cover, self.guard) = (None, None);
-            }
-            let mut p = if left { Pic::catcher(w(r.rect), ht(r.rect)) } else { Pic::new(w(r.rect), ht(r.rect)) };
-            if !left {
+            } else if own {
+                self.cover = None;
+                let mut p = Pic::new(l.left - l.right, l.height - edge);
                 p.fill(bg);
                 if l.right == 0 {
                     p.round_top(round, false, true);
+                }
+                let g = match &mut self.guard {
+                    Some(g) => g,
+                    None => self.guard.insert(Layer::new(true)?),
+                };
+                g.draw(f.right - l.left, f.top + edge, p, alpha);
+            } else {
+                (self.cover, self.guard) = (None, None);
+            }
+            let bg = if own { self.tone.unwrap_or(bg) } else { bg };
+            let mut p = if left && !own { Pic::catcher(w(r.rect), ht(r.rect)) } else { Pic::new(w(r.rect), ht(r.rect)) };
+            if !left || own {
+                p.fill(bg);
+                if l.right == 0 || own {
+                    p.round_top(round, own, !own);
                 }
                 if edge == 1 {
                     // The border of the window stays in sight.
@@ -520,7 +561,7 @@ mod app {
                     f.dirty = true;
                     // The title bar changes its colour with a short transition.
                     f.sample_at = [30, 130, 300].map(|t| now + Duration::from_millis(t)).into();
-                    if f.look.is_none() && f.tries >= RETRY.len() && i == id {
+                    if (f.look.is_none() || f.unsure) && f.tries >= RETRY.len() && i == id {
                         f.tries = RETRY.len() - 1;
                         f.ask_at = Some(now);
                     }
@@ -736,7 +777,7 @@ mod app {
                 if let Some(f) = f.filter(|_| g.carries()) {
                     (f.rect, f.zoomed, f.square) = (r, false, false);
                     let _ = f.draw_buttons(&self.cfg);
-                    [&mut f.cover, &mut f.lights].into_iter().flatten().for_each(|l| {
+                    [&mut f.cover, &mut f.guard, &mut f.lights].into_iter().flatten().for_each(|l| {
                         l.show(true);
                         all.push(l.hwnd);
                     });
@@ -876,7 +917,8 @@ mod app {
                     if a == 255 {
                         f.fade = None;
                     }
-                    let guard = f.guard.as_ref().map(|g| g.hwnd);
+                    // Transparent, unless the old buttons are painted over.
+                    let guard = f.guard.as_ref().filter(|_| f.cover.is_some()).map(|g| g.hwnd);
                     f.each(|l| if Some(l.hwnd) != guard { l.fade(a) });
                 }
                 let to = Shape { rect: f.rect, s: f.s, radius: if !f.square { if probe::rounds() { 8.0 } else { 0.0 } } else if self.cfg.round { 12.0 } else { 0.0 } * f.s, dots: f.dots(&self.cfg) };
@@ -1059,7 +1101,7 @@ mod app {
         #[test]
         fn buttons_in_the_corner() {
             let f = RECT { left: 100, top: 50, right: 1100, bottom: 800 };
-            let l = Look { plain: true, left: 138, right: 0, height: 30, has: [true; 3], drawn: false };
+            let l = Look { plain: true, left: 138, right: 0, height: 30, has: [true; 3], drawn: false, room: None };
             let r = row(f, 1.0, &l, true);
             assert_eq!((r.at(0, 1.0), r.at(39, 1.0), r.at(59, 1.0), r.at(73, 1.0)), (Some(CLOSE), Some(MIN), Some(MAX), None));
             let r = row(f, 1.0, &l, false);
