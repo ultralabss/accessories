@@ -4,7 +4,7 @@
 use std::ffi::c_void;
 use windows::{
     core::*,
-    Win32::{Foundation::*, Graphics::Gdi::*, System::LibraryLoader::GetModuleHandleW, UI::WindowsAndMessaging::*},
+    Win32::{Foundation::*, Graphics::Gdi::*, Storage::Xps::*, System::LibraryLoader::GetModuleHandleW, UI::WindowsAndMessaging::*},
 };
 
 /// Left out of the glass of the dock, as if it was not there.
@@ -82,6 +82,64 @@ pub fn grab(r: RECT) -> Result<Vec<u8>> {
         let _ = GdiFlush();
     }
     Ok(s.px().to_vec())
+}
+
+/// That part of `px`, `w` wide, which counts from the corner of the picture and lies inside of it.
+pub fn part(px: &[u8], w: usize, r: RECT) -> Vec<u8> {
+    let (rw, rh) = size(r);
+    let mut out = Vec::with_capacity(rw * rh * 4);
+    for y in r.top as usize..r.top as usize + rh {
+        let at = (y * w + r.left as usize) * 4;
+        out.extend_from_slice(&px[at..at + rw * 4]);
+    }
+    out.chunks_exact_mut(4).for_each(|p| p[3] = 255);
+    out
+}
+/// What a window shows in that part of the screen, also behind others. It paints itself, which may
+/// take a while, so never on the main thread.
+pub fn window(h: HWND, r: RECT) -> Option<Vec<u8>> {
+    let mut all = RECT::default();
+    unsafe {
+        if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() || IsHungAppWindow(h).as_bool() {
+            return None;
+        }
+        GetWindowRect(h, &mut all).ok()?;
+        if r.left < all.left || r.top < all.top || r.right > all.right || r.bottom > all.bottom || r.right <= r.left || r.bottom <= r.top {
+            return None;
+        }
+        let mut s = Sheet::new(all).ok()?;
+        // 2: with what programs draw by the graphics card.
+        if !PrintWindow(h, s.dc, PRINT_WINDOW_FLAGS(2)).as_bool() {
+            return None;
+        }
+        let _ = GdiFlush();
+        let w = size(all).0;
+        Some(part(s.px(), w, RECT { left: r.left - all.left, top: r.top - all.top, right: r.right - all.left, bottom: r.bottom - all.top }))
+    }
+}
+/// How much there is to see: 0 if everything has one colour.
+pub fn detail(px: &[u8], w: usize) -> f32 {
+    const N: usize = 96;
+    let h = px.len() / 4 / w.max(1);
+    let at: Vec<f32> = (0..N * N)
+        .filter_map(|i| px.get(((i / N * 2 + 1) * h / (2 * N) * w + (i % N * 2 + 1) * w / (2 * N)) * 4..)?.get(..3))
+        .map(|p| p[0] as f32 * 0.11 + p[1] as f32 * 0.59 + p[2] as f32 * 0.3)
+        .collect();
+    let mean = at.iter().sum::<f32>() / at.len().max(1) as f32;
+    at.iter().map(|v| (v - mean).abs()).sum::<f32>() / at.len().max(1) as f32
+}
+/// Half as wide and high.
+pub fn half(px: &[u8], w: usize) -> (Vec<u8>, usize) {
+    let (h, hw) = (px.len() / 4 / w, w / 2);
+    let mut out = Vec::with_capacity(px.len() / 4);
+    for y in 0..h / 2 {
+        let (a, b) = (&px[y * 2 * w * 4..], &px[(y * 2 + 1) * w * 4..]);
+        for x in 0..hw {
+            let i = x * 8;
+            out.extend((0..4).map(|c| ((a[i + c] as u32 + a[i + 4 + c] as u32 + b[i + c] as u32 + b[i + 4 + c] as u32) / 4) as u8));
+        }
+    }
+    (out, hw)
 }
 
 /// Makes everything solid inside of the rectangles and clear outside. They count from the
@@ -236,6 +294,20 @@ mod tests {
         let at = |x: usize, y: usize| &px[(y * 10 + x) * 4..][..4];
         assert_eq!((at(0, 1), at(2, 3)), (&[200, 200, 200, 255][..], &[200, 200, 200, 255][..]));
         assert_eq!((at(0, 0), at(3, 1)), (&[0; 4][..], &[0; 4][..]));
+    }
+
+    #[test]
+    fn an_empty_window_is_told_from_a_painted_one() {
+        let (w, h) = (300, 200);
+        let mut px = [30, 30, 30, 255].repeat(w * h);
+        assert!(detail(&px, w) < 0.01);
+        // Text on a third of it.
+        (0..w * h).filter(|i| i / w < 70 && i % 5 < 2).for_each(|i| px[i * 4..i * 4 + 3].fill(230));
+        assert!(detail(&px, w) > 5.0);
+        let (small, sw) = half(&px, w);
+        assert_eq!((sw, small.len()), (150, 150 * 100 * 4));
+        let p = part(&px, w, RECT { left: 5, top: 69, right: 8, bottom: 71 });
+        assert_eq!((p.len(), p[0], p[8], p[12]), (3 * 2 * 4, 230, 30, 30));
     }
 
     #[test]
