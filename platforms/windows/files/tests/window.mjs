@@ -25,8 +25,7 @@ const pictures = "[...document.querySelectorAll('#stage img')].reduce((a, i) => 
 console.log("first page after ms", Date.now() - begin);
 console.log("downloads", JSON.stringify(await js(`${ready} return { at: view.at === KNOWN.find(k => k.id === 'downloads').path, items: view.items.length, error: view.el.className, glass: S.glass, lights: document.documentElement.dataset.lights, side: document.querySelectorAll('#nav .row').length, drives: side.drives.length, others: side.others.map(o => o.kind), pictures: ${pictures} }`)));
 for (const at of ["home", "recents", "apps", "pc"]) console.log(at, JSON.stringify(await js(`const t = performance.now(); await go('${at}'); const ms = Math.round(performance.now() - t); await new Promise(r => setTimeout(r, 2500)); return { ms, error: view.el.className, items: view.items.length, removable: view.items.filter(i => i.remove).length, pictures: ${pictures}, facts: document.querySelectorAll('.fact').length, toast: document.querySelector('#toast.on')?.textContent }`)));
-// A picture from the program makes the canvas unreadable, so "SecurityError" says that the wallpaper is in it.
-console.log("glass", JSON.stringify(await js("const c = document.querySelector('#wall canvas'), read = () => { try { c.getContext('2d').getImageData(0, 0, 1, 1); return 'no picture'; } catch (e) { return e.name; } }; return { glass: S.glass, own: document.documentElement.hasAttribute('data-wall'), height: c.height, moved: c.style.transform, canvas: read(), call: await backend.call('wall').then(w => ({ how: w.how, screen: w.screen, at: w.at, path: !!w.path }), String) }")));
+console.log("glass", JSON.stringify(await js("return { windows: S.glass, shown: document.documentElement.hasAttribute('data-glass') }")));
 console.log("drop events", JSON.stringify(await js("return !!window.__TAURI__.webview")));
 console.log("page loaded again", pages);
 const whole = await js("return view.items !== undefined");

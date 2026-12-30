@@ -113,14 +113,11 @@ const tests = {
     await p.evaluate(() => backend.call("make", { dir: "C:\\Riot Games", name: "Nové", folder: true })); await cell(p, "Nové").waitFor();
     await p.evaluate(() => go("C:\\nie je")); await p.locator(".empty", { hasText: "neexistuje" }).waitFor();
   },
-  async "without the blur of Windows the wallpaper is the glass"(p) {
-    const has = () => p.evaluate(() => document.documentElement.hasAttribute("data-glass"));
-    assert.equal(await has(), false);
-    await p.goto(p.url() + "&wall"); await p.waitForFunction(() => document.documentElement.hasAttribute("data-wall")); assert.equal(await has(), true);
-    const t = () => p.evaluate(() => document.querySelector("#wall canvas").style.transform);
-    assert.equal(await t(), "translate(-300px, -150px)");
-    await p.waitForFunction(() => tab()); await p.waitForTimeout(400); await p.evaluate(() => backend.say("moved", [500, 90])); assert.equal(await t(), "translate(-500px, -90px)");
-    await p.goto(p.url() + "&win_glass=0"); await p.waitForFunction(() => typeof view !== "undefined" && view?.drawn); assert.equal(await has(), false);
+  async "the colours of the glass are always the same"(p) {
+    const look = () => p.evaluate(() => { const r = document.documentElement, w = getComputedStyle(document.getElementById("wall")); return { glass: r.hasAttribute("data-glass"), shown: w.display, light: w.backgroundImage, window: getComputedStyle(r).getPropertyValue("--window"), clip: w.clipPath }; });
+    const at = async q => { await p.goto(url + q); await p.waitForFunction(() => typeof view !== "undefined" && view?.drawn); return look(); }, url = p.url();
+    const plain = await look(), { clip, ...clear } = await at("&glass&win_glass=0"); assert.deepEqual(clear, { glass: true, shown: "block", light: plain.light, window: plain.window }); assert.equal(plain.clip, "none"); assert.match(clip, /inset/); assert.equal((await calls(p, "look")).at(-1).dark, true);
+    assert.equal((await at("&win_glass=0")).glass, false);
   },
   async "one thing shown in its folder"(p) {
     assert.equal(await at(p), "C:\\Big"); assert.deepEqual(await selected(p), ["file 15000.txt"]); assert.ok(await cell(p, "file 15000.txt").isVisible());

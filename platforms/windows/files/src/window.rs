@@ -80,22 +80,15 @@ fn set_prefs(app: AppHandle, window: WebviewWindow, change: serde_json::Map<Stri
     app.emit_filter("prefs", (), |t| !matches!(t, tauri::EventTarget::WebviewWindow { label } if *label == me)).map_err(|e| e.to_string())
 }
 #[tauri::command]
-fn look(window: WebviewWindow, theme: String) -> Res<()> {
-    use tauri::window::{Effect, EffectsBuilder};
+fn look(window: WebviewWindow, theme: String, dark: bool) -> Res<()> {
     let theme = match theme.as_str() {
         "dark" => Some(tauri::Theme::Dark),
         "light" => Some(tauri::Theme::Light),
         _ => None,
     };
     window.set_theme(theme).map_err(|e| e.to_string())?;
-    let fx = glass().then(|| EffectsBuilder::new().effect(Effect::Acrylic).build());
-    window.set_effects(fx).map_err(|e| e.to_string())
-}
-
-/// The wallpaper under the window, for glass where Windows does not blur.
-#[tauri::command(async)]
-fn wall(window: WebviewWindow) -> Res<shell::Wall> {
-    shell::wall(window.hwnd().map_err(|e| e.to_string())?.0 as isize)
+    crate::backdrop(window.hwnd().map_err(|e| e.to_string())?.0 as isize, dark, glass());
+    Ok(())
 }
 
 // Reading
@@ -417,8 +410,6 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM, _: usize, 
     unsafe {
         if m == changed || m == WM_SETTINGCHANGE || m == WM_DWMCOLORIZATIONCOLORCHANGED {
             let _ = (*data).emit_to((*data).label(), "changed", ());
-        } else if m == WM_MOVE {
-            let _ = (*data).emit_to((*data).label(), "moved", [l.0 as i16, (l.0 >> 16) as i16]);
         } else if m == WM_DEVICECHANGE {
             let _ = (*data).emit_to((*data).label(), "drives", ());
         } else if m == WM_NCDESTROY {
@@ -553,7 +544,7 @@ pub fn main(context: tauri::Context, args: &[String]) {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![state, set_prefs, look, wall, side, pc, list, places, set_places, recents, kinds, what, read_text, search, watch, work, stop, clashes, rename, make, undo, has_bin, clip_set, clip_get, clip_clear, open, explorer, properties, menu, drag, drop_moves, eject, new_window, send, programs, remove_program, trace, leftovers, new_versions, update_program, held_by, close_program, map_start, map_level, map_forget])
+        .invoke_handler(tauri::generate_handler![state, set_prefs, look, side, pc, list, places, set_places, recents, kinds, what, read_text, search, watch, work, stop, clashes, rename, make, undo, has_bin, clip_set, clip_get, clip_clear, open, explorer, properties, menu, drag, drop_moves, eject, new_window, send, programs, remove_program, trace, leftovers, new_versions, update_program, held_by, close_program, map_start, map_level, map_forget])
         .run(context)
         .expect("the window of files could not start");
 }
