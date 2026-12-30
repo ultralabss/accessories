@@ -31,7 +31,7 @@ In `%APPDATA%\Ultra Accessories\island.cfg`, default first. After a change, broa
 | --- | --- |
 | `win_mac` | `1`, `0`; `0` turns off the next three without changing them |
 | `win_round` | `1`, `0` |
-| `win_buttons` | `left`, `right`, `off`; `left` applies to title bars drawn by Windows, others get them on the right |
+| `win_buttons` | `left`, `right`, `off`; with `left` a program that has menus or tabs on the left side of its own title bar still gets them on the right |
 | `win_grow` | `1`, `0` (own movement for the green and the yellow button) |
 | `win_glass` | `1`, `0` (liquid glass for File Explorer, Settings, Notepad, Calculator and Clock) |
 | `tree_scroll` | `1`, `0` (the folder tree of File Explorer scrolls sideways) |
@@ -47,7 +47,9 @@ directly above the window they belong to, so whatever covers the window covers t
   wallpaper file. For other windows Windows is asked to round them (`DWMWA_WINDOW_CORNER_PREFERENCE`).
 - **Buttons** (`probe.rs`): `WM_NCHITTEST` tells where a window's own buttons are. Over a title bar drawn by Windows we draw
   a new one with the title in the middle; clicks beside the buttons go through to the real one. Programs with their own title
-  bar get the buttons in place of the old ones, with close still in the corner. The colour is read from the screen.
+  bar get them on the left if nothing would be lost there (`probe::room`): the place is empty, or only drags the
+  window, such as an icon and a title. The old buttons are then painted over. Otherwise ours take the place of the old
+  ones, with close still in the corner. The colour is read from the screen, on each side for itself.
 - **Drawn buttons**: Discord, Razer Synapse, Medal and others draw their buttons as part of a web page and answer nothing.
   In every window that stays silent a flat line, a square and a cross with even distances (or a line and a cross) are
   looked for in the picture at the upper right. Found once, they are remembered for the window. `frames.log` notes for every window what was found.
