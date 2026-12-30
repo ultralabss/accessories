@@ -15,6 +15,8 @@ libraries from the neighbouring folders. Each part runs as its own process of th
 | `--empty-bin` | asks, then empties the Recycle Bin of the user and shows the progress, see `../trash` |
 | `--drop [files]` | sends files to devices nearby; `--drop --background` waits hidden for others and ends where it is off, see `../drop` |
 | `--settings` | the settings window, only while it is open |
+| `--setup` | the first setup, see below |
+| `--autostart` | everything, as Windows starts it at sign-in |
 | `--optimize …` | started by the settings window with administrator rights for one change, see `../optimize` |
 
 The major version is the number of the folder a build is given out in (`v2`).
@@ -31,6 +33,34 @@ This build carries `WebView2Loader.dll` inside and unpacks it to `%LOCALAPPDATA%
 To work on the page, open `ui/index.html` in a browser; it then runs on sample data.
 
 The font is Inter (`ui/font`, SIL Open Font License). Apple's San Francisco may not be shipped in Windows apps.
+
+## First setup
+
+Until it is finished no part runs: started without an argument, the program opens the setup (`ui/setup.html`) instead.
+A new user is one whose folder `%APPDATA%\Ultra Accessories` is missing or empty and who has no key `setup`, so nothing
+may write there before. Whoever has anything there used the program before and never sees it, unless opened from the
+page General. Closed halfway, it goes on at the same step the next time.
+
+The page changes the same keys as the settings window, at once. `finish_setup` then writes `setup=done`, sets the start
+with Windows and starts everything. A new part that is on by default belongs into its steps (`ui/setup.js`), and what both
+windows need into `ui/kit.js`.
+
+Updates and the account need a server that does not exist yet: the setup only stores `updates` and shows the state.
+
+## Windows 10
+
+The same program runs on Windows 10 from build 19041 (version 2004); older ones lack `SetInterfaceDnsSettings`, which the
+VPN imports, and do not start it. What asks for the version of Windows:
+
+- the blurred backdrop of our windows needs Windows 11 22H2; without it they are plain;
+- ordinary windows stay square, because only Windows 11 rounds them on request (`probe::rounds`). Maximized and snapped
+  ones get our corners in both;
+- the layouts bar (`snapbar::exists`) and the tabs of File Explorer (`built::tabs`) are left alone where there are none;
+- optimization switches have a `min_build`;
+- settings and files need the WebView2 runtime, which a few computers with Windows 10 lack. `os::webview` then offers
+  Microsoft's page. The other parts do not need it.
+
+Not yet tried on a real Windows 10.
 
 ## Shared settings
 
@@ -91,6 +121,9 @@ message `UltraAccessories.SettingsChanged`; the others then reread the file.
 | `desktop_sort` | empty (as Windows has them), `none`, `grid`, `name`, `kind`, `opened`, `added`, `modified`, `created`, `size`, `tags`, `az`, `za` |
 | `drop` | absent (never used, off), `1`, `0`: devices nearby see this computer and can ask to send files. After setting `1` start `--drop --background`; `0` ends it |
 | `settings_theme` | `auto`, `light`, `dark`: this window only |
-| `accent` | `windows` (the Windows accent color), `blue`, `purple`, `pink`, `red`, `orange`, `yellow`, `green`, `gray`: this window only |
+| `accent` | `windows` (the Windows accent color), `blue`, `purple`, `pink`, `red`, `orange`, `yellow`, `green`, `gray`: what is switched on in all parts |
+| `island` | `1`, `0`: Dynamic Island starts with the others |
+| `updates` | `1`, `0`: the user wants updates. Nothing reads it yet |
+| `setup` | the step the first setup has reached, `done` when it is finished; see below |
 
 The island is found by its window class `UltraIslandInput`; `WM_CLOSE` quits it.

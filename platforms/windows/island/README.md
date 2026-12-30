@@ -24,6 +24,8 @@ From Linux: install `gcc-mingw-w64-x86-64`, then
 - `snap.rs` notices a coming screenshot, so that the glass island is in it; stands alone and can be included elsewhere
 - `config.rs` settings shared with the settings window
 - `privacy.rs` who uses the microphone (recording sessions of Windows and their level, nothing is recorded) and who shares the screen
+- `micmute.rs` mutes the microphone for the whole system: every active recording device is muted in Windows, which also holds the state, so nothing has to be told to the other parts. A click on the microphone in the island toggles it. Devices the user had muted before stay muted, and nothing is unmuted when the app ends. The file depends on nothing else here, so other parts include it by path
+- `under.rs` whether a framed window lies under the island or its bubbles (asked every 300 ms, two looks), and the call from the edge: the pointer has to stay at the very top for half a second without a click. While the island is tucked away its input window is hidden, so every click goes to the program. News such as charging or a timer still slides out for a few seconds
 - `vpn.rs` connected VPNs, from the network adapters that are up. Ours counts once `HKCU\Software\Ultra Accessories\VPN` holds its name in `Connected`; one of the WireGuard program counts when it is switched on. The time is the age of the adapter's address (within 2 s of the tunnel's start on a real PC); if the address is set anew, it starts again
 - `shots.rs` renders all states to files: `cargo run --features shots -- <folder>` (needs `dark.png`, `light.png`, `photo.png`)
 
@@ -36,7 +38,7 @@ After a change, broadcast the registered window message `UltraAccessories.Settin
 | --- | --- |
 | `style` | `glass`, `solid` |
 | `placement` | `floating`, `attached` to the top edge of the monitor |
-| `visibility` | `always`, `edge` (only when the pointer reaches the top edge) |
+| `visibility` | `always` (over a window that reaches under it only its lower edge stays in sight, 5 px high, see `under.rs`), `edge` (only when the pointer reaches the top edge) |
 | `lang` | `auto`, `sk`, `en` |
 | `music`, `volume`, `power` | `1`, `0` |
 | `headset` | `1`, `0` (battery of wireless headphones, in a small island beside the main one) |

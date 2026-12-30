@@ -327,6 +327,15 @@ impl Kit<'_> {
             self.i.icon(icons::CHEVRON_LEFT, (r[0] + r[2] / 2.0 - 1.0, r[1] + r[3] / 2.0), 16.0, 1.8, self.c, 0.9 * self.a);
         });
     }
+    /// A field for one digit of a code. `f.on` is whether it is filled; `digit` stays while it leaves.
+    /// `faint` is for a code that is no longer good.
+    pub fn digit(&self, r: [f32; 4], digit: char, faint: bool, f: &Feel) {
+        self.i.g.piece(r, 14.0, active(), 0.0, f.hover.x, self.a);
+        let k = 0.55 + 0.45 * f.on.x;
+        self.i.view(View::around(k, (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0)).within(self.view));
+        self.i.g.text(digit.encode_utf8(&mut [0; 4]), r, 27.0, 600, 0, self.c, f.on.x.clamp(0.0, 1.0) * if faint { 0.32 } else { 0.96 } * self.a);
+        self.i.view(self.view);
+    }
     /// Somebody or something to choose: a large round piece of glass, its name and a note under it.
     /// `share` draws how far it is around it. `CONTACT` high.
     pub fn contact(&self, r: [f32; 4], picture: &'static str, name: &str, note: &str, share: Option<f32>, f: &Feel) {

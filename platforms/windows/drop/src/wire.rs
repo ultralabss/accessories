@@ -1,90 +1,50 @@
-//! What devices tell each other: version 2 of the open LocalSend protocol
-//! (https://github.com/localsend/protocol), so that its free apps for Mac, iPhone, Android and
-//! Linux can send to us and receive from us.
+//! What our apps tell each other. The way in short: a hello over multicast, then HTTPS straight between
+//! the two, `hello`, `offer`, `file` and `stop` under `API`. README.md has the whole of it.
+use crate::device::Kind;
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, net::Ipv4Addr};
 
-pub const PORT: u16 = 53317;
-pub const GROUP: Ipv4Addr = Ipv4Addr::new(224, 0, 0, 167);
-pub const API: &str = "/api/localsend/v2/";
-/// Ours, so that two computers with this program know each other.
-pub const MODEL: &str = "Ultra Drop";
+pub const PORT: u16 = 45177;
+/// Addresses for use inside one organisation or home; nothing else is known to use this one.
+pub const GROUP: Ipv4Addr = Ipv4Addr::new(239, 255, 76, 85);
+/// Its number goes up when an older version would no longer understand.
+pub const API: &str = "/ultra/1/";
+pub const VERSION: u32 = 1;
 
-fn https() -> String {
-    "https".into()
-}
-/// A device about itself. In answers `port` and `protocol` are missing.
-#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+/// A device about itself.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Info {
-    pub alias: String,
+    /// `VERSION`. A message without it is not ours.
+    pub ultra: u32,
+    /// Only a hint in the hello; what counts is the certificate.
+    pub id: String,
+    pub name: String,
     #[serde(default)]
-    pub version: String,
-    #[serde(default)]
-    pub device_model: Option<String>,
-    #[serde(default)]
-    pub device_type: Option<String>,
-    #[serde(default)]
-    pub fingerprint: String,
-    #[serde(default)]
+    pub kind: Kind,
+    /// Where it listens.
     pub port: u16,
-    #[serde(default = "https")]
-    pub protocol: String,
-    #[serde(default)]
-    pub download: bool,
-    /// Only over multicast: the sender wants to hear from the others.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub announce: Option<bool>,
+    /// It shows a code that can be written on another device.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub code: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
 pub struct File {
-    pub id: String,
-    pub file_name: String,
+    /// With folders, divided by `/`.
+    pub name: String,
     pub size: u64,
-    #[serde(default)]
-    pub file_type: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sha256: Option<String>,
-    /// The text itself when a message is sent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub preview: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
 pub struct Offer {
-    pub info: Info,
+    pub from: Info,
     pub files: HashMap<String, File>,
 }
 #[derive(Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct Accepted {
-    pub session_id: String,
+    pub session: String,
     /// A token for each file that is wanted.
     pub files: HashMap<String, String>,
-}
-
-/// A rough type from the ending; others use it to pick a picture or the photo library.
-pub fn kind(name: &str) -> &'static str {
-    match name.rsplit_once('.').map(|e| e.1.to_lowercase()).as_deref() {
-        Some("jpg" | "jpeg") => "image/jpeg",
-        Some("png") => "image/png",
-        Some("gif") => "image/gif",
-        Some("webp") => "image/webp",
-        Some("heic") => "image/heic",
-        Some("svg") => "image/svg+xml",
-        Some("mp4" | "m4v") => "video/mp4",
-        Some("mov") => "video/quicktime",
-        Some("mkv") => "video/x-matroska",
-        Some("mp3") => "audio/mpeg",
-        Some("wav") => "audio/wav",
-        Some("m4a") => "audio/mp4",
-        Some("pdf") => "application/pdf",
-        Some("txt" | "md" | "log") => "text/plain",
-        Some("zip") => "application/zip",
-        _ => "application/octet-stream",
-    }
 }
 
 /// Undoes percent-encoding.
@@ -124,19 +84,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reads_what_others_send() {
-        let i: Info = serde_json::from_str(r#"{"alias":"Nice Orange","version":"2.0","deviceModel":null,"deviceType":"mobile","fingerprint":"AB","port":53317,"protocol":"https","download":true,"announce":true,"new":1}"#).unwrap();
-        assert!(i.announce == Some(true) && i.device_model.is_none() && i.port == PORT);
-        // An answer has no port, and very old ones no more than a name.
-        assert_eq!(serde_json::from_str::<Info>(r#"{"alias":"x"}"#).unwrap().protocol, "https");
-        assert!(!serde_json::to_string(&Info::default()).unwrap().contains("announce"));
-        let o: Offer = serde_json::from_str(r#"{"info":{"alias":"x"},"files":{"a":{"id":"a","fileName":"b.png","size":3,"fileType":"image/png","sha256":null,"metadata":{"modified":"2021-01-01T12:34:56Z"}}}}"#).unwrap();
-        assert_eq!(o.files["a"].file_name, "b.png");
+    fn knows_its_own() {
+        let i: Info = serde_json::from_str(r#"{"ultra":1,"id":"AB","name":"Notebook","kind":"laptop","port":45177,"new":1}"#).unwrap();
+        assert!(i.kind == Kind::Laptop && i.port == PORT);
+        // Another program on the same address
+        assert!(serde_json::from_str::<Info>(r#"{"alias":"x","fingerprint":"AB","port":53317,"protocol":"https"}"#).is_err());
     }
     #[test]
     fn queries_and_names() {
-        let q = query("sessionId=a%2Fb&token=%C4%8D&bad&x=%zz");
-        assert!(q["sessionId"] == "a/b" && q["token"] == "č" && q["x"] == "%zz");
+        let q = query("session=a%2Fb&token=%C4%8D&bad&x=%zz");
+        assert!(q["session"] == "a/b" && q["token"] == "č" && q["x"] == "%zz");
         assert_eq!(query(&format!("k={}", encode("a b/č&=")))["k"], "a b/č&=");
         assert_eq!(shown("a\u{202e}gpj.exe\n", 99), "agpj.exe");
     }

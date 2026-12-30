@@ -237,7 +237,7 @@ impl Web {
         let Some(total) = total.filter(|_| !waits && c.len() < 500 && !a.files.is_empty() && a.files.len() <= 5000 && self.engine.may_ask(ip)) else { return "refused" };
         let (peer, kind) = who(agent);
         let first = names::clean(&a.files[0].0).pop().unwrap_or_default();
-        let job = self.engine.begin(Job { id: 0, incoming: true, peer: peer.into(), kind, first, count: a.files.len(), total, done: 0, stage: Stage::Ask, text: None, places: vec![] });
+        let job = self.engine.begin(Job { id: 0, incoming: true, peer: peer.into(), kind, own: false, first, count: a.files.len(), total, done: 0, stage: Stage::Ask, places: vec![] });
         let done = vec![false; a.files.len()];
         c.insert(a.id, Coming { job, files: a.files, now: None, done, inbox: Default::default(), touched: Instant::now() });
         drop(c);
@@ -306,7 +306,7 @@ impl Web {
         if g.0 == 0 {
             let (peer, kind) = who(agent);
             let total = self.files.iter().map(|f| f.2).sum();
-            let j = Job { id: 0, incoming: false, peer: peer.into(), kind, first: self.files[0].1.clone(), count: self.files.len(), total, done: 0, stage: Stage::Moving, text: None, places: vec![] };
+            let j = Job { id: 0, incoming: false, peer: peer.into(), kind, own: false, first: self.files[0].1.clone(), count: self.files.len(), total, done: 0, stage: Stage::Moving, places: vec![] };
             g.0 = self.engine.begin(j);
         }
         let to = at + b.len() as u64;
@@ -339,8 +339,8 @@ fn who(agent: &str) -> (&'static str, Kind) {
         _ if has("iPad") => ("iPad", Kind::Phone),
         _ if has("Android") => ("Android", Kind::Phone),
         _ if has("Macintosh") => ("Mac", Kind::Mac),
-        _ if has("Windows") => ("Windows", Kind::Windows),
-        _ if has("Linux") => ("Linux", Kind::Computer),
+        _ if has("Windows") => ("Windows", Kind::Desktop),
+        _ if has("Linux") => ("Linux", Kind::Desktop),
         _ => ("Web", Kind::Browser),
     }
 }
@@ -373,7 +373,7 @@ mod tests {
         fs::create_dir_all(&d).unwrap();
         let big: Vec<u8> = (0..PIECE + 5).map(|n| n as u8).collect();
         fs::write(d.join("give.bin"), &big).unwrap();
-        let e = Engine::start(&d, d.join("in"), "web".into(), 0, Box::new(|| {})).unwrap();
+        let e = Engine::start(&d, d.join("in"), 0, Box::new(|| {})).unwrap();
         let w = Web::start(e.clone(), Ipv4Addr::LOCALHOST, crate::engine::collect(&[d.join("give.bin")]).unwrap()).unwrap();
         let bytes: Vec<u8> = w.url.split_once('#').unwrap().1.as_bytes().chunks(2).map(|c| u8::from_str_radix(std::str::from_utf8(c).unwrap(), 16).unwrap()).collect();
         let key = |b: &[u8]| LessSafeKey::new(UnboundKey::new(&CHACHA20_POLY1305, b).unwrap());

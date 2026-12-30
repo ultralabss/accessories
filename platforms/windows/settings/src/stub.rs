@@ -23,6 +23,18 @@ pub fn hotkey_free(_: u32, _: u32) -> bool {
 pub fn glass() -> bool {
     false
 }
+pub fn device() -> Option<String> {
+    None
+}
+pub fn rename_device(_: &str) -> Result<(), String> {
+    Ok(())
+}
+pub fn account() -> Option<serde_json::Value> {
+    None
+}
 pub fn accent() -> Option<String> {
     None
+}
+pub fn make_device(_: Option<&str>) -> Result<(), String> {
+    Ok(())
 }

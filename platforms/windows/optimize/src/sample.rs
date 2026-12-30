@@ -56,3 +56,21 @@ pub fn load_before() -> Option<Load> {
     None
 }
 pub fn remember_load(_: Option<Load>) {}
+pub fn elevated_awake() -> i32 {
+    1
+}
+pub fn sleep_after() -> crate::Sleep {
+    Default::default()
+}
+pub fn awake() -> Res<Vec<crate::Awake>> {
+    Err("only on Windows".into())
+}
+pub fn folders() -> crate::OneDrive {
+    Default::default()
+}
+pub fn free(_: &std::path::Path) -> Res<u64> {
+    Ok(0)
+}
+pub fn give_back(_: crate::OneDrive) -> Res<()> {
+    Err("only on Windows".into())
+}

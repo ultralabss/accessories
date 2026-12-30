@@ -24,6 +24,7 @@ pub enum Edge {
 #[derive(Clone, PartialEq, Debug)]
 pub struct Config {
     pub glass: bool,
+    pub accent: Option<[u8; 3]>,
     pub lang: String,
     /// The island is joined to the top edge, so the bar is too.
     pub attached: bool,
@@ -79,6 +80,10 @@ pub fn changed_message() -> u32 {
     *ID.get_or_init(|| unsafe { RegisterWindowMessageW(w!("UltraAccessories.SettingsChanged")) })
 }
 
+/// The colour chosen in our settings, unless it is the one of Windows.
+pub fn chosen_accent() -> Option<[u8; 3]> {
+    crate::accent::chosen(&std::fs::read_to_string(path()).ok()?)
+}
 fn path() -> std::path::PathBuf {
     crate::data_dir().join("island.cfg")
 }
@@ -96,6 +101,7 @@ impl Config {
         let dock = on("dock");
         Config {
             glass: get("style") != Some("solid"),
+            accent: crate::accent::chosen(s),
             lang: get("lang").unwrap_or("auto").into(),
             attached: get("placement") == Some("attached"),
             fullscreen_hide: on("fullscreen_hide"),
@@ -190,6 +196,12 @@ mod tests {
         assert_eq!((c.bin, c.downloads, c.full, c.tray_menu, c.win_panel), (true, true, false, false, false));
         let c = Config::parse("dock_bin=0\ndock_downloads=0\ndock_look=full\ntray_icons=menu\ncontrol_look=windows");
         assert_eq!((c.bin, c.downloads, c.full, c.tray_menu, c.win_panel), (false, false, true, true, true));
+    }
+
+    #[test]
+    fn accent() {
+        assert_eq!(Config::parse("accent=red\n").accent, Some([0xec, 0x5f, 0x5d]));
+        assert_eq!((Config::parse("").accent, Config::parse("accent=windows").accent), (None, None));
     }
 
     #[test]
