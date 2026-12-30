@@ -72,6 +72,8 @@ mod app {
 
     enum Event {
         Settings,
+        /// The bar is about to change the sound device, because the user chose one.
+        SoundChosen,
         Screens,
         Front(isize),
         /// A window was moved or resized by hand.
@@ -86,6 +88,11 @@ mod app {
     }
     fn changed() -> u32 {
         thread_local!(static ID: u32 = unsafe { RegisterWindowMessageW(w!("UltraAccessories.SettingsChanged")) });
+        ID.with(|i| *i)
+    }
+
+    fn chosen() -> u32 {
+        thread_local!(static ID: u32 = unsafe { RegisterWindowMessageW(w!("UltraAccessories.SoundChosen")) });
         ID.with(|i| *i)
     }
 
@@ -108,6 +115,7 @@ mod app {
                 push(Event::Quit);
             }
             _ if m == changed() => push(Event::Settings),
+            _ if m == chosen() => push(Event::SoundChosen),
             _ => {}
         }
         unsafe { DefWindowProcW(h, m, w, l) }
@@ -194,6 +202,11 @@ mod app {
                     if c != self.cfg {
                         let old = std::mem::replace(&mut self.cfg, c);
                         self.apply(Some(old));
+                    }
+                }
+                Event::SoundChosen => {
+                    if let Some(s) = &self.sound {
+                        let _ = s.send(sound::Cmd::Chosen);
                     }
                 }
                 Event::Screens if self.cfg.win_return => self.places.changed(now),

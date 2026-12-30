@@ -29,6 +29,9 @@ Kto funkciu dokončí alebo zmení, upraví tu jej riadok. Číslo verzie dopĺ�
 | Upozornenia na ikonkách (Icon badges) | Počet neprečítaných správ priamo na ikonke. | dock | v25 | nie | niektoré programy číslo neprezradia |
 | Plocha jedným klikom (Desktop in one click) | Klik vedľa docku odprace všetky okná, ďalší ich vráti. | dock | v7 | nie | |
 | Ovládacie centrum (Control center) | Wi-Fi, Bluetooth, zvuk a jas pokope v tekutom skle. | horná lišta, Win + A | v7 | nie | |
+| Hlasitosť a výstup pre každú appku (Volume and output per app) | Každá hrajúca appka má vlastný posuvník a vyberieš, či hrá do slúchadiel alebo do reproduktorov. | ovládacie centrum › Zvuk | pripravuje sa | nie | |
+| Nezaspať (Keep awake) | Jedna dlaždica a počítač ani monitor nezaspí. | ovládacie centrum | pripravuje sa | nie | platí, len kým appka beží |
+| Správca úloh po ruke (Task Manager at hand) | Otvoríš ho pravým klikom na dock alebo dlaždicou. | dock, ovládacie centrum | pripravuje sa | nie | zatiaľ otvára ten z Windowsu |
 | Ponuka appky hore (App menu) | Ponuky appky vľavo hore ako na Macu. | horná lišta | v22 | nie | nie každá appka svoju ponuku prezradí |
 | Menu hodín (Clock panel) | Oznámenia, hodiny a kalendár na jednom mieste. | klik na dátum | v24 | nie | |
 | Štýl Mac a Windows (Mac and Windows style) | Celé prostredie prepneš jedným klikom. | Vzhľad | v22 | nie | |
@@ -88,7 +91,5 @@ Kto funkciu dokončí alebo zmení, upraví tu jej riadok. Číslo verzie dopĺ�
 
 | Funkcia | Kde bude |
 | --- | --- |
-| Hlasitosť a výstup zvlášť pre každú appku | ovládacie centrum, stránka zvuku |
-| Nenechať počítač zaspať | dlaždica v ovládacom centre |
 | Zámok appiek cez Windows Hello | nastavenia |
 | Widgety | vlastné vlákno projektu |

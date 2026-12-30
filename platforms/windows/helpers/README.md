@@ -31,7 +31,8 @@ Nothing is injected and there is no keyboard or mouse hook. Riot's games are nev
   moment. Typing means a writing key within 1.5 s and no mouse after it. Raw input tells about keys; only the time of the
   last one is kept, never which it was. A program that insists a third time within ten seconds is let through.
 - **Sound** (`sound.rs`): Windows does not say who switched. A change within six seconds after a device came counts as
-  Windows' own and is undone once; any other is the user's choice. `IPolicyConfig` is undocumented, as in the bar.
+  Windows' own and is undone once; any other is the user's choice. Whoever lets the
+  user choose a device posts the registered message `UltraAccessories.SoundChosen` to `UltraHelpers` just before the change. `IPolicyConfig` is undocumented, as in the bar.
 - **Keyboards** (`keyboards.rs`): the layout for each program uses Windows' own setting until sign-out and
   `keyboards.txt`. The original shortcuts are noted in `HKCU\Software\Ultra Accessories\Helpers` and put back at the end. A layout
   is removed only if the list of Windows can be read and has at least one of the loaded ones, and is tried once.
