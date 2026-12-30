@@ -11,7 +11,8 @@ fn engine(name: &str) -> Box_ {
     let d = std::env::temp_dir().join(format!("ultra-drop-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&d);
     fs::create_dir_all(d.join("out/sub/deep")).unwrap();
-    let e = Engine::start(&d, d.join("in"), name.into(), 0, Box::new(|| {})).unwrap();
+    crate::device::rename_in(&d, name).unwrap();
+    let e = Engine::start(&d, d.join("in"), 0, Box::new(|| {})).unwrap();
     Box_(d, e)
 }
 fn addr(e: &Engine) -> SocketAddr {
@@ -48,7 +49,7 @@ fn files_and_folders_arrive_whole() {
     assert!(a.1.greet(addr(&b.1), Some(&b.1.me.fingerprint)));
     // Both know each other after one hello.
     let d = to(&a.1, "whole-b");
-    until(|| b.1.devices().iter().any(|d| d.name == "whole-a" && d.kind == Kind::Windows).then_some(()));
+    until(|| b.1.devices().iter().any(|d| d.name == "whole-a" && d.kind == a.1.kind).then_some(()));
     let big: Vec<u8> = (0..5_000_000u32).map(|n| (n * 7 >> 3) as u8).collect();
     fs::write(a.0.join("out/veľký.bin"), &big).unwrap();
     fs::write(a.0.join("out/sub/empty.txt"), "").unwrap();
@@ -134,22 +135,19 @@ fn strangers_get_nothing() {
         let s = w.answer().unwrap().status;
         (s, w.whole(1 << 20).unwrap())
     };
-    // In the name of another
-    let offer = |e: &Engine, name: &str, size: u64| serde_json::to_string(&Offer { info: e.info(), files: [("f".to_string(), File { id: "f".into(), file_name: name.into(), size, ..Default::default() })].into() }).unwrap();
-    assert_eq!(post(&a.1, "prepare-upload", &offer(&c.1, "x", 1)).0, 403);
-    assert!(b.1.jobs().is_empty());
-    assert_eq!(post(&a.1, "upload?sessionId=x&fileId=f&token=y", "a").0, 403);
+    let offer = |e: &Engine, name: &str, size: u64| serde_json::to_string(&Offer { from: e.info(), files: [("f".to_string(), File { name: name.into(), size })].into() }).unwrap();
+    assert_eq!(post(&a.1, "file?session=x&file=f&token=y", "a").0, 403);
     // A yes for one is not a yes for another, nor for more than was said, nor for elsewhere.
     let r = std::thread::scope(|t| {
-        let r = t.spawn(|| post(&a.1, "prepare-upload", &offer(&a.1, "../../evil.txt", 3)));
+        let r = t.spawn(|| post(&a.1, "offer", &offer(&a.1, "../../evil.txt", 3)));
         let j = asks(&b.1);
         assert_eq!(j.first, "evil.txt");
-        assert_eq!(post(&c.1, "prepare-upload", &offer(&c.1, "y", 1)).0, 409);
+        assert_eq!(post(&c.1, "offer", &offer(&c.1, "y", 1)).0, 409);
         b.1.answer(j.id, true);
         r.join().unwrap()
     });
     let y: Accepted = serde_json::from_slice(&r.1).unwrap();
-    let to = format!("upload?sessionId={}&fileId=f&token={}", y.session_id, y.files["f"]);
+    let to = format!("file?session={}&file=f&token={}", y.session, y.files["f"]);
     assert_eq!(post(&c.1, &to, "abc").0, 403);
     assert_eq!(post(&a.1, &to, "abcd").0, 500);
     assert_eq!(post(&a.1, &to, "ab").0, 500);
@@ -159,38 +157,24 @@ fn strangers_get_nothing() {
     assert_eq!(count(&b.0.join("in")), 1);
 }
 
+/// Being the user's own comes from the certificate, not from what a device says of itself.
 #[test]
-fn messages_and_checksums() {
-    let (a, b) = (engine("text-a"), engine("text-b"));
-    let post = |path: &str, body: String| {
-        let (mut w, _) = a.1.call(addr(&b.1), None).unwrap();
-        w.ask("x", &format!("{API}{path}"), "application/json", body.len() as u64).unwrap();
-        w.out().write_all(body.as_bytes()).unwrap();
-        w.out().flush().unwrap();
-        let s = w.answer().unwrap().status;
-        (s, w.whole(1 << 20).unwrap())
-    };
-    let offer = |f: File| serde_json::to_string(&Offer { info: a.1.info(), files: [("f".to_string(), f)].into() }).unwrap();
-    std::thread::scope(|t| {
-        let r = t.spawn(|| post("prepare-upload", offer(File { file_name: "x.txt".into(), file_type: "text/plain".into(), size: 5, preview: Some("ahoj!".into()), ..Default::default() })));
+fn own_devices_are_told_apart_and_still_ask() {
+    let (a, b, c) = (engine("own-a"), engine("own-b"), engine("own-c"));
+    b.1.own.lock().unwrap().insert(a.1.me.fingerprint.clone());
+    fs::write(c.0.join("out/a.txt"), "a").unwrap();
+    c.1.rename("own-a".into());
+    for (e, own) in [(&a, true), (&c, false)] {
+        assert!(e.1.greet(addr(&b.1), None));
+        e.1.send(&to(&e.1, "own-b"), vec![c.0.join("out/a.txt")]).unwrap();
         let j = asks(&b.1);
-        assert_eq!(j.text.as_deref(), Some("ahoj!"));
-        b.1.answer(j.id, true);
-        assert_eq!(r.join().unwrap().0, 204);
-    });
-    let sum = tls::fingerprint(b"abc").to_lowercase();
-    std::thread::scope(|t| {
-        let r = t.spawn(|| post("prepare-upload", offer(File { file_name: "x".into(), size: 3, sha256: Some(sum.clone()), ..Default::default() })));
-        let j = asks(&b.1);
-        b.1.answer(j.id, true);
-        let y: Accepted = serde_json::from_slice(&r.join().unwrap().1).unwrap();
-        let to = format!("upload?sessionId={}&fileId=f&token={}", y.session_id, y.files["f"]);
-        assert_eq!(post(&to, "abd".into()).0, 422);
-        assert_eq!(post(&to, "abc".into()).0, 200);
-        assert_eq!(over(&b.1, j.id), Stage::Done);
-    });
+        assert_eq!((j.peer.as_str(), j.own), ("own-a", own));
+        b.1.answer(j.id, false);
+        until(|| b.1.stage(j.id).over().then_some(()));
+        std::thread::sleep(Duration::from_millis(300));
+        b.1.st().quiet.clear();
+    }
 }
-
 /// Over a real network interface, as the hellos do not go over the loopback.
 #[test]
 fn they_find_each_other() {

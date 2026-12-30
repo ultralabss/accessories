@@ -3,6 +3,7 @@
 use crate::{
     capture, controls::Feels,
     draw::{self, Spring, View},
+    account, device,
     engine::{collect, Engine, Kind, Stage},
     net, pointer,
     surface::{height, width, Surface},
@@ -170,11 +171,25 @@ impl App {
         if self.engine.is_some() {
             return;
         }
-        match Engine::start(&data_dir(), downloads(), self.me.clone(), crate::wire::PORT, Box::new(waker(self.hwnd))) {
-            Ok(e) => self.engine = Some(e),
+        match Engine::start(&data_dir(), downloads(), crate::wire::PORT, Box::new(waker(self.hwnd))) {
+            Ok(e) => {
+                self.engine = Some(e);
+                self.who();
+            }
             Err(e) => log(&format!("network: {e}")),
         }
         self.search();
+    }
+    /// The name of this device and which others are the user's own.
+    fn who(&mut self) {
+        let me = device::look().name;
+        if let Some(e) = &self.engine {
+            *e.own.lock().unwrap() = account::state().map(|a| a.ids()).unwrap_or_default();
+            if me != self.me {
+                e.rename(me.clone());
+            }
+        }
+        self.me = me;
     }
     fn switch_off(&mut self) {
         self.drop_web();
@@ -242,14 +257,15 @@ impl App {
     fn near_page(&mut self) -> Page {
         let mut peers = vec![];
         if let Some(e) = &self.engine {
-            let jobs = e.jobs();
+            let (jobs, own) = (e.jobs(), e.own.lock().unwrap().clone());
             self.ids.clear();
             for d in e.devices() {
                 let id = short(&d.id);
                 let job = self.sent.get(&id).and_then(|s| jobs.iter().find(|j| j.id == s.0));
-                peers.push(Peer { id, name: d.name.clone(), kind: d.kind, stage: job.map(|j| j.stage.clone()), share: job.map_or(0.0, |j| Card::from(j).share()) });
+                peers.push(Peer { id, name: d.name.clone(), kind: d.kind, own: own.contains(&d.id), stage: job.map(|j| j.stage.clone()), share: job.map_or(0.0, |j| Card::from(j).share()) });
                 self.ids.insert(id, d.id);
             }
+            peers.sort_by_key(|p| !p.own);
         }
         let files = self.files.first().map(|f| (f.file_name().unwrap_or(f.as_os_str()).to_string_lossy().into_owned(), self.files.len()));
         Page::Near { on: self.engine.is_some(), me: self.me.clone(), files, late: peers.is_empty() && self.looks.elapsed() > LATE, peers }
@@ -494,18 +510,7 @@ impl App {
                     e.answer(card, true);
                 }
             }
-            Button::Copy | Button::Enough => {
-                if let (Some(e), Page::Card { job, .. }) = (e, &self.page) {
-                    if let Some(s) = job.text.as_ref().filter(|_| b == Button::Copy) {
-                        copy(self.hwnd, s);
-                    }
-                    if job.stage == Stage::Ask {
-                        self.mine.insert(card);
-                        e.answer(card, true);
-                    }
-                }
-                self.leave();
-            }
+            Button::Enough => self.leave(),
             Button::Cancel => {
                 self.mine.insert(card);
                 if let Some(e) = e {
@@ -641,6 +646,7 @@ impl App {
                     draw::set_accent(c);
                 }
                 self.surf.dirty = true;
+                self.who();
                 if self.set.on == Some(true) {
                     self.switch_on();
                 } else if self.engine.is_some() && self.set.on == Some(false) {
@@ -741,7 +747,7 @@ impl App {
             WM_KEYDOWN if e.l.0 >> 30 & 1 == 0 && self.opened.elapsed() > CARE => {
                 let over = |s: &Stage| s.over();
                 match (VIRTUAL_KEY(e.w.0 as u16), &self.page) {
-                    (VK_RETURN, Page::Card { job, .. }) if job.stage == Stage::Ask && job.text.is_none() => self.act(Button::Yes)?,
+                    (VK_RETURN, Page::Card { job, .. }) if job.stage == Stage::Ask => self.act(Button::Yes)?,
                     (VK_RETURN | VK_ESCAPE, Page::Card { job, .. }) if over(&job.stage) => self.act(Button::Enough)?,
                     // A question stays until it is answered.
                     (VK_ESCAPE, Page::Card { job, .. }) if job.stage != Stage::Ask => self.act(Button::Hide)?,
@@ -831,7 +837,7 @@ fn make() -> Result<App> {
             draw::set_accent(c);
         }
         let zero = Spring::at(0.0);
-        let me = computer();
+        let me = device::look().name;
         let page = Page::Near { on: false, me: me.clone(), files: None, peers: vec![], late: false };
         let now = Instant::now();
         Ok(App {

@@ -39,7 +39,6 @@ pub enum Button {
     /// Puts away a card that is over.
     Enough,
     Show,
-    Copy,
 }
 
 /// A device as it is shown.
@@ -48,6 +47,8 @@ pub struct Peer {
     pub id: u64,
     pub name: String,
     pub kind: Kind,
+    /// The user's too, by the account.
+    pub own: bool,
     /// The last thing sent to it.
     pub stage: Option<Stage>,
     pub share: f32,
@@ -82,11 +83,11 @@ pub struct Card {
     pub total: u64,
     pub done: u64,
     pub stage: Stage,
-    pub text: Option<String>,
+    pub own: bool,
 }
 impl From<&Job> for Card {
     fn from(j: &Job) -> Card {
-        Card { id: j.id, incoming: j.incoming, peer: j.peer.clone(), kind: j.kind, first: j.first.clone(), count: j.count, total: j.total, done: j.done.min(j.total), stage: j.stage.clone(), text: j.text.clone() }
+        Card { id: j.id, incoming: j.incoming, peer: j.peer.clone(), kind: j.kind, first: j.first.clone(), count: j.count, total: j.total, done: j.done.min(j.total), stage: j.stage.clone(), own: j.own }
     }
 }
 impl Card {
@@ -116,7 +117,6 @@ impl Page {
                 top(files.is_some()) + area + 12.0 + BUTTON + 16.0
             }
             Page::Card { job, .. } => match job.stage {
-                Stage::Ask if job.text.is_some() => 178.0,
                 Stage::Ask => 142.0,
                 Stage::Moving | Stage::Waiting => 178.0,
                 _ => 126.0,
@@ -160,10 +160,9 @@ impl Page {
                 v
             }
             Page::Card { job, .. } => match &job.stage {
-                Stage::Ask if job.text.is_some() => two(Button::Enough, Button::Copy),
                 Stage::Ask => two(Button::No, Button::Yes),
                 Stage::Moving | Stage::Waiting => two(Button::Cancel, Button::Hide),
-                Stage::Done if job.incoming && job.text.is_none() => two(Button::Enough, Button::Show),
+                Stage::Done if job.incoming => two(Button::Enough, Button::Show),
                 _ => vec![(Button::Enough, [PAD, y, W - 2.0 * PAD, BUTTON])],
             },
             Page::Phone { .. } => vec![(Button::Back, [PAD - 2.0, 18.0, 28.0, 28.0]), (Button::Close, [W - PAD - 24.0, 18.0, 28.0, 28.0])],
@@ -196,7 +195,6 @@ fn name(b: Button, sk: bool) -> &'static str {
         Button::Hide => ("Skryť", "Hide"),
         Button::Enough => ("Zavrieť", "Close"),
         Button::Show => ("Zobraziť", "Show"),
-        Button::Copy => ("Kopírovať", "Copy"),
         _ => ("", ""),
     };
     if sk { s } else { e }
@@ -204,8 +202,8 @@ fn name(b: Button, sk: bool) -> &'static str {
 fn picture(k: Kind) -> &'static str {
     match k {
         Kind::Phone => icons::PHONE,
-        Kind::Mac => icons::LAPTOP,
-        Kind::Windows | Kind::Computer => icons::MONITOR,
+        Kind::Mac | Kind::Laptop => icons::LAPTOP,
+        Kind::Desktop => icons::MONITOR,
         Kind::Browser => icons::GLOBE,
     }
 }
@@ -267,8 +265,8 @@ pub fn draw(i: &Ink, p: &Page, sk: bool, light: f32, m: Motion, feels: &Feels<Bu
                 }
                 i.icon(icons::MONITOR, at, 22.0, 1.6, c, 0.92 * a);
                 if *late {
-                    middle(t("Nič som nenašiel. Na Macu a mobile otvor appku", "Nothing found. Open the app LocalSend on a Mac"), y + 108.0);
-                    middle(t("LocalSend, alebo naskenuj QR kód telefónom.", "or a phone, or scan the QR code with a phone."), y + 124.0);
+                    middle(t("Nič som nenašiel. Na druhom počítači zapni", "Nothing found. Turn on Ultra Drop in Ultra"), y + 108.0);
+                    middle(t("Ultra Drop v našej appke, pre mobil použi QR kód.", "Accessories there, or use the QR code for a phone."), y + 124.0);
                 } else {
                     middle(t("Hľadám zariadenia v tvojej sieti…", "Looking for devices on your network…"), y + 114.0);
                 }
@@ -285,6 +283,7 @@ pub fn draw(i: &Ink, p: &Page, sk: bool, light: f32, m: Motion, feels: &Feels<Bu
                 let note = match &peer.stage {
                     Some(Stage::Moving) => format!("{} %", (peer.share * 100.0).floor()),
                     Some(s) => short(s, sk).into(),
+                    None if peer.own => t("Tvoje zariadenie", "Your device").into(),
                     None => String::new(),
                 };
                 let icon = match &peer.stage {
@@ -303,16 +302,9 @@ pub fn draw(i: &Ink, p: &Page, sk: bool, light: f32, m: Motion, feels: &Feels<Bu
             match &job.stage {
                 Stage::Ask => {
                     title(&job.peer, LEFT, 17.0, right);
-                    if let Some(s) = &job.text {
-                        line(t("Poslal ti správu:", "Sent you a message:"), LEFT, 38.0, right);
-                        let flat = s.split_whitespace().collect::<Vec<_>>().join(" ");
-                        for (n, l) in lines(&flat, W - 2.0 * PAD, 3, |s| i.g.text_width(s, 12.5, 500)).iter().enumerate() {
-                            i.g.text(l, [PAD, 66.0 + 17.0 * n as f32, W - 2.0 * PAD, 18.0], 12.5, 500, -1, c, 0.92 * a);
-                        }
-                    } else {
-                        line(&format!("{} {what}", t("Chce ti poslať", "Wants to send you")), LEFT, 38.0, right);
-                        line(&first(&job.first, job.count, sk), LEFT, 55.0, right);
-                    }
+                    let who = if job.own { t("Z tvojho zariadenia:", "From your own device:") } else { t("Chce ti poslať", "Wants to send you") };
+                    line(&format!("{who} {what}"), LEFT, 38.0, right);
+                    line(&first(&job.first, job.count, sk), LEFT, 55.0, right);
                 }
                 Stage::Moving | Stage::Waiting => {
                     title(&job.peer, LEFT, 17.0, right - 48.0);
@@ -386,20 +378,20 @@ mod tests {
     use super::*;
 
     fn peer(id: u64) -> Peer {
-        Peer { id, name: "Mac".into(), kind: Kind::Mac, stage: None, share: 0.0 }
+        Peer { id, name: "Mac".into(), kind: Kind::Mac, own: false, stage: None, share: 0.0 }
     }
     fn near(n: u64, files: bool) -> Page {
         Page::Near { on: true, me: "PC".into(), files: files.then(|| ("a".into(), 2)), peers: (0..n).map(peer).collect(), late: false }
     }
-    fn card(stage: Stage, text: bool) -> Page {
-        Page::Card { job: Card { id: 1, incoming: true, peer: "Mac".into(), kind: Kind::Mac, first: "a".into(), count: 1, total: 1, done: 0, stage, text: text.then(|| "hi".into()) }, rate: 0 }
+    fn card(stage: Stage) -> Page {
+        Page::Card { job: Card { id: 1, incoming: true, peer: "Mac".into(), kind: Kind::Mac, first: "a".into(), count: 1, total: 1, done: 0, stage, own: false }, rate: 0 }
     }
 
     #[test]
     fn buttons_are_inside_and_apart() {
         let off = Page::Near { on: false, me: String::new(), files: None, peers: vec![], late: false };
         let phone = Page::Phone { code: Code::Making, files: 0, state: None };
-        for p in [near(0, false), near(1, false), near(2, true), near(6, true), off, phone, card(Stage::Ask, false), card(Stage::Ask, true), card(Stage::Moving, false), card(Stage::Done, false), card(Stage::Refused, false)] {
+        for p in [near(0, false), near(1, false), near(2, true), near(6, true), off, phone, card(Stage::Ask), card(Stage::Moving), card(Stage::Done), card(Stage::Refused)] {
             assert!(p.height() <= MOST);
             let b = p.buttons(0.0);
             assert!(!b.is_empty());
