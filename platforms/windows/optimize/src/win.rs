@@ -235,6 +235,12 @@ impl System for Windows {
         }
         within(60, move || if ours { rules_on() } else { rules_off() })
     }
+    fn views(&self) -> bool {
+        views::aside()
+    }
+    fn set_views(&self, aside: bool) -> Res<()> {
+        views::set_aside(aside)
+    }
     fn saved(&self, part: Part, key: &str) -> Option<String> {
         let (root, path) = self.store(part, key);
         root.open(path).and_then(|k| k.get_string(key)).ok()
@@ -720,9 +726,17 @@ pub fn restore_app(package: &str) -> Res<bool> {
     open(&format!("ms-windows-store://pdp/?PFN={family}")).map(|_| true)
 }
 
+#[path = "win_views.rs"]
+mod views;
+#[path = "win_awake.rs"]
+mod awake;
+pub use awake::{awake, elevated_awake, sleep_after};
+#[path = "win_onedrive.rs"]
+mod onedrive;
+pub use onedrive::{folders, free, give_back};
 #[path = "win_startup.rs"]
 mod startup;
-pub use startup::{elevated_startup, set_startup, startup};
+pub use startup::{about, elevated_startup, set_startup, startup};
 
 // Load
 
@@ -765,12 +779,14 @@ mod tests {
             crate::tweaks::Action::Item { path, name, .. } => format!("{:?}", user.get(Root::User, path, name)),
             crate::tweaks::Action::Service { name, .. } => format!("{:?}", user.service(name)),
             crate::tweaks::Action::Task(p) => format!("{:?}", user.task(p)),
+            crate::tweaks::Action::Views => format!("{:?}", views::look()),
             crate::tweaks::Action::Scope => format!("{:?}", our_rules()),
             crate::tweaks::Action::Font => format!("{:?}", LOCAL_MACHINE.open(FONTS).unwrap().values().unwrap().filter(|v| v.0.contains("Segoe UI")).collect::<Vec<_>>()),
         }).collect::<Vec<_>>();
         // As on real Windows; Wine has no Segoe UI.
         LOCAL_MACHINE.create(FONTS).unwrap().set_string("Segoe UI Bold (TrueType)", "segoeuib.ttf").unwrap();
         LOCAL_MACHINE.create(FONTS).unwrap().set_string("Segoe UI (TrueType)", "segoeui.ttf").unwrap();
+        views::sample();
         let before = look();
         assert_eq!(run(&ids, Change::On, Part::Admin, &admin), Vec::<String>::new());
         assert_eq!(run(&ids, Change::On, Part::User, &user), Vec::<String>::new());

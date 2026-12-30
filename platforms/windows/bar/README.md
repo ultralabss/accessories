@@ -47,6 +47,7 @@ In `%APPDATA%\Ultra Accessories\island.cfg`, shared with the island, default fir
 | `control_look` | `mac`, `windows` (how our own control centre is laid out; `windows` also shows what plays) |
 | `app_menu` | `1`, `0` (the logo of Windows, the program in front and its menus at the top left; needs the bar) |
 | `files` | `1`, `0` (folders and the icon of the Explorer open in our own file manager, `../files`, whose windows stand at that icon; the bin and Windows' own windows stay with the Explorer) |
+| `tasks` | `1`, `0` ("Task Manager" in the dock's right-click menu and in the control center opens our own, `--tasks` of the single exe; with `0` or without the key it is Windows' own) |
 | `bar_date` | `ddd dd MM` |
 | `bar_tray` | `open`, `closed` |
 | `tray_icons` | `row`, `menu` (behind the arrow, like in Windows; `bar_tray` then means nothing) |
@@ -94,6 +95,7 @@ In `%APPDATA%\Ultra Accessories\island.cfg`, shared with the island, default fir
 - A left click is passed on at once. If it brings an ordinary menu, or a home-made one that calls itself a menu, ours takes its place as well; everything else the click opens stays untouched. A home-made menu that was read but will not close waits beyond the edge of the screen for the choice.
 - A submenu with at most 8 short entries (`Item::small`) opens beside the menu while the pointer is on its row, in a second bubble (`Win::Side`, `Pop::open_beside`); a larger one takes the place of the menu after a click.
 - The island stands in for the microphone's icon and for Discord's during a call. It sets the property `UltraAccessories.Microphone` on its window `UltraIslandInput` (1 the microphone is shown there, 2 a call in Discord as well, added up) and sends the bar's `UltraBarInput` window the registered message of the same name; the bar also looks by itself now and then, so the icons come back if the island ends. The message `UltraAccessories.TrayMenu` with a process ID opens the menu of that program's tray icon at the pointer.
+- The message `UltraAccessories.BarPanel` opens the panel of the clock (WPARAM 0) or of the weather (1); the widgets send it.
 - Tray icons go in and come out one after another as the glass reaches them (`bar::folding`).
 - At the top the glass ends beside the island. Icons without room go on in a second bubble on its other side (`bar::split`), and both follow the island's size.
 - The search button and the dock's Start button send the message `UltraAccessories.Search` to a window of the class `UltraSearch`; without one, or if it answers 0, Windows gets Win+S or the Windows key.
@@ -101,7 +103,9 @@ In `%APPDATA%\Ultra Accessories\island.cfg`, shared with the island, default fir
 - `brightness.rs` sets the primary monitor over DDC/CI, or a laptop's own screen through `\\.\LCD`; the slider is missing where neither works. `wlan.rs` lists networks and connects to those Windows knows; it is asked only while the list is open, because Windows 11 ties it to the location permission.
 - `peek.rs` has windows paint themselves (`PrintWindow`) when the pointer reaches their icon, on its own thread. 24 pictures at most, dropped with their window. Full screen windows and Riot games are left out. Until the live preview is there, the picture sharpens out of a blur.
 - The accent colour comes from Windows (`status.rs`), a lighter shade of it if it is very dark.
-- `output.rs` lists the sound devices and switches between them with `IPolicyConfig`, which is not documented.
+- `output.rs` lists the sound devices and switches between them with `IPolicyConfig`, which is not documented. Just before, it posts `UltraAccessories.SoundChosen` to the window `UltraHelpers`, so that our guard of the sound device takes it as the person's choice.
+- `mixer.rs` is the list of programs on the sound page: volume and silence through the sessions of Windows' own volume mixer (all sessions of a program on all devices as one), and the device a program plays on through `AudioPolicyConfig`, which is not documented (method known from EarTrumpet, MIT). Where that interface is missing, the arrow opens the page of Windows' settings. It works on a thread of its own and reads only while the page is open, twice a second. Windows remembers both choices, also after we quit. Wine cannot list sessions: `ULTRA_TEST_MIX` (feature `shots`) stands in with two programs, and the ignored test `turns_a_program_down` needs real Windows.
+- The tile "Keep awake" asks Windows with `SetThreadExecutionState` to leave the PC and the screen on. It ends with the program and is not remembered.
 - `weather.rs` asks MET Norway (CC BY 4.0, credited in the panel) with the position rounded to two decimals.
 - `icons.rs` are Lucide icons (ISC, `assets/LUCIDE.txt`).
 

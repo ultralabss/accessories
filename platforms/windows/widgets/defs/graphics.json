@@ -1,0 +1,94 @@
+{
+  "format": 1,
+  "id": "graphics",
+  "name": {"en": "Graphics card", "sk": "Grafika"},
+  "note": {"en": "Load of the last two minutes and temperature", "sk": "Vyťaženie za posledné dve minúty a teplota"},
+  "icon": "gpu",
+  "click": "tasks",
+  "sizes": {
+    "small": {
+      "column": [
+        {
+          "row": [
+            {"icon": "gpu", "size": 16, "color": "secondary"},
+            {"text": {"en": "Graphics card", "sk": "Grafika"}, "size": 12.5, "weight": 600, "color": "secondary"}
+          ],
+          "gap": 6,
+          "height": 18
+        },
+        {
+          "row": [
+            {"text": "{system.gpu|percent|or:–}", "size": 36, "weight": 300, "height": 41.4},
+            {"text": "%", "size": 16.2, "weight": 500, "color": "secondary", "height": 32.4, "valign": "bottom"}
+          ],
+          "gap": 3
+        },
+        {"graph": "system.history.gpu", "max": 1, "color": "aqua", "grow": 1}
+      ],
+      "gap": 4
+    },
+    "medium": {
+      "row": [
+        {
+          "column": [
+            {
+              "row": [
+                {"icon": "gpu", "size": 16, "color": "secondary"},
+                {"text": {"en": "Graphics card", "sk": "Grafika"}, "size": 12.5, "weight": 600, "color": "secondary"}
+              ],
+              "gap": 6,
+              "height": 18
+            },
+            {
+              "row": [
+                {"text": "{system.gpu|percent|or:–}", "size": 44, "weight": 300, "height": 50.599999999999994},
+                {"text": "%", "size": 19.8, "weight": 500, "color": "secondary", "height": 39.6, "valign": "bottom"}
+              ],
+              "gap": 3
+            },
+            {"space": true},
+            {"text": "{system.gpu_temp|round} °C", "size": 12, "weight": 500, "color": "secondary", "when": "system.gpu_temp"}
+          ],
+          "width": 112
+        },
+        {"graph": "system.history.gpu", "max": 1, "color": "aqua", "grow": 1}
+      ],
+      "gap": 12
+    },
+    "large": {
+      "column": [
+        {
+          "row": [
+            {
+              "row": [
+                {"icon": "gpu", "size": 16, "color": "secondary"},
+                {"text": {"en": "Graphics card", "sk": "Grafika"}, "size": 12.5, "weight": 600, "color": "secondary"}
+              ],
+              "gap": 6,
+              "height": 18
+            },
+            {"space": true}
+          ],
+          "height": 18
+        },
+        {
+          "row": [
+            {"text": "{system.gpu|percent|or:–}", "size": 56, "weight": 300, "height": 64.39999999999999},
+            {"text": "%", "size": 25.2, "weight": 500, "color": "secondary", "height": 50.4, "valign": "bottom"}
+          ],
+          "gap": 3
+        },
+        {"graph": "system.history.gpu", "max": 1, "color": "aqua", "grow": 1},
+        {
+          "row": [
+            {"text": {"en": "Temperature", "sk": "Teplota"}, "size": 12.5, "weight": 600, "color": "secondary"},
+            {"space": true},
+            {"text": "{system.gpu_temp|round} °C", "size": 12.5, "weight": 600}
+          ],
+          "when": "system.gpu_temp"
+        }
+      ],
+      "gap": 10
+    }
+  }
+}

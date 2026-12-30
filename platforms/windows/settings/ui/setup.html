@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Ultra Accessories</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="setup.css">
+</head>
+<body>
+<section id="stage" aria-hidden="true" data-tauri-drag-region></section>
+<main id="sheet">
+  <header data-tauri-drag-region>
+    <div id="winbuttons">
+      <button id="min" type="button"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5h10"/></svg></button>
+      <button id="close" type="button"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="m0 0 10 10M10 0 0 10"/></svg></button>
+    </div>
+    <div id="lights">
+      <button id="redlight" type="button"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="m3.6 3.6 4.8 4.8M8.4 3.6 3.6 8.4"/></svg></button>
+      <button id="yellowlight" type="button"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 6h6"/></svg></button>
+      <i></i>
+    </div>
+  </header>
+  <div id="page" tabindex="-1"></div>
+  <footer id="foot"></footer>
+</main>
+<div id="tip" role="tooltip"></div>
+<div id="toast" role="status"></div>
+<script src="text.js"></script>
+<script src="setup-text.js"></script>
+<script src="backend.js"></script>
+<script src="logo.js"></script>
+<script src="kit.js"></script>
+<script src="setup-stage.js"></script>
+<script src="setup.js"></script>
+</body>
+</html>

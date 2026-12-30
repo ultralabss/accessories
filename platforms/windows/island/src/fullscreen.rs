@@ -180,6 +180,10 @@ impl Follow {
         self.until = self.until.filter(|t| now < *t);
         self.until.map(|_| false)
     }
+    /// The change is so recent that it is worth asking again soon.
+    pub fn settling(&self) -> bool {
+        self.until.is_some()
+    }
 }
 const SETTLE: Duration = Duration::from_millis(400);
 
@@ -266,6 +270,11 @@ pub fn start(h: HWND) -> bool {
 /// The games of Riot come with an anticheat in the kernel; not even their windows are listened to.
 fn guarded(path: &str) -> bool {
     ["\\riot games\\", "\\riot vanguard\\", "valorant"].iter().any(|t| path.contains(t))
+}
+/// The same for a window, also one that does not fill the screen.
+#[allow(dead_code)]
+pub fn guarded_window(h: HWND) -> bool {
+    path(h).is_some_and(|p| guarded(&p))
 }
 /// Program of a window, in lower case.
 fn path(h: HWND) -> Option<String> {

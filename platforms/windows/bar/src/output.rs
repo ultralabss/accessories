@@ -10,6 +10,7 @@ use windows::{
         Foundation::*,
         Media::Audio::*,
         System::Com::{StructuredStorage::PropVariantToStringAlloc, *},
+        UI::WindowsAndMessaging::{FindWindowW, PostMessageW, RegisterWindowMessageW},
     },
 };
 
@@ -64,6 +65,10 @@ pub fn choose(id: &str) -> Result<()> {
     unsafe {
         let p: IPolicyConfig = CoCreateInstance(&POLICY, None, CLSCTX_ALL)?;
         let id = HSTRING::from(id);
+        // Our guard against Windows switching devices by itself (`../helpers`) is to let this one be.
+        if let Ok(guard) = FindWindowW(w!("UltraHelpers"), None) {
+            let _ = PostMessageW(Some(guard), RegisterWindowMessageW(w!("UltraAccessories.SoundChosen")), WPARAM(0), LPARAM(0));
+        }
         for role in [eConsole, eMultimedia, eCommunications] {
             p.SetDefaultEndpoint(PCWSTR(id.as_ptr()), role).ok()?;
         }

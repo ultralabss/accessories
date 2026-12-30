@@ -45,6 +45,13 @@ pub struct Model {
     pub lang: Option<String>,
     pub status: Status,
     pub volume: Option<(f32, bool)>,
+    /// The programs that make sound, and the one whose outputs are shown.
+    pub mix: crate::mixer::Mix,
+    pub mix_of: String,
+    /// Icons of those programs by their path.
+    pub mix_icons: std::collections::HashMap<String, Arc<crate::apps::Pixels>>,
+    /// The computer is kept from going to sleep.
+    pub awake: bool,
     pub battery: Option<(u8, bool)>,
     /// `None` for a screen that cannot be set.
     pub bright: Option<f32>,

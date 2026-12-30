@@ -1,9 +1,13 @@
 //! Reversible clean-up of Windows: Copilot, telemetry, ads and background work.
 //! README.md says how the settings window uses this.
+#[cfg_attr(not(windows), allow(dead_code))]
+mod awake;
 mod engine;
 #[cfg(any(test, windows))]
 #[cfg_attr(not(windows), allow(dead_code))]
 mod font;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod onedrive;
 #[cfg(not(windows))]
 mod sample;
 #[cfg(any(test, windows))]
@@ -19,7 +23,9 @@ use sample as os;
 #[cfg(windows)]
 use win as os;
 
-pub use startup::Startup;
+pub use awake::{Awake, Sleep};
+pub use onedrive::OneDrive;
+pub use startup::{Entry, Startup};
 use engine::{changed, has, run, status, Change, Part, Status, Val};
 use tweaks::{After, APPS, TWEAKS};
 
@@ -73,7 +79,8 @@ pub struct State {
 /// Call first in `main`. In the process started with administrator rights this makes the changes and returns
 /// the exit code; in every other process it returns `None`.
 ///
-/// It accepts only `--optimize on|off|undo <SID> <known switch ids>` `--optimize rebuild-index` and
+/// It accepts only `--optimize on|off|undo <SID> <known switch ids>` `--optimize rebuild-index`,
+/// `--optimize awake` and
 /// `--optimize startup on|off <ids of entries that exist>`: never paths, values or commands.
 pub fn elevated() -> Option<i32> {
     let args: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
@@ -83,6 +90,9 @@ pub fn elevated() -> Option<i32> {
     if args[1..] == [REBUILD] {
         return Some(os::elevated_rebuild());
     }
+    if args[1..] == [AWAKE] {
+        return Some(os::elevated_awake());
+    }
     if args[1..].first().is_some_and(|a| a == "startup") {
         let Some((on, ids)) = startup::parse(&args[2..]) else { return Some(2) };
         return Some(os::elevated_startup(on, &ids));
@@ -91,6 +101,7 @@ pub fn elevated() -> Option<i32> {
     Some(os::elevated(change, sid, &ids))
 }
 const REBUILD: &str = "rebuild-index";
+pub(crate) const AWAKE: &str = "awake";
 fn parse(args: &[String]) -> Option<(Change, &str, Vec<&str>)> {
     let [change, sid, ids] = args else { return None };
     let change = match change.as_str() {
@@ -202,9 +213,58 @@ pub fn rebuild_index() -> Result<(), String> {
 pub fn startup() -> Result<Startup, String> {
     os::startup()
 }
+/// What a program says about itself, such as `FileDescription`.
+#[cfg(windows)]
+pub fn about(exe: &str, what: &str) -> Option<String> {
+    os::about(exe, what)
+}
 /// Lets programs start with Windows or not, as Task Manager does. Asks for administrator rights when one is not the user's own.
 pub fn set_startup(ids: &[String], on: bool) -> Result<(), String> {
     os::set_startup(ids, on)
+}
+
+/// When the PC goes to sleep by itself.
+pub fn sleep() -> Sleep {
+    os::sleep_after()
+}
+/// Who keeps the PC or its screen awake now. Asks for administrator rights, because Windows tells nobody else.
+pub fn awake() -> Result<Vec<Awake>, String> {
+    os::awake()
+}
+
+/// Which folders lie in OneDrive and what bringing them back would copy. Changes nothing. Takes a while with many
+/// files; while they are being copied, it answers at once with the progress.
+pub fn onedrive() -> Result<OneDrive, String> {
+    if let Some(now) = onedrive::now() {
+        return Ok(now);
+    }
+    let mut o = os::folders();
+    onedrive::preview(&mut o.folders)?;
+    o.need = onedrive::need(&o.folders);
+    if let Some(f) = o.folders.first() {
+        o.free = os::free(&f.to)?;
+    }
+    Ok(o)
+}
+/// Copies the folders back to the disk and tells Windows to use them there. OneDrive keeps its files.
+/// Fails with `space`, `managed`, `stopped`, `files` (they keep changing) or a description, and then every folder that
+/// could not be finished stays in OneDrive. Returns when it is done, which can take hours.
+pub fn onedrive_back() -> Result<(), String> {
+    let o = onedrive()?;
+    if o.progress.is_some() {
+        return Err("already copying".into());
+    }
+    if o.managed {
+        return Err("managed".into());
+    }
+    // Windows itself needs some room too.
+    if o.free < o.need.saturating_add(2 << 30) {
+        return Err("space".into());
+    }
+    os::give_back(o)
+}
+pub fn onedrive_stop() {
+    onedrive::stop();
 }
 
 fn known(package: &str) -> Result<&'static str, String> {
