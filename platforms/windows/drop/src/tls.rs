@@ -18,6 +18,10 @@ use std::{io, net::TcpStream, sync::Arc};
 pub fn hex(b: &[u8]) -> String {
     b.iter().map(|b| format!("{b:02X}")).collect()
 }
+pub fn unhex(s: &str) -> Option<Vec<u8>> {
+    let digit = |c: &u8| (*c as char).to_digit(16);
+    s.as_bytes().chunks(2).map(|p| if let [a, b] = p { Some((digit(a)? * 16 + digit(b)?) as u8) } else { None }).collect()
+}
 pub fn fingerprint(cert: &[u8]) -> String {
     hex(digest(&SHA256, cert).as_ref())
 }

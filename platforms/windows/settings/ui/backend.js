@@ -11,7 +11,8 @@ const backend = (() => {
       close: () => w.close(),
     };
   }
-  const s = { values: {}, version: "0.1.0", running: true, autostart: false, headset: { state: "unsupported", name: "Sample Wireless Headset", level: "", charging: "0" }, glass: false, windows_accent: "#0078d4", device: "Sample PC", account: null };
+  const q = new URLSearchParams(location.search);
+  const s = { values: {}, setup: q.has("new"), version: "0.1.0", running: true, autostart: false, headset: { state: "unsupported", name: "Sample Wireless Headset", level: "", charging: "0" }, glass: false, windows_accent: "#0078d4", device: "Sample PC", account: null };
   // Pretends that everybody is let in.
   const paint = c => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect x="3" y="3" width="42" height="42" rx="11" fill="${c}"/><circle cx="24" cy="24" r="9" fill="#fff"/></svg>`)}`;
   const apps = [["Discord", "#5865f2", true], ["Spotify", "#1db954", true], ["1Password", "#0a6cff"], ["Fotky", "#e5679a"], ["Google Chrome", "#f2a600"], ["Obsidian", "#7c3aed"], ["Poznámkový blok", "#4aa8d8"], ["Signal", "#3a76f0"], ["WhatsApp", "#25d366"]].map(([name, c, open]) => ({ key: "exe:" + name, name, source: "", icon: paint(c), open: !!open }));
@@ -32,9 +33,13 @@ const backend = (() => {
     hotkey_free: a => a.keys !== "Ctrl+Alt+T",
     headset_report: () => "Ultra Island 0.5.0\nstate: unsupported (no reader for 1234:5678)\n\nSample Wireless Headset  1234:5678\n  page 000C usage 0001 in 2 out 0\n  page FF00 usage 0001 in 64 out 64\n",
     licenses: () => "# Third-party notices\n\nMIT License\n",
+    finish_setup: a => { s.finished = a; },
+    open_setup() {},
+    quit() {},
     open_data() {},
     open_files() {},
     open_drop() {},
+    open_widgets() {},
     rename_device: a => { s.device = a.name.trim(); },
     look() {},
   };

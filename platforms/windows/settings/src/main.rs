@@ -7,12 +7,18 @@
 //! - `--frames`: corners and buttons of other programs' windows
 //! - `--desktop`: positions and order of the icons on the desktop
 //! - `--search`: search box for the Windows key
+//! - `--switch`: Alt+Tab with one icon for each program
 //! - `--files [place or folder]`, `--files --select <path>`: file manager, only while a window of it is open
+//! - `--helpers`: small fixes of how Windows behaves
 //! - `--empty-bin`: asks and empties the Recycle Bin, then ends
 //! - `--drop [files]`: sends files to devices nearby; `--drop --background` waits hidden for others,
 //!   and ends at once where it is switched off
 //! - `--lock`: keeps chosen programs locked, and ends at once where none is; `--lock --ask …` asks one question
+//! - `--widgets [--gallery]`: widgets on the desktop, and the window where they are added; ends at once where
+//!   they are switched off
 //! - `--settings`: settings window
+//! - `--setup`: the first setup. It opens by itself before the first start, and until it is finished nothing else runs
+//! - `--autostart`: everything, as Windows starts it at sign-in
 #![windows_subsystem = "windows"]
 
 mod config;
@@ -49,6 +55,7 @@ fn main() {
             }
             settings::main()
         }
+        Some("--setup") => first(),
         #[cfg(windows)]
         Some("--bar") => ultra_bar::main(&["--bar"], &std::env::args().skip(2).collect::<Vec<_>>()),
         #[cfg(windows)]
@@ -56,7 +63,11 @@ fn main() {
         #[cfg(windows)]
         Some("--desktop") => ultra_desktop::main(&["--desktop"], &std::env::args().skip(2).collect::<Vec<_>>()),
         #[cfg(windows)]
+        Some("--helpers") => ultra_helpers::main(&std::env::args().skip(2).collect::<Vec<_>>()),
+        #[cfg(windows)]
         Some("--search") => ultra_search::main(&std::env::args().skip(2).collect::<Vec<_>>()),
+        #[cfg(windows)]
+        Some("--switch") => ultra_switch::main(&std::env::args().skip(2).collect::<Vec<_>>()),
         #[cfg(windows)]
         Some("--files") if !os::webview() => {}
         #[cfg(windows)]
@@ -68,15 +79,19 @@ fn main() {
         #[cfg(windows)]
         Some("--lock") => std::process::exit(ultra_lock::main(&std::env::args().skip(2).collect::<Vec<_>>())),
         #[cfg(windows)]
+        Some("--widgets") => ultra_widgets::main(&["--widgets"], &std::env::args().skip(2).collect::<Vec<_>>()),
+        #[cfg(windows)]
         Some("--island") => island(),
         #[cfg(windows)]
-        _ => {
+        how => {
+            if settings::setup_ahead() {
+                return first();
+            }
             // A settings window left open by an older version would come up instead of the new one.
             os::close_settings();
             os::refresh_autostart();
-            // This computer gets its name and key for others once. Without the folder it is a new user,
-            // who has not chosen anything yet.
-            if ultra_drop::device::look().id.is_empty() && settings::known() {
+            // This computer gets its name and key for others once; a new user's setup has done it already.
+            if ultra_drop::device::look().id.is_empty() {
                 std::thread::spawn(|| {
                     if let Err(e) = ultra_drop::device::me() {
                         eprintln!("device: {e}");
@@ -91,12 +106,29 @@ fn main() {
             let _ = start("--bar");
             let _ = start("--frames");
             let _ = start("--search");
+            let _ = start("--switch");
+            let _ = start("--helpers");
             let _ = start("--drop --background");
-            island();
+            let _ = start("--widgets");
+            if settings::on("island") {
+                island();
+            } else if how != Some("--autostart") && !settings::on("bar") && !settings::on("dock") {
+                // Nothing of ours is on the screen, so this is the way back to the settings.
+                settings::main();
+            }
         }
         #[cfg(not(windows))]
         _ => {}
     }
+}
+
+/// The first setup, a window like the settings.
+fn first() {
+    #[cfg(windows)]
+    if !os::webview() {
+        return;
+    }
+    settings::setup()
 }
 
 /// Choosing Quit in the island's menu ends all parts.

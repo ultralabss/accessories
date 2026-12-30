@@ -89,7 +89,8 @@ struct Tex {
 
 pub enum Target {
     Window(HWND),
-    #[cfg(feature = "shots")]
+    /// A picture in memory: the widgets, and pictures for review.
+    #[allow(dead_code)]
     Offscreen,
 }
 
@@ -239,7 +240,6 @@ impl Gfx {
                         }
                     }
                 }
-                #[cfg(feature = "shots")]
                 Target::Offscreen => {
                     swap = None;
                     offscreen = Some(texture(&dev, w, h)?);
@@ -537,9 +537,26 @@ impl Gfx {
         }
     }
 
-    #[cfg(feature = "shots")]
+    #[allow(dead_code)]
     pub fn read_back(&self) -> Result<Vec<u8>> {
         read_texture(&self.dev, &self.ctx, &self.offscreen.as_ref().unwrap().tex, self.w, self.h)
+    }
+    /// Only what `draw` draws, without any glass, as premultiplied BGRA pixels of the whole window.
+    #[allow(dead_code)]
+    pub fn layer(&self, s: f32, draw: impl FnOnce(&Gfx)) -> Result<Vec<u8>> {
+        unsafe {
+            self.ctx.PSSetShaderResources(0, Some(&[None, None, None]));
+            self.d2d.SetTarget(&self.target);
+            self.d2d.BeginDraw();
+            self.d2d.Clear(Some(&D2D1_COLOR_F::default()));
+            self.d2d.SetTransform(&Matrix3x2 { M11: s, M12: 0.0, M21: 0.0, M22: s, M31: 0.0, M32: 0.0 });
+            self.pieces.borrow_mut().clear();
+            draw(self);
+            let r = self.d2d.EndDraw(None, None);
+            self.d2d.SetTarget(None);
+            r?;
+        }
+        read_texture(&self.dev, &self.ctx, &self.content.tex, self.w, self.h)
     }
 
     // --- drawing helpers, all in dips
@@ -753,7 +770,7 @@ pub fn read_staging(ctx: &ID3D11DeviceContext, st: &ID3D11Texture2D, w: u32, h: 
     }
 }
 
-#[cfg(feature = "shots")]
+#[allow(dead_code)]
 fn read_texture(dev: &ID3D11Device, ctx: &ID3D11DeviceContext, t: &ID3D11Texture2D, w: u32, h: u32) -> Result<Vec<u8>> {
     let st = staging(dev, w, h)?;
     unsafe { ctx.CopyResource(&st, t) };

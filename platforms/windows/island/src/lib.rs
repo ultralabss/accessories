@@ -17,6 +17,7 @@ mod snap;
 mod sound;
 mod system;
 mod view;
+mod micmute;
 mod vpn;
 
 use gfx::{Consts, Gfx, Target};
@@ -360,7 +361,7 @@ impl App {
             render,
             input,
             gfx,
-            d: Model { sk: slovak(), time, date, battery: battery(), headset: None, mic: vec![], voice: 0.0, tip: false, tip_w: 0.0, roll: 0.0, sharing: false, vpn: vec![], vpn_time: vec![], vpn_turn: 0.0, vpn_tip: false, vpn_tip_w: 0.0, devices: vec![], shelf, volume, muted, media: None, art: None, bars: [0.0; 5], timer: None, glass, stopwatch: None, load: Default::default(), alarms: cfg.alarms.clone(), setting: (7, 0), ring: String::new() },
+            d: Model { sk: slovak(), time, date, battery: battery(), headset: None, mic: vec![], mic_muted: false, voice: 0.0, tip: false, tip_w: 0.0, roll: 0.0, sharing: false, vpn: vec![], vpn_time: vec![], vpn_turn: 0.0, vpn_tip: false, vpn_tip_w: 0.0, devices: vec![], shelf, volume, muted, media: None, art: None, bars: [0.0; 5], timer: None, glass, stopwatch: None, load: Default::default(), alarms: cfg.alarms.clone(), setting: (7, 0), ring: String::new() },
             cfg,
             clipboard: None,
             stopwatch: None,
@@ -983,7 +984,7 @@ config::set("style", if glass { "glass" } else { "solid" });
 
     /// Whether the pointer is over the small island with the microphone.
     fn on_side(&self) -> bool {
-        self.hover && !self.d.mic.is_empty() && view::side(self.mode, &self.d) && self.pointer.0 > view::size(self.mode, &self.d).0 + 2.0
+        self.hover && view::mic_on(&self.d) && view::side(self.mode, &self.d) && self.pointer.0 > view::size(self.mode, &self.d).0 + 2.0
     }
 
     /// Whether the pointer is over the small island with the VPN.
@@ -997,13 +998,15 @@ config::set("style", if glass { "glass" } else { "solid" });
         let started = sharing && !self.d.sharing;
         self.d.sharing = sharing;
         self.d.mic = if self.cfg.mic { new.mic } else { vec![] };
+        let muted = self.cfg.mic && new.muted;
+        let turned = std::mem::replace(&mut self.d.mic_muted, muted) != muted;
         self.d.tip_w = view::tip_width(&self.gfx, &self.d);
         self.vpn = if self.cfg.vpn { new.vpn } else { vec![] };
         self.d.vpn = self.vpn.iter().map(|v| v.0.clone()).collect();
         self.time_vpn();
         self.pids = new.pids;
         self.retarget();
-        if started && self.waits() {
+        if (started || turned) && self.waits() {
             // One that waits behind the edge comes to say it.
             self.flash(Mode::Compact, 3.0);
         }
@@ -1175,6 +1178,7 @@ config::set("style", if glass { "glass" } else { "solid" });
                 return self.sync_timer();
             }
             Action::File(_) | Action::AllFiles => return,
+            Action::Mute => return privacy::toggle_mute(),
             Action::RemoveFile(i) => {
                 self.d.shelf.remove(i);
                 self.dirty = true;
@@ -1320,7 +1324,9 @@ config::set("style", if glass { "glass" } else { "solid" });
                     let _ = unsafe { ReleaseCapture() };
                     self.track();
                 }
-                if self.expanded.is_none() {
+                if self.expanded.is_none() && self.on_side() {
+                    privacy::toggle_mute();
+                } else if self.expanded.is_none() {
                     if self.mode == Mode::Ring {
                         self.silence();
                         self.transient = None;
@@ -1395,7 +1401,7 @@ config::set("style", if glass { "glass" } else { "solid" });
             WM_PRIVACY if w.0 == 0 => self.take_privacy(),
             WM_PRIVACY => {
                 self.voice.to = l.0 as f32 / 100.0;
-                self.dirty |= !self.d.mic.is_empty();
+                self.dirty |= view::mic_on(&self.d);
             }
             WM_HOTKEY => self.stash(),
             WM_CLIPBOARDUPDATE => self.clipboard = Some(Instant::now()),

@@ -11,8 +11,8 @@ Windows, and the page in settings says so:
 - Whoever ends Ultra Accessories (its menu, the Task Manager) ends the lock too. This is on purpose: nobody may be shut
   out of their own computer by it.
 - The files of the program are not encrypted, and its messages in the corner stay visible.
-- A window can be seen for a moment before it goes down, and Alt+Tab keeps its last picture. Our dock shows neither
-  picture nor title (window property `UltraLocked`).
+- A window can be seen for a moment before it goes down, and Windows' own Alt+Tab keeps its last picture. Our dock and
+  our Alt+Tab show neither picture nor title (window property `UltraLocked`).
 - Programs with administrator rights may refuse to be minimized. A window that stays up for 6 seconds is given up on: its program is left open until the lock starts again, and the log says so.
 
 Against strangers there is Win+L and BitLocker.

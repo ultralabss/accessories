@@ -27,7 +27,7 @@
     lock_yes: ["Chráni", "Protects"],
     lock_yesText: ["Kto si sadne k tvojmu odomknutému počítaču, zamknutú appku len tak neotvorí.", "Somebody who sits down at your unlocked PC cannot simply open a locked app."],
     lock_no: ["Nechráni", "Does not protect"],
-    lock_noText: ["Zámok obíde každý, kto ukončí Ultra Accessories. Súbory appky a jej oznámenia ostávajú prístupné, obsah okna môže na chvíľu preblysnúť a posledný obrázok ostáva v Alt+Tab. Pred cudzími zamkni celý Windows cez Win+L.", "Anyone who quits Ultra Accessories gets past the lock. The app's files and notifications stay accessible, a window may flash for a moment, and its last picture stays in Alt+Tab. Against strangers lock all of Windows with Win+L."],
+    lock_noText: ["Zámok obíde každý, kto ukončí Ultra Accessories. Súbory appky a jej oznámenia ostávajú prístupné, obsah okna môže na chvíľu preblysnúť a posledný obrázok ostáva v Alt+Tab od Windowsu. Pred cudzími zamkni celý Windows cez Win+L.", "Anyone who quits Ultra Accessories gets past the lock. The app's files and notifications stay accessible, a window may flash for a moment, and its last picture stays in Alt+Tab of Windows. Against strangers lock all of Windows with Win+L."],
     lock_out: ["Keď nevieš odomknúť", "If you cannot unlock"],
     lock_outText: ["V okne zámku zvoľ Neviem odomknúť a o hodinu sa zámok zruší. Alebo ukonči Ultra Accessories, appky sa potom otvoria ako predtým.", "Choose I cannot unlock in the lock's window and the lock is removed in an hour. Or quit Ultra Accessories, and apps open as before."],
     lock_reset: ["Zámok sa zruší o", "The lock is removed in"],

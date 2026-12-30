@@ -1,0 +1,111 @@
+{
+  "format": 1,
+  "id": "processor",
+  "name": {"en": "Processor", "sk": "Procesor"},
+  "note": {"en": "Load of the last two minutes", "sk": "Vyťaženie za posledné dve minúty"},
+  "icon": "cpu",
+  "click": "tasks",
+  "sizes": {
+    "small": {
+      "column": [
+        {
+          "row": [
+            {"icon": "cpu", "size": 16, "color": "secondary"},
+            {"text": {"en": "Processor", "sk": "Procesor"}, "size": 12.5, "weight": 600, "color": "secondary"}
+          ],
+          "gap": 6,
+          "height": 18
+        },
+        {
+          "row": [
+            {"text": "{system.cpu|percent|or:–}", "size": 36, "weight": 300, "height": 41.4},
+            {"text": "%", "size": 16.2, "weight": 500, "color": "secondary", "height": 32.4, "valign": "bottom"}
+          ],
+          "gap": 3
+        },
+        {"graph": "system.history.cpu", "max": 1, "color": "blue", "grow": 1}
+      ],
+      "gap": 4
+    },
+    "medium": {
+      "row": [
+        {
+          "column": [
+            {
+              "row": [
+                {"icon": "cpu", "size": 16, "color": "secondary"},
+                {"text": {"en": "Processor", "sk": "Procesor"}, "size": 12.5, "weight": 600, "color": "secondary"}
+              ],
+              "gap": 6,
+              "height": 18
+            },
+            {
+              "row": [
+                {"text": "{system.cpu|percent|or:–}", "size": 44, "weight": 300, "height": 50.599999999999994},
+                {"text": "%", "size": 19.8, "weight": 500, "color": "secondary", "height": 39.6, "valign": "bottom"}
+              ],
+              "gap": 3
+            },
+            {"space": true},
+            {"text": "{system.ghz|round:1} GHz", "size": 12, "weight": 500, "color": "secondary", "when": "system.ghz"},
+            {"text": "{system.cpu_temp|round} °C", "size": 12, "weight": 500, "color": "secondary", "when": "system.cpu_temp"}
+          ],
+          "width": 112
+        },
+        {"graph": "system.history.cpu", "max": 1, "color": "blue", "grow": 1}
+      ],
+      "gap": 12
+    },
+    "large": {
+      "column": [
+        {
+          "row": [
+            {
+              "row": [
+                {"icon": "cpu", "size": 16, "color": "secondary"},
+                {"text": {"en": "Processor", "sk": "Procesor"}, "size": 12.5, "weight": 600, "color": "secondary"}
+              ],
+              "gap": 6,
+              "height": 18
+            },
+            {"space": true}
+          ],
+          "height": 18
+        },
+        {
+          "row": [
+            {"text": "{system.cpu|percent|or:–}", "size": 56, "weight": 300, "height": 64.39999999999999},
+            {"text": "%", "size": 25.2, "weight": 500, "color": "secondary", "height": 50.4, "valign": "bottom"}
+          ],
+          "gap": 3
+        },
+        {"graph": "system.history.cpu", "max": 1, "color": "blue", "grow": 1},
+        {
+          "row": [
+            {"text": {"en": "Clock", "sk": "Takt"}, "size": 12.5, "weight": 600, "color": "secondary"},
+            {"space": true},
+            {"text": "{system.ghz|round:1} GHz", "size": 12.5, "weight": 600}
+          ],
+          "when": "system.ghz"
+        },
+        {
+          "row": [
+            {"text": {"en": "Temperature", "sk": "Teplota"}, "size": 12.5, "weight": 600, "color": "secondary"},
+            {"space": true},
+            {"text": "{system.cpu_temp|round} °C", "size": 12.5, "weight": 600}
+          ],
+          "when": "system.cpu_temp"
+        },
+        {
+          "row": [
+            {"text": {"en": "Memory in use", "sk": "Použitá pamäť"}, "size": 12.5, "weight": 600, "color": "secondary"},
+            {"space": true},
+            {"text": "{system.ram_used|bytes}", "size": 12.5, "weight": 600}
+          ],
+          "when": "system.ram_used"
+        }
+      ],
+      "gap": 10
+    }
+  }
+}
