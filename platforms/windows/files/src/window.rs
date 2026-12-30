@@ -80,19 +80,18 @@ fn set_prefs(app: AppHandle, window: WebviewWindow, change: serde_json::Map<Stri
     app.emit_filter("prefs", (), |t| !matches!(t, tauri::EventTarget::WebviewWindow { label } if *label == me)).map_err(|e| e.to_string())
 }
 #[tauri::command]
-fn look(window: WebviewWindow, theme: String) -> Res<()> {
-    use tauri::window::{Effect, EffectsBuilder};
+fn look(window: WebviewWindow, theme: String, dark: bool) -> Res<()> {
     let theme = match theme.as_str() {
         "dark" => Some(tauri::Theme::Dark),
         "light" => Some(tauri::Theme::Light),
         _ => None,
     };
     window.set_theme(theme).map_err(|e| e.to_string())?;
-    let fx = glass().then(|| EffectsBuilder::new().effect(Effect::Acrylic).build());
-    window.set_effects(fx).map_err(|e| e.to_string())
+    crate::backdrop(window.hwnd().map_err(|e| e.to_string())?.0 as isize, dark, glass());
+    Ok(())
 }
 
-/// The wallpaper under the window, for glass where Windows does not blur.
+/// The wallpaper under the window, which gives it its colours.
 #[tauri::command(async)]
 fn wall(window: WebviewWindow) -> Res<shell::Wall> {
     shell::wall(window.hwnd().map_err(|e| e.to_string())?.0 as isize)

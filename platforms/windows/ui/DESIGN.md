@@ -24,10 +24,16 @@ Copy the tokens from there, names included, instead of choosing new ones. What i
 
 ## Glass
 
-- Windows blurs (Windows 11 22H2 with transparency on): `data-glass`, sidebar clearer than the page.
-- It does not, and `win_glass` is on: the blurred wallpaper lies under the window in its true place and stays there while
-  the window moves (`ultra_files::wall`, `../settings/ui/wall.js`). This is what the user sees on their PC.
-- Neither: the plain colours above.
+The user's decision (2026-12-30): the colours never change with the transparency of Windows; only the sidebar becomes see-through.
+
+- The blurred wallpaper lies under the window in its true place and stays there while the window moves (`data-glass`,
+  `data-wall`, `ultra_files::wall`, `../files/ui/app.js`). It gives the window its colours, with transparency on or off.
+- Transparency is on (Windows 11 22H2): Windows also blurs what is behind the window (`data-clear`). The wallpaper is thinned
+  to half under the sidebar only. Always through `ultra_files::backdrop(window, dark, on)` with the real theme of the page,
+  never through Tauri's `set_effects`: the window itself is white and hides the blur, and a dark page
+  becomes grey.
+- Light falls on the whole pane (`#wall::after`) and along its rim (`#rim`), not on a maximized window.
+- Transparency off and `win_glass` 0: the plain colours above.
 - Menus, tooltips and questions are glass: gradient of three stops, blur 22 px, saturation 1.7, light along the rim, soft
   shadow. Boxes on the page are only a tint, without a blur of their own.
 

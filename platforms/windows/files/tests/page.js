@@ -122,6 +122,13 @@ const tests = {
     await p.waitForFunction(() => tab()); await p.waitForTimeout(400); await p.evaluate(() => backend.say("moved", [500, 90])); assert.equal(await t(), "translate(-500px, -90px)");
     await p.goto(p.url() + "&win_glass=0"); await p.waitForFunction(() => typeof view !== "undefined" && view?.drawn); assert.equal(await has(), false);
   },
+  async "with the blur of Windows the colours stay"(p) {
+    const colours = () => p.evaluate(() => { const s = getComputedStyle(document.documentElement); return [s.getPropertyValue("--window"), s.getPropertyValue("--side"), getComputedStyle(document.querySelector("#wall canvas")).opacity, document.documentElement.hasAttribute("data-wall")]; });
+    await p.goto(p.url() + "&wall"); await p.waitForFunction(() => document.documentElement.hasAttribute("data-wall")); const plain = await colours(), mask = () => p.evaluate(() => getComputedStyle(document.getElementById("wall")).maskImage);
+    assert.equal(await mask(), "none");
+    await p.goto(p.url() + "&glass&win_glass=0"); await p.waitForFunction(() => document.documentElement.hasAttribute("data-wall")); assert.deepEqual(await colours(), plain); assert.match(await mask(), /gradient/);
+    assert.equal((await calls(p, "look")).at(-1).dark, true);
+  },
   async "one thing shown in its folder"(p) {
     assert.equal(await at(p), "C:\\Big"); assert.deepEqual(await selected(p), ["file 15000.txt"]); assert.ok(await cell(p, "file 15000.txt").isVisible());
   },

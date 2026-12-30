@@ -758,7 +758,7 @@ for (const n of ["pointerup", "pointercancel"]) addEventListener(n, () => {
 
 // The width of the sidebar
 $("grip").addEventListener("pointerdown", e => { $("grip").setPointerCapture(e.pointerId); $("grip").on = true; });
-$("grip").addEventListener("pointermove", e => { if ($("grip").on) { prefs.side = Math.max(170, Math.min(380, innerWidth - 420, Math.round(e.clientX))); $("side").style.width = prefs.side + "px"; } });
+$("grip").addEventListener("pointermove", e => { if ($("grip").on) { prefs.side = Math.max(170, Math.min(380, innerWidth - 420, Math.round(e.clientX))); sideWidth(); } });
 $("grip").addEventListener("pointerup", () => { $("grip").on = false; savePrefs({ side: prefs.side }); });
 
 // Searching
@@ -916,7 +916,8 @@ addEventListener("wheel", e => {
 
 const ACCENTS = { blue: "#3478f6", purple: "#9a55a3", pink: "#e55a9c", red: "#ec5f5d", orange: "#e8883a", yellow: "#f6c844", green: "#6fb24c", gray: "#8c8c8c" };
 const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
-/** Glass without the help of Windows: its wallpaper, blurred once and then only moved, stays in place while the window moves. */
+/** What gives the window its colours: the wallpaper, blurred once and then only moved, stays in place while the window moves.
+    Where Windows blurs too, it is thinner under the sidebar, so that what is behind the window shows there. */
 async function wall() {
   const me = wall.turn = (wall.turn ?? 0) + 1, root = document.documentElement;
   try {
@@ -951,16 +952,18 @@ wall.move = ([x, y]) => {
   c.style.height = h / d + "px";
   c.style.transform = `translate(${(l - x) / d}px, ${(t - y) / d}px)`;
 };
+const sideWidth = () => { $("side").style.width = prefs.side + "px"; document.documentElement.style.setProperty("--sidewidth", prefs.side + "px"); };
 /** With a grey Windows colour, what is on would look off, so it is blue then. */
 const vivid = h => Math.max(...rgb(h)) - Math.min(...rgb(h)) >= .14 * 255;
 function dress() {
   const root = document.documentElement, v = S.values, theme = v.settings_theme ?? "auto";
   root.lang = lang();
   root.dataset.theme = theme === "auto" ? (systemDark.matches ? "dark" : "light") : theme;
-  const own = !S.glass && (v.win_glass ?? "1") === "1";
+  const own = S.glass || (v.win_glass ?? "1") === "1", dark = root.dataset.theme === "dark", look = theme + dark + S.glass;
+  root.toggleAttribute("data-clear", S.glass);
   if (own) wall(); else root.removeAttribute("data-wall");
   root.toggleAttribute("data-glass", S.glass || own && root.hasAttribute("data-wall"));
-  if (dress.look !== theme + S.glass) { dress.look = theme + S.glass; backend.call("look", { theme }).catch(fail); }
+  if (dress.look !== look) { dress.look = look; backend.call("look", { theme, dark }).catch(fail); }
   const a = ACCENTS[v.accent] ?? (S.accent && vivid(S.accent) ? S.accent : ACCENTS.blue), [r, g, b] = rgb(a);
   root.style.setProperty("--accent", a);
   root.style.setProperty("--on", .299 * r + .587 * g + .114 * b > .7 * 255 ? "#1d1d1f" : "#fff");
@@ -969,7 +972,7 @@ function dress() {
   root.dataset.lights = lights;
   if (lights === "right") $("winbuttons").after($("lights")); else $("side").prepend($("lights"));
   for (const [id, k] of [["min", "minimize"], ["max", "maximize"], ["close", "close"], ["yellowlight", "minimize"], ["greenlight", "maximize"], ["redlight", "close"], ["back", "back"], ["forward", "forward"], ["sort", "sort"], ["more", "more"]]) { $(id).title = tr(k); $(id).setAttribute("aria-label", tr(k)); }
-  $("side").style.width = prefs.side + "px";
+  sideWidth();
   $("views").replaceChildren(el("i"), ...["icons", "list", "columns"].map(m => el("button", { role: "radio", "data-mode": m, title: tr(m), "aria-label": tr(m), onclick: () => setLook({ mode: m }) }, icon(m === "icons" ? "grid" : m))));
 }
 
