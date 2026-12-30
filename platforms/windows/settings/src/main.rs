@@ -9,6 +9,7 @@
 //! - `--search`: search box for the Windows key
 //! - `--switch`: Alt+Tab with one icon for each program
 //! - `--files [place or folder]`, `--files --select <path>`: file manager, only while a window of it is open
+//! - `--view <path>`: a picture or video, only while a window of it is open
 //! - `--helpers`: small fixes of how Windows behaves
 //! - `--empty-bin`: asks and empties the Recycle Bin, then ends
 //! - `--drop [files]`: sends files to devices nearby; `--drop --background` waits hidden for others,
@@ -71,6 +72,8 @@ fn main() {
         #[cfg(windows)]
         Some("--files") => ultra_files::main(tauri::generate_context!("../files/tauri.conf.json"), &std::env::args().skip(2).collect::<Vec<_>>()),
         #[cfg(windows)]
+        Some("--view") => ultra_viewer::main(|| os::webview().then(|| tauri::generate_context!("../viewer/tauri.conf.json")), &std::env::args().skip(2).collect::<Vec<_>>()),
+        #[cfg(windows)]
         Some("--empty-bin") => ultra_trash::main(&std::env::args().skip(2).collect::<Vec<_>>()),
         #[cfg(windows)]
         Some("--tasks") => ultra_tasks::main(&std::env::args().skip(2).collect::<Vec<_>>()),
@@ -96,6 +99,8 @@ fn main() {
                     }
                 });
             }
+            // Windows learns where this version is, for pictures and videos the user has given to us.
+            std::thread::spawn(|| os::viewer(ultra_viewer::on()));
             // Before the bar takes its strip and Windows moves icons out of it.
             ultra_desktop::remember();
             let _ = start("--desktop");

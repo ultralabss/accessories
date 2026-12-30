@@ -57,6 +57,7 @@ Kto funkciu dokončí alebo zmení, upraví tu jej riadok. Číslo verzie dopĺ�
 | Vlastný prieskumník (File manager) | Súbory v skle s kartami, stĺpcami a rýchlym náhľadom. | Prieskumník | v23 | čiastočne | |
 | Kto to používa? (Who is using it?) | Keď sa súbor nedá zmazať alebo USB odpojiť, ukáže, ktorá appka ho drží, a jedným klikom ju zavrie. | pravý klik na súbor, priečinok alebo disk | v38 | nie | |
 | Zvyšky po odinštalovaní (Uninstall leftovers) | Po odinštalovaní appky nájde priečinky, ktoré po nej ostali, a po potvrdení ich presunie do koša. | Prieskumník › Aplikácie | v38 | nie | len priečinky, nie registre |
+| Obrázky a videá (Ultra View) | Obrázok alebo video sa otvorí hneď, v jednom peknom okne. | dvojklik v Prieskumníku, dock, hľadanie | v40 | nie | nie všetky formáty, HEIC a HEVC závisia od Windowsu |
 | Mapa disku (Disk map) | Celý disk ako dlaždice podľa veľkosti, takže hneď vidno, čo zaberá miesto. | Prieskumník › Tento počítač | v38 | nie | |
 | Aktualizovať všetky appky (Update all apps) | Ukáže, ktoré programy majú novú verziu, a aktualizuje ich naraz alebo po jednom. | Prieskumník › Aplikácie | v38 | nie | len programy, ktoré pozná winget, nie appky z Microsoft Store |
 | Ultra Drop (Ultra Drop) | Pošli súbory na iný počítač alebo telefón v tej istej Wi-Fi, šifrovane a bez cloudu. | Ultra Drop | v33 | nie | nie je to AirDrop, Mac a iPhone idú cez QR kód |

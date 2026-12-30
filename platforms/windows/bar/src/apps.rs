@@ -1,4 +1,7 @@
 //! Running and pinned programs: which windows belong to which, their names, icons and starting.
+/// Which files our viewer opens. Here, because the switcher uses this file too.
+#[path = "../../viewer/src/types.rs"]
+mod viewer;
 use std::{
     collections::HashMap,
     path::PathBuf,
@@ -348,6 +351,9 @@ fn merge(list: &mut Vec<App>, found: Vec<(isize, Ident)>) {
 pub fn open(what: &str) {
     if is_explorer(what) && OWN_FILES.load(Ordering::Relaxed) {
         return files("home");
+    }
+    if viewer::view(what) {
+        return;
     }
     run(what);
 }

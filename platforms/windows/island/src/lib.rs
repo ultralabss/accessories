@@ -1,5 +1,7 @@
 //! Ultra Island: a Dynamic Island for Windows 11 
 mod audio;
+#[path = "../../viewer/src/types.rs"]
+mod viewer;
 mod capture;
 mod config;
 mod files;

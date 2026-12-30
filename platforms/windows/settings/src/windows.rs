@@ -190,3 +190,21 @@ pub fn accent() -> Option<String> {
     let [r, g, b, _] = CURRENT_USER.open(r"Software\Microsoft\Windows\DWM").and_then(|k| k.get_u32("AccentColor")).ok()?.to_le_bytes();
     Some(format!("#{r:02x}{g:02x}{b:02x}"))
 }
+
+/// Enters the viewer of pictures and videos in Windows or takes it out.
+pub fn viewer(on: bool) {
+    if !on {
+        ultra_viewer::defaults::leave(false);
+    } else if let Err(e) = ultra_viewer::defaults::enter(ultra_viewer::slovak()) {
+        eprintln!("viewer: {e}");
+    }
+}
+/// The main types of pictures and videos, and which of them Windows opens with us.
+pub fn viewer_types() -> Vec<serde_json::Value> {
+    ultra_viewer::defaults::state().into_iter().filter_map(|d| serde_json::to_value(d).ok()).collect()
+}
+/// Opens our page among the default apps of Windows, where the user confirms them.
+pub fn viewer_ask() -> Result<(), String> {
+    viewer(true);
+    ultra_viewer::defaults::ask()
+}

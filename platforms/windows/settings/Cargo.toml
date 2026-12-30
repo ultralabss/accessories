@@ -26,6 +26,7 @@ ultra-helpers = { path = "../helpers", default-features = false }
 ultra-island = { path = "../island", default-features = false }
 ultra-search = { path = "../search", default-features = false }
 ultra-tasks = { path = "../tasks", default-features = false }
+ultra-viewer = { path = "../viewer" }
 ultra-switch = { path = "../switch", default-features = false }
 ultra-trash = { path = "../trash", default-features = false }
 ultra-widgets = { path = "../widgets", default-features = false }

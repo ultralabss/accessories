@@ -292,6 +292,20 @@ const PAGES = {
     intro: true,
     body: () => [card(flag("files", "files_use", "files_useNote"), row("files_open", tr("files_open"), null, el("button", { class: "btn", onclick: () => change("open_files") }, tr("openIt"))))],
   },
+  viewer: {
+    color: "#ff6482",
+    icon: '<rect x="2" y="3" width="12" height="10" rx="2.2"/><circle cx="5.6" cy="6.4" r="1.2"/><path d="m3 12 3.6-3.4 2 1.8 2.6-2.9L14 10.6"/>',
+    finds: ["viewer_use", "viewer_ask"],
+    intro: true,
+    body: () => {
+      const types = state.viewer_types ?? [], ours = types.filter(t => t.ours).length;
+      return [card(
+        flag("viewer", "viewer_use", "viewer_useNote"),
+        val("viewer") === "1" ? row("viewer_ask", tr("viewer_ask"), tr("viewer_askNote"), types.length ? el("span", { class: "dim" }, ours === types.length ? tr("viewer_all") : tr("viewer_some").replace("%", ours).replace("%", types.length)) : null, el("button", { class: "btn", onclick: () => change("viewer_ask") }, tr("viewer_go"))) : null,
+        val("viewer") === "1" && types.length ? el("div", { class: "row chips", "data-id": "viewer_types" }, ...types.map(t => el("span", { class: t.ours ? "chip on" : "chip", "data-id": "type-" + t.ext, title: tr(t.ours ? "viewer_ours" : "viewer_other") }, t.ext.toUpperCase()))) : null,
+      )];
+    },
+  },
   drop: {
     color: "#30b0c7",
     icon: '<path d="M8 9.6V2.4M5.2 5 8 2.2 10.8 5"/><path d="M4.6 7.6H3.8c-.9 0-1.6.7-1.6 1.6v2.8c0 .9.7 1.6 1.6 1.6h8.4c.9 0 1.6-.7 1.6-1.6V9.2c0-.9-.7-1.6-1.6-1.6h-.8"/>',
