@@ -1,9 +1,8 @@
 "use strict";
 /* The first setup: one question at a time, shown at once on the desktop beside it. */
 
-/** The Ultra Labs mascot: a picture in this folder, moods as other pictures. Until there is one, the turning logo stands in. */
-const MASCOT = null; // { hello: "mascot-hello.webp", wait: "mascot-wait.webp", cheer: "mascot-cheer.webp" }
-const mascot = mood => span(`mascot m-${mood}`, MASCOT ? el("img", { src: MASCOT[mood], alt: "" }) : gem());
+/** The Ultra Labs mascot, drawn in nova.js. */
+const mascot = mood => span(`mascot m-${mood}`, nova(mood));
 
 let at = 0, device = null, autostart = null, busy = false;
 const flags = (...keys) => keys.map(([key, id, note]) => flag(key, id, note));
