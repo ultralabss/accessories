@@ -212,7 +212,6 @@ extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
 /// What work beside the window came to.
 enum Done {
     Icon(String, Option<act::Pixels>),
-    Wall(Option<act::Pixels>),
     Start(std::result::Result<Vec<ultra_optimize::Entry>, String>),
     Toggled(String, bool, bool),
     Services(Vec<act::Service>),
@@ -251,8 +250,6 @@ struct App {
     icons: Sender<String>,
     pics: HashMap<String, Option<act::Pixels>>,
     asked: RefCell<HashSet<String>>,
-    wall: Option<act::Pixels>,
-    solid: bool,
     /// Loads of the last looks: processor and graphics by program.
     before: VecDeque<HashMap<u64, (f32, f32)>>,
     until: Option<Instant>,
@@ -309,7 +306,7 @@ impl App {
         Ok(())
     }
     fn paper(&mut self) {
-        let px = view::background(self.wall.as_ref().filter(|_| !self.solid), self.size.0, self.size.1, self.surf.light.to > 0.5);
+        let px = view::background(self.ui.plain, self.size.0, self.size.1, self.surf.light.to > 0.5);
         if let Some(i) = &mut self.surf.ink {
             i.g.set_background(&px);
         }
@@ -317,14 +314,13 @@ impl App {
     }
     fn settings(&mut self) {
         let c = Config::read();
-        (self.ui.sk, self.solid) = (c.sk, c.solid);
+        (self.ui.sk, self.ui.plain) = (c.sk, c.solid);
         self.surf.light.to = c.light as u8 as f32;
         if let Some(c) = accent_color() {
             draw::set_accent(c);
         }
         act::frame(self.hwnd, !c.light);
         self.paper();
-        self.back.run(|| Done::Wall(act::wallpaper()));
     }
 
     // --- News
@@ -413,12 +409,6 @@ impl App {
         while let Ok(d) = self.done.try_recv() {
             match d {
                 Done::Icon(p, px) => _ = self.pics.insert(p, px),
-                Done::Wall(px) => {
-                    if self.wall != px {
-                        self.wall = px;
-                        self.paper();
-                    }
-                }
                 Done::Start(Ok(mut v)) => {
                     v.iter_mut().for_each(|e| e.locked |= e.also);
                     v.sort_by_key(|e| (e.locked, !e.on, e.name.to_lowercase()));
@@ -1134,7 +1124,7 @@ fn make(admin: bool) -> Result<App> {
         let cpu = text(HKEY_LOCAL_MACHINE, w!(r"HARDWARE\DESCRIPTION\System\CentralProcessor\0"), w!("ProcessorNameString"));
         let mut a = App {
             hwnd,
-            ui: Ui { cpu_name: cpu, gpu_name: graphics_card(), admin, ..Ui::new(c.sk) },
+            ui: Ui { cpu_name: cpu, gpu_name: graphics_card(), admin, plain: c.solid, ..Ui::new(c.sk) },
             surf: Surface::new(hwnd),
             watch,
             pointer: (Instant::now() - Duration::from_secs(9), (-1.0, -1.0)),
@@ -1145,8 +1135,6 @@ fn make(admin: bool) -> Result<App> {
             icons,
             pics: HashMap::new(),
             asked: Default::default(),
-            wall: act::wallpaper(),
-            solid: c.solid,
             before: VecDeque::new(),
             until: None,
             meant: None,
