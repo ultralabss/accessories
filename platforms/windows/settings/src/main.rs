@@ -11,6 +11,8 @@
 //! - `--empty-bin`: asks and empties the Recycle Bin, then ends
 //! - `--drop [files]`: sends files to devices nearby; `--drop --background` waits hidden for others,
 //!   and ends at once where it is switched off
+//! - `--widgets [--gallery]`: widgets on the desktop, and the window where they are added; ends at once where
+//!   they are switched off
 //! - `--settings`: settings window
 #![windows_subsystem = "windows"]
 
@@ -56,6 +58,8 @@ fn main() {
         #[cfg(windows)]
         Some("--drop") => ultra_drop::main(&std::env::args().skip(2).collect::<Vec<_>>()),
         #[cfg(windows)]
+        Some("--widgets") => ultra_widgets::main(&["--widgets"], &std::env::args().skip(2).collect::<Vec<_>>()),
+        #[cfg(windows)]
         Some("--island") => island(),
         #[cfg(windows)]
         _ => {
@@ -69,6 +73,7 @@ fn main() {
             let _ = start("--frames");
             let _ = start("--search");
             let _ = start("--drop --background");
+            let _ = start("--widgets");
             island();
         }
         #[cfg(not(windows))]

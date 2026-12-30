@@ -1,5 +1,5 @@
 "use strict";
-const DEFAULTS = { style: "glass", lang: "auto", settings_theme: "auto", accent: "windows", music: "1", volume: "1", power: "1", headset: "1", mic: "1", sharing: "1", vpn: "1", sounds: "glass", dock: "1", dock_pos: "bottom", dock_size: "48", dock_zoom: "1", dock_preview: "1", dock_desktop: "1", desktop_menu: "1", bar: "1", bar_place: "corner", bar_date: "ddd dd MM", weather: "1", taskbar: "hide", block: "1", control_center: "own", tray_menus: "1", win_mac: "1", win_round: "1", win_buttons: "left", win_grow: "1", win_glass: "1", tree_scroll: "1", win_open: "normal", search_look: "mac", dock_look: "floating", tray_icons: "row", control_look: "mac", dock_bin: "1", dock_downloads: "1", dock_badges: "1", app_menu: "1", files: "1", drop: "0", desktop: "1", desktop_menu: "1", desktop_sort: "", search: "1", search_key: "1", search_files: "1", search_web: "1", search_clip: "1", hover: "1", fullscreen_hide: "1", placement: "floating", visibility: "always", shelf_hotkey: "Win+Shift+Z", alarms: "" };
+const DEFAULTS = { style: "glass", lang: "auto", settings_theme: "auto", accent: "windows", music: "1", volume: "1", power: "1", headset: "1", mic: "1", sharing: "1", vpn: "1", sounds: "glass", dock: "1", dock_pos: "bottom", dock_size: "48", dock_zoom: "1", dock_preview: "1", dock_desktop: "1", desktop_menu: "1", bar: "1", bar_place: "corner", bar_date: "ddd dd MM", weather: "1", taskbar: "hide", block: "1", control_center: "own", tray_menus: "1", win_mac: "1", win_round: "1", win_buttons: "left", win_grow: "1", win_glass: "1", tree_scroll: "1", win_open: "normal", search_look: "mac", dock_look: "floating", tray_icons: "row", control_look: "mac", dock_bin: "1", dock_downloads: "1", dock_badges: "1", app_menu: "1", files: "1", drop: "0", widgets: "1", desktop: "1", desktop_menu: "1", desktop_sort: "", search: "1", search_key: "1", search_files: "1", search_web: "1", search_clip: "1", hover: "1", fullscreen_hide: "1", placement: "floating", visibility: "always", shelf_hotkey: "Win+Shift+Z", alarms: "" };
 const $ = id => document.getElementById(id);
 const systemDark = matchMedia("(prefers-color-scheme: dark)");
 let state, page = "general", recording = false;
@@ -409,7 +409,7 @@ const PAGES = {
     finds: ["taskbar", "block_top", "block"],
     body: () => [
       card(screen()),
-      card(link("desk_dock"), link("desk_bar"), link("desk_icons")),
+      card(link("desk_dock"), link("desk_bar"), link("desk_icons"), link("widgets")),
       head("windowsBar"),
       // The taskbar always stays when there is no dock.
       card(val("dock") === "1" ? row("taskbar", tr("taskbar"), null, toggle(tr("taskbar"), val("taskbar") === "hide", on => set("taskbar", on ? "hide" : "keep"))) : null, flag("block_top", "block_top", "block_topNote"), flag("block", "block", "blockNote")),
@@ -457,6 +457,20 @@ const PAGES = {
       card(flag("desktop", "desktop", "desktopNote"), val("desktop") === "1" ? row("desktop_sort", tr("desktop_sort"), null, menu("desktop_sort", tr("desktop_sort"), ["", "none", "grid", "name", "kind", "opened", "added", "modified", "created", "size", "tags", "az", "za"].map(v => [v, tr("sort_" + v)]))) : null,
         val("desktop") === "1" ? flag("desktop_menu", "desktop_menu", "desktop_menuNote") : null),
     ],
+  },
+  widgets: {
+    parent: "desk",
+    color: "#34c759",
+    icon: '<rect x="2.4" y="2.4" width="4.9" height="4.9" rx="1.5"/><rect x="8.9" y="2.4" width="4.7" height="4.9" rx="1.5"/><rect x="2.4" y="8.9" width="11.2" height="4.7" rx="1.5"/>',
+    finds: ["widgets_on", "widgets_open"],
+    body: () => [card(
+      row("widgets_on", tr("widgets_on"), tr("widgets_onNote"), toggle(tr("widgets_on"), val("widgets") === "1", async on => {
+        await set("widgets", on ? "1" : "0");
+        // Off ends them by itself.
+        if (on && val("widgets") === "1") await change("open_widgets", { gallery: false });
+      })),
+      val("widgets") === "1" ? row("widgets_open", tr("widgets_open"), null, el("button", { class: "btn", onclick: () => change("open_widgets", { gallery: true }) }, tr("openIt"))) : null,
+    )],
   },
   frames: {
     color: "#5e5ce6",

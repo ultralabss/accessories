@@ -18,6 +18,8 @@ use windows_numerics::Vector2;
 /// Around a widget, for its shadow and for the bounce.
 pub const MARGIN: f32 = 14.0;
 pub const ROUND: f32 = 24.0;
+/// How far a widget may swing past its size.
+pub const SWING: f32 = 24.0;
 
 /// Widths of texts, which are the same again and again.
 pub struct Widths<'a>(pub &'a Gfx, pub &'a RefCell<HashMap<(String, u32), f32>>);
@@ -104,19 +106,19 @@ fn path(g: &Gfx, p: &[(f32, f32)], thick: Option<f32>, c: [f32; 3], a: f32) -> R
     let (Some(first), true) = (p.first(), a > 0.004) else { return Ok(()) };
     unsafe {
         let f: ID2D1Factory1 = g.d2d.GetFactory()?.cast()?;
+        if let Some(t) = thick {
+            // Piece by piece: joined into one path, some renderers let sharp turns stick out as spikes.
+            let style = f.CreateStrokeStyle(&D2D1_STROKE_STYLE_PROPERTIES1 { startCap: D2D1_CAP_STYLE_ROUND, endCap: D2D1_CAP_STYLE_ROUND, ..Default::default() }, None)?;
+            p.windows(2).for_each(|w| g.d2d.DrawLine(v(w[0]), v(w[1]), g.paint(c, a), t, &style));
+            return Ok(());
+        }
         let geo = f.CreatePathGeometry()?;
         let s = geo.Open()?;
-        s.BeginFigure(v(*first), if thick.is_some() { D2D1_FIGURE_BEGIN_HOLLOW } else { D2D1_FIGURE_BEGIN_FILLED });
+        s.BeginFigure(v(*first), D2D1_FIGURE_BEGIN_FILLED);
         p[1..].iter().for_each(|p| s.AddLine(v(*p)));
-        s.EndFigure(if thick.is_some() { D2D1_FIGURE_END_OPEN } else { D2D1_FIGURE_END_CLOSED });
+        s.EndFigure(D2D1_FIGURE_END_CLOSED);
         s.Close()?;
-        match thick {
-            Some(t) => {
-                let style = f.CreateStrokeStyle(&D2D1_STROKE_STYLE_PROPERTIES1 { startCap: D2D1_CAP_STYLE_ROUND, endCap: D2D1_CAP_STYLE_ROUND, lineJoin: D2D1_LINE_JOIN_ROUND, ..Default::default() }, None)?;
-                g.d2d.DrawGeometry(&geo, g.paint(c, a), t, &style);
-            }
-            None => g.d2d.FillGeometry(&geo, g.paint(c, a), None),
-        }
+        g.d2d.FillGeometry(&geo, g.paint(c, a), None);
     }
     Ok(())
 }
@@ -130,7 +132,7 @@ pub struct Studio {
 impl Studio {
     pub fn new(s: f32) -> Result<Studio> {
         let (w, h) = Size::Large.dips();
-        let px = |v: f32| ((v + 2.0 * MARGIN) * s).ceil() as u32;
+        let px = |v: f32| ((v + SWING + 2.0 * MARGIN) * s).ceil() as u32;
         Ok(Studio { ink: Ink::new(Gfx::new(Target::Offscreen, px(w), px(h))?, s), widths: Default::default() })
     }
     pub fn canvas(&self) -> (i32, i32) {
@@ -159,12 +161,13 @@ impl Studio {
         p.fade(MARGIN * s);
         Ok(p)
     }
-    /// The glass with everything on it, ready for the screen.
-    pub fn finish(&self, p: &Plate, ops: &[Op], size: (f32, f32), k: f32, light: f32, a: f32) -> Result<Vec<u8>> {
+    /// The glass with everything on it, ready for the screen. `ops` were laid out for `size`; the
+    /// widget may be on its way to it and is `now` large.
+    pub fn finish(&self, p: &Plate, ops: &[Op], size: (f32, f32), now: (f32, f32), k: f32, light: f32, a: f32) -> Result<Vec<u8>> {
         let s = self.ink.s;
         let layer = self.ink.g.layer(s, |_| {
-            let v = View::around(k, (size.0 / 2.0, size.1 / 2.0));
-            self.ink.view(View { x: v.x + MARGIN, y: v.y + MARGIN, ..v });
+            let k = k * (now.0 / size.0).min(now.1 / size.1);
+            self.ink.view(View { k, x: MARGIN + (now.0 - size.0 * k) / 2.0, y: MARGIN + (now.1 - size.1 * k) / 2.0 });
             draw(&self.ink, ops, light, a);
         })?;
         let (from, w) = (self.ink.g.w as usize * 4, p.w as usize * 4);

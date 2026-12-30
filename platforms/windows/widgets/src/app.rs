@@ -1,0 +1,1438 @@
+//! The widgets on the desktop: their windows, the mouse, and when they are drawn.
+//!
+//! They lie at the very bottom, just above the desktop. Nothing is gathered or drawn for a widget
+//! that is hidden behind windows, and nothing at all while the display is off.
+use crate::{
+    config::{Config, Edge},
+    defs,
+    draw::{self, Spring},
+    format::{Def, Size, CELL, GAP},
+    layer,
+    layout::Op,
+    paint::{brightness, Plate, Studio, MARGIN, SWING},
+    panel::{Gallery, Key, Menu, Screen},
+    place::{self, Item, R},
+    pointer, sources, wall,
+};
+use serde_json::{json, Map, Value};
+use std::{
+    cell::RefCell,
+    collections::BTreeSet,
+    path::PathBuf,
+    rc::Rc,
+    sync::Mutex,
+    time::{Duration, Instant, SystemTime},
+};
+use windows::{
+    core::*,
+    Win32::{
+        Foundation::*,
+        Globalization::GetUserDefaultLocaleName,
+        Graphics::{Dwm::*, Gdi::*},
+        System::{Com::*, LibraryLoader::*, Power::*, SystemServices::*, Threading::*},
+        UI::{Accessibility::*, Controls::WM_MOUSELEAVE, HiDpi::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
+    },
+};
+
+/// The window that stands for the program: receives messages, `WM_CLOSE` quits.
+pub const INPUT: PCWSTR = w!("UltraWidgets");
+const WIDGET: PCWSTR = w!("UltraWidget");
+const PANEL: PCWSTR = w!("UltraWidgetPanel");
+/// The next one is a look at the load of the computer.
+const DATA: u32 = WM_APP + 1;
+const LOAD: u32 = WM_APP + 2;
+const WALL: u32 = WM_APP + 3;
+/// Timers: the clock, a look at what covers us, a new layout.
+const CLOCK: usize = 1;
+const CHECK: usize = 2;
+const LAYOUT: usize = 3;
+const OPEN: PCWSTR = w!("UltraAccessories.WidgetGallery");
+const SETTINGS: PCWSTR = w!("UltraAccessories.SettingsChanged");
+/// To the bar: open the panel of the clock (0) or of the weather (1).
+const BAR: PCWSTR = w!("UltraAccessories.BarPanel");
+/// To the desktop icons: `widgets.areas.txt` is new.
+const AREAS: PCWSTR = w!("UltraAccessories.WidgetAreas");
+
+pub fn data_dir() -> PathBuf {
+    let d = PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("Ultra Accessories");
+    let _ = std::fs::create_dir_all(&d);
+    d
+}
+pub fn log(s: &str) {
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(data_dir().join("widgets.log")) {
+        let _ = writeln!(f, "{s}");
+    }
+}
+fn message(name: PCWSTR) -> u32 {
+    unsafe { RegisterWindowMessageW(name) }
+}
+/// A reader never sees half of the file.
+fn write(name: &str, text: &str) {
+    let p = data_dir().join(name);
+    let tmp = p.with_extension("widgets.tmp");
+    if let Err(e) = std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, &p)) {
+        log(&format!("{name}: {e}"));
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Mouse {
+    Move,
+    Leave,
+    Down,
+    Up,
+    Right,
+    /// Something else took the mouse away.
+    Lost,
+}
+enum Event {
+    Mouse(isize, Mouse, POINT),
+    Timer(usize),
+    Data,
+    Load,
+    Wall,
+    /// The wallpaper may be another one.
+    Paper,
+    Settings,
+    Colour,
+    Screens,
+    Front,
+    Gallery,
+    Key(u16),
+    /// Our panel lost the focus.
+    Away(isize),
+    Display(bool),
+    Woke,
+    Quit(bool),
+}
+thread_local!(static QUEUE: RefCell<Vec<Event>> = const { RefCell::new(vec![]) });
+/// The desktop is shown and we lie above it, so nobody may push us down.
+static RAISED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+fn raised() -> bool {
+    RAISED.load(std::sync::atomic::Ordering::Relaxed)
+}
+/// Pictures that arrived: which monitor, and the picture.
+static WALLS: Mutex<Vec<(usize, u32, Option<wall::Picture>)>> = Mutex::new(vec![]);
+
+unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    thread_local!(static IDS: [u32; 2] = [OPEN, SETTINGS].map(message));
+    let e = match m {
+        WM_TIMER => Event::Timer(w.0),
+        DATA => Event::Data,
+        LOAD => Event::Load,
+        WALL => Event::Wall,
+        WM_DISPLAYCHANGE => Event::Screens,
+        WM_SETTINGCHANGE if w.0 as u32 == SPI_SETWORKAREA.0 => Event::Screens,
+        WM_SETTINGCHANGE if w.0 as u32 == SPI_SETDESKWALLPAPER.0 => Event::Paper,
+        WM_DWMCOLORIZATIONCOLORCHANGED => Event::Colour,
+        WM_TIMECHANGE => Event::Woke,
+        WM_POWERBROADCAST => match w.0 as u32 {
+            PBT_APMRESUMEAUTOMATIC => Event::Woke,
+            PBT_APMPOWERSTATUSCHANGE => Event::Data,
+            PBT_POWERSETTINGCHANGE => {
+                let s = unsafe { &*(l.0 as *const POWERBROADCAST_SETTING) };
+                Event::Display(s.Data[0] != 0)
+            }
+            _ => return LRESULT(1),
+        },
+        WM_CLOSE => Event::Quit(true),
+        WM_ENDSESSION if w.0 != 0 => Event::Quit(false),
+        _ => match IDS.with(|i| i.iter().position(|i| *i == m)) {
+            Some(0) => Event::Gallery,
+            Some(1) => Event::Settings,
+            _ => return unsafe { DefWindowProcW(h, m, w, l) },
+        },
+    };
+    QUEUE.with_borrow_mut(|q| q.push(e));
+    LRESULT(0)
+}
+/// Widgets and panels.
+unsafe extern "system" fn face(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    let kind = match m {
+        WM_MOUSEMOVE => Mouse::Move,
+        WM_MOUSELEAVE => Mouse::Leave,
+        WM_LBUTTONDOWN => Mouse::Down,
+        WM_LBUTTONUP => Mouse::Up,
+        WM_RBUTTONUP => Mouse::Right,
+        WM_CAPTURECHANGED => Mouse::Lost,
+        WM_SETCURSOR => return pointer::answer(),
+        WM_MOUSEACTIVATE if class(h) == "UltraWidget" => return LRESULT(MA_NOACTIVATE as _),
+        WM_KEYDOWN => {
+            QUEUE.with_borrow_mut(|q| q.push(Event::Key(w.0 as u16)));
+            return LRESULT(0);
+        }
+        WM_ACTIVATE if w.0 & 0xffff == 0 => {
+            QUEUE.with_borrow_mut(|q| q.push(Event::Away(h.0 as isize)));
+            return LRESULT(0);
+        }
+        WM_WINDOWPOSCHANGING if !raised() && class(h) == "UltraWidget" => {
+            let p = unsafe { &mut *(l.0 as *mut WINDOWPOS) };
+            if !p.flags.contains(SWP_NOZORDER) && p.hwndInsertAfter != HWND_TOPMOST {
+                p.hwndInsertAfter = HWND_BOTTOM;
+            }
+            return LRESULT(0);
+        }
+        // Only the program itself decides.
+        WM_CLOSE => return LRESULT(0),
+        _ => return unsafe { DefWindowProcW(h, m, w, l) },
+    };
+    if m == WM_MOUSEMOVE {
+        let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
+        let _ = unsafe { TrackMouseEvent(&mut t) };
+    }
+    // On the screen, because a dragged window moves away under the pointer.
+    let p = unsafe { GetMessagePos() };
+    QUEUE.with_borrow_mut(|q| q.push(Event::Mouse(h.0 as isize, kind, POINT { x: p as i16 as i32, y: (p >> 16) as i16 as i32 })));
+    LRESULT(0)
+}
+extern "system" fn front(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
+    QUEUE.with_borrow_mut(|q| q.push(Event::Front));
+}
+fn class(h: HWND) -> String {
+    let mut b = [0u16; 64];
+    let n = unsafe { GetClassNameW(h, &mut b) }.max(0) as usize;
+    String::from_utf16_lossy(&b[..n])
+}
+fn is_desktop(h: HWND) -> bool {
+    matches!(class(h).as_str(), "Progman" | "WorkerW")
+}
+fn own(h: HWND) -> bool {
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+    pid == unsafe { GetCurrentProcessId() }
+}
+
+/// Windows that hide what is behind them.
+fn covers() -> Vec<[i32; 4]> {
+    extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
+        unsafe {
+            let out = &mut *(l.0 as *mut Vec<[i32; 4]>);
+            let (s, ex) = (GetWindowLongW(h, GWL_STYLE) as u32, GetWindowLongW(h, GWL_EXSTYLE) as u32);
+            // Overlays such as our bar are mostly transparent.
+            let thin = (WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE).0;
+            if s & WS_VISIBLE.0 == 0 || s & WS_MINIMIZE.0 != 0 || ex & thin != 0 || is_desktop(h) {
+                return true.into();
+            }
+            let mut cloaked = 0u32;
+            let _ = DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut cloaked as *mut _ as _, 4);
+            let mut r = RECT::default();
+            if cloaked == 0 && (DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut _ as _, size_of::<RECT>() as u32).is_ok() || GetWindowRect(h, &mut r).is_ok()) {
+                out.push([r.left, r.top, r.right, r.bottom]);
+            }
+        }
+        true.into()
+    }
+    let mut out = vec![];
+    let _ = unsafe { EnumWindows(Some(each), LPARAM(&mut out as *mut _ as _)) };
+    out
+}
+
+struct Monitor {
+    name: String,
+    rect: RECT,
+    s: f32,
+    /// Where widgets may lie, in dips from the corner of the monitor.
+    area: R,
+}
+impl Monitor {
+    fn width(&self) -> f32 {
+        (self.rect.right - self.rect.left) as f32 / self.s
+    }
+    fn screen(&self) -> Screen {
+        Screen { rect: self.rect, s: self.s }
+    }
+}
+fn monitors(dock: Option<(Edge, f32)>) -> Vec<Monitor> {
+    extern "system" fn each(m: HMONITOR, _: HDC, _: *mut RECT, l: LPARAM) -> BOOL {
+        unsafe { (*(l.0 as *mut Vec<HMONITOR>)).push(m) };
+        true.into()
+    }
+    let mut all: Vec<HMONITOR> = vec![];
+    let _ = unsafe { EnumDisplayMonitors(None, None, Some(each), LPARAM(&mut all as *mut _ as _)) };
+    let mut out: Vec<(bool, Monitor)> = all
+        .into_iter()
+        .filter_map(|m| unsafe {
+            let mut i = MONITORINFOEXW::default();
+            i.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+            GetMonitorInfoW(m, &mut i as *mut _ as _).ok().ok()?;
+            let (mut x, mut y) = (96, 96);
+            let _ = GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut x, &mut y);
+            let (r, w, s) = (i.monitorInfo.rcMonitor, i.monitorInfo.rcWork, x as f32 / 96.0);
+            let main = i.monitorInfo.dwFlags & 1 != 0;
+            // What the taskbar, or our own bars, keep for themselves.
+            let mut e = [w.left - r.left, w.top - r.top, r.right - w.right, r.bottom - w.bottom].map(|v| v as f32 / s + GAP);
+            if main {
+                e[1] = e[1].max(40.0 + GAP);
+                if let Some((edge, size)) = dock {
+                    let k = match edge { Edge::Left => 0, Edge::Right => 2, Edge::Bottom => 3 };
+                    e[k] = e[k].max(size + 32.0 + 4.0);
+                }
+            }
+            let (mw, mh) = ((r.right - r.left) as f32 / s, (r.bottom - r.top) as f32 / s);
+            let name = String::from_utf16_lossy(&i.szDevice[..i.szDevice.iter().position(|c| *c == 0).unwrap_or(0)]);
+            Some((main, Monitor { name, rect: r, s, area: [e[0], e[1], mw - e[0] - e[2], mh - e[1] - e[3]] }))
+        })
+        .collect();
+    out.sort_by_key(|m| (!m.0, m.1.rect.left, m.1.rect.top));
+    out.into_iter().map(|m| m.1).collect()
+}
+
+/// Loads for one monitor.
+enum Wall {
+    None,
+    Loading,
+    /// `None`: there is no picture to be had.
+    Ready(Option<Rc<wall::Picture>>, Instant),
+}
+
+struct Widget {
+    item: Item,
+    def: Rc<Def>,
+    hwnd: HWND,
+    mon: usize,
+    /// Left, top, width and height in dips of the monitor.
+    at: [Spring; 4],
+    /// Grows when it appears, shrinks when it goes, and gives way when pressed.
+    show: Spring,
+    press: Spring,
+    /// Share of the way from the look of the old size to the new one.
+    old: Option<(Vec<Op>, (f32, f32))>,
+    blend: f32,
+    ops: Vec<Op>,
+    plate: Plate,
+    /// Place and size in pixels and scale the plate was made for.
+    made: Option<([i32; 4], i32)>,
+    light: f32,
+    dirty: bool,
+    hidden: bool,
+    leaving: bool,
+    /// Its second hand moves.
+    ticks: bool,
+}
+impl Widget {
+    fn target(&self) -> R {
+        self.at.map(|s| s.to)
+    }
+    fn go(&mut self, r: R) {
+        for (s, v) in self.at.iter_mut().zip(r) {
+            s.to = v;
+        }
+    }
+    fn jump(&mut self, r: R) {
+        self.at = r.map(Spring::at);
+    }
+    fn options(&self) -> Value {
+        let mut m: Map<String, Value> = self.def.switches.iter().map(|s| (s.key.clone(), s.on.into())).collect();
+        m.extend(self.item.options.clone());
+        Value::Object(m)
+    }
+    fn uses(&self) -> BTreeSet<String> {
+        self.def.uses(self.item.size)
+    }
+}
+impl Drop for Widget {
+    fn drop(&mut self) {
+        let _ = unsafe { DestroyWindow(self.hwnd) };
+    }
+}
+
+/// A widget held with the mouse.
+struct Hold {
+    id: u64,
+    /// Where the pointer has it, in dips.
+    grip: (f32, f32),
+    from: POINT,
+    moved: bool,
+    /// Pulled out of the gallery just now.
+    fresh: bool,
+}
+
+struct App {
+    input: HWND,
+    prefix: Vec<String>,
+    cfg: Config,
+    sk: bool,
+    still: bool,
+    defs: Vec<Rc<Def>>,
+    src: sources::Sources,
+    monitors: Vec<Monitor>,
+    walls: Vec<Wall>,
+    /// Counts the changes of the wallpaper, so that an old picture is not taken for a new one.
+    paper: u32,
+    paper_at: Option<SystemTime>,
+    studios: Vec<Studio>,
+    widgets: Vec<Widget>,
+    /// Of widgets this version does not know; they stay in the file.
+    strange: Vec<Item>,
+    hold: Option<Hold>,
+    gallery: Option<Gallery>,
+    menu: Option<Menu>,
+    last: Instant,
+    minute: u16,
+    lit: bool,
+    areas: String,
+    quit: Option<Instant>,
+}
+
+fn language(lang: &str) -> bool {
+    let mut b = [0u16; 85];
+    unsafe { GetUserDefaultLocaleName(&mut b) };
+    match lang {
+        "sk" => true,
+        "en" => false,
+        _ => b[0] == b's' as u16 && b[1] == b'k' as u16,
+    }
+}
+fn read_config() -> Config {
+    Config::parse(&std::fs::read_to_string(data_dir().join("island.cfg")).unwrap_or_default())
+}
+
+impl App {
+    fn timer(&self, id: usize, ms: u32) {
+        unsafe { SetTimer(Some(self.input), id, ms.max(10), None) };
+    }
+    fn setup(&mut self) {
+        self.sk = language(&self.cfg.lang);
+        self.defs = defs::all(self.sk).into_iter().filter(|d| d.id != "battery" || sources::has_battery()).map(Rc::new).collect();
+        self.src.setup(self.sk, self.cfg.place);
+        let mut anim = BOOL(1);
+        let _ = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut anim as *mut _ as _), Default::default()) };
+        self.still = !anim.as_bool();
+        if let Some(c) = crate::accent::read() {
+            draw::set_accent(c);
+        }
+    }
+
+    // --- which there are
+
+    fn load(&mut self) {
+        let items = match std::fs::read_to_string(data_dir().join("widgets.json")) {
+            Ok(s) => place::load(&s).unwrap_or_else(|| {
+                log("widgets.json is damaged and was put aside");
+                let _ = std::fs::rename(data_dir().join("widgets.json"), data_dir().join("widgets.damaged.json"));
+                vec![]
+            }),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => self.starters(),
+            Err(e) => {
+                log(&format!("widgets.json: {e}"));
+                vec![]
+            }
+        };
+        for i in items {
+            match self.defs.iter().find(|d| d.id == i.widget && d.node(i.size).is_some()).cloned() {
+                Some(d) => self.add(i, d),
+                None => self.strange.push(i),
+            }
+        }
+        self.arrange(true);
+    }
+    /// The first time: a few in the upper right corner.
+    fn starters(&self) -> Vec<Item> {
+        let Some(m) = self.monitors.first() else { return vec![] };
+        let icons = self.icons(0);
+        // Weather above, clock and load beside each other, the calendar below.
+        let right = m.area[0] + m.area[2];
+        let step = CELL + GAP;
+        let list = [("weather", Size::Medium, 0.0, 0.0), ("clock", Size::Small, step, step), ("system", Size::Small, 0.0, step), ("calendar", Size::Medium, 0.0, 2.0 * step)];
+        let mut places: Vec<R> = list.iter().map(|(_, s, x, y)| [right - x - s.dips().0, m.area[1] + y, s.dips().0, s.dips().1]).collect();
+        let fits = places.iter().all(|r| place::inside(*r, m.area) == *r && !icons.iter().any(|i| place::meets(*r, *i, 0.0)));
+        if !fits {
+            places.clear();
+            for l in &list {
+                places.push(place::free(l.1.dips(), m.area, &places, &icons));
+            }
+        }
+        let item = |((w, size, ..), r): (&(&str, Size, f32, f32), R)| {
+            let mut i = Item { id: 0, widget: w.to_string(), size: *size, monitor: m.name.clone(), right: true, x: 0.0, y: 0.0, options: Map::new() };
+            i.set(r, m.width());
+            i
+        };
+        list.iter().zip(places).map(item).zip(1..).map(|(i, id)| Item { id, ..i }).collect()
+    }
+    fn save(&self) {
+        let all: Vec<_> = self.widgets.iter().filter(|w| !w.leaving).map(|w| w.item.clone()).chain(self.strange.iter().cloned()).collect();
+        write("widgets.json", &place::save(&all));
+    }
+    fn add(&mut self, item: Item, def: Rc<Def>) {
+        let ex = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+        let made = unsafe { GetModuleHandleW(None).and_then(|i| CreateWindowExW(ex, WIDGET, &HSTRING::from(&def.name), WS_POPUP, 0, 0, 1, 1, None, None, Some(i.into()), None)) };
+        let hwnd = match made {
+            Ok(h) => h,
+            Err(e) => return log(&format!("window: {:?}", e.code())),
+        };
+        let mut show = Spring::at(0.0);
+        show.to = 1.0;
+        self.widgets.push(Widget {
+            item, def, hwnd, mon: 0, at: [Spring::at(0.0); 4], show, press: Spring::at(0.0), old: None, blend: 1.0, ops: vec![],
+            plate: Plate::default(), made: None, light: 0.0, dirty: true, hidden: false, leaving: false, ticks: false,
+        });
+    }
+    fn find(&self, id: u64) -> Option<usize> {
+        self.widgets.iter().position(|w| w.item.id == id && !w.leaving)
+    }
+    fn next_id(&self) -> u64 {
+        self.widgets.iter().map(|w| w.item.id).chain(self.strange.iter().map(|i| i.id)).max().unwrap_or(0) + 1
+    }
+    fn others(&self, mon: usize, id: u64) -> Vec<R> {
+        self.widgets.iter().filter(|w| w.mon == mon && w.item.id != id && !w.leaving).map(|w| w.target()).collect()
+    }
+    /// The icons on the desktop as our part for them noted them, in dips of a monitor.
+    fn icons(&self, mon: usize) -> Vec<R> {
+        let (w, h) = unsafe { (GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN)) };
+        let (l, t) = unsafe { (GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN)) };
+        let s = std::fs::read_to_string(data_dir().join(format!("desktop.ours.{w}x{h}.txt"))).unwrap_or_default();
+        let m = &self.monitors[mon];
+        let at = |l: &str| {
+            let mut p = l.splitn(3, '\t');
+            Some((p.next()?.parse::<i32>().ok()?, p.next()?.parse::<i32>().ok()?))
+        };
+        s.lines().filter_map(at).map(|(x, y)| [(x + l - m.rect.left) as f32 / m.s - 14.0, (y + t - m.rect.top) as f32 / m.s, 76.0, 90.0]).collect()
+    }
+
+    /// Gives every widget its place. With `jump` they are there at once.
+    fn arrange(&mut self, jump: bool) {
+        if self.monitors.is_empty() {
+            return;
+        }
+        let mut taken: Vec<(usize, R)> = vec![];
+        for w in self.widgets.iter_mut().filter(|w| !w.leaving) {
+            let mon = self.monitors.iter().position(|m| m.name == w.item.monitor).unwrap_or(0);
+            let m = &self.monitors[mon];
+            let near: Vec<_> = taken.iter().filter(|t| t.0 == mon).map(|t| t.1).collect();
+            // On a smaller screen they would come to lie over each other.
+            let r = place::nearest(w.item.rect(m.width(), m.area), m.area, &near);
+            taken.push((mon, r));
+            if jump || w.mon != mon {
+                w.jump(r);
+                w.made = None;
+            } else {
+                w.go(r);
+            }
+            w.mon = mon;
+            w.dirty = true;
+        }
+        self.tell();
+    }
+    /// Tells the icons which places are ours.
+    fn tell(&mut self) {
+        let list: String = self.widgets.iter().filter(|w| !w.leaving).map(|w| {
+            let (m, r) = (&self.monitors[w.mon], w.target());
+            let p = |o: i32, v: f32| o + (v * m.s).round() as i32;
+            format!("{}\t{}\t{}\t{}\n", p(m.rect.left, r[0]), p(m.rect.top, r[1]), p(m.rect.left, r[0] + r[2]), p(m.rect.top, r[1] + r[3]))
+        }).collect();
+        if list != self.areas {
+            write("widgets.areas.txt", &list);
+            self.areas = list;
+            if let Ok(h) = unsafe { FindWindowW(w!("UltraDesktopInput"), None) } {
+                let _ = unsafe { PostMessageW(Some(h), message(AREAS), WPARAM(0), LPARAM(0)) };
+            }
+        }
+    }
+
+    // --- the picture behind
+
+    /// The wallpaper of a monitor; asks for it when it is not there yet.
+    fn wall(&mut self, mon: usize) -> Option<Option<Rc<wall::Picture>>> {
+        if !self.cfg.glass {
+            return Some(None);
+        }
+        match &mut self.walls[mon] {
+            Wall::Ready(p, used) => {
+                *used = Instant::now();
+                Some(p.clone())
+            }
+            Wall::Loading => None,
+            w => {
+                *w = Wall::Loading;
+                let (r, h, n) = (self.monitors[mon].rect, self.input.0 as isize, self.paper);
+                std::thread::spawn(move || {
+                    let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+                    let p = wall::load(r).map_err(|e| log(&format!("wallpaper: {:?}", e.code()))).ok();
+                    WALLS.lock().unwrap().push((mon, n, p));
+                    let _ = unsafe { PostMessageW(Some(HWND(h as _)), WALL, WPARAM(0), LPARAM(0)) };
+                });
+                None
+            }
+        }
+    }
+    fn new_paper(&mut self) {
+        self.paper += 1;
+        self.paper_at = wall::stamp();
+        self.walls = self.monitors.iter().map(|_| Wall::None).collect();
+        for w in &mut self.widgets {
+            w.made = None;
+            w.dirty = true;
+        }
+    }
+    /// Lets go of pictures that nobody needed for a while.
+    fn drop_walls(&mut self) {
+        for w in &mut self.walls {
+            if matches!(w, Wall::Ready(_, t) if t.elapsed() > Duration::from_secs(8)) {
+                *w = Wall::None;
+            }
+        }
+    }
+
+    // --- drawing
+
+    fn studio(&mut self, s: f32) -> Result<usize> {
+        if let Some(n) = self.studios.iter().position(|t| t.ink.s == s) {
+            return Ok(n);
+        }
+        self.studios.push(Studio::new(s)?);
+        Ok(self.studios.len() - 1)
+    }
+    /// Lays out again what `which` picks, and draws what looks different then.
+    fn refresh(&mut self, which: impl Fn(&Widget) -> bool) {
+        let mut needs = BTreeSet::new();
+        let sees = |w: &Widget| !w.hidden && !w.leaving;
+        self.widgets.iter().filter(|w| sees(w)).for_each(|w| needs.extend(w.uses()));
+        if !self.lit {
+            needs.clear();
+        }
+        self.src.want(&needs);
+        if !self.lit {
+            return;
+        }
+        let list: Vec<usize> = (0..self.widgets.len()).filter(|n| sees(&self.widgets[*n]) && which(&self.widgets[*n])).collect();
+        let used: BTreeSet<String> = list.iter().flat_map(|n| self.widgets[*n].uses()).collect();
+        let data = self.src.data(&used);
+        for n in list {
+            let s = self.monitors[self.widgets[n].mon].s;
+            let Ok(t) = self.studio(s).map_err(|e| log(&format!("drawing: {:?}", e.code()))) else { return };
+            let (w, t) = (&mut self.widgets[n], &self.studios[t]);
+            let options = w.options();
+            let ops = t.ops(&w.def, w.item.size, (&data, &options), self.sk);
+            if w.ops.is_empty() || w.dirty {
+                // The same clock a second later: does it look any different?
+                let at = |s: i64| t.ops(&w.def, w.item.size, (&json!({"clock": {"now": 36_500 + s, "hour": 10, "minute": 8, "second": 20 + s}}), &options), self.sk);
+                w.ticks = w.def.uses(w.item.size).contains("clock") && at(0) != at(1);
+            }
+            if ops != w.ops {
+                (w.ops, w.dirty) = (ops, true);
+            }
+        }
+        for n in 0..self.widgets.len() {
+            if self.widgets[n].dirty && !self.widgets[n].hidden {
+                self.paint(n);
+            }
+        }
+        self.clock();
+    }
+    /// False while the picture behind it is not there yet.
+    fn paint(&mut self, n: usize) -> bool {
+        let m = &self.monitors[self.widgets[n].mon];
+        let (s, mon, glass) = (m.s, self.widgets[n].mon, self.cfg.glass);
+        let w = &self.widgets[n];
+        let [x, y, bw, bh] = w.at.map(|v| v.x);
+        let most = Size::Large.dips().0 + SWING;
+        let (bw, bh) = (bw.clamp(40.0, most), bh.clamp(40.0, most));
+        let k = (0.8 + 0.2 * w.show.x) * (1.0 - 0.035 * w.press.x);
+        let (px, py) = (m.rect.left + ((x - MARGIN) * s).round() as i32, m.rect.top + ((y - MARGIN) * s).round() as i32);
+        let now = ([px, py, (bw * s).round() as i32, (bh * s).round() as i32], (k * 1000.0).round() as i32);
+        let Ok(t) = self.studio(s).map_err(|e| log(&format!("drawing: {:?}", e.code()))) else { return true };
+        if self.widgets[n].made != Some(now) {
+            match self.wall(mon) {
+                Some(p) => {
+                    let (t, w) = (&mut self.studios[t], &mut self.widgets[n]);
+                    let (cw, ch) = t.canvas();
+                    let px = p.map(|p| p.cut(px, py, cw, ch));
+                    w.light = px.as_ref().map_or(0.0, |p| brightness(p, cw as usize, ((bw + 2.0 * MARGIN) * s) as usize, ((bh + 2.0 * MARGIN) * s) as usize, w.light));
+                    match t.plate(px.as_deref(), (bw, bh), k, glass, w.light) {
+                        Ok(p) => (w.plate, w.made) = (p, Some(now)),
+                        Err(e) => {
+                            log(&format!("glass: {:?}", e.code()));
+                            // The graphics card was reset; the next time everything is made anew.
+                            self.studios.clear();
+                            return true;
+                        }
+                    }
+                }
+                // Until then it takes its old glass along, if that fits.
+                None if !self.widgets[n].made.is_some_and(|m| m.0[2..] == now.0[2..] && m.1 == now.1) => return false,
+                None => {}
+            }
+        }
+        let (t, w) = (&self.studios[t], &mut self.widgets[n]);
+        // The old look goes before the new one comes.
+        let (ops, size, a) = match &w.old {
+            Some((o, z)) if w.blend < 0.4 => (o, *z, 1.0 - w.blend / 0.4),
+            _ => (&w.ops, w.item.size.dips(), ((w.blend - 0.4) / 0.6).clamp(0.0, 1.0)),
+        };
+        match t.finish(&w.plate, ops, size, (bw, bh), k, w.light, a) {
+            Ok(px) => layer::push(w.hwnd, (now.0[0], now.0[1]), (w.plate.w, w.plate.h), &px, (w.show.x * 1.3).clamp(0.0, 1.0)),
+            Err(e) => {
+                log(&format!("contents: {:?}", e.code()));
+                self.studios.clear();
+                return true;
+            }
+        }
+        w.dirty = false;
+        if !unsafe { IsWindowVisible(w.hwnd) }.as_bool() {
+            unsafe {
+                let _ = SetWindowPos(w.hwnd, Some(if raised() { HWND_TOPMOST } else { HWND_BOTTOM }), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            }
+        }
+        true
+    }
+
+    /// One step of everything that moves; false once all is at rest.
+    fn step(&mut self) -> bool {
+        let dt = self.last.elapsed().as_secs_f32().min(0.04);
+        self.last = Instant::now();
+        let still = self.still;
+        let mut busy = false;
+        let held = self.hold.as_ref().filter(|h| h.moved).map(|h| h.id);
+        for n in 0..self.widgets.len() {
+            let w = &mut self.widgets[n];
+            let hold = held == Some(w.item.id);
+            let mut moving = false;
+            if still {
+                for v in w.at.iter_mut().chain([&mut w.show, &mut w.press]) {
+                    moving |= v.x != v.to;
+                    *v = Spring::at(v.to);
+                }
+                moving |= w.blend < 1.0;
+                w.blend = 1.0;
+            } else {
+                // In the hand it follows at once, on its own it swings to its place.
+                let (k, d) = if hold { (2400.0, 80.0) } else { (260.0, 25.0) };
+                for v in &mut w.at {
+                    moving |= v.step(dt, k, d, 0.05);
+                }
+                moving |= w.show.step(dt, 300.0, 24.0, 0.002);
+                moving |= w.press.step(dt, 520.0, 26.0, 0.002);
+                if w.blend < 1.0 {
+                    w.blend = (w.blend + dt / 0.36).min(1.0);
+                    moving = true;
+                }
+            }
+            if w.blend >= 1.0 {
+                w.old = None;
+            }
+            // Where it cannot be seen it need not be drawn on its way.
+            if moving && !w.hidden {
+                w.dirty = true;
+            }
+            busy |= moving;
+            if w.dirty && !w.hidden && !w.ops.is_empty() {
+                self.paint(n);
+            }
+        }
+        self.widgets.retain(|w| !w.leaving || w.show.x > 0.02 && !w.hidden);
+        if let Some(g) = &mut self.gallery {
+            if g.step(dt, still) {
+                busy = true;
+                let _ = g.draw().map_err(|e| log(&format!("gallery: {:?}", e.code())));
+            }
+            if g.sheet.gone() {
+                hide(g.sheet.pane.hwnd);
+                self.gallery = None;
+            }
+        }
+        if let Some(m) = &mut self.menu {
+            if m.step(dt, still) {
+                busy = true;
+                let _ = m.draw().map_err(|e| log(&format!("menu: {:?}", e.code())));
+            }
+            if m.sheet.gone() {
+                hide(m.sheet.pane.hwnd);
+                self.menu = None;
+            }
+        }
+        busy
+    }
+
+    // --- when to look
+
+    fn clock(&self) {
+        let seconds = self.lit && self.widgets.iter().any(|w| w.ticks && !w.hidden && !w.leaving);
+        // A little late, so that the new second has surely begun.
+        self.timer(CLOCK, sources::next(!seconds) + 15);
+    }
+    fn tick(&mut self) {
+        self.check();
+        let m = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() }.wMinute;
+        if self.minute == m {
+            return self.refresh(|w| w.ticks);
+        }
+        self.minute = m;
+        // A slide show changes the picture without telling anybody.
+        if self.cfg.glass && wall::stamp() != self.paper_at {
+            self.new_paper();
+        }
+        self.drop_walls();
+        self.refresh(|_| true);
+    }
+    /// Which widgets are in sight, and whether the desktop has been brought to the front.
+    fn check(&mut self) {
+        let f = unsafe { GetForegroundWindow() };
+        if is_desktop(f) {
+            // From the top: do we come before the desktop?
+            let mut h = unsafe { GetTopWindow(None) }.ok();
+            let mut above = false;
+            while let Some(x) = h.filter(|x| *x != f) {
+                above |= self.widgets.iter().any(|w| w.hwnd == x);
+                h = unsafe { GetWindow(x, GW_HWNDNEXT) }.ok();
+            }
+            if !above && !raised() && h.is_some() {
+                self.raise(true);
+            }
+        } else if raised() && !f.is_invalid() && !own(f) {
+            self.raise(false);
+        }
+        let by = if raised() { vec![] } else { covers() };
+        let mut shown = false;
+        for w in &mut self.widgets {
+            let (m, r) = (&self.monitors[w.mon], w.target());
+            let p = |o: i32, v: f32| o + (v * m.s) as i32;
+            let r = [p(m.rect.left, r[0]), p(m.rect.top, r[1]), p(m.rect.left, r[0] + r[2]), p(m.rect.top, r[1] + r[3])];
+            let hidden = place::covered(r, &by);
+            shown |= w.hidden && !hidden;
+            w.hidden = hidden;
+        }
+        if shown {
+            self.refresh(|_| true);
+        }
+    }
+    fn raise(&mut self, on: bool) {
+        RAISED.store(on, std::sync::atomic::Ordering::Relaxed);
+        for w in &self.widgets {
+            let _ = unsafe { SetWindowPos(w.hwnd, Some(if on { HWND_TOPMOST } else { HWND_BOTTOM }), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
+        }
+    }
+
+    // --- mouse
+
+    fn monitor_at(&self, p: POINT) -> usize {
+        self.monitors.iter().position(|m| p.x >= m.rect.left && p.x < m.rect.right && p.y >= m.rect.top && p.y < m.rect.bottom).unwrap_or(0)
+    }
+    fn drag(&mut self, p: POINT) {
+        let Some(h) = &mut self.hold else { return };
+        let mon = self.monitors.iter().position(|m| p.x >= m.rect.left && p.x < m.rect.right && p.y >= m.rect.top && p.y < m.rect.bottom).unwrap_or(0);
+        let m = &self.monitors[mon];
+        if !h.moved && ((p.x - h.from.x).abs().max((p.y - h.from.y).abs()) as f32) < 5.0 * m.s {
+            return;
+        }
+        let first = !std::mem::replace(&mut h.moved, true);
+        let (id, grip) = (h.id, h.grip);
+        let Some(n) = self.find(id) else { return };
+        if first {
+            // The others go below it.
+            for w in self.widgets.iter().filter(|w| w.item.id != id && !raised()) {
+                let _ = unsafe { SetWindowPos(w.hwnd, Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
+            }
+        }
+        let (w, h) = self.widgets[n].item.size.dips();
+        let r = [(p.x - m.rect.left) as f32 / m.s - grip.0, (p.y - m.rect.top) as f32 / m.s - grip.1, w, h];
+        let r = place::snap(r, m.area, &self.others(mon, id));
+        let w = &mut self.widgets[n];
+        if w.mon != mon {
+            w.mon = mon;
+            w.made = None;
+            w.jump(r);
+            w.dirty = true;
+        }
+        w.press.to = 0.0;
+        w.go(r);
+        self.wall(mon);
+    }
+    fn drop(&mut self) {
+        let Some(h) = self.hold.take() else { return };
+        let Some(n) = self.find(h.id) else { return };
+        self.widgets[n].press.to = 0.0;
+        if !h.moved {
+            return;
+        }
+        let mon = self.widgets[n].mon;
+        let others = self.others(mon, h.id);
+        let (m, w) = (&self.monitors[mon], &mut self.widgets[n]);
+        let r = place::nearest(w.target(), m.area, &others);
+        w.go(r);
+        w.item.set(r, m.width());
+        w.item.monitor = m.name.clone();
+        if h.fresh && !raised() {
+            // It was above the gallery on its way.
+            let _ = unsafe { SetWindowPos(w.hwnd, Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
+        }
+        self.save();
+        self.tell();
+    }
+    fn mouse(&mut self, h: isize, k: Mouse, p: POINT) {
+        let hwnd = HWND(h as _);
+        // A widget pulled out of the gallery is in the hand of the gallery's window.
+        if self.hold.is_some() {
+            match k {
+                Mouse::Move => return self.drag(p),
+                Mouse::Up | Mouse::Lost => {
+                    let _ = unsafe { ReleaseCapture() };
+                    let click = self.hold.as_ref().filter(|h| !h.moved && k == Mouse::Up).map(|h| h.id);
+                    self.drop();
+                    if let Some(n) = click.and_then(|id| self.find(id)) {
+                        self.widgets[n].press.x = self.widgets[n].press.x.max(0.7);
+                        self.click(n);
+                    }
+                    return;
+                }
+                _ => {}
+            }
+        }
+        if self.gallery.as_ref().is_some_and(|g| g.sheet.pane.hwnd == hwnd) {
+            return self.gallery_mouse(k, p);
+        }
+        if self.menu.as_ref().is_some_and(|m| m.sheet.pane.hwnd == hwnd) {
+            return self.menu_mouse(k, p);
+        }
+        let Some(n) = self.widgets.iter().position(|w| w.hwnd == hwnd && !w.leaving) else { return };
+        let m = &self.monitors[self.widgets[n].mon];
+        let (r, s) = (self.widgets[n].target(), m.s);
+        let at = ((p.x - m.rect.left) as f32 / s - r[0], (p.y - m.rect.top) as f32 / s - r[1]);
+        // Around it is only its shadow.
+        let on = at.0 >= 0.0 && at.1 >= 0.0 && at.0 < r[2] && at.1 < r[3];
+        match k {
+            Mouse::Move => pointer::shape(if on { IDC_HAND } else { IDC_ARROW }),
+            Mouse::Down if on => {
+                let mon = self.widgets[n].mon;
+                self.widgets[n].press.to = 1.0;
+                self.hold = Some(Hold { id: self.widgets[n].item.id, grip: at, from: p, moved: false, fresh: false });
+                unsafe { SetCapture(hwnd) };
+                self.wall(mon);
+            }
+            Mouse::Right if on => self.open_menu(n, p),
+            _ => {}
+        }
+    }
+    fn click(&mut self, n: usize) {
+        let Some(action) = self.widgets[n].def.click.clone() else { return };
+        let bar = |what: usize| unsafe {
+            let h = FindWindowW(w!("UltraBarInput"), None).ok()?;
+            let mut pid = 0;
+            GetWindowThreadProcessId(h, Some(&mut pid));
+            let _ = AllowSetForegroundWindow(pid);
+            PostMessageW(Some(h), message(BAR), WPARAM(what), LPARAM(0)).ok()
+        };
+        let open = |what: &str| {
+            let what = HSTRING::from(what);
+            // It may take a moment.
+            std::thread::spawn(move || unsafe {
+                let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+                ShellExecuteW(None, None, &what, None, None, SW_SHOWNORMAL);
+            });
+        };
+        match action.as_str() {
+            "clock" => {
+                if bar(0).is_none() {
+                    open("ms-clock:");
+                }
+            }
+            // The widget says that it does not know where we are, and here that can be changed.
+            "weather" if self.src.lost() => open("ms-settings:privacy-location"),
+            "weather" => {
+                if bar(1).is_none() {
+                    open("https://www.yr.no");
+                }
+            }
+            "tasks" => open("taskmgr.exe"),
+            "network" => open("ms-settings:network-status"),
+            "power" => open("ms-settings:powersleep"),
+            "files" => {
+                let whole = self.prefix.first().is_some_and(|p| p == "--widgets");
+                let ours = || std::process::Command::new(std::env::current_exe()?).arg("--files").spawn();
+                if !(whole && self.cfg.files && ours().is_ok()) {
+                    open("shell:MyComputerFolder");
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // --- panels
+
+    fn panel(&self) -> Result<HWND> {
+        unsafe { CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST, PANEL, w!("Widgety"), WS_POPUP, 0, 0, 1, 1, None, None, Some(GetModuleHandleW(None)?.into()), None) }
+    }
+    fn open_gallery(&mut self) {
+        if let Some(g) = self.gallery.as_ref().filter(|g| !g.sheet.closing()) {
+            let _ = unsafe { SetForegroundWindow(g.sheet.pane.hwnd) };
+            return;
+        }
+        if let Some(g) = self.gallery.take() {
+            hide(g.sheet.pane.hwnd);
+        }
+        if let Some(m) = &mut self.menu {
+            m.sheet.close();
+        }
+        let mut p = POINT::default();
+        let _ = unsafe { GetCursorPos(&mut p) };
+        let mon = self.monitor_at(p);
+        self.wall(mon);
+        let made = self.panel().and_then(|h| Gallery::new(h, &self.monitors[mon].screen(), self.defs.clone(), self.cfg.glass, self.sk).inspect_err(|_| hide(h)));
+        match made {
+            Ok(g) => {
+                show(g.sheet.pane.hwnd);
+                self.gallery = Some(g);
+            }
+            Err(e) => log(&format!("gallery: {:?}", e.code())),
+        }
+    }
+    fn gallery_mouse(&mut self, k: Mouse, p: POINT) {
+        let Some(g) = &mut self.gallery else { return };
+        match k {
+            Mouse::Move => {
+                // Pulled away from its place: it goes along as a real widget.
+                if let Some(Key::Size(s)) = g.sheet.down.filter(|d| g.sheet.hot == Some(*d) || g.sheet.hot.is_none()) {
+                    if self.hold.is_none() {
+                        let from = g.pressed;
+                        if (p.x - from.x).abs().max((p.y - from.y).abs()) as f32 > 6.0 * g.sheet.pane.s {
+                            let (grip, def) = (g.grip(s, from), g.def().clone());
+                            g.sheet.down = None;
+                            g.sheet.release();
+                            let size = s.dips();
+                            return self.pull(def, s, (grip.0 * size.0, grip.1 * size.1), p);
+                        }
+                    }
+                }
+                g.over(p);
+                pointer::shape(if g.sheet.hot.is_some() { IDC_HAND } else { IDC_ARROW });
+            }
+            Mouse::Leave => g.sheet.hot = None,
+            Mouse::Down => {
+                g.over(p);
+                g.pressed = p;
+                if g.sheet.press().is_some() {
+                    unsafe { SetCapture(g.sheet.pane.hwnd) };
+                }
+            }
+            Mouse::Up => {
+                g.over(p);
+                let key = g.sheet.release();
+                let _ = unsafe { ReleaseCapture() };
+                match key {
+                    Some(Key::Close) => g.sheet.close(),
+                    Some(Key::Pick(n)) => g.pick(n),
+                    Some(Key::Size(s)) => {
+                        let def = g.def().clone();
+                        let hwnd = g.sheet.pane.hwnd;
+                        let mut r = RECT::default();
+                        let _ = unsafe { GetWindowRect(hwnd, &mut r) };
+                        self.put(def, s, self.monitor_at(POINT { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 }));
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+    fn new_item(&self, d: &Def, size: Size, mon: usize) -> Item {
+        Item { id: self.next_id(), widget: d.id.clone(), size, monitor: self.monitors[mon].name.clone(), right: false, x: 0.0, y: 0.0, options: Map::new() }
+    }
+    /// Adds one at the first free place.
+    fn put(&mut self, d: Rc<Def>, size: Size, mon: usize) {
+        let mut i = self.new_item(&d, size, mon);
+        let m = &self.monitors[mon];
+        let r = place::free(size.dips(), m.area, &self.others(mon, i.id), &self.icons(mon));
+        i.set(r, m.width());
+        self.add(i, d);
+        self.settle(mon, r);
+        self.save();
+        self.tell();
+    }
+    fn settle(&mut self, mon: usize, r: R) {
+        if let Some(w) = self.widgets.last_mut() {
+            w.mon = mon;
+            w.jump(r);
+        }
+        self.check();
+        self.refresh(|_| true);
+    }
+    /// One that hangs on the pointer already.
+    fn pull(&mut self, d: Rc<Def>, size: Size, grip: (f32, f32), p: POINT) {
+        let mon = self.monitor_at(p);
+        let i = self.new_item(&d, size, mon);
+        let id = i.id;
+        let (m, (w, h)) = (&self.monitors[mon], size.dips());
+        let r = [(p.x - m.rect.left) as f32 / m.s - grip.0, (p.y - m.rect.top) as f32 / m.s - grip.1, w, h];
+        self.add(i, d);
+        let before = self.widgets.len();
+        self.settle(mon, r);
+        if let Some(w) = self.widgets.get_mut(before - 1) {
+            w.hidden = false;
+            w.show.x = 0.4;
+            let _ = unsafe { SetWindowPos(w.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
+        }
+        self.hold = Some(Hold { id, grip, from: p, moved: true, fresh: true });
+        self.drag(p);
+        self.refresh(|w| w.item.id == id);
+    }
+
+    fn open_menu(&mut self, n: usize, p: POINT) {
+        if let Some(m) = self.menu.take() {
+            hide(m.sheet.pane.hwnd);
+        }
+        let (mon, w) = (self.widgets[n].mon, &self.widgets[n]);
+        let made = self.panel().and_then(|h| Menu::new(h, &self.monitors[mon].screen(), p, &w.item, w.def.clone(), self.cfg.glass, self.sk).inspect_err(|_| hide(h)));
+        match made {
+            Ok(m) => {
+                show(m.sheet.pane.hwnd);
+                self.menu = Some(m);
+            }
+            Err(e) => log(&format!("menu: {:?}", e.code())),
+        }
+        // Another size will need it.
+        self.wall(mon);
+    }
+    fn menu_mouse(&mut self, k: Mouse, p: POINT) {
+        let Some(m) = &mut self.menu else { return };
+        match k {
+            Mouse::Move => {
+                m.over(p);
+                pointer::shape(if m.sheet.hot.is_some() { IDC_HAND } else { IDC_ARROW });
+            }
+            Mouse::Leave => m.sheet.hot = None,
+            Mouse::Down => {
+                m.over(p);
+                m.sheet.press();
+            }
+            Mouse::Up => {
+                m.over(p);
+                let (id, key) = (m.id, m.sheet.release());
+                let Some(n) = self.widgets.iter().position(|w| w.item.id == id && !w.leaving) else { return m.sheet.close() };
+                match key {
+                    Some(Key::Size(s)) => {
+                        m.size = s;
+                        m.sheet.close();
+                        self.resize(n, s);
+                    }
+                    Some(Key::Switch(i)) => {
+                        m.on[i] = !m.on[i];
+                        if let Some(k) = m.key(i) {
+                            self.widgets[n].item.options.insert(k.into(), m.on[i].into());
+                            self.widgets[n].dirty = true;
+                            self.save();
+                            self.refresh(|w| w.item.id == id);
+                        }
+                    }
+                    Some(Key::Gallery) => self.open_gallery(),
+                    Some(Key::Remove) => {
+                        m.sheet.close();
+                        self.remove(n);
+                        self.save();
+                        self.tell();
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+    fn remove(&mut self, n: usize) {
+        let w = &mut self.widgets[n];
+        w.leaving = true;
+        w.show.aim(0.0, 3.0);
+    }
+    fn resize(&mut self, n: usize, size: Size) {
+        let w = &self.widgets[n];
+        if w.item.size == size {
+            return;
+        }
+        let (mon, id, from) = (w.mon, w.item.id, w.target());
+        let (nw, nh) = size.dips();
+        // The side nearer to the edge of the screen stays where it is.
+        let x = if w.item.right { from[0] + from[2] - nw } else { from[0] };
+        let others = self.others(mon, id);
+        let (m, w) = (&self.monitors[mon], &mut self.widgets[n]);
+        let r = place::nearest([x, from[1], nw, nh], m.area, &others);
+        w.old = Some((std::mem::take(&mut w.ops), w.item.size.dips()));
+        w.blend = 0.0;
+        w.item.size = size;
+        w.go(r);
+        w.item.set(r, m.width());
+        w.dirty = true;
+        self.save();
+        self.tell();
+        self.refresh(|w| w.item.id == id);
+    }
+
+    fn event(&mut self, e: Event) {
+        match e {
+            Event::Mouse(h, k, p) => self.mouse(h, k, p),
+            Event::Timer(CLOCK) => self.tick(),
+            Event::Timer(CHECK) => {
+                let _ = unsafe { KillTimer(Some(self.input), CHECK) };
+                self.check();
+            }
+            Event::Timer(LAYOUT) => {
+                let _ = unsafe { KillTimer(Some(self.input), LAYOUT) };
+                self.monitors = monitors(self.cfg.dock);
+                self.studios.clear();
+                self.new_paper();
+                self.arrange(false);
+                self.check();
+                self.refresh(|_| true);
+            }
+            Event::Data => self.refresh(|_| true),
+            Event::Load => {
+                self.src.sampled();
+                self.check();
+                self.refresh(|w| w.uses().contains("system"));
+            }
+            Event::Wall => {
+                for (mon, n, p) in WALLS.lock().unwrap().drain(..) {
+                    if n == self.paper && mon < self.walls.len() {
+                        self.walls[mon] = Wall::Ready(p.map(Rc::new), Instant::now());
+                    }
+                }
+                self.last = Instant::now();
+            }
+            Event::Paper => {
+                self.new_paper();
+                self.refresh(|_| true);
+            }
+            Event::Settings => {
+                let new = read_config();
+                if !new.on {
+                    QUEUE.with_borrow_mut(|q| q.push(Event::Quit(true)));
+                    return;
+                }
+                let old = std::mem::replace(&mut self.cfg, new);
+                if old != self.cfg {
+                    self.setup();
+                    for w in &mut self.widgets {
+                        if let Some(d) = self.defs.iter().find(|d| d.id == w.item.widget) {
+                            w.def = d.clone();
+                        }
+                        w.made = None;
+                        w.dirty = true;
+                    }
+                    menu_entry(&self.prefix, self.sk);
+                    if old.dock != self.cfg.dock {
+                        self.timer(LAYOUT, 400);
+                    }
+                    self.refresh(|_| true);
+                }
+            }
+            Event::Colour => {
+                if let Some(c) = crate::accent::read() {
+                    draw::set_accent(c);
+                }
+                self.widgets.iter_mut().for_each(|w| w.dirty = true);
+                self.refresh(|_| true);
+            }
+            // Windows and our bars take a moment to agree.
+            Event::Screens => self.timer(LAYOUT, 700),
+            Event::Front => {
+                self.check();
+                // Again when the windows have finished moving.
+                self.timer(CHECK, 450);
+            }
+            Event::Gallery => self.open_gallery(),
+            Event::Key(k) => match VIRTUAL_KEY(k) {
+                VK_ESCAPE => {
+                    if let Some(m) = &mut self.menu {
+                        m.sheet.close();
+                    } else if let Some(g) = &mut self.gallery {
+                        g.sheet.close();
+                    }
+                }
+                VK_UP | VK_DOWN => {
+                    if let Some(g) = &mut self.gallery {
+                        g.pick(if k == VK_DOWN.0 { g.at + 1 } else { g.at.wrapping_sub(1) });
+                    }
+                }
+                _ => {}
+            },
+            Event::Away(h) => {
+                if let Some(m) = self.menu.as_mut().filter(|m| m.sheet.pane.hwnd.0 as isize == h) {
+                    m.sheet.close();
+                }
+                // The gallery stays while widgets are put on the desktop.
+                let f = unsafe { GetForegroundWindow() };
+                if let Some(g) = self.gallery.as_mut().filter(|g| g.sheet.pane.hwnd.0 as isize == h) {
+                    if !f.is_invalid() && !own(f) && !is_desktop(f) {
+                        g.sheet.close();
+                    }
+                }
+            }
+            Event::Display(on) => {
+                self.lit = on;
+                self.refresh(|_| true);
+            }
+            Event::Woke => {
+                self.src.again();
+                self.minute = u16::MAX;
+                self.tick();
+            }
+            _ => {}
+        }
+    }
+}
+fn show(h: HWND) {
+    unsafe {
+        let _ = ShowWindow(h, SW_SHOW);
+        let _ = SetForegroundWindow(h);
+    }
+}
+fn hide(h: HWND) {
+    let _ = unsafe { DestroyWindow(h) };
+}
+
+// --- the entry in the menu of the desktop
+
+const ENTRY: &str = r"Software\Classes\DesktopBackground\Shell\UltraAccessories.Widgets";
+fn menu_entry(prefix: &[String], sk: bool) {
+    let add = || -> windows_registry::Result<()> {
+        let k = windows_registry::CURRENT_USER.create(ENTRY)?;
+        k.set_string("MUIVerb", if sk { "Upraviť widgety" } else { "Edit Widgets" })?;
+        k.set_string("Position", "Top")?;
+        let exe = std::env::current_exe().unwrap_or_default();
+        let part: String = prefix.iter().map(|p| format!("{p} ")).collect();
+        k.create("command")?.set_string("", format!("\"{}\" {part}--gallery", exe.display()))
+    };
+    if let Err(e) = add() {
+        log(&format!("menu of the desktop: {:?}", e.code()));
+    }
+}
+fn clean() {
+    let _ = windows_registry::CURRENT_USER.remove_tree(ENTRY);
+    let _ = std::fs::remove_file(data_dir().join("widgets.areas.txt"));
+    if let Ok(h) = unsafe { FindWindowW(w!("UltraDesktopInput"), None) } {
+        let _ = unsafe { PostMessageW(Some(h), message(AREAS), WPARAM(0), LPARAM(0)) };
+    }
+}
+
+fn run(prefix: &[&str], gallery: bool) -> Result<()> {
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+        let cfg = read_config();
+        // Another copy: a newer one takes over, a call for the gallery is passed on.
+        if let Ok(h) = FindWindowW(INPUT, None) {
+            let mut pid = 0;
+            GetWindowThreadProcessId(h, Some(&mut pid));
+            if gallery {
+                let _ = AllowSetForegroundWindow(pid);
+                return PostMessageW(Some(h), message(OPEN), WPARAM(0), LPARAM(0));
+            }
+            let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
+            for _ in 0..60 {
+                if FindWindowW(INPUT, None).is_err() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+        if !cfg.on {
+            clean();
+            return Ok(());
+        }
+        let i: HINSTANCE = GetModuleHandleW(None)?.into();
+        for (name, p) in [(INPUT, proc as unsafe extern "system" fn(_, _, _, _) -> _), (WIDGET, face), (PANEL, face)] {
+            RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(p), hInstance: i, lpszClassName: name, ..Default::default() });
+        }
+        let input = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, INPUT, None, WS_POPUP, 0, 0, 0, 0, None, None, Some(i), None)?;
+        let _ = RegisterPowerSettingNotification(input.into(), &GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE);
+        for (a, b) in [(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND), (EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND), (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND)] {
+            SetWinEventHook(a, b, None, Some(front), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+        }
+        let monitors = monitors(cfg.dock);
+        let mut a = App {
+            input,
+            prefix: prefix.iter().map(|p| p.to_string()).filter(|p| p != "--").collect(),
+            sk: true,
+            still: false,
+            defs: vec![],
+            src: sources::Sources::new(input, DATA),
+            walls: monitors.iter().map(|_| Wall::None).collect(),
+            monitors,
+            paper: 0,
+            paper_at: wall::stamp(),
+            studios: vec![],
+            widgets: vec![],
+            strange: vec![],
+            hold: None,
+            gallery: None,
+            menu: None,
+            last: Instant::now(),
+            minute: u16::MAX,
+            lit: true,
+            areas: String::new(),
+            quit: None,
+            cfg,
+        };
+        a.setup();
+        menu_entry(&a.prefix, a.sk);
+        a.load();
+        // From now on what the user has is in the file, also when all are removed.
+        a.save();
+        a.tick();
+        if gallery {
+            a.open_gallery();
+        }
+        let mut m = MSG::default();
+        let mut busy = true;
+        loop {
+            let began = Instant::now();
+            while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+                let _ = TranslateMessage(&m);
+                DispatchMessageW(&m);
+            }
+            for e in QUEUE.take() {
+                if !busy {
+                    a.last = Instant::now() - Duration::from_millis(8);
+                    busy = true;
+                }
+                match e {
+                    Event::Quit(true) if a.quit.is_none() => {
+                        a.save();
+                        a.quit = Some(Instant::now());
+                        (0..a.widgets.len()).for_each(|n| a.remove(n));
+                        a.gallery.iter_mut().for_each(|g| g.sheet.close());
+                        a.menu.iter_mut().for_each(|g| g.sheet.close());
+                    }
+                    Event::Quit(false) => {
+                        a.save();
+                        return Ok(());
+                    }
+                    e if a.quit.is_none() => a.event(e),
+                    _ => {}
+                }
+            }
+            if busy {
+                busy = a.step();
+            }
+            if a.quit.is_some_and(|t| !busy || t.elapsed() > Duration::from_millis(700)) {
+                a.widgets.clear();
+                clean();
+                let _ = DestroyWindow(input);
+                return Ok(());
+            }
+            if busy {
+                // At the pace of the display, and never as fast as the processor can.
+                let _ = DwmFlush();
+                let left = Duration::from_millis(5).saturating_sub(began.elapsed());
+                if !left.is_zero() {
+                    std::thread::sleep(left);
+                }
+            } else if QUEUE.with_borrow(|q| q.is_empty()) {
+                MsgWaitForMultipleObjectsEx(None, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            }
+        }
+    }
+}
+
+/// `prefix` holds the arguments with which the program that contains this one gets here again.
+pub fn main(prefix: &[&str], args: &[String]) {
+    #[cfg(feature = "shots")]
+    if args.first().is_some_and(|a| a == "--shots") {
+        return crate::shots::run(&args[1]).unwrap();
+    }
+    let gallery = args.first().is_some_and(|a| a == "--gallery");
+    if !gallery {
+        let _ = std::fs::rename(data_dir().join("widgets.log"), data_dir().join("widgets.old.log"));
+    }
+    std::panic::set_hook(Box::new(|p| log(&format!("crash: {p}"))));
+    if let Err(e) = run(prefix, gallery) {
+        log(&format!("stopped: {:?}", e.code()));
+    }
+}

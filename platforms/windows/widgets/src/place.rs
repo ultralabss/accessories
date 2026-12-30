@@ -55,7 +55,7 @@ pub fn load(s: &str) -> Option<Vec<Item>> {
     Some(v["widgets"].as_array()?.iter().filter_map(read).collect())
 }
 
-fn meets(a: R, b: R, gap: f32) -> bool {
+pub fn meets(a: R, b: R, gap: f32) -> bool {
     a[0] < b[0] + b[2] + gap && b[0] < a[0] + a[2] + gap && a[1] < b[1] + b[3] + gap && b[1] < a[1] + a[3] + gap
 }
 const STEP: f32 = 8.0;

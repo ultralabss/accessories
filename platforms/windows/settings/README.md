@@ -90,6 +90,7 @@ message `UltraAccessories.SettingsChanged`; the others then reread the file.
 | `desktop` | `1`, `0`: our desktop icons and `Sort By` in the menu of the desktop |
 | `desktop_sort` | empty (as Windows has them), `none`, `grid`, `name`, `kind`, `opened`, `added`, `modified`, `created`, `size`, `tags`, `az`, `za` |
 | `drop` | absent (never used, off), `1`, `0`: devices nearby see this computer and can ask to send files. After setting `1` start `--drop --background`; `0` ends it |
+| `widgets` | `1`, `0`: widgets on the desktop. After setting `1` start `--widgets`; `0` ends it. Which there are is in `widgets.json` |
 | `settings_theme` | `auto`, `light`, `dark`: this window only |
 | `accent` | `windows` (the Windows accent color), `blue`, `purple`, `pink`, `red`, `orange`, `yellow`, `green`, `gray`: this window only |
 

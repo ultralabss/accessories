@@ -128,6 +128,22 @@ impl View {
         format!("screen {:?}, {:?} icons of {icon} px, cell {}x{}, switches {:?}, some at {first:?}", screen(), self.count(), cell.x, cell.y, self.flags())
     }
 
+    /// The places of our widgets, which note them for us.
+    pub fn widgets(&self) -> Vec<Rect> {
+        if unsafe { FindWindowW(w!("UltraWidgets"), None) }.is_err() {
+            return vec![];
+        }
+        let s = std::fs::read_to_string(crate::data_dir().join("widgets.areas.txt")).unwrap_or_default();
+        s.lines()
+            .filter_map(|l| {
+                let n: Vec<i32> = l.split('\t').filter_map(|n| n.parse().ok()).collect();
+                let [left, top, right, bottom] = n[..] else { return None };
+                let mut p = POINT { x: left, y: top };
+                let _ = unsafe { ScreenToClient(self.hwnd, &mut p) };
+                Some(Rect { left: p.x, top: p.y, right: p.x + right - left, bottom: p.y + bottom - top })
+            })
+            .collect()
+    }
     /// The part of the desktop where icons are not covered by the bars.
     pub fn grid(&self, dock: Option<(Edge, i32)>) -> Result<Grid> {
         let mut all: Vec<(bool, HMONITOR, RECT)> = vec![];

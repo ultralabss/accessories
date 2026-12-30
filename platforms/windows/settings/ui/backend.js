@@ -23,6 +23,7 @@ const backend = (() => {
     open_data() {},
     open_files() {},
     open_drop() {},
+    open_widgets() {},
     look() {},
   };
   return { sample: s, call: async (n, a) => calls[n](a), onChange() {}, show() {}, minimize() {}, close() {} };

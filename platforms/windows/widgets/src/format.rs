@@ -515,4 +515,10 @@ mod tests {
         assert!(wrong(&deep).contains("deeper"));
         assert!(Def::parse(&" ".repeat(300_000), false).is_err());
     }
+    #[test]
+    fn the_example_in_the_docs() {
+        let t = include_str!("../FORMAT.md");
+        let d = Def::parse(t.split("```json").nth(1).unwrap().split("```").next().unwrap(), true).unwrap();
+        assert_eq!((d.name.as_str(), d.uses(Size::Small).into_iter().collect::<Vec<_>>()), ("Pamäť", vec!["system".to_string()]));
+    }
 }
