@@ -40,7 +40,7 @@ pub fn wanted(h: HWND) -> bool {
         "ApplicationFrameWindow" => unsafe { FindWindowExW(Some(h), None, w!("Windows.UI.Core.CoreWindow"), None) }.map(probe::program).unwrap_or_default(),
         _ => probe::program(h),
     };
-    matches!(name.to_lowercase().as_str(), "systemsettings.exe" | "notepad.exe" | "calculatorapp.exe" | "time.exe")
+    matches!(name.to_lowercase().as_str(), "systemsettings.exe" | "notepad.exe" | "calculatorapp.exe" | "calculator.exe" | "time.exe")
 }
 
 impl Glass {

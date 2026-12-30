@@ -358,7 +358,7 @@ mod app {
             let alpha = self.alpha();
             let r = row(f, s, &l, left);
             // Windows' own rounding under ours, and its thin border at the top.
-            let round = if self.square { 0.0 } else { 8.0 * s - 1.0 };
+            let round = if self.square || !probe::rounds() { 0.0 } else { 8.0 * s - 1.0 };
             let edge = if self.zoomed { 0 } else { 1 };
             if left {
                 let mut p = Pic::new(w(f) - 2 * edge, l.height - edge);
@@ -879,7 +879,7 @@ mod app {
                     let guard = f.guard.as_ref().map(|g| g.hwnd);
                     f.each(|l| if Some(l.hwnd) != guard { l.fade(a) });
                 }
-                let to = Shape { rect: f.rect, s: f.s, radius: if !f.square { 8.0 } else if self.cfg.round { 12.0 } else { 0.0 } * f.s, dots: f.dots(&self.cfg) };
+                let to = Shape { rect: f.rect, s: f.s, radius: if !f.square { if probe::rounds() { 8.0 } else { 0.0 } } else if self.cfg.round { 12.0 } else { 0.0 } * f.s, dots: f.dots(&self.cfg) };
                 if let Some(g) = &mut f.glass {
                     let (wall, h) = (&mut self.wall, f.h);
                     g.follow(to, self.dragged == Some(h.0 as isize), || wall.tint(probe::monitor(h).rcMonitor));
