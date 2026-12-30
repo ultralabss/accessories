@@ -26,6 +26,9 @@ pub fn glass() -> bool {
 pub fn accent() -> Option<String> {
     None
 }
-pub fn computer() -> String {
+pub fn device() -> String {
     "PC".into()
+}
+pub fn make_device(_: Option<&str>) -> Result<(), String> {
+    Ok(())
 }

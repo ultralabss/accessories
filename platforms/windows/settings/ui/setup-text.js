@@ -54,15 +54,16 @@ Object.assign(TEXT, {
   s_calendar: ["Hodiny a kalendár", "Clock and calendar"],
   s_calendarText: ["Upozornenia, hodiny a obsadené dni pod dátumom", "Notifications, a clock and booked days under the date"],
   s_later: ["V nastaveniach", "In settings"],
+  s_needsBar: ["Len s hornou lištou", "Needs the top bar"],
   s_inBar: ["V hornej lište", "In the top bar"],
 
   s_wantUpdates: ["Chcem dostávať aktualizácie", "I want to get updates"],
   s_wantNote: ["Aktualizácie ešte pripravujeme. Voľbu si zapamätáme.", "Updates are still being prepared. We remember your choice."],
   s_account: ["Ultra Labs účet", "Ultra Labs account"],
-  s_accountText: ["Cez účet prídu aktualizácie a prepoja sa tvoje zariadenia. Prihlásenie ešte pripravujeme, ozveme sa v appke.", "The account brings updates and links your devices. Signing in is still being prepared; the app will tell you."],
+  s_accountText: ["Cez účet prídu aktualizácie a prepoja sa tvoje zariadenia. Prihlásenie ešte pripravujeme.", "The account brings updates and links your devices. Signing in is still being prepared."],
   s_soon: ["Pripravujeme", "Coming soon"],
 
-  s_file: ["Súbor", "File"],
+  s_files: ["Súbory", "Files"],
   s_edit: ["Úpravy", "Edit"],
   s_docs: ["Dokumenty", "Documents"],
   s_photos: ["Fotky", "Photos"],
@@ -81,6 +82,7 @@ Object.assign(TEXT, {
   setup: ["Úvodné nastavenie", "First setup"],
   setupNote: ["Prevedie ťa všetkým od začiatku. Tvoje nastavenia ostanú, kým ich nezmeníš.", "Takes you through everything from the start. Your settings stay until you change them."],
   quitAll: ["Ukončiť Ultra Accessories", "Quit Ultra Accessories"],
-  quitAllNote: ["Vypne všetky časti a vráti Windows do pôvodného stavu.", "Ends all parts and puts Windows back as it was."],
+  quitAllNote: ["Vypne všetky časti a vráti panel úloh Windowsu.", "Ends all parts and brings the Windows taskbar back."],
   quitIt: ["Ukončiť", "Quit"],
 });
+Object.assign(TEXT, { s_attached: ["Napojený", "Attached"] });

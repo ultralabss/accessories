@@ -93,9 +93,20 @@ unsafe extern "system" fn close_if_settings(h: HWND, _: LPARAM) -> BOOL {
 pub fn close_settings() {
     let _ = unsafe { EnumWindows(Some(close_if_settings), LPARAM(0)) };
 }
-/// The computer's name as it was written, not in capitals.
-pub fn computer() -> String {
-    windows_registry::LOCAL_MACHINE.open(r"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters").and_then(|k| k.get_string("NV Hostname")).unwrap_or_default()
+/// The name others see in Ultra Drop, or would see. Writes nothing.
+pub fn device() -> String {
+    ultra_drop::device::look().name
+}
+/// Makes the device of this computer if there is none yet, and gives it a name.
+pub fn make_device(name: Option<&str>) -> Result<(), String> {
+    match name {
+        Some(n) => ultra_drop::device::rename(n),
+        None => ultra_drop::device::me(),
+    }
+    .map(|_| ())
+}
+pub fn account() -> Option<ultra_drop::account::Account> {
+    ultra_drop::account::state()
 }
 
 /// The bar, the desktop and the frames put back what they changed before they end.

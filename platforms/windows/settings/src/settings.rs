@@ -20,6 +20,11 @@ pub fn on(key: &str) -> bool {
 }
 
 #[derive(serde::Serialize)]
+struct Device {
+    name: String,
+}
+
+#[derive(serde::Serialize)]
 struct State {
     values: BTreeMap<String, String>,
     version: &'static str,
@@ -33,7 +38,10 @@ struct State {
     windows_accent: Option<String>,
     /// The first setup is not finished: `running` then says whether the island will start.
     setup: bool,
-    computer: String,
+    /// This computer in Ultra Drop and in the account.
+    device: Device,
+    #[cfg(windows)]
+    account: Option<ultra_drop::account::Account>,
 }
 
 #[tauri::command]
@@ -51,7 +59,9 @@ fn state() -> Result<State, String> {
         glass: os::glass(),
         windows_accent: os::accent(),
         setup,
-        computer: os::computer(),
+        device: Device { name: os::device() },
+        #[cfg(windows)]
+        account: os::account(),
     })
 }
 
@@ -87,12 +97,16 @@ fn set_autostart(on: bool) -> Result<(), String> {
 
 /// Ends the setup. The first time everything starts now, and closes this window as it does.
 #[tauri::command]
-fn finish_setup(autostart: bool) -> Result<(), String> {
+fn finish_setup(autostart: bool, device: Option<String>, updates: String) -> Result<(), String> {
+    if !config::valid("updates", &updates) {
+        return Err("invalid setting updates".into());
+    }
     let first = setup_ahead();
+    os::make_device(device.as_deref())?;
     if autostart != os::autostart() {
         os::set_autostart(autostart)?;
     }
-    config::set(&cfg(), &[("setup".into(), "done".into())]).map_err(|e| e.to_string())?;
+    config::set(&cfg(), &[("updates".into(), updates), ("setup".into(), "done".into())]).map_err(|e| e.to_string())?;
     if first {
         // Told apart from a start by hand, after which settings open where nothing else is on.
         crate::start("--autostart").map_err(|e| e.to_string())?;
