@@ -1,6 +1,7 @@
 //! Ultra Shots: a picture of an area, a window or the whole screen, marking it up, and the text in
 //! it. In the single exe it is `UltraAccessories.exe --shot`. See README.md.
 #![cfg_attr(not(windows), allow(dead_code))]
+mod card;
 mod config;
 mod paint;
 mod pick;
@@ -67,14 +68,20 @@ mod overlay;
 #[cfg(windows)]
 mod pics;
 #[cfg(windows)]
+mod pin;
+#[cfg(windows)]
 mod screen;
 #[cfg(all(windows, feature = "shots"))]
 mod shots;
 #[cfg(windows)]
 mod tools;
+#[cfg(windows)]
+mod window;
 
 #[cfg(windows)]
 pub use app::main;
+#[cfg(windows)]
+pub use ocr::{add_slovak, reads};
 #[cfg(windows)]
 use app::{data_dir, log, slovak, t};
 

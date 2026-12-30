@@ -28,6 +28,31 @@ fn engine() -> Result<OcrEngine> {
     })
 }
 
+/// Windows installs it from Microsoft after the user agrees to it. True when it is there.
+pub fn add_slovak() -> std::result::Result<bool, String> {
+    use windows::Win32::{Foundation::*, System::Threading::*, UI::Shell::*};
+    let mut i = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
+        lpVerb: w!("runas"),
+        lpFile: w!("dism.exe"),
+        lpParameters: w!("/Online /Add-Capability /CapabilityName:Language.OCR~~~sk-SK~0.0.1.0 /NoRestart /Quiet"),
+        ..Default::default()
+    };
+    unsafe {
+        if let Err(e) = ShellExecuteExW(&mut i) {
+            // The user said no to Windows.
+            return if e.code() == ERROR_CANCELLED.to_hresult() { Ok(false) } else { Err(e.message()) };
+        }
+        WaitForSingleObject(i.hProcess, INFINITE);
+        let mut code = 0;
+        let _ = GetExitCodeProcess(i.hProcess, &mut code);
+        let _ = CloseHandle(i.hProcess);
+        // 3010: after a restart
+        if code == 0 || code == 3010 { Ok(reads("sk")) } else { Err(format!("DISM {code:#x}")) }
+    }
+}
+
 /// The lines of a picture with the places of their words, in its pixels.
 pub fn read(p: &Picture) -> Result<Vec<words::Line>> {
     let e = engine()?;

@@ -1,5 +1,5 @@
 //! The file manager. In the single exe it is `UltraAccessories.exe --files [place or folder]`.
-mod model;
+pub mod model;
 
 #[cfg(windows)]
 mod apps;
@@ -8,11 +8,11 @@ mod holders;
 #[cfg(windows)]
 mod map;
 #[cfg(windows)]
-mod ops;
+pub mod ops;
 #[cfg(windows)]
-mod places;
+pub mod places;
 #[cfg(windows)]
-mod shell;
+pub mod shell;
 #[cfg(windows)]
 mod updates;
 #[cfg(windows)]

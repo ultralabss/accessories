@@ -32,14 +32,6 @@ impl Area {
         let (a, b) = (self.0, o.0);
         Area([a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])])
     }
-    pub fn grow(&self, n: i32) -> Area {
-        let a = self.0;
-        Area([a[0] - n, a[1] - n, a[2] + n, a[3] + n])
-    }
-    pub fn moved(&self, (x, y): At) -> Area {
-        let a = self.0;
-        Area([a[0] + x, a[1] + y, a[2] + x, a[3] + y])
-    }
     pub fn empty(&self) -> bool {
         self.w() <= 0 || self.h() <= 0
     }

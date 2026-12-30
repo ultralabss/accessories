@@ -124,10 +124,15 @@ fn text(pic: &Picture) -> Result<()> {
     Ok(())
 }
 
-fn run(args: &[String]) -> Result<()> {
+fn begin() -> Result<()> {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()
+    }
+}
+fn run(args: &[String]) -> Result<()> {
+    begin()?;
+    unsafe {
         // The shortcut once more puts it away.
         if let Ok(h) = FindWindowW(crate::overlay::CLASS, None) {
             return PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
@@ -151,8 +156,12 @@ fn run(args: &[String]) -> Result<()> {
     take(args.first().and_then(|a| Mode::parse(a)).unwrap_or(Mode::Area), &Config::parse(&cfg))
 }
 
-/// What follows `--shot`: `area`, `window`, `screen` or `text`; with `--now` after `screen` nothing is asked.
-pub fn main(args: &[String]) {
+/// What follows `--shot`: `area`, `window`, `screen` or `text`; with `--now` after `screen` nothing is
+/// asked. `--edit <path>` opens the marking up, `--pin <path>` keeps a picture over other windows.
+/// `context` is the page of the editor; none where it cannot be shown.
+pub fn main(context: impl FnOnce() -> Option<tauri::Context>, args: &[String]) {
+    // The parts start each other as they stand in the single exe.
+    let args = if args.first().is_some_and(|a| a == "--shot") { &args[1..] } else { args };
     #[cfg(feature = "shots")]
     if let [a, dir, s] = args {
         if a == "--pictures" {
@@ -162,9 +171,22 @@ pub fn main(args: &[String]) {
         }
     }
     set_language(&Config::parse(&std::fs::read_to_string(data_dir().join("island.cfg")).unwrap_or_default()).lang);
-    let _ = std::fs::remove_file(data_dir().join("shots.log"));
+    // The log of the last times; it never grows large.
+    if std::fs::metadata(data_dir().join("shots.log")).is_ok_and(|m| m.len() > 60_000) {
+        let _ = std::fs::remove_file(data_dir().join("shots.log"));
+    }
     std::panic::set_hook(Box::new(|p| log(&format!("crash: {p}"))));
-    if let Err(e) = run(args) {
+    let r = match args {
+        [a, p, ..] if a == "--edit" => {
+            if let Some(c) = context() {
+                crate::window::edit(c, p);
+            }
+            Ok(())
+        }
+        [a, p, ..] if a == "--pin" => begin().and_then(|_| crate::pin::run(p)),
+        _ => run(args),
+    };
+    if let Err(e) = r {
         log(&format!("stopped: {e}"));
     }
 }

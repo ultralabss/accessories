@@ -76,6 +76,17 @@ pub fn read(data: &[u8]) -> Result<Picture> {
     }
 }
 
+/// Its width and height, without reading the rest.
+pub fn size(data: &[u8]) -> Result<(u32, u32)> {
+    unsafe {
+        let s = SHCreateMemStream(Some(data)).ok_or(Error::from(E_FAIL))?;
+        let f = wic()?.CreateDecoderFromStream(&s, std::ptr::null(), WICDecodeMetadataCacheOnDemand)?.GetFrame(0)?;
+        let (mut w, mut h) = (0, 0);
+        f.GetSize(&mut w, &mut h)?;
+        Ok((w, h))
+    }
+}
+
 /// The folder where Windows puts screenshots too; it is made if there is none.
 fn folder() -> Option<PathBuf> {
     unsafe {
@@ -113,11 +124,31 @@ pub fn free(dir: &Path, base: &str) -> PathBuf {
     (1..).map(|i| dir.join(if i == 1 { format!("{base}.png") } else { format!("{base} ({i}).png") })).find(|p| !p.exists()).unwrap()
 }
 
+/// Where a changed picture is saved: over a screenshot of ours, but beside any other file, which
+/// is never overwritten. One that was not to be kept goes to the screenshots now.
+pub fn place(from: &Path, more: bool) -> PathBuf {
+    goes(from, more, &passing(), folder())
+}
+fn goes(from: &Path, more: bool, passing: &Path, folder: Option<PathBuf>) -> PathBuf {
+    let dir = from.parent().unwrap_or(Path::new(""));
+    let base = from.file_stem().unwrap_or_default().to_string_lossy();
+    if dir == passing {
+        return free(folder.as_deref().unwrap_or(passing), &base);
+    }
+    let ours = folder.is_some_and(|f| f == dir) && from.extension().is_some_and(|e| e.eq_ignore_ascii_case("png"));
+    if ours && !more { from.to_path_buf() } else { free(dir, &base) }
+}
+/// The old file stays whole if the disk is full.
+pub fn write(to: &Path, png: &[u8]) -> std::io::Result<()> {
+    let part = to.with_extension("png.part");
+    std::fs::write(&part, png).and_then(|_| std::fs::rename(&part, to)).inspect_err(|_| drop(std::fs::remove_file(&part)))?;
+    // The folder shows it at once.
+    unsafe { SHChangeNotify(SHCNE_CREATE, SHCNF_PATHW, Some(wide(to).as_ptr() as _), None) };
+    Ok(())
+}
 pub fn save(png: &[u8], keep: bool) -> Result<PathBuf> {
     let p = name(keep);
-    std::fs::write(&p, png)?;
-    // The folder shows it at once.
-    unsafe { SHChangeNotify(SHCNE_CREATE, SHCNF_PATHW, Some(wide(&p).as_ptr() as _), None) };
+    write(&p, png)?;
     Ok(p)
 }
 
@@ -239,6 +270,18 @@ mod tests {
         std::fs::write(d.join("a.png"), "1").unwrap();
         assert_eq!(free(&d, "a"), d.join("a (2).png"));
         assert_eq!(free(&d, "b"), d.join("b.png"));
+        // Changed ones: over ours, beside others, and out of the passing ones.
+        let (pass, f) = (d.join("pass"), Some(d.clone()));
+        assert_eq!(goes(&d.join("a.png"), false, &pass, f.clone()), d.join("a.png"));
+        assert_eq!(goes(&d.join("a.png"), true, &pass, f.clone()), d.join("a (2).png"));
+        assert_eq!(goes(&d.join("x").join("a.png"), false, &pass, f.clone()), d.join("x").join("a.png"));
+        std::fs::create_dir_all(d.join("x")).unwrap();
+        std::fs::write(d.join("x").join("a.png"), "1").unwrap();
+        assert_eq!(goes(&d.join("x").join("a.png"), false, &pass, f.clone()), d.join("x").join("a (2).png"));
+        assert_eq!(goes(&d.join("x").join("foto.jpg"), false, &pass, f.clone()), d.join("x").join("foto.png"));
+        assert_eq!(goes(&pass.join("a.png"), false, &pass, f), d.join("a (2).png"));
+        write(&d.join("a.png"), b"2").unwrap();
+        assert_eq!(std::fs::read(d.join("a.png")).unwrap(), b"2");
         let _ = std::fs::remove_dir_all(d);
     }
 }
