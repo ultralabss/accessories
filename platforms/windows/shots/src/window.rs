@@ -143,26 +143,16 @@ fn glass() -> bool {
 }
 /// The backdrop follows the theme of the page. Returns whether Windows blurs.
 #[tauri::command]
-fn look(window: WebviewWindow, theme: String) -> Res<bool> {
-    use tauri::window::{Effect, EffectsBuilder};
+fn look(window: WebviewWindow, theme: String, dark: bool) -> Res<bool> {
     let theme = match theme.as_str() {
         "dark" => Some(tauri::Theme::Dark),
         "light" => Some(tauri::Theme::Light),
         _ => None,
     };
     window.set_theme(theme).map_err(off)?;
-    window.set_effects(glass().then(|| EffectsBuilder::new().effect(Effect::Acrylic).build())).map_err(off)?;
+    ultra_files::backdrop(window.hwnd().map_err(off)?.0 as isize, dark, false);
     Ok(glass())
 }
-#[tauri::command(async)]
-fn wall(window: WebviewWindow) -> Res<shell::Wall> {
-    shell::wall(window.hwnd().map_err(off)?.0 as isize)
-}
-#[tauri::command(async)]
-fn wall_picture(path: String) -> Res<Response> {
-    shell::wall_picture(path).map(Response::new)
-}
-
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM, _: usize, window: usize) -> LRESULT {
     static CHANGED: OnceLock<u32> = OnceLock::new();
     let changed = *CHANGED.get_or_init(|| unsafe { RegisterWindowMessageW(w!("UltraAccessories.SettingsChanged")) });
@@ -170,8 +160,6 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM, _: usize, 
     unsafe {
         if m == changed || m == WM_SETTINGCHANGE || m == WM_DWMCOLORIZATIONCOLORCHANGED {
             let _ = (*data).emit_to((*data).label(), "changed", ());
-        } else if m == WM_MOVE {
-            let _ = (*data).emit_to((*data).label(), "moved", [l.0 as i16, (l.0 >> 16) as i16]);
         } else if m == WM_NCDESTROY {
             let _ = RemoveWindowSubclass(h, Some(proc), 1);
             drop(Box::from_raw(data));
@@ -227,7 +215,7 @@ pub fn edit(context: tauri::Context, path: &str) {
     *AT.lock().unwrap() = Some(Path::new(path).to_path_buf());
     let r = tauri::Builder::default()
         .setup(|app| show(app).map_err(Into::into))
-        .invoke_handler(tauri::generate_handler![state, picture, words, add_slovak, finish, copy_text, reveal, look, wall, wall_picture])
+        .invoke_handler(tauri::generate_handler![state, picture, words, add_slovak, finish, copy_text, reveal, look])
         .run(context);
     if let Err(e) = r {
         crate::log(&format!("editor: {e}"));

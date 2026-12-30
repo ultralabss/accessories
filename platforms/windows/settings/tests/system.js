@@ -151,14 +151,13 @@ const PAGES = ["network", "bluetooth", "display", "sound", "sys_look", "notify",
       }
     },
     async () => {
-      // The wallpaper under the window stays in place while the window moves.
-      const p = await open("network&wall");
-      const at = () => p.evaluate(() => [document.documentElement.hasAttribute("data-wall"), document.documentElement.hasAttribute("data-glass"), document.querySelector("#wall canvas").style.transform]);
-      assert.deepEqual(await at(), [true, true, "translate(-500px, -180px)"]);
-      await p.evaluate(() => wall.moved([20, 30]));
-      assert.equal((await at())[2], "translate(-20px, -30px)");
+      // Our own light in the glass, and what is behind the window under the sidebar where Windows blurs.
+      const at = p => p.evaluate(() => [...["data-glass", "data-clear"].map(a => document.documentElement.hasAttribute(a)), getComputedStyle($("wall")).display, getComputedStyle($("wall")).clipPath]);
+      const p = await open("network"), q = await open("network&glass");
+      assert.deepEqual(await at(p), [true, false, "block", "none"]);
+      assert.deepEqual(await at(q), [true, true, "block", "inset(0px 0px 0px 204px)"]);
       await p.evaluate(() => set("win_glass", "0"));
-      assert.deepEqual((await at()).slice(0, 2), [false, false]);
+      assert.deepEqual((await at(p)).slice(0, 3), [false, false, "none"]);
     },
   ].map(f => f());
   for (const r of await Promise.allSettled([...looks, ...tries])) if (r.status === "rejected") errors.push(r.reason.stack.slice(0, 700));

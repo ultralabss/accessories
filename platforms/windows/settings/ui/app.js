@@ -475,11 +475,13 @@ function render() {
   const theme = val("settings_theme");
   root.lang = sk() ? "sk" : "en";
   root.dataset.theme = theme === "auto" ? (systemDark.matches ? "dark" : "light") : theme;
-  wall.dress(state.glass, val("win_glass") === "1");
-  // The program sets the blur too, or takes it away.
-  if (render.look !== theme + state.glass) {
-    render.look = theme + state.glass;
-    backend.call("look", { theme }).catch(e => toast(String(e)));
+  // The colours are ours and always the same; Windows only adds what is behind the window, under the sidebar.
+  root.toggleAttribute("data-clear", state.glass);
+  root.toggleAttribute("data-glass", state.glass || val("win_glass") === "1");
+  const dark = root.dataset.theme === "dark", look = theme + dark + state.glass;
+  if (render.look !== look) {
+    render.look = look;
+    backend.call("look", { theme, dark }).catch(e => toast(String(e)));
   }
   $("q").placeholder = tr("search");
   $("q").setAttribute("aria-label", tr("search"));
@@ -617,6 +619,6 @@ addEventListener("keydown", e => {
 });
 
 reload().catch(e => { state = { values: {}, version: "", running: false, autostart: false, glass: false }; render(); toast(String(e)); })
-  .finally(() => { backend.onChange(() => reload().catch(e => toast(String(e)))); backend.onMove(wall.moved); backend.show(); });
+  .finally(() => { backend.onChange(() => reload().catch(e => toast(String(e)))); backend.show(); });
 
 visits.start();

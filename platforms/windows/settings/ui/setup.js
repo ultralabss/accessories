@@ -144,9 +144,10 @@ function render() {
   root.dataset.lights = val("win_mac") === "1" ? val("win_buttons") : "off";
   root.style.setProperty("--accent", accent(val("accent")));
   root.style.setProperty("--on", inkOn(accent(val("accent"))));
-  if (render.look !== theme) {
-    render.look = theme;
-    backend.call("look", { theme }).catch(e => toast(String(e)));
+  const dark = root.dataset.theme === "dark";
+  if (render.look !== theme + dark) {
+    render.look = theme + dark;
+    backend.call("look", { theme, dark }).catch(e => toast(String(e)));
   }
   document.body.dataset.step = s.id;
   for (const [id, k] of [["min", "minimize"], ["close", "close"], ["yellowlight", "minimize"], ["redlight", "close"]]) {

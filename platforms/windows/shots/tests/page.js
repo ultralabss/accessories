@@ -111,7 +111,7 @@ const others = {
   let bad = 0;
   const open = async (q, o = {}) => { const c = await b.newContext({ viewport: { width: 1100, height: 720 }, locale: "sk-SK", ...o }), p = await c.newPage(); p.errors = []; p.on("pageerror", e => p.errors.push(e.message)); p.on("console", m => m.type() === "error" && p.errors.push(m.text())); await p.goto(`http://localhost:${server.address().port}/index.html${q}`); await p.waitForFunction(() => picture && g && !frame); await p.waitForTimeout(300); return p; };
   if (dir) {
-    for (const [n, q, o] of [["dark", "?settings_theme=dark&wall"], ["light", "?settings_theme=light"]]) {
+    for (const [n, q, o] of [["dark", "?settings_theme=dark"], ["light", "?settings_theme=light"]]) {
       const p = await open(q, { deviceScaleFactor: 1.5, ...o }), k = 1.5;
       await p.evaluate(k => { doc = { crop: null, marks: [{ k: "marker", c: "yellow", w: 1, p: [[60, 262], [250, 262]] }, { k: "box", c: "red", w: 1, a: [680, 240], b: [820, 325] }, { k: "arrow", c: "red", w: 1, a: [1000, 480], b: [835, 335] }, { k: "type", c: "red", w: 1, a: [930, 490], t: "Drahšie ako vlani" }, { k: "blur", c: "red", w: 1, a: [195, 155], b: [420, 190], seed: 5 }, { k: "number", c: "blue", w: 1, a: [60, 480], n: 1 }, { k: "number", c: "green", w: 1, a: [130, 480], n: 2 }, { k: "oval", c: "orange", w: 1, a: [40, 370], b: [340, 425] }, { k: "pen", c: "white", w: 1, p: [[400, 600], [450, 560], [500, 610], [560, 570], [640, 620]] }] }; chosen = 1; tools(); draw(); }, k);
       await p.waitForTimeout(500); await p.screenshot({ path: path.join(dir, `edit-${n}.png`) });

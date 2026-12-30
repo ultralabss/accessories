@@ -36,8 +36,8 @@ Linux: install `gcc-mingw-w64-x86-64`, then
 This build carries `WebView2Loader.dll` inside and unpacks it to `%LOCALAPPDATA%\Ultra Accessories` when settings open
 (`src/webview2.rs`), so no file is needed beside the exe.
 
-The look is that of the file manager, written down in `../ui/DESIGN.md`. Where Windows does not blur, `ui/wall.js` lays the
-blurred wallpaper under the window (off with `win_glass=0`); `?wall` shows it on sample data.
+The look is that of the file manager, written down in `../ui/DESIGN.md`. The light in the
+glass is our own (off with `win_glass=0` where Windows does not blur); `?glass` shows the page as where Windows blurs.
 
 To work on the page, open `ui/index.html` in a browser; it then runs on sample data.
 

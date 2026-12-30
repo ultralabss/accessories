@@ -9,7 +9,7 @@ const backend = (() => {
       finish: (what, png) => t.core.invoke("finish", png ?? new Uint8Array(), { headers: { "x-act": what } }),
       on: (n, f) => w.listen(n, e => f(e.payload)),
       show: () => w.show().then(() => w.setFocus()),
-      minimize: () => w.minimize(), maximize: () => w.toggleMaximize(), close: () => w.destroy(), closing: f => w.onCloseRequested(async e => { e.preventDefault(); f(); }),
+      minimize: () => w.minimize(), maximize: () => w.toggleMaximize(), maximized: () => w.isMaximized(), close: () => w.destroy(), closing: f => w.onCloseRequested(async e => { e.preventDefault(); f(); }),
     };
   }
 
@@ -41,13 +41,12 @@ const backend = (() => {
     words: async () => { await new Promise(r => setTimeout(r, 200)); if (q.has("notext")) return { lines: [], text: "", slovak: true }; const lines = boxes(); return { lines, text: LINES.map(l => l[0]).join("\n"), slovak: added || !q.has("noslovak") }; },
     add_slovak: async () => { await new Promise(r => setTimeout(r, 500)); return added = true; },
     copy_text() {}, reveal() {}, look: () => q.has("glass"),
-    wall: () => { if (!q.has("wall")) throw "none"; return { path: "", colour: "#4a6fa5", how: "fill", screen: [0, 0, 1920, 1080], at: [200, 100] }; }, wall_picture: () => { throw "none"; },
   };
   return {
     log: [],
     call(n, a = {}) { this.log.push([n, a]); return (async () => await calls[n](a))(); },
     async finish(what, png) { this.log.push([what, png]); if (what === "more") path = path.replace(".png", " (2).png"); return path; },
     say: (n, v) => (listeners[n] ?? []).forEach(f => f(v)), on: (n, f) => (listeners[n] ??= []).push(f),
-    show() {}, minimize() {}, maximize() {}, close() { this.log.push(["close"]); }, closing(f) { this.ask = f; },
+    show() {}, minimize() {}, maximize() {}, maximized: async () => false, close() { this.log.push(["close"]); }, closing(f) { this.ask = f; },
   };
 })();

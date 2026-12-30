@@ -1,6 +1,7 @@
 @font-face { font-family: Inter; src: url(font/InterVariable.woff2); font-weight: 100 900; }
 
 :root {
+  --sidewidth: 204px;
   /* The look of the file manager, see ../../ui/DESIGN.md; the same names mean the same there. */
   --text: #1d1d1f; --dim: #6e6e73; --line: rgba(0,0,0,.07);
   --window: #f6f6f7; --card: #fff; --side: #ececee; --field: rgba(0,0,0,.055); --hover: rgba(0,0,0,.045);
@@ -26,16 +27,22 @@
   --poprim: inset 0 0 0 .7px rgba(255,255,255,.2), inset 0 1.5px 1.5px rgba(255,255,255,.3), inset 0 -1px 2px rgba(255,255,255,.09), 0 0 0 .5px rgba(0,0,0,.6), 0 16px 48px rgba(0,0,0,.5);
   color-scheme: dark;
 }
-/* Windows blurs what is behind the window; both halves of it are glass, the sidebar clearer. */
+/* Both halves of the window are glass, the sidebar clearer. */
 :root[data-glass] { --dim: #5d5d63; --track: rgba(0,0,0,.15); --side: linear-gradient(105deg, rgba(255,255,255,.26), rgba(255,255,255,.04) 45%, rgba(255,255,255,.12)), rgba(20,20,35,.075); --window: rgba(250,250,252,.7); --card: rgba(255,255,255,.6); }
 :root[data-glass][data-theme=dark] { --dim: #a8a8ae; --track: rgba(255,255,255,.17); --thumb: rgba(255,255,255,.26); --side: linear-gradient(105deg, rgba(255,255,255,.08), rgba(255,255,255,.01) 45%, rgba(255,255,255,.035)), rgba(0,0,0,.3); --window: rgba(24,24,27,.66); --card: rgba(255,255,255,.065); }
 
-/* Where Windows does not blur, the wallpaper lies under the window instead, in its true place (wall.js). */
-#wall { display: none; position: fixed; inset: 0; z-index: -1; overflow: hidden; background: #f4f4f6; }
-#wall canvas { position: absolute; left: 0; top: 0; opacity: .6; will-change: transform; }
-:root[data-wall] #wall { display: block; }
-:root[data-theme=dark] #wall { background: #1b1b1e; }
-:root[data-theme=dark] #wall canvas { opacity: .5; }
+/* The light in the glass: always the same blue and violet, whatever the wallpaper is and whether Windows blurs or not. */
+#wall { display: none; position: fixed; inset: 0; z-index: -1; background: linear-gradient(118deg, rgba(255,255,255,.4), rgba(255,255,255,0) 26%, rgba(255,255,255,0) 72%, rgba(255,255,255,.24)), radial-gradient(120% 130% at 100% 100%, #c3ddf4, rgba(195,221,244,0) 70%), linear-gradient(100deg, #d5c8f3, #ccd3f6 60%); }
+:root[data-theme=dark] #wall { background: linear-gradient(118deg, rgba(255,255,255,.055), rgba(255,255,255,0) 26%, rgba(255,255,255,0) 72%, rgba(255,255,255,.035)), radial-gradient(120% 130% at 100% 100%, #123b68, rgba(18,59,104,0) 70%), linear-gradient(rgba(10,4,20,0) 45%, rgba(10,4,20,.3)), linear-gradient(100deg, #43248c, #3b278e 24%, #1e328e 70%); }
+:root[data-glass] #wall { display: block; }
+/* Windows blurs what is behind the window: it shows through the sidebar, which then has its colour as a tint. */
+:root[data-clear] #wall { clip-path: inset(0 0 0 var(--sidewidth)); }
+:root[data-clear] { --side: linear-gradient(105deg, rgba(255,255,255,.3), rgba(255,255,255,.04) 45%, rgba(255,255,255,.12)), linear-gradient(rgba(224,214,248,.62), rgba(214,210,244,.62)); }
+:root[data-clear][data-theme=dark] { --side: linear-gradient(105deg, rgba(255,255,255,.08), rgba(255,255,255,.01) 45%, rgba(255,255,255,.035)), linear-gradient(rgba(68,22,132,.62), rgba(36,8,92,.62)); }
+/* The rim of the pane */
+#rim { display: none; position: fixed; inset: 0; z-index: 90; border-radius: 8px; pointer-events: none; box-shadow: inset 0 0 0 .7px rgba(255,255,255,.7), inset 0 1.5px 1.5px rgba(255,255,255,.8), inset 0 -1px 2px rgba(255,255,255,.35); }
+:root[data-theme=dark] #rim { box-shadow: inset 0 0 0 .7px rgba(255,255,255,.17), inset 0 1.5px 1.5px rgba(255,255,255,.24), inset 1.5px 0 2px rgba(255,255,255,.05), inset 0 -1px 2px rgba(255,255,255,.09); }
+:root[data-glass] #rim { display: block; }
 
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; overflow: hidden; }
@@ -50,7 +57,7 @@ button { border: 0; background: none; padding: 0; }
 
 /* Sidebar */
 #side {
-  flex: 0 0 204px; padding: 12px 10px 10px; display: flex; flex-direction: column; gap: 10px;
+  flex: 0 0 var(--sidewidth); padding: 12px 10px 10px; display: flex; flex-direction: column; gap: 10px;
   background: var(--side); box-shadow: inset -1px 0 0 var(--edge);
 }
 #side { position: relative; }

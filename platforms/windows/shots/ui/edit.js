@@ -487,7 +487,9 @@ async function dress() {
   const a = ACCENTS[v.accent] ?? (S.accent && vivid(S.accent) ? S.accent : ACCENTS.blue), [r, g, b] = rgb(a);
   root.style.setProperty("--accent", a);
   root.style.setProperty("--on", .299 * r + .587 * g + .114 * b > .7 * 255 ? "#1d1d1f" : "#fff");
-  wall.dress(await backend.call("look", { theme }).catch(() => false), (v.win_glass ?? "1") === "1");
+  // Without a sidebar nothing of what is behind the window shows, only our own light.
+  const glass = await backend.call("look", { theme, dark: root.dataset.theme === "dark" }).catch(() => false);
+  root.toggleAttribute("data-glass", glass || (v.win_glass ?? "1") === "1");
 }
 function title() {
   const n = $("name");
@@ -502,6 +504,7 @@ function name(id, k, i, words) {
 }
 for (const [id, f] of [["undo", undo], ["redo", redo], ["read", () => choose(tool === "read" ? "move" : "read")], ["pin", () => finish("pin")], ["more", more], ["save", () => finish("save")], ["copy", () => finish("copy")],
   ["min", backend.minimize], ["yellowlight", backend.minimize], ["max", backend.maximize], ["greenlight", backend.maximize], ["close", leave], ["redlight", leave]]) $(id).addEventListener("click", () => f());
+addEventListener("resize", () => backend.maximized().then(m => root.toggleAttribute("data-max", m)));
 for (const n of ["focus", "blur"]) addEventListener(n, () => root.toggleAttribute("data-back", !document.hasFocus()));
 addEventListener("contextmenu", e => e.target.closest("textarea, .words") || e.preventDefault());
 addEventListener("keydown", e => {
@@ -552,7 +555,6 @@ addEventListener("keyup", e => { if (e.key === " ") { space_ = false; cursor(); 
   if (S) requestAnimationFrame(() => { lens($("bar"), 23); });
   run(sheet, [{ opacity: 0 }, { opacity: 1 }], { duration: 260 });
   backend.on("changed", async () => { S = { ...S, values: (await backend.call("state")).values }; dress(); });
-  backend.on("moved", at => wall.moved(at));
   systemDark.addEventListener("change", dress);
   table.focus();
 })();
