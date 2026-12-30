@@ -144,6 +144,8 @@ const TEXT = {
   framesIntro: ["Vzhľad okien ostatných programov.", "How the windows of other programs look."],
   win_buttons: ["Tlačidlá ako na Macu", "Mac-style buttons"],
   win_buttonsNote: ["Vľavo budú aj v programoch s vlastnou hlavičkou.", "On the left also in programs with their own title bar."],
+  win_shift: ["Posunúť ikony appky vedľa tlačidiel", "Move app icons beside the buttons"],
+  win_shiftNote: ["Tlačidlá budú v jednom riadku s ikonami appky ako na Macu. Kde na to nie je miesto, pridá sa lišta nad okno.", "The buttons share the row with the app's icons, as on a Mac. Where there is no room, a bar is added above the window."],
   win_strip: ["Lišta nad oknami s kartami", "Title bar above windows with tabs"],
   win_stripNote: ["Tlačidlá budú vľavo aj tam, kde má program karty alebo menu. Okno je o výšku lišty nižšie. Bez nej tam ostanú vpravo.", "Buttons are on the left also where a program has tabs or a menu. The window is lower by the height of the bar. Without it they stay on the right there."],
   win_open: ["Otvárať appky v bežnej veľkosti", "Open apps at normal size"],

@@ -93,7 +93,7 @@ const STEPS = [
   { id: "windows", body: () => [
     lead("win_mac", "win_mac",
       either("win_buttons", "win_buttons", [["left", tr("left")], ["right", tr("right")], ["off", tr("soundOff")]], "win_buttonsNote"),
-      val("win_buttons") === "left" ? flag("win_strip", "win_strip", "win_stripNote") : null,
+      ...(val("win_buttons") === "left" ? [flag("win_shift", "win_shift", "win_shiftNote"), flag("win_strip", "win_strip", "win_stripNote")] : []),
       val("win_buttons") === "off" ? null : flag("win_grow", "win_grow", "win_growNote"), flag("win_round", "win_round", "win_roundNote")),
     card(flag("win_glass", "win_glass", "win_glassNote"), row("win_open", tr("win_open"), tr("win_openNote"), toggle(tr("win_open"), val("win_open") === "normal", on => set("win_open", on ? "normal" : "any")))),
   ] },
