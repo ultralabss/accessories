@@ -273,9 +273,10 @@ pub fn tip_width(g: &Gfx, d: &Model) -> f32 {
     list_width(g, tip_title(d), &d.mic)
 }
 
-/// Whether the small island is out beside this state. The pages show its contents themselves.
+/// Whether the small island is out beside this state. The pages show its contents themselves, and
+/// it waits while the big one tells about the headphones, so that their battery is not there twice.
 pub fn side(m: Mode, d: &Model) -> bool {
-    !expanded(m) && (d.headset.is_some() && m != Mode::Headset || !d.mic.is_empty())
+    !expanded(m) && m != Mode::Headset && (d.headset.is_some() || !d.mic.is_empty())
 }
 
 /// Artwork place inside a state, so that it can glide from one to another.
@@ -1079,6 +1080,15 @@ impl Pen<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_battery_is_told_once() {
+        let mut d = Model { sk: true, time: String::new(), date: String::new(), battery: None, headset: None, mic: vec![], voice: 0.0, tip: false, tip_w: 0.0, roll: 0.0, sharing: false, vpn: vec![], vpn_time: vec![], vpn_turn: 0.0, vpn_tip: false, vpn_tip_w: 0.0, devices: vec![], shelf: Shelf::default(), volume: 0.0, muted: false, media: None, art: None, bars: [0.0; 5], timer: None, glass: true, stopwatch: None, load: Default::default(), alarms: vec![], setting: (7, 0), ring: String::new() };
+        (d.headset, d.mic) = (Some((85, true)), vec!["Discord".into()]);
+        assert!(side(Mode::Compact, &d));
+        assert!(!side(Mode::Headset, &d));
+        assert!(side(Mode::Track, &d));
+    }
 
     #[test]
     fn parts_follow_the_pointer() {
