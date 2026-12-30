@@ -150,6 +150,16 @@ const PAGES = ["network", "bluetooth", "display", "sound", "sys_look", "notify",
         await p.close();
       }
     },
+    async () => {
+      // The wallpaper under the window stays in place while the window moves.
+      const p = await open("network&wall");
+      const at = () => p.evaluate(() => [document.documentElement.hasAttribute("data-wall"), document.documentElement.hasAttribute("data-glass"), document.querySelector("#wall canvas").style.transform]);
+      assert.deepEqual(await at(), [true, true, "translate(-500px, -180px)"]);
+      await p.evaluate(() => wall.moved([20, 30]));
+      assert.equal((await at())[2], "translate(-20px, -30px)");
+      await p.evaluate(() => set("win_glass", "0"));
+      assert.deepEqual((await at()).slice(0, 2), [false, false]);
+    },
   ].map(f => f());
   for (const r of await Promise.allSettled([...looks, ...tries])) if (r.status === "rejected") errors.push(r.reason.stack.slice(0, 700));
   await b.close();

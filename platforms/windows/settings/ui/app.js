@@ -438,7 +438,7 @@ function placeMark() {
   const cut = b.id === "account" ? [0, 0] : [n.top - r.top, r.bottom - n.bottom].map(v => Math.min(r.height, Math.max(0, v)));
   // Measured from the list, which may be sliding in.
   const x = b.id === "account" ? r.left - s.left : r.left - n.left + $("nav").offsetLeft;
-  const next = { transform: `translate(${x}px, ${r.top - s.top}px)`, width: r.width + "px", height: r.height + "px", clipPath: `inset(${cut[0]}px 0px ${cut[1]}px)` };
+  const next = { transform: `translate(${x}px, ${r.top - s.top}px)`, width: r.width + "px", height: r.height + "px", clipPath: `inset(${cut[0] || -20}px -20px ${cut[1] || -20}px)` };
   const text = JSON.stringify(next);
   if (text === placeMark.last && placeMark.page === page) return;
   m.className = placeMark.page && placeMark.page !== page ? "" : "now";
@@ -452,7 +452,7 @@ function render() {
   const theme = val("settings_theme");
   root.lang = sk() ? "sk" : "en";
   root.dataset.theme = theme === "auto" ? (systemDark.matches ? "dark" : "light") : theme;
-  root.toggleAttribute("data-glass", state.glass);
+  wall.dress(state.glass, val("win_glass") === "1");
   // The program sets the blur too, or takes it away.
   if (render.look !== theme + state.glass) {
     render.look = theme + state.glass;
@@ -584,7 +584,7 @@ for (const id of ["close", "redlight"]) $(id).addEventListener("click", () => ba
 $("account").addEventListener("click", () => go("account"));
 for (const e of ["focus", "blur"]) addEventListener(e, () => document.documentElement.toggleAttribute("data-back", !document.hasFocus()));
 document.fonts.ready.then(() => state && (placeThumbs(), placeMark()));
-$("nav").addEventListener("scroll", placeMark);
+$("nav").addEventListener("scroll", () => { $("nav").toggleAttribute("data-down", $("nav").scrollTop > 4); placeMark(); });
 new ResizeObserver(() => state && placeMark()).observe($("nav"));
 $("page").addEventListener("scroll", hideTip);
 systemDark.addEventListener("change", () => state && render());
@@ -594,4 +594,4 @@ addEventListener("keydown", e => {
 });
 
 reload().catch(e => { state = { values: {}, version: "", running: false, autostart: false, glass: false }; render(); toast(String(e)); })
-  .finally(() => { backend.onChange(() => reload().catch(e => toast(String(e)))); backend.show(); });
+  .finally(() => { backend.onChange(() => reload().catch(e => toast(String(e)))); backend.onMove(wall.moved); backend.show(); });

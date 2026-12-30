@@ -32,6 +32,9 @@ Linux: install `gcc-mingw-w64-x86-64`, then
 This build carries `WebView2Loader.dll` inside and unpacks it to `%LOCALAPPDATA%\Ultra Accessories` when settings open
 (`src/webview2.rs`), so no file is needed beside the exe.
 
+The look is that of the file manager, written down in `../ui/DESIGN.md`. Where Windows does not blur, `ui/wall.js` lays the
+blurred wallpaper under the window (off with `win_glass=0`); `?wall` shows it on sample data.
+
 To work on the page, open `ui/index.html` in a browser; it then runs on sample data.
 
 The font is Inter (`ui/font`, SIL Open Font License). Apple's San Francisco may not be shipped in Windows apps.

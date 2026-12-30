@@ -283,7 +283,7 @@
   const value = (id, text, note) => text ? row(id, tr(id), note, el("span", { class: "v sel" }, text)) : null;
   /** Opens a page of Windows; the arrow says that it leads out of this window. */
   const out = (id, link) => el("button", { class: "row link", "data-id": id, title: tr("sysOnlyWindows"), onclick: () => call("system_open", { link }).catch(e => toast(String(e))) }, el("span", { class: "l" }, tr(id)), svg(10, '<path d="M1.8 8.2 8 2M3.2 1.8h5v5"/>'));
-  const inside = (id, f) => el("button", { class: "row link", "data-id": id, onclick: f }, el("span", { class: "l" }, tr(id)), svg(10, '<path d="m3.5 1.5 3.5 3.5-3.5 3.5"/>'));
+  const inside = (id, f, like) => el("button", { class: "row link", "data-id": id, onclick: f }, like ? pageIcon(like) : null, el("span", { class: "l" }, tr(id)), svg(10, '<path d="m3.5 1.5 3.5 3.5-3.5 3.5"/>'));
   const plain = (id, text) => row(id, el("span", { class: "v" }, text));
   /** A button that must be pressed twice. */
   const twice = (id, label, f) => el("button", { class: "btn", onblur: () => { if (sure === id) { sure = ""; render(); } }, onclick: () => { if (sure !== id) { sure = id; render(); } else { sure = ""; f(); } } }, tr(sure === id ? "optSure" : label));
@@ -432,7 +432,10 @@
     return [
       card(...d.drives.map(v => {
         const used = v.total ? (v.total - v.free) / v.total : 0;
-        return el("div", { class: "row drive", "data-id": "drive-" + v.letter }, el("div", { class: "l" }, el("p", {}, el("strong", {}, v.name || `${tr("sysDrive")} ${v.letter}`), v.name ? el("small", {}, v.letter) : null, el("span", { class: "v" }, `${size_(v.free)} ${tr("sysFree")} ${tr("sysOf")} ${size_(v.total)}`)), el("i", { class: used > .9 && "full" }, el("b", { style: `width:${used * 100}%` }))));
+        const c = svg(64, `<circle cx="32" cy="32" r="27"/><circle class="use" cx="32" cy="32" r="27" pathLength="100" stroke-dasharray="${used * 100} 100"/>`);
+        c.setAttribute("class", "gauge" + (used > .95 ? " full" : used > .88 ? " nearly" : ""));
+        return el("div", { class: "row drive", "data-id": "drive-" + v.letter }, el("span", { class: "gaugebox" }, c, el("b", {}, Math.round(used * 100) + " %")),
+          el("div", { class: "l" }, el("strong", {}, v.name ? `${v.name} (${v.letter})` : `${tr("sysDrive")} ${v.letter}`), el("small", {}, `${size_(v.free)} ${tr("sysFree")} ${tr("sysOf")} ${size_(v.total)}`)));
       })),
       card(d.bin ? row("sysBin", tr("sysBin"), null, el("span", { class: "v" }, d.bin.items ? size_(d.bin.size) : tr("sysBinEmpty")), d.bin.items ? el("button", { class: "btn", onclick: () => call("empty_bin").catch(e => toast(String(e))) }, tr("sysEmpty")) : null) : null,
         out("sysClean", "ms-settings:storagerecommendations")),
@@ -457,11 +460,22 @@
     const h = Math.floor(d.up / 3600), days = Math.floor(h / 24);
     const up = days ? `${days} d ${h % 24} h` : h ? `${h} h` : `${Math.floor(d.up / 60)} min`;
     const facts = [["sysEdition", `${d.windows} ${d.version} (${d.build})`], ["sysCpu", d.cpu], ["sysGpu", d.gpus.join(", ")], ["sysMemory", size_(d.memory)]];
+    const ICONS = {
+      sysCpu: '<rect x="4" y="4" width="8" height="8" rx="1.8"/><path d="M6.4 1.8V4M9.6 1.8V4M6.4 12v2.2M9.6 12v2.2M1.8 6.4H4M1.8 9.6H4M12 6.4h2.2M12 9.6h2.2"/>',
+      sysGpu: '<rect x="1.8" y="4" width="12.4" height="7.6" rx="1.8"/><circle cx="8" cy="7.8" r="1.9"/><path d="M4 14v-2.4"/>',
+      sysMemory: '<path d="M2 5h12v5.4H2zM4.2 12.6v-2.2M6.7 12.6v-2.2M9.3 12.6v-2.2M11.8 12.6v-2.2M5 7.2v1M8 7.2v1M11 7.2v1"/>',
+      sysUp: '<circle cx="8" cy="8" r="5.8"/><path d="M8 4.8V8l2.2 1.3"/>',
+    };
+    // Processors carry words that say nothing: "8-Core Processor", "(R)".
+    const short = s => s.replace(/\((R|TM|C)\)/gi, "").replace(/\s+(\d+-Core Processor|CPU\s*@.*)$/i, "").replace(/\s+/g, " ").trim();
     return [
-      card(el("div", { class: "row big", "data-id": "sysName" }, pageIcon("sys_about"), el("div", { class: "l" }, el("strong", {}, d.name), [d.maker, d.model].some(Boolean) ? el("small", {}, [d.maker, d.model].filter(Boolean).join(" ")) : null), el("button", { class: "btn", onclick: async () => {
-        try { await navigator.clipboard.writeText([d.name, ...facts.map(f => `${tr(f[0])}: ${f[1]}`)].join("\n")); toast(tr("copied")); } catch (e) { toast(String(e)); }
-      } }, tr("sysCopy")))),
-      card(...facts.map(f => value(...f)), value("sysUp", up)),
+      card(el("div", { class: "pc", "data-id": "sysName" },
+        el("span", { class: "monitor", "aria-hidden": "true" }, el("i")),
+        el("div", { class: "l" }, el("strong", {}, d.name), el("span", {}, [d.maker, d.model].filter(Boolean).join(" ") || d.windows), el("small", {}, facts[0][1])),
+        el("button", { class: "btn", onclick: async () => {
+          try { await navigator.clipboard.writeText([d.name, ...facts.map(f => `${tr(f[0])}: ${f[1]}`)].join("\n")); toast(tr("copied")); } catch (e) { toast(String(e)); }
+        } }, tr("sysCopy")),
+        el("div", { class: "facts" }, ...[...facts.slice(1), ["sysUp", up]].map(([k, v]) => el("div", { class: "fact", "data-id": k }, svg(16, ICONS[k]), el("span", {}, el("small", {}, tr(k)), el("b", { title: v }, short(v)))))))),
       card(out("sysRename", "ms-settings:about")),
     ];
   }
@@ -486,7 +500,7 @@
   add("power", "#34c759", '<path d="M8.8 1.8 4 8.8h3.6l-.6 5.4 5-7.2H8.4z"/>', ["sysMode", "sysScreenOff", "sysSleep"], power);
   add("storage", "#8e8e93", '<rect x="2" y="4" width="12" height="8" rx="2.2"/><path d="M2.4 9h11.2M11.4 10.6h.1"/>', ["sysBin", "sysClean"], storage);
   add("apps", "#5e5ce6", '<rect x="2.6" y="2.6" width="4.4" height="4.4" rx="1.3"/><rect x="9" y="2.6" width="4.4" height="4.4" rx="1.3"/><rect x="2.6" y="9" width="4.4" height="4.4" rx="1.3"/><circle cx="11.2" cy="11.2" r="2.2"/>', ["sysUninstall", "sysDefaults", "sysFeatures"], () => [
-    card(inside("sysUninstall", () => call("open_files", { place: "apps" }).catch(e => toast(String(e)))), PAGES.optimize_startup ? link("optimize_startup") : null, PAGES.optimize_apps ? link("optimize_apps") : null),
+    card(inside("sysUninstall", () => call("open_files", { place: "apps" }).catch(e => toast(String(e))), "sys_apps"), PAGES.optimize_startup ? link("optimize_startup") : null, PAGES.optimize_apps ? link("optimize_apps") : null),
     card(out("sysDefaults", "ms-settings:defaultapps"), out("sysFeatures", "ms-settings:optionalfeatures")),
   ], { gap: true });
   add("privacy", "#30b0c7", '<rect x="1.8" y="4.4" width="8.4" height="7.2" rx="1.9"/><path d="m10.2 7.4 3.8-2v5.2l-3.8-2z"/>', ["sysCameraOn", "sysMicOn", "sysClassic", "sysPrivacyMore"], privacy);
@@ -590,9 +604,9 @@
     .row select { max-width: 300px; }
     .row.big { gap: 12px; padding-block: 13px; }
     .row.big strong { display: block; font-size: 15px; font-weight: 640; user-select: text; }
-    .row small, .drive small { color: var(--dim); font-size: 12px; }
-    .row.big .ico { width: 34px; height: 34px; border-radius: 9px; }
-    .row.big .ico svg { width: 24px; height: 24px; }
+    .row small { color: var(--dim); font-size: 12px; }
+    .row.big > .ico { width: 44px; height: 44px; border-radius: 14px; }
+    .row.big > .ico svg { width: 24px; height: 24px; }
     .dot { flex: none; width: 8px; height: 8px; margin: 0 2px; border-radius: 4px; background: var(--track); transition: background .3s; }
     .dot.on { background: #30d158; }
     .bars { flex: none; display: flex; align-items: flex-end; gap: 1.5px; height: 12px; }
@@ -608,11 +622,28 @@
     .keep .left { font-weight: 600; font-variant-numeric: tabular-nums; }
     .hero.wall { height: 176px; background-size: cover; background-position: center; }
     .hero.wall.own::before { display: none; }
-    .drive p { display: flex; align-items: baseline; gap: 6px; margin: 0 0 7px; }
-    .drive p .v { margin-left: auto; font-size: 12px; font-variant-numeric: tabular-nums; }
-    .drive .l > i { display: block; height: 7px; border-radius: 4px; background: var(--track); overflow: hidden; }
-    .drive .l b { display: block; height: 100%; border-radius: 4px; background: var(--accent); transition: width .5s; }
-    .drive .l i.full b { background: var(--red); }
-    .drive { padding-block: 11px 13px; }`));
+.drive { gap: 15px; padding: 13px 15px; }
+    .drive strong { display: block; font-size: 14px; font-weight: 640; }
+    .drive small { display: block; margin-top: 2px; }
+    .gaugebox { flex: none; position: relative; width: 56px; height: 56px; display: grid; place-items: center; }
+    .gauge { position: absolute; inset: 0; transform: rotate(-90deg); fill: none; stroke: var(--field); stroke-width: 7; }
+    .gauge .use { stroke: var(--accent); stroke-linecap: round; transition: stroke-dasharray .5s; }
+    .gauge.nearly .use { stroke: #ff9f0a; }
+    .gauge.full .use { stroke: var(--red); }
+    .gaugebox b { font-size: 12px; font-weight: 640; font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+    .card:has(> .pc) { border-radius: 22px; }
+    .pc { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 18px 20px; padding: 20px 20px 19px; }
+    .pc strong { display: block; font-size: 22px; font-weight: 700; letter-spacing: -.02em; line-height: 1.25; overflow-wrap: anywhere; user-select: text; }
+    .pc .l span, .pc small { display: block; color: var(--dim); }
+    .pc small { font-size: 11.5px; }
+    .monitor { position: relative; width: 104px; height: 66px; margin-bottom: 13px; border-radius: 9px; background: #101013; padding: 3px; box-shadow: 0 4px 14px rgba(0,0,0,.24), inset 0 0 0 .5px rgba(255,255,255,.3); }
+    .monitor i { display: block; height: 100%; border-radius: 6px; background: radial-gradient(90% 120% at 20% 110%, color-mix(in srgb, var(--accent) 70%, #fff), transparent 60%), radial-gradient(80% 110% at 95% 0, #c86bff, transparent 60%), var(--accent); }
+    .monitor::before { content: ""; position: absolute; left: 44px; top: 66px; width: 16px; height: 9px; background: linear-gradient(#8a8a90, #b6b6bc); }
+    .monitor::after { content: ""; position: absolute; left: 32px; top: 74px; width: 40px; height: 3px; border-radius: 2px; background: #b6b6bc; }
+    .facts { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: 14px 20px; }
+    .fact { display: flex; align-items: center; gap: 11px; min-width: 0; }
+    .fact svg { flex: none; width: 20px; height: 20px; fill: none; stroke: var(--dim); stroke-width: 1.1; stroke-linecap: round; stroke-linejoin: round; }
+    .fact > span { min-width: 0; }
+    .fact b { display: block; font-weight: 580; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: text; }`));
   if (state) render();
 }
