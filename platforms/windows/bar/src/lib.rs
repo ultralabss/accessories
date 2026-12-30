@@ -200,6 +200,8 @@ thread_local! {
     /// Window, x and y of its icon in the dock.
     static ICONS: RefCell<Vec<(isize, i32, i32)>> = const { RefCell::new(vec![]) };
     /// Windows that take clicks without doing anything.
+    /// Input window that comes to the front with the next click, see `take_front`.
+    static TAKES: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
     static QUIET: RefCell<Vec<isize>> = const { RefCell::new(vec![]) };
     static INPUTS: RefCell<Vec<(isize, Win)>> = const { RefCell::new(vec![]) };
 }
@@ -229,7 +231,7 @@ extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                 push(Event::Input(win, m, w, l));
                 return LRESULT(0);
             }
-            WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as _),
+            WM_MOUSEACTIVATE => return LRESULT(if TAKES.get() == h.0 as isize { MA_ACTIVATE } else { MA_NOACTIVATE } as _),
             WM_SETCURSOR => return pointer::answer(),
             WM_INPUT => {
                 if snap::is_shot(l) {
@@ -459,6 +461,10 @@ struct App {
     over_dock: bool,
     over: Option<(String, Instant)>,
     left_at: Option<Instant>,
+    /// The last window in front and whether it is Start or search.
+    fronted: (isize, bool),
+    /// The button went down on the dock while Start was in front.
+    took: bool,
     hold: Hold,
     started: HashMap<String, Instant>,
     badges: badge::Badges,
@@ -627,6 +633,8 @@ impl App {
             over_dock: false,
             over: None,
             left_at: None,
+            fronted: (0, false),
+            took: false,
             hold: Hold::None,
             started: Default::default(),
             badges: Default::default(),
@@ -1444,6 +1452,31 @@ impl App {
         }
     }
 
+    /// Start keeps the keyboard while it is open, also after the Windows key has ended a full
+    /// screen, and Windows then lets no program come to the front that asks for it. Only a real
+    /// click on a window does. So for that one click the dock is an ordinary window: Start closes,
+    /// and what the click opens comes to the front.
+    fn take_front(&mut self) {
+        let icon = self.over_dock && self.cfg.dock && !self.away.active() && self.cell_at(&self.lens()).is_some_and(|i| !matches!(self.cells[i].kind, Kind::Start | Kind::Divider));
+        let take = icon && unsafe {
+            let h = GetForegroundWindow();
+            h.is_invalid() || IsIconic(h).as_bool() || {
+                if self.fronted.0 != h.0 as isize {
+                    self.fronted = (h.0 as isize, class(h) == "Windows.UI.Core.CoreWindow" || fullscreen::start(h));
+                }
+                self.fronted.1
+            }
+        };
+        let to = if take { self.dock_in.0 as isize } else { 0 };
+        if TAKES.replace(to) != to {
+            unsafe {
+                let ex = GetWindowLongPtrW(self.dock_in, GWL_EXSTYLE);
+                let quiet = WS_EX_NOACTIVATE.0 as isize;
+                SetWindowLongPtrW(self.dock_in, GWL_EXSTYLE, if take { ex & !quiet } else { ex | quiet });
+            }
+        }
+    }
+
     fn refresh_apps(&mut self) {
         self.apps.refresh();
         self.sync_cells(false);
@@ -1536,7 +1569,8 @@ impl App {
             Kind::Divider => {}
             Kind::App(n) => {
                 let w = self.apps.list[n].windows.clone();
-                let front = self.front();
+                // What was in front before Start is there to be seen again, not to go.
+                let front = if self.took { 0 } else { self.front() };
                 match w.iter().position(|h| *h == front) {
                     _ if w.is_empty() => self.launch(n),
                     Some(_) if w.len() == 1 && !unsafe { IsIconic(HWND(w[0] as _)) }.as_bool() => apps::minimize(w[0]),
@@ -1688,6 +1722,7 @@ impl App {
                 if self.left_at.take().is_some_and(|t| t.elapsed() > Duration::from_millis(300)) {
                     self.clicked = None;
                 }
+                self.take_front();
                 let _ = self.aim_zoom();
                 let (p, far) = self.along();
                 match &mut self.hold {
@@ -1714,6 +1749,7 @@ impl App {
                 self.over_dock = false;
                 self.over = None;
                 self.left_at = Some(Instant::now());
+                self.take_front();
                 let _ = self.aim_zoom();
                 self.dock.dirty = true;
             }
@@ -1724,6 +1760,7 @@ impl App {
                 self.come_back();
             }
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+                self.took = TAKES.get() != 0;
                 if let Some(i) = self.cell_at(&self.lens()) {
                     let far = self.along().1;
                     self.hold = if self.cells[i].kind == Kind::Divider { Hold::Divider { size: self.size, from: far } } else { Hold::Cell { i, from: self.pointer, moved: false } };
@@ -3215,6 +3252,7 @@ impl App {
                     self.panel.close();
                 }
                 self.check_fullscreen();
+                self.take_front();
                 if let Some(l) = status::language() {
                     self.set_lang(Some(l));
                 }

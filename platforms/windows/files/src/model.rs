@@ -26,6 +26,9 @@ pub struct View {
     pub mode: String,
     pub by: String,
     pub down: bool,
+    /// How icons lie: `snap`, `none` or `sort`; empty where that was never chosen.
+    #[serde(default)]
+    pub lay: String,
 }
 impl Default for Prefs {
     fn default() -> Self {
@@ -36,15 +39,82 @@ impl Prefs {
     pub fn load(p: &Path) -> Prefs {
         fs::read(p).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
     }
-    /// Replaces the file in one step, so another window never reads half of it.
     pub fn save(&self, p: &Path) -> io::Result<()> {
-        if let Some(d) = p.parent() {
-            fs::create_dir_all(d)?;
-        }
-        let new = p.with_extension(format!("{}.tmp", std::process::id()));
-        fs::write(&new, serde_json::to_vec_pretty(self)?)?;
-        fs::rename(new, p)
+        write(p, &serde_json::to_vec_pretty(self)?)
     }
+}
+
+/// `places.json`: where icons lie, by folder and name. Column and row, so another size of icons keeps the picture.
+pub type Spots = HashMap<String, [f64; 2]>;
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(transparent)]
+pub struct Places(HashMap<String, Spots>);
+fn key(folder: &str) -> String {
+    folder.to_lowercase().trim_end_matches('\\').into()
+}
+impl Places {
+    pub fn load(p: &Path) -> Places {
+        fs::read(p).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    }
+    pub fn save(&self, p: &Path) -> io::Result<()> {
+        write(p, &serde_json::to_vec(self)?)
+    }
+    pub fn of(&self, folder: &str) -> Spots {
+        self.0.get(&key(folder)).cloned().unwrap_or_default()
+    }
+    pub fn set(&mut self, folder: &str, s: Spots) {
+        if s.is_empty() { self.0.remove(&key(folder)) } else { self.0.insert(key(folder), s) };
+    }
+    /// A folder has a new name: what lies in it stays as it was, also deeper down. Says whether there was anything.
+    pub fn renamed(&mut self, from: &str, to: &str) -> bool {
+        let (from, to) = (key(from), key(to));
+        let l: Vec<_> = self.0.keys().filter(|k| k.strip_prefix(&from).is_some_and(|r| r.is_empty() || r.starts_with('\\'))).cloned().collect();
+        for k in &l {
+            let s = self.0.remove(k).unwrap_or_default();
+            self.0.insert(format!("{to}{}", &k[from.len()..]), s);
+        }
+        !l.is_empty()
+    }
+}
+/// Replaces the file in one step, so another window never reads half of it.
+fn write(p: &Path, b: &[u8]) -> io::Result<()> {
+    if let Some(d) = p.parent() {
+        fs::create_dir_all(d)?;
+    }
+    let new = p.with_extension(format!("{}.tmp", std::process::id()));
+    fs::write(&new, b)?;
+    fs::rename(new, p)
+}
+
+/// A picture (BMP of ours, four bytes a pixel, rows from the top) without its empty edges.
+pub fn trim(b: Vec<u8>) -> Vec<u8> {
+    const HEAD: usize = 138;
+    let n = |i: usize| i32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
+    if b.len() < HEAD {
+        return b;
+    }
+    let (w, h) = (n(18).max(0) as usize, (-n(22)).max(0) as usize);
+    if w * h == 0 || b.len() != HEAD + w * h * 4 {
+        return b;
+    }
+    let seen = |x: usize, y: usize| b[HEAD + (y * w + x) * 4 + 3] > 12;
+    let (Some(top), Some(end)) = ((0..h).find(|y| (0..w).any(|x| seen(x, *y))), (0..h).rfind(|y| (0..w).any(|x| seen(x, *y)))) else { return b };
+    let left = (0..w).find(|x| (top..=end).any(|y| seen(*x, y))).unwrap_or(0);
+    let right = (0..w).rfind(|x| (top..=end).any(|y| seen(*x, y))).unwrap_or(w - 1);
+    let (nw, nh) = (right - left + 1, end - top + 1);
+    if (nw, nh) == (w, h) {
+        return b;
+    }
+    let mut out = b[..HEAD].to_vec();
+    for y in top..=end {
+        out.extend(&b[HEAD + (y * w + left) * 4..HEAD + (y * w + right + 1) * 4]);
+    }
+    let size = (nw * nh * 4) as u32;
+    out[2..6].copy_from_slice(&(HEAD as u32 + size).to_le_bytes());
+    out[18..22].copy_from_slice(&(nw as i32).to_le_bytes());
+    out[22..26].copy_from_slice(&(-(nh as i32)).to_le_bytes());
+    out[34..38].copy_from_slice(&size.to_le_bytes());
+    out
 }
 
 pub fn parse_cfg(text: &str) -> HashMap<String, String> {
@@ -249,6 +319,36 @@ mod tests {
             assert!(bad_name(n), "{n}");
         }
         assert!(!bad_name("Console.txt") && !bad_name("čaj.č") && !bad_name("coma"));
+    }
+
+    #[test]
+    fn places_follow_a_renamed_folder() {
+        let mut p = Places::default();
+        let s = Spots::from([("a.txt".into(), [1.5, 2.0])]);
+        p.set(r"C:\Foto\", s.clone());
+        p.set(r"C:\Foto\Leto", s.clone());
+        p.set(r"C:\Fotografie", s.clone());
+        assert!(p.renamed(r"C:\foto", r"C:\Obrázky"));
+        assert_eq!((p.of(r"c:\obrázky"), p.of(r"C:\Obrázky\Leto"), p.of(r"C:\Fotografie")), (s.clone(), s.clone(), s));
+        assert!(p.of(r"C:\Foto").is_empty() && !p.renamed(r"C:\x", r"C:\y"));
+        p.set(r"C:\Fotografie", Spots::new());
+        assert_eq!(p.0.len(), 2);
+        assert!(serde_json::from_str::<View>(r#"{"mode":"icons","by":"name","down":false}"#).is_ok());
+    }
+
+    #[test]
+    fn empty_edges_are_cut() {
+        let (w, h) = (5usize, 4usize);
+        let mut b = vec![0u8; 138 + w * h * 4];
+        b[18..22].copy_from_slice(&(w as i32).to_le_bytes());
+        b[22..26].copy_from_slice(&(-(h as i32)).to_le_bytes());
+        assert_eq!(trim(b.clone()), b);
+        for (x, y) in [(1, 1), (3, 2)] {
+            b[138 + (y * w + x) * 4 + 3] = 255;
+        }
+        let t = trim(b);
+        assert_eq!((t.len(), t[18], t[22] as i8, t[138 + 3], t[t.len() - 1]), (138 + 3 * 2 * 4, 3, -2, 255, 255));
+        assert_eq!(trim(t.clone()), t);
     }
 
     #[test]

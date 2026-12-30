@@ -58,6 +58,7 @@ pub fn run(dir: &str) -> Result<()> {
             ("att-hs", Mode::Compact, true, false),
             ("hs-charge", Mode::Headset, true, false),
             ("hs-weak", Mode::Headset, true, false),
+            ("hs-charge-mic", Mode::Headset, true, false),
             ("att-music", Mode::Compact, true, false),
             ("att-player", Mode::Main, true, false),
             ("pick", Mode::Pick, true, false),
@@ -116,7 +117,7 @@ pub fn run(dir: &str) -> Result<()> {
                 "hs-low" => Some((8, false)),
                 "hs-full" => Some((100, true)),
                 "hs-weak" => Some((20, false)),
-                "hs-charge" | "hs-idle" => Some((23, true)),
+                "hs-charge" | "hs-charge-mic" | "hs-idle" => Some((23, true)),
                 _ => name.contains("hs").then_some((84, false)),
             };
             d.mic = if name.contains("mic") { vec!["Discord".into(), "Google Chrome".into(), "Medal".into()] } else { vec![] };

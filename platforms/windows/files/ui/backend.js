@@ -5,7 +5,7 @@ const backend = (() => {
     const w = t.window.getCurrentWindow();
     return {
       call: t.core.invoke,
-      picture: (p, s, icon, v) => `${t.core.convertFileSrc(p, "icon")}?s=${Math.round(s * devicePixelRatio)}&i=${+icon}&v=${v}`,
+      picture: (p, s, icon, v, tight) => `${t.core.convertFileSrc(p, "icon")}?s=${Math.round(s * devicePixelRatio)}&i=${+icon}&v=${v}${tight ? "&t=1" : ""}`,
       on: (n, f) => w.listen(n, e => f(e.payload)),
       onDrop: f => t.webview.getCurrentWebview().onDragDropEvent(e => {
         const p = e.payload;
@@ -52,6 +52,7 @@ const backend = (() => {
   const find = p => (tree[dir(p)] ?? []).find(i => i.p === p);
   const app = (n, publisher, bytes, remove = "key:" + n, store = false) => ({ name: n, open: "shell:AppsFolder\\" + n, exe: "C:\\x\\" + n + ".exe", version: "1." + n.length, publisher, bytes, date: "20261220", store, remove });
   let programs = [app("7-Zip", "Igor Pavlov", 5.6e6), app("Calculator", "Microsoft", 0, "", true), app("ChatGPT", "OpenAI", 0, "pkg:x", true), app("Claude", "Anthropic", 4.1e8), app("Discord", "Discord Inc.", 3.2e8), app("Figma", "Figma, Inc.", 2.8e8), app("Medal", "Medal B.V.", 3e8), app("Opera GX", "Opera", 7e8), app("Paint", "Microsoft", 0, "", true), app("Razer Synapse", "Razer Inc.", 5e8), app("Spotify", "Spotify AB", 2.9e8), app("Steam", "Valve", 1.1e9), app("Telegram", "Telegram FZ-LLC", 1.7e8), app("VALORANT", "Riot Games", 0), app("Visual Studio Code", "Microsoft", 4e8), { ...app("Microsoft Visual C++ 2022 Redistributable (x64)", "Microsoft", 2e7), open: "", exe: "" }];
+  const put_ = {};
   let clip = [[], false], back = [], held = false;
   const touch = d => setTimeout(() => say("touched", d), 30);
   const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -59,6 +60,7 @@ const backend = (() => {
     state: () => ({ values, prefs: structuredClone(prefs), glass: q.has("glass"), accent: "#0078d4", at: q.get("at") ?? "", home: U }),
     set_prefs: a => Object.assign(prefs, structuredClone(a.change)),
     wall: () => { if (!q.has("wall")) throw "none"; return { path: "wall.jpg", colour: "#204060", how: "fill", screen: [0, 0, 1920, 1080], at: [300, 150] }; },
+    places: a => structuredClone(put_[a.path.toLowerCase()] ?? {}), set_places: a => { put_[a.path.toLowerCase()] = structuredClone(a.places); },
     look() {}, watch() {}, stop() {}, properties() {}, explorer() {}, eject() {}, new_window() {}, menu: () => "",
     side: () => ({
       pins: prefs.pins.map(id => ({ id, path: id === "apps" ? "" : known[id] ? U + "\\" + known[id] : id, name: name(known[id] ?? id), gone: false })),
@@ -117,12 +119,13 @@ const backend = (() => {
   return {
     log: [],
     call(n, a = {}) { this.log.push([n, a]); return (async () => structuredClone(await calls[n](a)))(); },
-    picture(p) {
+    picture(p, size) {
       const h = hue(name(p)), pic = /\.(jpg|png)$/.test(p), prog = p.startsWith("shell:");
       const s = pic ? `<rect width="96" height="64" y="16" rx="3" fill="hsl(${h} 60% 62%)"/><circle cx="70" cy="34" r="8" fill="#fff8"/><path d="M0 80 34 40l22 24 12-12 28 28z" fill="hsl(${h} 50% 35%)"/>`
         : prog ? `<rect x="6" y="6" width="84" height="84" rx="20" fill="hsl(${h} 65% 50%)"/><text x="48" y="62" font-size="40" text-anchor="middle" fill="#fff" font-family="sans-serif">${name(p)[0]}</text>`
         : `<path d="M22 6h36l18 18v62a4 4 0 0 1-4 4H22a4 4 0 0 1-4-4V10a4 4 0 0 1 4-4z" fill="#f4f4f6" stroke="#0002"/><path d="M58 6v14a4 4 0 0 0 4 4h14z" fill="#d5d5da"/><text x="47" y="70" font-size="15" font-weight="700" text-anchor="middle" fill="hsl(${h} 60% 45%)" font-family="sans-serif">${(/\.(\w{1,4})$/.exec(p)?.[1] ?? "").toUpperCase()}</text>`;
-      return "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96">${s}</svg>`);
+      const [x, y, w, t] = pic ? [0, 16, 96, 64] : prog ? [6, 6, 84, 84] : [17, 5, 60, 86], k = size * devicePixelRatio / Math.max(w, t);
+      return "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${w * k}" height="${t * k}" viewBox="${x} ${y} ${w} ${t}">${s}</svg>`);
     },
     say, on: (n, f) => (listeners[n] ??= []).push(f), onDrop: f => (listeners.drop ??= []).push(f),
     show() {}, title(s) { document.title = s; }, minimize() {}, maximize() {}, maximized: async () => false, close() {},

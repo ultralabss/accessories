@@ -126,6 +126,101 @@ const tests = {
     assert.equal(await at(p), "C:\\Big"); assert.deepEqual(await selected(p), ["file 15000.txt"]); assert.ok(await cell(p, "file 15000.txt").isVisible());
   },
   async "a folder shown on its drive"(p) { assert.equal(await at(p), "C:\\"); assert.deepEqual(await selected(p), ["Windows"]); },
+  async "icons stay where they are put, in the grid or anywhere"(p) {
+    await p.keyboard.press("Control+1"); await p.waitForTimeout(500);
+    const spot = t => p.evaluate(t => { const f = view.files; return f.grid[f.items.findIndex(i => i.n === t)]; }, t), pic = t => mid(cell(p, t).locator(".hug"));
+    assert.equal(await p.evaluate(() => view.files.free), "snap");
+    const was = await spot("Rozpočet.xlsx"), a = await pic("poznámky"), size = await p.evaluate(() => [view.files.cw, view.files.ch]);
+    // Into the gap between two cells of an empty row: it takes the nearer one, the others stay.
+    const first = await spot("poznámky.txt"), to = { x: a.x + size[0] * (1.4 - 0), y: a.y + size[1] * (4 - first[1]) };
+    await drag(p, a, to); assert.equal(await p.locator("#ghosts .ghost").count(), 1); assert.equal(await p.locator("#stage.into").count(), 0); await p.mouse.up();
+    await p.waitForFunction(() => places.get(viewKey(tab().at))["poznámky.txt"]); assert.deepEqual(await spot("poznámky.txt"), [first[0] + 1, 4]); assert.deepEqual(await spot("Rozpočet.xlsx"), was);
+    await p.waitForFunction(() => !document.querySelector("#ghosts, [data-drag]"));
+    // On a taken cell, beside its picture: the nearest free one.
+    const b = await cell(p, "Rozpočet").boundingBox(); await p.waitForTimeout(400);
+    await drag(p, await pic("poznámky"), { x: b.x + 3, y: b.y + 40 }); await p.mouse.up(); await p.waitForTimeout(450);
+    assert.notDeepEqual(await spot("poznámky.txt"), await spot("Rozpočet.xlsx")); assert.deepEqual(await spot("Rozpočet.xlsx"), was);
+    // None: exactly there, and the canvas reaches it.
+    const pick = async t => { await p.click("#sort"); await p.locator(".menu button", { hasText: t }).first().click(); await p.waitForTimeout(400); };
+    await pick("Žiadne"); const c = await pic("poznámky"), from = await spot("poznámky.txt");
+    await drag(p, c, { x: c.x + 77, y: c.y + 31 }); await p.mouse.up(); await p.waitForTimeout(450);
+    const d = await pic("poznámky"); assert.ok(Math.abs(d.x - c.x - 77) < 1 && Math.abs(d.y - c.y - 31) < 1, JSON.stringify([c, d])); assert.ok((await spot("poznámky.txt"))[0] % 1);
+    const edge = await p.locator(".files").boundingBox(); await drag(p, d, { x: edge.x + edge.width - 4, y: d.y }); await p.waitForTimeout(700); await p.mouse.up(); await p.waitForTimeout(450);
+    const wide = await p.evaluate(() => [view.files.box.scrollWidth, view.files.box.clientWidth, view.files.box.scrollLeft]); assert.ok(wide[0] > wide[1] + 100 && wide[2] > 100, wide.join());
+    // Escape: nothing happens.
+    const e = await spot("poznámky.txt"); await drag(p, await pic("poznámky"), { x: 600, y: 300 }); await p.keyboard.press("Escape"); await p.mouse.up(); await p.waitForTimeout(400); assert.deepEqual(await spot("poznámky.txt"), e); assert.equal(await p.locator("#ghosts").count(), 0);
+    // An order, and the way back to the free places; then tidy.
+    await pick("Názov"); assert.equal(await p.evaluate(() => view.files.free), null); await pick("Žiadne"); assert.deepEqual(await spot("poznámky.txt"), e);
+    await pick("Zarovnať"); assert.ok((await p.evaluate(() => view.files.grid)).every(g => g.every(Number.isInteger)));
+    await pick("Upratať"); assert.equal(await p.evaluate(() => view.files.loose), false); await p.locator("#toast button").click(); assert.equal(await p.evaluate(() => view.files.loose), true);
+    // A new name keeps the place.
+    const g = await spot("poznámky.txt"); await p.evaluate(() => selectPaths([view.items.find(i => i.n === "poznámky.txt").p])); await p.keyboard.press("F2"); await p.keyboard.type("nové"); await p.keyboard.press("Enter"); await p.waitForFunction(() => view.items.some(i => i.n === "nové.txt")); assert.deepEqual(await spot("nové.txt"), g);
+  },
+  async "several icons keep their shape, a folder opens under resting files"(p) {
+    await p.keyboard.press("Control+1"); await p.waitForTimeout(500);
+    const pic = t => mid(cell(p, t).locator(".hug")), spot = t => p.evaluate(t => { const f = view.files; return f.grid[f.items.findIndex(i => i.n === t)]; }, t);
+    await p.mouse.click(...Object.values(await pic("poznámky"))); await p.keyboard.down("Control"); await p.mouse.click(...Object.values(await pic("song"))); await p.keyboard.up("Control");
+    const [a, b] = [await spot("poznámky.txt"), await spot("song demo v3.mp3")], h = await p.evaluate(() => view.files.ch), m = await pic("poznámky");
+    await drag(p, m, { x: m.x, y: m.y + h * 2 }); assert.equal(await p.locator("#ghosts > b").textContent(), "2"); await p.mouse.up(); await p.waitForTimeout(450);
+    const [c, d] = [await spot("poznámky.txt"), await spot("song demo v3.mp3")]; assert.deepEqual([d[0] - c[0], d[1] - c[1]], [b[0] - a[0], b[1] - a[1]]); assert.equal(c[1], a[1] + 2);
+    await p.evaluate(at => { prefs.views[at] = { mode: "icons", by: "name", down: false }; }, (U + "\\Downloads\\Fonty").toLowerCase());
+    await p.mouse.click(900, 600); await drag(p, await pic("Rozpočet"), await pic("Fonty")); await p.waitForFunction(() => tab().at.endsWith("Fonty"), null, { timeout: 3000 });
+    await p.waitForTimeout(400); await p.mouse.move(700, 330, { steps: 3 }); await p.mouse.up(); await cell(p, "Rozpočet").waitFor(); await p.waitForTimeout(400);
+    const e = await pic("Rozpočet"); assert.ok(Math.abs(e.x - 700) < 70 && Math.abs(e.y - 330) < 80, JSON.stringify(e));
+  },
+  async "the mark of an icon, whole names, the raw path"(p) {
+    await p.keyboard.press("Control+1"); await p.waitForTimeout(500);
+    for (const t of ["Fonty", "Logo", "Rozpočet"]) {
+      await cell(p, t).locator(".hug").click(); await p.waitForTimeout(300);
+      const [pic, name] = [await cell(p, t).locator(".hug > *").boundingBox(), await cell(p, t).locator(".name").boundingBox()];
+      assert.ok(Math.abs(name.y - (pic.y + pic.height + 6) - 1) < .6, t + " " + JSON.stringify([pic, name]));
+    }
+    const long = cell(p, "Veľmi dlhý"), h = async () => (await long.locator(".name").boundingBox()).height, was = await h();
+    await long.locator(".name").hover(); await p.waitForTimeout(1500); assert.equal(await p.locator("#tip.on").count(), 0); await p.waitForTimeout(700); assert.match(await p.locator("#tip.on").textContent(), /^Veľmi dlhý.*\.docx$/);
+    await long.locator(".name").click(); await p.waitForTimeout(400); assert.ok(await h() > was * 1.8); assert.equal(await p.locator("#tip.on").count(), 0);
+    await cell(p, "Fonty").locator(".hug").click(); await p.waitForTimeout(400); assert.equal(await h(), was);
+    await p.locator("#where .here").click({ button: "right" }); await p.locator(".menu button", { hasText: "Vypísať surovú cestu" }).click(); await p.waitForTimeout(300);
+    assert.equal(await p.locator("#where input").inputValue(), U + "\\Downloads"); await p.keyboard.type("C:/Riot Games"); await p.keyboard.press("Enter"); await p.waitForFunction(() => tab().at === "C:\\Riot Games");
+  },
+  async "a double click on the path types it"(p) {
+    await p.evaluate(() => go("C:\\Riot Games\\VALORANT")); const box = p.locator("#where input"), way = p.locator("#where button");
+    await way.nth(1).dblclick(); await box.waitFor(); assert.equal(await box.inputValue(), "C:\\Riot Games\\VALORANT"); await p.waitForTimeout(400); assert.equal(await at(p), "C:\\Riot Games\\VALORANT"); await p.keyboard.press("Escape");
+    await way.nth(3).dblclick(); await box.waitFor(); await p.keyboard.press("Escape");
+    // Slow: the folder has opened already, and the way is taken back.
+    const m = await mid(way.nth(1)), past = await p.evaluate(() => tab().past.length); await p.mouse.click(m.x, m.y); await p.waitForTimeout(290); await p.mouse.click(m.x, m.y, { clickCount: 2 }); await box.waitFor(); assert.equal(await box.inputValue(), "C:\\Riot Games\\VALORANT"); assert.equal(await p.evaluate(() => tab().past.length), past);
+    await p.keyboard.press("Escape"); const w = await p.locator("#where").boundingBox(); await p.mouse.dblclick(w.x + w.width - 20, w.y + 15); await box.waitFor(); assert.equal(await p.evaluate(() => getSelection().toString()), "C:\\Riot Games\\VALORANT"); await p.keyboard.press("Escape");
+    await way.nth(2).click(); await p.waitForFunction(() => view.at === "C:\\Riot Games");
+  },
+  async "folders side by side in columns"(p) {
+    const cols = () => p.evaluate(() => view.columns?.map(c => c.at.split("\\").at(-1))), more = p.locator("#views button").nth(2), wide = () => p.evaluate(() => document.getElementById("views").offsetWidth);
+    const col = i => p.locator(".column:not([inert])").nth(i), row = (i, t) => col(i).locator(".cell", { hasText: t }).first(), upto = n => p.waitForFunction(n => view.columns?.length === n && !view.leaving, n);
+    await p.keyboard.press("Control+1"); await p.waitForTimeout(500); const narrow = await wide(); await p.keyboard.press("Control+2"); await p.waitForTimeout(500); assert.ok(await wide() > narrow + 30);
+    await more.click(); await upto(1); await p.waitForTimeout(400);
+    await row(0, "Ultra Accessories").click(); await upto(2); await row(1, "v21").click(); await upto(3); assert.deepEqual(await cols(), ["Downloads", "Ultra Accessories", "v21"]);
+    assert.deepEqual(await p.locator("#where button").allTextContents().then(l => l.slice(-3)), ["Stiahnuté", "Ultra Accessories", "v21"]);
+    // A sibling takes its place and is no step in the way back.
+    await row(1, "v20").click(); await p.waitForFunction(() => view.columns[2]?.at.endsWith("v20")); await p.click("#back"); await p.waitForFunction(() => !tab().open && tab().at.endsWith("Ultra Accessories")); await p.waitForTimeout(400);
+    // One file shows itself; what was open closes.
+    await row(0, "poznámky").click(); await p.locator(".pane strong", { hasText: "poznámky" }).waitFor(); assert.deepEqual(await cols(), ["Downloads"]);
+    await p.locator("#q").fill("fonty"); await p.waitForFunction(() => view.found && !view.columns); await p.locator("#q").fill(""); await upto(1); await p.waitForTimeout(400);
+    // Keys lead in and out.
+    await row(0, "Ultra Accessories").click(); await upto(2); await p.keyboard.press("ArrowRight"); await p.waitForFunction(() => view.col === 1 && chosen().length === 1); await p.keyboard.press("ArrowLeft"); await p.waitForFunction(() => view.col === 0 && chosen()[0].n === "Ultra Accessories");
+    // A new folder comes where one is, and dragging goes from column to column.
+    await p.keyboard.press("Control+Shift+N"); await p.locator(".column input, .cell input").first().waitFor(); await p.keyboard.type("Nový"); await p.keyboard.press("Enter"); await p.waitForFunction(() => view.columns[1]?.all.some(i => i.n === "Nový")); await p.waitForTimeout(500);
+    await drag(p, await mid(row(0, "song demo").locator(".hug, .name").first()), await mid(row(1, "Nový"))); await p.mouse.up(); await p.waitForFunction(() => backend.log.some(l => l[0] === "move" || JSON.stringify(l).includes("song demo"))); await p.waitForTimeout(600);
+    assert.equal(await row(0, "song demo").count(), 0);
+    await p.keyboard.press("Control+2"); await p.waitForFunction(() => view && !view.columns && view.files); assert.equal(await p.evaluate(() => Object.values(prefs.views).some(v => v.mode === "columns")), false);
+  },
+  async "many columns scroll sideways"(p) {
+    await p.evaluate(() => go("C:\\")); await p.keyboard.press("Control+3"); await p.waitForFunction(() => view.columns); await p.evaluate(() => { view.columns.forEach((c, i) => width(c, 420)); widths.push(420, 420, 420, 420); });
+    const row = (i, t) => p.locator(".column:not([inert])").nth(i).locator(".cell", { hasText: t }).first();
+    await row(0, "Riot Games").click(); await row(1, "VALORANT").click(); await row(2, "live").click(); await p.waitForFunction(() => view.columns.length === 4 && view.el.scrollLeft > 100 && view.el.scrollLeft > view.el.scrollWidth - view.el.clientWidth - 2);
+    await p.waitForTimeout(500); await p.mouse.move(600, 400); await p.mouse.wheel(-2000, 0); await p.waitForTimeout(400); assert.equal(await p.evaluate(() => view.el.scrollLeft), 0);
+  },
+  async "one mark glides in the sidebar"(p) {
+    const ys = await p.evaluate(async () => { const m = document.getElementById("mark"), y = () => m.getBoundingClientRect().y, l = [y()]; [...document.querySelectorAll("#nav .row")][0].click(); const end = performance.now() + 700; while (performance.now() < end) { await new Promise(requestAnimationFrame); l.push(y()); } return l; });
+    const [a, c] = [ys[0], ys.at(-1)]; assert.ok(a - c > 100 && ys.filter(y => y < a - 5 && y > c + 5).length > 1, ys.map(Math.round).join());
+  },
   async "preview"(p) {
     await cell(p, "poznámky").click(); await p.keyboard.press("Space"); await p.locator(".peek pre", { hasText: "chlieb" }).waitFor(); await p.keyboard.press("Space"); await p.waitForFunction(() => !document.querySelector(".peek"));
   },
@@ -145,7 +240,7 @@ const START = { "one thing shown in its folder": `select:C:\\Big\\file 15000.TXT
 (async () => {
   const b = await chromium.launch();
   let bad = 0;
-  await Promise.all(Object.entries(tests).map(async ([name, f]) => {
+  await Promise.all(Object.entries(tests).filter(([n]) => !process.argv[2] || n.includes(process.argv[2])).map(async ([name, f]) => {
     const c = await b.newContext({ viewport: { width: 1080, height: 680 }, locale: "sk-SK", colorScheme: "dark" }), p = await c.newPage(), errors = [];
     p.setDefaultTimeout(8000);
     p.on("pageerror", e => errors.push(e.stack));

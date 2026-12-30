@@ -422,7 +422,11 @@ pub fn activate(h: isize) {
         // A window blocked by a dialog hands over to that dialog.
         let p = GetLastActivePopup(h);
         let to = if !IsWindowEnabled(h).as_bool() && IsWindowVisible(p).as_bool() { p } else { h };
-        let _ = SetForegroundWindow(to);
+        if !SetForegroundWindow(to).as_bool() {
+            crate::log(&format!("Windows keeps {} in front of {}, asked the other way", program(GetForegroundWindow().0 as isize), program(to.0 as isize)));
+            // What Alt+Tab does.
+            SwitchToThisWindow(to, true);
+        }
     }
 }
 pub fn minimize(h: isize) {
