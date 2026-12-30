@@ -291,7 +291,9 @@ const START = { "one thing shown in its folder": `select:C:\\Big\\file 15000.TXT
 (async () => {
   const b = await chromium.launch();
   let bad = 0;
-  await Promise.all(Object.entries(tests).filter(([n]) => !process.argv[2] || n.includes(process.argv[2])).map(async ([name, f]) => {
+  // A few at a time: with all at once the pages are too slow to measure their movement.
+  const todo = Object.entries(tests).filter(([n]) => !process.argv[2] || n.includes(process.argv[2]));
+  const one = async ([name, f]) => {
     const c = await b.newContext({ viewport: { width: 1080, height: 680 }, locale: "sk-SK", colorScheme: "dark" }), p = await c.newPage(), errors = [];
     p.setDefaultTimeout(8000);
     p.on("pageerror", e => errors.push(e.stack));
@@ -304,7 +306,8 @@ const START = { "one thing shown in its folder": `select:C:\\Big\\file 15000.TXT
       console.log("ok  ", name);
     } catch (e) { bad++; console.log("FAIL", name, "\n", String(e.stack).split("\n").slice(0, 9).join("\n"), errors.join("\n")); }
     await c.close();
-  }));
+  };
+  await Promise.all([1, 2, 3, 4, 5, 6].map(async () => { while (todo.length) await one(todo.shift()); }));
   await b.close();
   server.close();
   process.exit(bad ? 1 : 0);
