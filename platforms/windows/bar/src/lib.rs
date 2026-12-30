@@ -3,6 +3,7 @@
 
 mod appmenu;
 mod agenda;
+mod links;
 mod apps;
 mod aside;
 mod away;

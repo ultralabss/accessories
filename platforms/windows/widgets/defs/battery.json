@@ -1,0 +1,58 @@
+{
+  "format": 1,
+  "id": "battery",
+  "name": {"en": "Battery", "sk": "Batéria"},
+  "note": {"en": "Charge and the time that is left", "sk": "Nabitie a zostávajúci čas"},
+  "icon": "battery",
+  "click": "power",
+  "sizes": {
+    "small": {
+      "ring": "battery.level",
+      "color": "{battery.tone}",
+      "thick": 10,
+      "grow": 1,
+      "inside": {
+        "column": [
+          {"icon": "battery-charging", "size": 20, "align": "center", "when": "battery.charging"},
+          {"text": "{battery.level|percent} %", "size": 22, "weight": 600, "align": "center"}
+        ]
+      }
+    },
+    "medium": {
+      "row": [
+        {
+          "ring": "battery.level",
+          "color": "{battery.tone}",
+          "thick": 11,
+          "width": 118,
+          "inside": {"text": "{battery.level|percent} %", "size": 22, "weight": 600, "align": "center"}
+        },
+        {
+          "column": [
+            {"text": "{battery.state}", "size": 15, "weight": 600},
+            {"text": "{battery.left}", "size": 12.5, "weight": 500, "color": "secondary", "lines": 2}
+          ],
+          "grow": 1,
+          "valign": "center",
+          "gap": 2
+        }
+      ],
+      "gap": 20
+    },
+    "large": {
+      "column": [
+        {
+          "ring": "battery.level",
+          "color": "{battery.tone}",
+          "thick": 20,
+          "grow": 1,
+          "inside": {"text": "{battery.level|percent} %", "size": 44, "weight": 300, "align": "center"}
+        },
+        {"text": "{battery.state}", "size": 16, "weight": 600, "align": "center"},
+        {"text": "{battery.left}", "size": 13, "weight": 500, "color": "secondary", "align": "center"}
+      ],
+      "align": "center",
+      "gap": 4
+    }
+  }
+}
