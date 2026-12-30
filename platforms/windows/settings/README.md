@@ -14,7 +14,7 @@ libraries from the neighbouring folders. Each part runs as its own process of th
 | `--files [where]` | the file manager, only while a window of it is open, see `../files` |
 | `--empty-bin` | asks, then empties the Recycle Bin of the user and shows the progress, see `../trash` |
 | `--drop [files]` | sends files to devices nearby; `--drop --background` waits hidden for others and ends where it is off, see `../drop` |
-| `--settings` | the settings window, only while it is open |
+| `--settings [page]` | the settings window, only while it is open; `page` is a page of `ui/app.js` or `ui/system.js` such as `sys_sound`, or an address of Windows such as `ms-settings:sound` |
 | `--setup` | the first setup, see below |
 | `--autostart` | everything, as Windows starts it at sign-in |
 | `--optimize …` | started by the settings window with administrator rights for one change, see `../optimize` |
@@ -61,6 +61,11 @@ VPN imports, and do not start it. What asks for the version of Windows:
   Microsoft's page. The other parts do not need it.
 
 Not yet tried on a real Windows 10.
+
+## Settings of Windows
+
+The switch at the top of the sidebar chooses between the pages of Windows and ours. Those of Windows are in `ui/system.js`
+with `group: "windows"`; what they read and change is in `../system`. They never write to `island.cfg`.
 
 ## Shared settings
 

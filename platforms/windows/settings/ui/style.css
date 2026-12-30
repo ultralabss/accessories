@@ -50,7 +50,7 @@ button { border: 0; background: none; padding: 0; }
 #mark { --ease: cubic-bezier(.3,1.12,.4,1); position: absolute !important; z-index: 0 !important; left: 0; top: 0; border-radius: 9px; background: var(--accent); pointer-events: none; transition: transform .4s var(--ease), width .4s var(--ease), height .4s var(--ease), clip-path .4s var(--ease); }
 #mark.now { transition: none; }
 #mark.off { opacity: 0; }
-#nav button, #account, #account small { transition: color .2s; }
+:is(#nav, #oldnav) button, #account, #account small { transition: color .2s; }
 /* Light catches the rim of the glass. */
 :root[data-glass] #side { box-shadow: inset -1px 0 0 rgba(0,0,0,.09), inset -2px 0 0 rgba(255,255,255,.3), inset 0 1px 0 rgba(255,255,255,.5); }
 :root[data-glass][data-theme=dark] #side { box-shadow: inset -1px 0 0 rgba(0,0,0,.45), inset -2px 0 0 rgba(255,255,255,.07), inset 0 1px 0 rgba(255,255,255,.13); }
@@ -58,12 +58,15 @@ button { border: 0; background: none; padding: 0; }
 #search svg { position: absolute; left: 10px; top: 7.5px; width: 13px; fill: none; stroke: currentColor; opacity: .65; stroke-width: 1.5; stroke-linecap: round; pointer-events: none; }
 #q { width: 100%; height: 28px; padding: 0 12px 0 29px; border: 0; border-radius: 14px; background: var(--search); box-shadow: var(--rim); user-select: text; }
 #q::placeholder { color: inherit; opacity: .6; }
+#sides .seg button { flex: 1; padding: 0; }
+#oldnav { position: absolute !important; overflow: hidden; pointer-events: none; }
 #nav { flex: 1; overflow-y: auto; margin: 0 -4px; padding: 0 4px 4px; }
-#nav button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 4px 7px; border-radius: 8px; text-align: left; }
-#nav button[aria-current] { background: none; color: var(--on); font-weight: 600; }
-#nav button small { display: block; color: var(--dim); font-size: 11px; }
-#nav .gap { height: 12px; }
-#nav p { margin: 14px 8px; color: var(--dim); }
+#oldnav { padding: 0 4px 4px; }
+:is(#nav, #oldnav) button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 4px 7px; border-radius: 8px; text-align: left; }
+:is(#nav, #oldnav) button[aria-current] { background: none; color: var(--on); font-weight: 600; }
+:is(#nav, #oldnav) button small { display: block; color: var(--dim); font-size: 11px; }
+:is(#nav, #oldnav) .gap { height: 12px; }
+:is(#nav, #oldnav) p { margin: 14px 8px; color: var(--dim); }
 .ico { flex: none; width: 20px; height: 20px; border-radius: 5.5px; display: grid; place-items: center; background: linear-gradient(rgba(255,255,255,.26), rgba(255,255,255,0)) var(--c); box-shadow: inset 0 .5px 0 rgba(255,255,255,.35), 0 .5px 1px rgba(0,0,0,.18); }
 .ico svg { width: 14px; height: 14px; fill: none; stroke: #fff; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
 .ico .f { fill: #fff; stroke: none; }
