@@ -271,7 +271,7 @@ function gem() {
   }
   return g;
 }
-const EASE = "cubic-bezier(.45, 0, .1, 1)";
+const EASE = "cubic-bezier(.6, 0, .12, 1)";
 /** Rows of the page and what else stands in it, except the cards around rows: these follow their rows. */
 const parts = view => [...view.children].flatMap(c => c.classList.contains("card") && c.children.length ? [c, ...c.children] : [c]);
 /** Redraws a page. What comes, goes or changes its height does so smoothly, and the rest moves along with it. */
@@ -297,7 +297,7 @@ function redraw(old, view) {
     // A card follows its rows, and a new card opens as a whole.
     if (isCard(e) ? w : e.parentNode !== old && !from(e.parentNode)) continue;
     if (swaps(e, e.parentNode)) {
-      if (w?.top !== top) run.push(() => e.animate(w ? [{ transform: `translateY(${w.top - top}px)` }, {}] : [{ opacity: 0 }, {}], { duration: 380, easing: EASE }));
+      if (w?.top !== top) run.push(() => e.animate(w ? [{ transform: `translateY(${w.top - top}px)` }, {}] : [{ opacity: 0 }, {}], { duration: 360, easing: EASE }));
     } else if (!w || Math.abs(w.h - to) > 1) run.push(() => size(e, w ? w.h : 0, to));
   }
   const leave = gone.filter(([e, w]) => w.h && !swaps(e, w.up));
@@ -315,6 +315,6 @@ function size(e, from, to) {
   e.sizing?.cancel();
   const css = getComputedStyle(e), full = Math.max(from, to, 1);
   const at = h => ({ height: h + "px", minHeight: "0px", opacity: h ? 1 : 0, overflow: "clip", ...Object.fromEntries(["paddingTop", "paddingBottom", "marginTop", "marginBottom"].map(k => [k, h ? css[k] : "0px"])) });
-  const a = e.sizing = e.animate([at(from), at(to)], { duration: Math.min(420, 260 + full / 3), easing: EASE, fill: to ? "none" : "forwards" });
+  const a = e.sizing = e.animate([at(from), at(to)], { duration: Math.min(360, 320 + full / 5), easing: EASE, fill: to ? "none" : "forwards" });
   a.onfinish = () => { if (e.inert && !to) e.remove(); else if (e.sizing === a) e.sizing = null; };
 }

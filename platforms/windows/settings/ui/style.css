@@ -2,6 +2,8 @@
 
 :root {
   --sidewidth: 204px;
+  /* A hair too far and back */
+  --glide: linear(0, .013 6%, .06 13%, .17 21%, .36 30%, .62 40%, .83 50%, .96 59%, 1.018 67%, 1.03 74%, 1.022 82%, 1.006 92%, 1);
   /* The look of the file manager, see ../../ui/DESIGN.md; the same names mean the same there. */
   --text: #1d1d1f; --dim: #6e6e73; --line: rgba(0,0,0,.07);
   --window: #f6f6f7; --card: #fff; --side: #ececee; --field: rgba(0,0,0,.055); --hover: rgba(0,0,0,.045);
@@ -63,8 +65,7 @@ button { border: 0; background: none; padding: 0; }
 #side { position: relative; }
 #side > * { position: relative; z-index: 1; }
 /* Behind the chosen page; it glides there after a click. */
-#mark { --ease: cubic-bezier(.3,1.12,.4,1); position: absolute !important; z-index: 0 !important; left: 0; top: 0; border-radius: 9px; background: var(--accent); background-image: linear-gradient(rgba(255,255,255,.2), rgba(255,255,255,0) 60%); box-shadow: inset 0 0 0 .5px rgba(255,255,255,.22), inset 0 1px .5px rgba(255,255,255,.45), 0 1px 2px rgba(0,0,0,.22), 0 5px 14px color-mix(in srgb, var(--accent) 45%, transparent); pointer-events: none; transition: transform .4s var(--ease), width .4s var(--ease), height .4s var(--ease), clip-path .4s var(--ease); }
-#mark.now { transition: none; }
+#mark { position: absolute !important; z-index: 0 !important; left: 0; top: 0; border-radius: 9px; background: var(--accent); background-image: linear-gradient(rgba(255,255,255,.2), rgba(255,255,255,0) 60%); box-shadow: inset 0 0 0 .5px rgba(255,255,255,.22), inset 0 1px .5px rgba(255,255,255,.45), 0 1px 2px rgba(0,0,0,.22), 0 5px 14px color-mix(in srgb, var(--accent) 45%, transparent); pointer-events: none;}
 #mark.off { opacity: 0; }
 :is(#nav, #oldnav) button, #account, #account small { transition: color .2s; }
 /* Light catches the rim of the glass. */
@@ -208,7 +209,7 @@ h2 { display: flex; align-items: center; margin: 20px 4px 9px; font-size: 15px; 
 .seg { position: relative; display: flex; padding: 2px; border-radius: 15px; background: var(--field); box-shadow: var(--rim); }
 .seg button { position: relative; min-height: 26px; padding: 0 12px; border-radius: 13px; white-space: nowrap; transition: color .2s; }
 .seg button[aria-checked=true] { font-weight: 580; }
-.thumb { position: absolute; left: 0; top: 2px; bottom: 2px; border-radius: 13px; background: var(--thumb); box-shadow: 0 0 0 .5px var(--edge), 0 1px 4px rgba(0,0,0,.16); transition: transform .34s cubic-bezier(.3,1.22,.45,1), width .34s cubic-bezier(.3,1.22,.45,1); }
+.thumb { position: absolute; left: 0; top: 2px; bottom: 2px; border-radius: 13px; background: var(--thumb); box-shadow: 0 0 0 .5px var(--edge), 0 1px 4px rgba(0,0,0,.16); transition: transform .32s var(--glide), width .32s var(--glide); }
 .btn { min-height: 28px; padding: 0 14px; border-radius: 14px; background: var(--btn); box-shadow: inset 0 0 0 .6px rgba(255,255,255,.22), inset 0 1px 1px rgba(255,255,255,.3); color: #fff; font-weight: 580; white-space: nowrap; transition: filter .15s, transform .34s cubic-bezier(.3,1.7,.5,1); }
 .btn:hover { filter: brightness(1.14); }
 .btn:active { transform: scale(.94); transition-duration: .08s; }

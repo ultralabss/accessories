@@ -405,6 +405,14 @@ function renderSides() {
   s.prepend(el("span", { class: "thumb" }));
   morph($("sides"), el("div", { id: "sides" }, s));
 }
+/** One movement from the old to the new: the old picks up speed and goes, the new goes on from there and comes to rest.
+    `way` is to the right or back, `rise` further down or up. */
+function pass(old, next, way, rise = 0) {
+  const OUT = 100, IN = 340, off = n => way ? `translateX(${n * way}px)` : `translateY(${n * (rise || .4)}px)`;
+  next.animate([{ transform: off(32) }, { transform: "none" }], { duration: IN, delay: OUT, easing: "cubic-bezier(.17, 1.12, .32, 1)", fill: "backwards" });
+  next.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 170, delay: OUT, easing: "cubic-bezier(.2, .6, .4, 1)", fill: "backwards" });
+  return old.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: off(-20) }], { duration: OUT, easing: "cubic-bezier(.6, 0, 1, .7)", fill: "forwards" }).finished;
+}
 /** The other list comes from its side of the switch, after the old one has gone. */
 function turnNav() {
   if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
@@ -416,10 +424,8 @@ function turnNav() {
   document.querySelector("#oldnav")?.remove();
   $("side").append(old);
   old.scrollTop = $("nav").scrollTop;
-  const OUT = 130, IN = 250;
-  old.animate([{ opacity: 1 }, { opacity: 0, transform: `translateX(${-22 * way}px)` }], { duration: OUT, easing: "cubic-bezier(.6, 0, .9, .5)", fill: "forwards" }).finished.finally(() => old.remove());
-  $("nav").animate([{ opacity: 0, transform: `translateX(${26 * way}px)` }, { opacity: 1, transform: "none" }], { duration: IN, delay: OUT, easing: "cubic-bezier(.5, 0, .1, 1)", fill: "backwards" });
-  $("mark").animate([{ opacity: 0 }, { opacity: 0, offset: .6 }, { opacity: 1 }], { duration: OUT + IN, easing: "ease-in-out" });
+  pass(old, $("nav"), way).finally(() => old.remove());
+  $("mark").animate([{ opacity: 0 }, { opacity: 0, offset: .4 }, { opacity: 1 }], { duration: 300, easing: "ease-in-out" });
 }
 
 function renderNav() {
@@ -461,13 +467,31 @@ function placeMark() {
   const cut = b.id === "account" ? [0, 0] : [n.top - r.top, r.bottom - n.bottom].map(v => Math.min(r.height, Math.max(0, v)));
   // Measured from the list, which may be sliding in.
   const x = b.id === "account" ? r.left - s.left : r.left - n.left + $("nav").offsetLeft;
-  const next = { transform: `translate(${x}px, ${r.top - s.top}px)`, width: r.width + "px", height: r.height + "px", clipPath: `inset(${cut[0] || -20}px -20px ${cut[1] || -20}px)` };
+  const next = { translate: `${x}px ${r.top - s.top}px`, width: r.width + "px", height: r.height + "px", clipPath: `inset(${cut[0] || -20}px -20px ${cut[1] || -20}px)` };
   const text = JSON.stringify(next);
   if (text === placeMark.last && placeMark.page === page) return;
-  m.className = placeMark.page && placeMark.page !== page ? "" : "now";
+  const glide = placeMark.page && placeMark.page !== page && !matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const { translate, width, height, clipPath } = getComputedStyle(m), was = { translate, width, height, clipPath };
+  m.className = "";
   placeMark.last = text;
   placeMark.page = page;
+  placeMark.glide?.forEach(a => a.cancel());
+  placeMark.glide = null;
   Object.assign(m.style, next);
+  if (!glide) return;
+  // Slow at first, then quick, a hair too far and back. On its way it is a little longer, as a drop is.
+  // Only what the graphics card moves by itself, so it stays smooth while the new page is made.
+  const to = r.top - s.top, far = to - (parseFloat(was.translate.split(" ")[1]) || 0), down = Math.sign(far);
+  if (Math.abs(far) < 1) return;
+  const long = Math.min(.34, .05 + Math.abs(far) / 900), over = down * Math.min(3, 1 + Math.abs(far) * .015), o = { duration: 270 + Math.min(110, Math.abs(far) * .3) };
+  // The account is taller than the others, and a row can be cut by the edge of the list.
+  const same = ["width", "height", "clipPath"].every(k => was[k] === getComputedStyle(m)[k]);
+  const from = same ? { translate: was.translate } : was, end = same ? { translate: next.translate } : next;
+  m.style.transformOrigin = down > 0 ? "50% 0" : "50% 100%";
+  placeMark.glide = [
+    m.animate([{ ...from, easing: "cubic-bezier(.6, 0, .3, 1)" }, { ...end, translate: `${x}px ${to + over}px`, offset: .72, easing: "cubic-bezier(.45, 0, .4, 1)" }, end], o),
+    m.animate([{ transform: "none", easing: "cubic-bezier(.6, 0, .6, 1)" }, { transform: `scaleY(${1 + long})`, offset: .32, easing: "cubic-bezier(.3, 0, .4, 1)" }, { transform: "none", offset: .74 }, { transform: "none" }], o),
+  ];
 }
 
 function render() {
@@ -531,27 +555,25 @@ const loading = (id, error = "", again) => el("div", { class: "loading", "data-i
   error ? null : gem(), el("strong", {}, tr(error ? "loadFailed" : "loading")), el("p", {}, error || tr("load_" + id)),
   error ? el("button", { class: "btn", onclick: again }, tr("again")) : null);
 
-/** A page below another comes from the right, the way back goes there; others just change. */
+/** In the order of the sidebar; the account stands above it and About is last. */
+const placeInList = p => p === "account" ? -1 : p === "about" ? 1e3 : Object.keys(PAGES).indexOf(p);
+/** A page below another comes from the right, the way back goes there; others come from where they lie in the sidebar. */
 function slide(old, view) {
   const box = $("page");
   const from = old?.dataset.id;
-  const way = !from || top_(from) !== top_(page) ? 0 : !!PAGES[page].parent - !!PAGES[from].parent;
+  const near = from && top_(from) === top_(page), list = p => PAGES[top_(p)].group ?? "app";
+  // To the other list of the sidebar as the list itself goes; in one list by which page stands further down.
+  const way = !from ? 0 : near ? !!PAGES[page].parent - !!PAGES[from].parent : (list(page) === "app") - (list(from) === "app");
+  const rise = !from || near ? 0 : Math.sign(placeInList(top_(page)) - placeInList(top_(from)));
   document.querySelector(".leaving")?.remove();
-  if (!way || matchMedia("(prefers-reduced-motion: reduce)").matches) return box.replaceChildren(view);
+  if (!from || matchMedia("(prefers-reduced-motion: reduce)").matches) return box.replaceChildren(view);
   view.className = "slid";
   const gone = el("div", { class: "leaving", inert: true, "aria-hidden": "true", style: `top:${box.offsetTop}px;height:${box.offsetHeight}px` });
   old.style.marginTop = -box.scrollTop + "px";
   box.replaceChildren(view);
   gone.append(old);
   box.after(gone);
-  // First the old page goes, then the new one comes, so the two are never seen together.
-  // Both start slowly and then speed up; the new one also settles.
-  const OUT = 140, IN = 260;
-  const move = (e, frames, o) => e.animate(frames.map(x => ({ transform: `translateX(${x * way}px)` })), o);
-  move(old, [0, -26], { duration: OUT, easing: "cubic-bezier(.6, 0, .9, .5)", fill: "forwards" });
-  old.animate([{ opacity: 1 }, { opacity: 0 }], { duration: OUT, easing: "cubic-bezier(.6, 0, .8, .6)", fill: "forwards" }).finished.finally(() => gone.remove());
-  move(view, [30, 0], { duration: IN, delay: OUT, easing: "cubic-bezier(.5, 0, .1, 1)", fill: "backwards" });
-  view.animate([{ opacity: 0 }, { opacity: 1 }], { duration: IN * .6, delay: OUT, easing: "ease-in-out", fill: "backwards" });
+  pass(old, view, way, rise).finally(() => gone.remove());
 }
 
 /** How far each page was scrolled when it was left. */

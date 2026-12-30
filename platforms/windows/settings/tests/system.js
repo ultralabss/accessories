@@ -57,7 +57,7 @@ const PAGES = ["network", "bluetooth", "display", "sound", "sys_look", "notify",
       assert.equal(await p.getByRole("combobox", { name: "Obnovovacia frekvencia" }).inputValue(), "144");
       assert.equal(await log(p), '[["display.size",{"id":"1","to":[1920,1080]}],["display.keep",false],["display.hz",{"id":"1","to":144}],["display.keep",true]]');
       await p.locator('.screens [data-id="2"]').click();
-      await p.waitForTimeout(300);
+      await p.waitForTimeout(450);
       assert.match(await text(p), /DELL/);
       assert.doesNotMatch(await text(p), /HDR/);
     },
