@@ -32,6 +32,7 @@ Kto funkciu dokončí alebo zmení, upraví tu jej riadok. Číslo verzie dopĺ�
 | Hlasitosť a výstup pre každú appku (Volume and output per app) | Každá hrajúca appka má vlastný posuvník a vyberieš, či hrá do slúchadiel alebo do reproduktorov. | ovládacie centrum › Zvuk | v38 | nie | |
 | Nezaspať (Keep awake) | Jedna dlaždica a počítač ani monitor nezaspí. | ovládacie centrum | v38 | nie | platí, len kým appka beží |
 | Správca úloh po ruke (Task Manager at hand) | Otvoríš ho pravým klikom na dock alebo dlaždicou. | dock, ovládacie centrum | v38 | nie | zatiaľ otvára ten z Windowsu |
+| Správca úloh (Task Manager) | Vidíš, čo beží a čo počítač práve spomaľuje, a jedným klikom to ukončíš, aj programy s právami správcu. | pravý klik na dock | pripravuje sa | nie | Ctrl + Shift + Esc otvorí ten z Windowsu, sieť pre každý program chce práva správcu |
 | Ponuka appky hore (App menu) | Ponuky appky vľavo hore ako na Macu. | horná lišta | v22 | nie | nie každá appka svoju ponuku prezradí |
 | Menu hodín (Clock panel) | Oznámenia, hodiny a kalendár na jednom mieste. | klik na dátum | v24 | nie | |
 | Štýl Mac a Windows (Mac and Windows style) | Celé prostredie prepneš jedným klikom. | Vzhľad | v22 | nie | |

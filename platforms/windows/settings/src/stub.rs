@@ -38,3 +38,9 @@ pub fn accent() -> Option<String> {
 pub fn make_device(_: Option<&str>) -> Result<(), String> {
     Ok(())
 }
+pub fn wall(_: &WebviewWindow) -> Result<serde_json::Value, String> {
+    Err("only in Windows".into())
+}
+pub fn wall_picture(_: String) -> Result<Vec<u8>, String> {
+    Err("only in Windows".into())
+}
