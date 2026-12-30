@@ -46,6 +46,8 @@ Kto funkciu dokončí alebo zmení, upraví tu jej riadok. Číslo verzie dopĺ�
 | Tlačidlá ako na Macu (Mac-style buttons) | Zaoblené okná s červeným, žltým a zeleným tlačidlom. | Okná | v6 | nie | vľavo len v časti okien |
 | Liquid Glass v oknách Windowsu (Glass in Windows' own apps) | Prieskumník, Nastavenia a Kalkulačka v skle. | Okná | v22 | nie | |
 | Widgety (Widgets) | Počasie, hodiny, kalendár a vyťaženie počítača priamo na ploche. | plocha, Dock a lišta › Widgety | v38 | nie | |
+| Pripomienky na ploche (Reminders widget) | Krátky zoznam úloh priamo na ploche, odškrtneš ich kliknutím. | plocha, Widgety | v52 | nie | |
+| Čas pri obrazovke (Screen time) | Widget ukáže, koľko času dnes tráviš v ktorých appkách. Údaje ostávajú v počítači. | plocha, Widgety | v52 | nie | |
 | Prepínanie appiek (App switcher) | Alt + Tab ukáže jednu ikonku na appku, naposledy použitú ako prvú; v nastaveniach sa dajú namiesto ikoniek zapnúť náhľady okien. | Prepínanie appiek | v43 | nie | v38 až v42 na skutočnom Windowse nefungovalo; v hrách, na celej obrazovke, pri spustenom Valorante alebo League of Legends a pri programoch správcu ostáva Alt + Tab z Windowsu; netvrdiť, že nesleduje klávesnicu |
 | Voľné ikony na ploche (Free desktop icons) | Ikony dáš kamkoľvek alebo ich necháš samé zoradiť. | Dock a lišta › Ikony na ploche | v12 | nie | |
 
