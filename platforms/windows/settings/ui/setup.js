@@ -89,7 +89,7 @@ const STEPS = [
   ] },
   { id: "updates", mood: "wait", body: () => [
     lead("updates", "s_wantUpdates", el("div", { class: "row note", "data-id": "wantNote" }, tr("s_wantNote"))),
-    ...(val("updates") === "1" ? [card(named("account", el("div", { class: "row acc" }, el("span", { class: "avatar" }, svg(16, '<circle cx="8" cy="6.1" r="2.7"/><path d="M2.9 14.2a5.2 5.2 0 0 1 10.2 0z"/>')), el("div", { class: "l" }, state.account?.name ?? tr("s_account"), el("small", {}, (state.device ?? ""))), state.account ? null : span("v", tr("s_soon")))), state.account ? null : el("div", { class: "row note", "data-id": "accountNote" }, tr("s_accountText")))] : []),
+    card(named("account", el("div", { class: "row acc" }, el("span", { class: "avatar" }, svg(16, '<circle cx="8" cy="6.1" r="2.7"/><path d="M2.9 14.2a5.2 5.2 0 0 1 10.2 0z"/>')), el("div", { class: "l" }, state.account?.name ?? tr("s_account"), el("small", {}, (state.device ?? ""))), state.account ? null : span("v", tr("s_soon")))), state.account ? null : el("div", { class: "row note", "data-id": "accountNote" }, tr("s_accountText"))),
   ] },
   { id: "done", mood: "cheer", body: () => [
     el("div", { class: "chips", "data-id": "chips" }, ...[[state.running, "s_island"], [val("bar") === "1", "s_bar"], [val("dock") === "1", "s_dock"], [val("search") === "1", "s_search"], [val("win_mac") === "1", "win_mac"], [val("files") === "1", "files"], [val("drop") === "1", "drop"], [val("desktop") === "1", "s_icons"]].filter(c => c[0]).map(([, k], n) => el("span", { style: `--n:${n}` }, svg(10, '<path d="m2 5.4 2 2 4-4.6"/>'), tr(k)))),
