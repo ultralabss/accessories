@@ -3720,7 +3720,7 @@ dependencies = [
 
 [[package]]
 name = "ultra-accessories"
-version = "33.0.0"
+version = "34.0.0"
 dependencies = [
  "serde",
  "serde_json",
