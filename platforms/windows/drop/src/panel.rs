@@ -3,12 +3,13 @@
 use crate::{
     capture, controls::Feels,
     draw::{self, Spring, View},
-    account, device,
-    engine::{collect, Engine, Kind, Stage},
+    account::{self, Own},
+    device,
+    engine::{collect, pair, Engine, Kind, Pairing, Stage},
     net, pointer,
     surface::{height, width, Surface},
     system::*,
-    view::{self, Button, Card, Code, Motion, Page, Peer, MARGIN, MOST, W},
+    view::{self, Button, Card, Code, Motion, Page, Peer, Try, MARGIN, MOST, W},
     web::Web,
 };
 use std::{
@@ -104,6 +105,11 @@ enum Place {
     Near,
     Phone,
     Card(u64),
+    /// Adding devices: the menu, writing a code, showing ours, and how it ended.
+    Add,
+    Enter,
+    Mine,
+    Added,
 }
 enum Making {
     No,
@@ -136,6 +142,10 @@ struct App {
     web: Making,
     /// Bytes at a time, for the speed of the shown transfer.
     seen: Option<(u64, Instant, u64, f32)>,
+    /// The code that is being written.
+    digits: [char; 6],
+    count: usize,
+    added: Option<Own>,
     looks: Instant,
     scanned: bool,
 
@@ -149,6 +159,9 @@ struct App {
     fresh: Spring,
     bar: Spring,
     row: Spring,
+    at: Spring,
+    shake: Spring,
+    blink: bool,
     feels: Feels<Button>,
     over: Option<Button>,
     held: Option<Button>,
@@ -257,12 +270,12 @@ impl App {
     fn near_page(&mut self) -> Page {
         let mut peers = vec![];
         if let Some(e) = &self.engine {
-            let (jobs, own) = (e.jobs(), e.own.lock().unwrap().clone());
+            let jobs = e.jobs();
             self.ids.clear();
             for d in e.devices() {
                 let id = short(&d.id);
                 let job = self.sent.get(&id).and_then(|s| jobs.iter().find(|j| j.id == s.0));
-                peers.push(Peer { id, name: d.name.clone(), kind: d.kind, own: own.contains(&d.id), stage: job.map(|j| j.stage.clone()), share: job.map_or(0.0, |j| Card::from(j).share()) });
+                peers.push(Peer { id, name: d.name.clone(), kind: d.kind, own: e.is_own(&d.id), stage: job.map(|j| j.stage.clone()), share: job.map_or(0.0, |j| Card::from(j).share()) });
                 self.ids.insert(id, d.id);
             }
             peers.sort_by_key(|p| !p.own);
@@ -291,6 +304,106 @@ impl App {
         Some(Page::Card { job: Card::from(&j), rate })
     }
 
+    // Adding devices
+
+    fn pair_page(&mut self) -> Page {
+        let Some(e) = &self.engine else { return self.near_page() };
+        match self.place {
+            Place::Add => {
+                let mut trusted = vec![];
+                for t in e.trusted() {
+                    let id = short(&t.id);
+                    trusted.push((id, t.name, t.kind));
+                    self.ids.insert(id, t.id);
+                }
+                Page::Add { trusted }
+            }
+            Place::Enter => {
+                let state = match e.pairing() {
+                    Pairing::Trying => Try::Look,
+                    Pairing::Wrong => Try::Wrong,
+                    Pairing::Nobody => Try::Nobody,
+                    _ => Try::Write,
+                };
+                Page::Enter { digits: self.digits, count: self.count, state }
+            }
+            Place::Mine => match e.code() {
+                Some((code, left)) => {
+                    let mut c = code.chars();
+                    Page::Mine { digits: std::array::from_fn(|_| c.next().unwrap_or('0')), left: left.map(|l| l.as_secs()) }
+                }
+                None => self.page.clone(),
+            },
+            _ => {
+                let o = self.added.clone();
+                Page::Added { name: o.as_ref().map(|o| o.name.clone()).unwrap_or_default(), kind: o.map_or(Kind::Desktop, |o| o.kind) }
+            }
+        }
+    }
+    /// How adding goes on, and its end when the user went elsewhere.
+    fn pairing(&mut self) {
+        let Some(e) = self.engine.clone() else {
+            if matches!(self.place, Place::Add | Place::Enter | Place::Mine | Place::Added) {
+                self.place = Place::Near;
+            }
+            return;
+        };
+        let at = if let Place::Card(_) = self.place { self.back.unwrap_or(self.place) } else { self.place };
+        if !self.open || !matches!(at, Place::Enter | Place::Mine) {
+            if e.code().is_some() || e.pairing() != Pairing::No {
+                e.end_pairing();
+            }
+            return;
+        }
+        match e.pairing() {
+            Pairing::Added(o) if self.place == at => {
+                self.added = Some(o);
+                self.go(Place::Added);
+            }
+            Pairing::Wrong if self.count == pair::DIGITS => {
+                self.count = 0;
+                if !self.reduced {
+                    self.shake.v = 620.0;
+                }
+            }
+            _ => {}
+        }
+    }
+    /// Keys while a code is written. The upper row gives letters without Shift on a Slovak
+    /// keyboard, so the key counts and not its sign.
+    fn write(&mut self, k: VIRTUAL_KEY) {
+        let Some(e) = self.engine.clone().filter(|e| e.pairing() != Pairing::Trying) else { return };
+        let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0;
+        let new = match k.0 {
+            0x30..=0x39 if !ctrl => vec![(k.0 as u8) as char],
+            0x60..=0x69 => vec![(k.0 as u8 - 0x30) as char],
+            0x56 if ctrl => paste(self.hwnd).chars().filter(char::is_ascii_digit).collect(),
+            _ if k == VK_BACK => {
+                self.count = self.count.saturating_sub(1);
+                e.end_pairing();
+                return self.refresh();
+            }
+            _ if k == VK_RETURN && self.count == pair::DIGITS => vec![],
+            _ => return,
+        };
+        // A pasted code takes the place of what is there.
+        if new.len() > 1 || self.count == pair::DIGITS && !new.is_empty() {
+            self.count = 0;
+        }
+        for d in new {
+            if self.count < pair::DIGITS {
+                self.digits[self.count] = d;
+                self.count += 1;
+            }
+        }
+        if self.count == pair::DIGITS {
+            e.enter_code(self.digits.iter().collect());
+        } else {
+            e.end_pairing();
+        }
+        self.refresh();
+    }
+
     /// Goes to a page, or only takes in what is new on it.
     fn refresh(&mut self) {
         // On its way out it stays as it was.
@@ -300,6 +413,7 @@ impl App {
         let p = match self.place {
             Place::Near => self.near_page(),
             Place::Phone => self.phone_page(),
+            Place::Add | Place::Enter | Place::Mine | Place::Added => self.pair_page(),
             Place::Card(id) => match self.card_page(id) {
                 Some(p) => p,
                 // Forgotten meanwhile.
@@ -316,11 +430,18 @@ impl App {
         if let Page::Card { job, .. } = &self.page {
             self.bar.to = job.share();
         }
+        if let Page::Mine { left: Some(l), .. } = &self.page {
+            self.bar.to = *l as f32 / pair::VALID.as_secs() as f32;
+        }
+        self.at.to = self.count as f32;
         if !like {
             self.fresh = Spring { x: 0.0, v: 0.0, to: 1.0 };
             (self.over, self.held, self.row) = (None, None, Spring::at(0.0));
             self.until = None;
             match &self.page {
+                Page::Added { .. } => self.until = Some(Instant::now() + READ),
+                Page::Mine { .. } => self.bar.x = 1.0,
+                Page::Enter { .. } => (self.at, self.shake) = (Spring::at(self.at.to), Spring::at(0.0)),
                 Page::Card { job, .. } if job.stage.over() => self.until = Some(Instant::now() + READ),
                 Page::Card { job, .. } if job.stage == Stage::Moving => self.bar.x = job.share(),
                 _ => {}
@@ -334,6 +455,9 @@ impl App {
     }
     /// Leaves a card: back to where it came from, or away.
     fn leave(&mut self) {
+        if self.place == Place::Added {
+            return self.go(Place::Near);
+        }
         if let (Place::Card(id), Some(e)) = (self.place, &self.engine) {
             e.forget(id);
         }
@@ -348,6 +472,7 @@ impl App {
 
     /// Takes in what the network and the threads have done.
     fn news(&mut self) -> Result<()> {
+        self.pairing();
         if let Making::Wait(r) = &self.web {
             match r.try_recv() {
                 Err(TryRecvError::Empty) => {}
@@ -479,10 +604,8 @@ impl App {
                 if on { self.switch_on() } else { self.switch_off() }
             }
             Button::Close => {
-                if self.place == Place::Phone {
-                    self.place = Place::Near;
-                }
                 self.vanish();
+                self.place = Place::Near;
             }
             Button::Clear => self.files.clear(),
             Button::Pick => self.pick(None),
@@ -490,7 +613,26 @@ impl App {
                 self.make_web();
                 self.place = Place::Phone;
             }
-            Button::Back => self.place = Place::Near,
+            Button::Back => self.place = if matches!(self.place, Place::Enter | Place::Mine) { Place::Add } else { Place::Near },
+            Button::Add => self.place = Place::Add,
+            Button::Enter => (self.place, self.count) = (Place::Enter, 0),
+            Button::Mine | Button::Fresh => {
+                if let Some(e) = e {
+                    e.show_code();
+                }
+                self.place = Place::Mine;
+            }
+            Button::Again => {
+                if let Some(e) = e {
+                    e.enter_code(self.digits.iter().collect());
+                }
+            }
+            Button::Forget(d) => {
+                if let (Some(e), Some(id)) = (e, self.ids.get(&d)) {
+                    e.untrust(id);
+                }
+            }
+            Button::Digit(_) => {}
             Button::Device(d) => {
                 let live = self.sent.get(&d).filter(|s| s.1.is_none()).map(|s| s.0);
                 match (live, &e) {
@@ -510,7 +652,7 @@ impl App {
                     e.answer(card, true);
                 }
             }
-            Button::Enough => self.leave(),
+            Button::Enough | Button::Done => self.leave(),
             Button::Cancel => {
                 self.mine.insert(card);
                 if let Some(e) = e {
@@ -531,6 +673,7 @@ impl App {
                 self.leave();
             }
         }
+        self.pairing();
         self.refresh();
         Ok(())
     }
@@ -594,6 +737,7 @@ impl App {
         }
         (self.open, self.waiting, self.until, self.drag) = (false, None, None, None);
         self.show.to = 0.0;
+        self.pairing();
         self.files.clear();
         self.search();
         capture::stop();
@@ -747,6 +891,9 @@ impl App {
             WM_KEYDOWN if e.l.0 >> 30 & 1 == 0 && self.opened.elapsed() > CARE => {
                 let over = |s: &Stage| s.over();
                 match (VIRTUAL_KEY(e.w.0 as u16), &self.page) {
+                    (VK_ESCAPE, Page::Add { .. } | Page::Enter { .. } | Page::Mine { .. }) => self.act(Button::Back)?,
+                    (VK_RETURN | VK_ESCAPE, Page::Added { .. }) => self.act(Button::Done)?,
+                    (k, Page::Enter { .. }) => self.write(k),
                     (VK_RETURN, Page::Card { job, .. }) if job.stage == Stage::Ask => self.act(Button::Yes)?,
                     (VK_RETURN | VK_ESCAPE, Page::Card { job, .. }) if over(&job.stage) => self.act(Button::Enough)?,
                     // A question stays until it is answered.
@@ -776,7 +923,7 @@ impl App {
             self.leave();
         }
         if self.reduced {
-            for s in [&mut self.tall, &mut self.fresh, &mut self.row, &mut self.bar] {
+            for s in [&mut self.tall, &mut self.fresh, &mut self.row, &mut self.bar, &mut self.at] {
                 *s = Spring::at(s.to);
             }
         }
@@ -784,12 +931,16 @@ impl App {
         busy |= self.tall.step(dt, 380.0, 31.0, 0.2);
         busy |= self.fresh.step(dt, 240.0, 31.0, 0.004);
         busy |= self.bar.step(dt, 60.0, 16.0, 0.001);
+        busy |= self.at.step(dt, 420.0, 34.0, 0.003);
+        busy |= self.shake.step(dt, 900.0, 13.0, 0.05);
+        let blink = matches!(self.page, Page::Enter { .. }) && (self.looks.elapsed().as_secs_f32() * 0.9).fract() < 0.55;
+        self.surf.dirty |= std::mem::replace(&mut self.blink, blink) != blink;
         busy |= self.row.step(dt, 260.0, 30.0, 0.002);
         busy |= self.surf.light.step(dt, 120.0, 22.0, 0.01);
         // The rings of the search.
         busy |= self.open && !self.reduced && matches!(&self.page, Page::Near { on: true, peers, .. } if peers.is_empty());
         let on = self.engine.is_some();
-        busy | self.feels.step(dt, self.reduced, self.page.buttons(0.0).into_iter().map(|b| (b.0, b.0 == Button::Visible && on)), self.over)
+        busy | self.feels.step(dt, self.reduced, self.page.buttons(0.0).into_iter().map(|b| (b.0, b.0 == Button::Visible && on)).chain(self.page.fields()), self.over)
     }
     fn draw(&mut self, sync: bool) -> Result<()> {
         self.surf.dirty = false;
@@ -798,7 +949,7 @@ impl App {
         let (k, a) = (far + (1.0 - far) * self.show.x, (self.show.x * if self.open { 1.6 } else { 1.0 }).clamp(0.0, 1.0));
         let h = self.tall.x;
         let at = View { k, x: MARGIN + W / 2.0 * (1.0 - k), y: MARGIN + h / 2.0 * (1.0 - k) };
-        let m = Motion { time: self.looks.elapsed().as_secs_f32(), bar: self.bar.x, row: self.row.x };
+        let m = Motion { time: self.looks.elapsed().as_secs_f32(), bar: self.bar.x, row: self.row.x, at: self.at.x, shake: self.shake.x };
         self.surf.frame(view::shape(k, h, a), self.set.glass as u8 as f32, sync, |i, light| {
             i.view(at);
             view::draw(i, &self.page, self.set.sk, light, m, &self.feels, at, self.fresh.x.clamp(0.0, 1.0));
@@ -816,6 +967,8 @@ impl App {
         if self.waiting.is_some() {
             n = 8;
         } else if self.open && live {
+            n = 100;
+        } else if self.open && matches!(self.page, Page::Enter { .. } | Page::Mine { .. }) {
             n = 100;
         } else if self.open && (self.until.is_some() || !self.sent.is_empty() || matches!(self.page, Page::Near { .. } | Page::Phone { .. })) {
             n = 500;
@@ -859,6 +1012,9 @@ fn make() -> Result<App> {
             picking: None,
             web: Making::No,
             seen: None,
+            digits: ['0'; 6],
+            count: 0,
+            added: None,
             looks: now,
             scanned: false,
             open: false,
@@ -869,6 +1025,9 @@ fn make() -> Result<App> {
             fresh: Spring::at(1.0),
             bar: zero,
             row: zero,
+            at: zero,
+            shake: zero,
+            blink: false,
             feels: Default::default(),
             over: None,
             held: None,

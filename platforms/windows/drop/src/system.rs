@@ -141,6 +141,28 @@ unsafe fn SHParseDisplayNameSafe(p: &Path) -> Result<*const Common::ITEMIDLIST> 
     Ok(id)
 }
 
+/// Text from the clipboard.
+pub fn paste(h: HWND) -> String {
+    use windows::Win32::System::{DataExchange::*, Memory::*, Ole::CF_UNICODETEXT};
+    unsafe {
+        if OpenClipboard(Some(h)).is_err() {
+            return String::new();
+        }
+        let mut s = String::new();
+        if let Ok(d) = GetClipboardData(CF_UNICODETEXT.0 as u32) {
+            let m = HGLOBAL(d.0);
+            let p = GlobalLock(m) as *const u16;
+            if !p.is_null() {
+                let b = std::slice::from_raw_parts(p, GlobalSize(m) / 2);
+                s = String::from_utf16_lossy(b.split(|c| *c == 0).next().unwrap_or(&[]));
+                let _ = GlobalUnlock(m);
+            }
+        }
+        let _ = CloseClipboard();
+        s
+    }
+}
+
 /// Lets the user choose files, in a window of Windows on its own thread. Nothing comes when it was cancelled.
 pub fn pick(owner: HWND, title: &'static str, wake: impl FnOnce() + Send + 'static) -> Receiver<Vec<PathBuf>> {
     let (tx, rx) = channel();

@@ -23,6 +23,9 @@ pub struct Info {
     pub kind: Kind,
     /// Where it listens.
     pub port: u16,
+    /// It shows a code that can be written on another device.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub code: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]

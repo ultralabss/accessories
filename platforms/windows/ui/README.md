@@ -38,6 +38,7 @@ mod controls;
 | `round` | Round icon button inside a box, also switched on or not usable yet |
 | `switch` | 44 x 26 |
 | `contact` | A device or a person to choose: large round glass, name and note below, progress as a ring; `CONTACT` high |
+| `digit` | Field for one digit of a code, 44 x 56; the digit pops in and out with `on`. The ring around the next one is drawn by the caller, as it glides |
 | `button`, `main_button` | Plain and in the accent colour |
 | `back` | Round arrow back, 28 x 28 |
 | `row` | Line of a list with icon, name and note or tick |
