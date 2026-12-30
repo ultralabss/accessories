@@ -64,6 +64,12 @@ function alarmRows() {
 }
 
 /** A small screen that shows where the island, the dock and the icons are. */
+/** With the icons at the top right the bar keeps the whole row free by itself; the key stays as it was and counts again elsewhere. */
+const freeTop = () => {
+  const always = val("bar") === "1" && place() === "corner", name = tr("block_top");
+  return row("block_top", name, tr(always ? "block_topAlways" : "block_topNote"), toggle(name, always || val("block_top") === "1", on => set("block_top", on ? "1" : "0"), always));
+};
+
 function screen() {
   const dock = val("dock") === "1", bar = val("bar") === "1", pos = val("dock_pos");
   return el("div", { class: `hero screen pos-${pos}${val("dock_look") === "full" ? " full" : ""} tray-${place()}${dock ? "" : " nodock"}${bar ? "" : " nobar"}`, style: `--size:${val("dock_size") / 48}`, "aria-hidden": "true" },
@@ -194,7 +200,7 @@ const PAGES = {
       card(link("desk_dock"), link("desk_bar"), link("desk_icons"), link("widgets")),
       head("windowsBar"),
       // The taskbar always stays when there is no dock.
-      card(val("dock") === "1" ? row("taskbar", tr("taskbar"), null, toggle(tr("taskbar"), val("taskbar") === "hide", on => set("taskbar", on ? "hide" : "keep"))) : null, flag("block_top", "block_top", "block_topNote"), flag("block", "block", "blockNote")),
+      card(val("dock") === "1" ? row("taskbar", tr("taskbar"), null, toggle(tr("taskbar"), val("taskbar") === "hide", on => set("taskbar", on ? "hide" : "keep"))) : null, freeTop(), flag("block", "block", "blockNote")),
     ],
   },
   desk_dock: {

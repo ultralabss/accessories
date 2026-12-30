@@ -68,6 +68,7 @@ const TEXT = {
   windowsBar: ["Windows", "Windows"],
   taskbar: ["Skryť panel úloh Windowsu", "Hide the Windows taskbar"],
   block_top: ["Nechať horný okraj voľný", "Keep the top edge free"],
+  block_topAlways: ["Keď sú ikony vpravo hore, horný riadok je voľný vždy, aby neležali na oknách.", "With the icons at the top right the top row is always free, so that they do not lie on windows."],
   block_topNote: ["Keď je to vypnuté, okná siahajú až po horný okraj, pod Dynamic Island.", "When off, windows reach the top edge, behind the Dynamic Island."],
   block: ["Maximalizovať okno podržané hore", "Maximize a window held at the top"],
   blockNote: ["Keď má horný okraj ostať voľný, okno sa naň nedá ani pretiahnuť. Pod dock ho môžeš dať len ručne.", "When the top edge is kept free, a window cannot be dragged onto it either. It goes under the dock only when you move it there."],
