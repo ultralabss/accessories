@@ -20,11 +20,6 @@ pub fn on(key: &str) -> bool {
 }
 
 #[derive(serde::Serialize)]
-struct Device {
-    name: String,
-}
-
-#[derive(serde::Serialize)]
 struct State {
     values: BTreeMap<String, String>,
     version: &'static str,
@@ -38,10 +33,9 @@ struct State {
     windows_accent: Option<String>,
     /// The first setup is not finished: `running` then says whether the island will start.
     setup: bool,
-    /// This computer in Ultra Drop and in the account.
-    device: Device,
-    #[cfg(windows)]
-    account: Option<ultra_drop::account::Account>,
+    /// The name of this computer for devices nearby.
+    device: Option<String>,
+    account: Option<serde_json::Value>,
 }
 
 #[tauri::command]
@@ -59,8 +53,7 @@ fn state() -> Result<State, String> {
         glass: os::glass(),
         windows_accent: os::accent(),
         setup,
-        device: Device { name: os::device() },
-        #[cfg(windows)]
+        device: os::device(),
         account: os::account(),
     })
 }
@@ -144,6 +137,11 @@ fn open_data() -> Result<(), String> {
     let d = data_dir();
     std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
     std::process::Command::new("explorer.exe").arg(d).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn rename_device(name: String) -> Result<(), String> {
+    os::rename_device(&name)
 }
 
 /// Sends files to devices nearby; hidden, it only waits for theirs.
@@ -259,7 +257,7 @@ fn run(context: tauri::Context) {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![state, set, set_running, finish_setup, open_setup, quit, set_autostart, hotkey_free, headset_report, open_data, open_files, open_drop, look, licenses, optimize_state, optimize_set, optimize_basic, optimize_undo, optimize_remove_app, optimize_restore_app, optimize_index, optimize_rebuild_index, optimize_startup, optimize_set_startup])
+        .invoke_handler(tauri::generate_handler![state, set, set_running, finish_setup, open_setup, quit, set_autostart, hotkey_free, headset_report, open_data, open_files, open_drop, rename_device, look, licenses, optimize_state, optimize_set, optimize_basic, optimize_undo, optimize_remove_app, optimize_restore_app, optimize_index, optimize_rebuild_index, optimize_startup, optimize_set_startup])
         .run(context)
         .expect("the window could not start");
 }

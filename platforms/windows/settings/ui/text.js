@@ -106,6 +106,8 @@ const TEXT = {
   dropIntro: ["Posielanie súborov medzi zariadeniami na rovnakej sieti.", "Sends files between devices on the same network."],
   drop_on: ["Prijímať zo zariadení v okolí", "Receive from devices nearby"],
   drop_onNote: ["Každý súbor musíš najprv potvrdiť, uloží sa do Stiahnutých. Windows sa raz opýta na povolenie vo firewalle, bez neho ťa ostatní nenájdu.", "You confirm every transfer first, files go to Downloads. Windows asks once for permission in its firewall, without it others cannot find you."],
+  drop_name: ["Názov zariadenia", "Device name"],
+  drop_nameNote: ["Pod týmto názvom vidia tvoj počítač ostatné zariadenia.", "Other devices see your computer under this name."],
   drop_open: ["Poslať súbory", "Send files"],
   openIt: ["Otvoriť", "Open"],
   frames: ["Okná", "Windows"],

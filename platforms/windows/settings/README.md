@@ -47,6 +47,21 @@ windows need into `ui/kit.js`.
 
 Updates and the account need a server that does not exist yet: the setup only stores `updates` and shows the state.
 
+## Windows 10
+
+The same program runs on Windows 10 from build 19041 (version 2004); older ones lack `SetInterfaceDnsSettings`, which the
+VPN imports, and do not start it. What asks for the version of Windows:
+
+- the blurred backdrop of our windows needs Windows 11 22H2; without it they are plain;
+- ordinary windows stay square, because only Windows 11 rounds them on request (`probe::rounds`). Maximized and snapped
+  ones get our corners in both;
+- the layouts bar (`snapbar::exists`) and the tabs of File Explorer (`built::tabs`) are left alone where there are none;
+- optimization switches have a `min_build`;
+- settings and files need the WebView2 runtime, which a few computers with Windows 10 lack. `os::webview` then offers
+  Microsoft's page. The other parts do not need it.
+
+Not yet tried on a real Windows 10.
+
 ## Shared settings
 
 File: `%APPDATA%\Ultra Accessories\island.cfg`, UTF-8, one `key=value` per line. Each part changes only its own keys,

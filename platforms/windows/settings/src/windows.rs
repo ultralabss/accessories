@@ -5,6 +5,7 @@ use windows::{
     core::{w, BOOL},
     Win32::{
         Foundation::*,
+        Globalization::GetUserDefaultUILanguage,
         UI::{Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
     },
 };
@@ -93,10 +94,6 @@ unsafe extern "system" fn close_if_settings(h: HWND, _: LPARAM) -> BOOL {
 pub fn close_settings() {
     let _ = unsafe { EnumWindows(Some(close_if_settings), LPARAM(0)) };
 }
-/// The name others see in Ultra Drop, or would see. Writes nothing.
-pub fn device() -> String {
-    ultra_drop::device::look().name
-}
 /// Makes the device of this computer if there is none yet, and gives it a name.
 pub fn make_device(name: Option<&str>) -> Result<(), String> {
     match name {
@@ -104,9 +101,6 @@ pub fn make_device(name: Option<&str>) -> Result<(), String> {
         None => ultra_drop::device::me(),
     }
     .map(|_| ())
-}
-pub fn account() -> Option<ultra_drop::account::Account> {
-    ultra_drop::account::state()
 }
 
 /// The bar, the desktop and the frames put back what they changed before they end.
@@ -132,6 +126,38 @@ pub fn hotkey_free(m: u32, k: u32) -> bool {
 pub fn glass() -> bool {
     let on = CURRENT_USER.open(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize").and_then(|k| k.get_u32("EnableTransparency"));
     windows_version::OsVersion::current().build >= 22621 && on.unwrap_or(1) != 0
+}
+
+/// What others see this computer as; nothing is written for it.
+pub fn device() -> Option<String> {
+    Some(ultra_drop::device::look().name)
+}
+pub fn rename_device(name: &str) -> Result<(), String> {
+    ultra_drop::device::rename(name).map(|_| ())
+}
+/// Nobody while signing in does not exist.
+pub fn account() -> Option<serde_json::Value> {
+    ultra_drop::account::state().and_then(|a| serde_json::to_value(a).ok())
+}
+
+/// Our windows are web pages. Windows 11 always has what shows them, a few computers with Windows 10 do not.
+/// Without it the user is asked to get it from Microsoft, instead of nothing happening.
+pub fn webview() -> bool {
+    if tauri::webview_version().is_ok() {
+        return true;
+    }
+    let sk = unsafe { GetUserDefaultUILanguage() } & 0x3ff == 0x1b;
+    let ask = if sk {
+        w!("Toto okno potrebuje Microsoft Edge WebView2, ktorý v tomto počítači chýba.\n\nOtvoriť stránku Microsoftu, kde sa dá stiahnuť? Po inštalácii otvor okno znova.")
+    } else {
+        w!("This window needs Microsoft Edge WebView2, which is missing on this computer.\n\nOpen Microsoft's page to download it? Open the window again after installing it.")
+    };
+    unsafe {
+        if MessageBoxW(None, ask, w!("Ultra Accessories"), MB_YESNO | MB_ICONINFORMATION | MB_SETFOREGROUND) == IDYES {
+            ShellExecuteW(None, w!("open"), w!("https://developer.microsoft.com/microsoft-edge/webview2/consumer/"), None, None, SW_SHOWNORMAL);
+        }
+    }
+    false
 }
 
 pub fn accent() -> Option<String> {

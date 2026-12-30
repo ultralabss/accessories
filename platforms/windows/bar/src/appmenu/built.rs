@@ -131,6 +131,11 @@ const CTRL: VIRTUAL_KEY = VK_CONTROL;
 const SHIFT: VIRTUAL_KEY = VK_SHIFT;
 const ALT: VIRTUAL_KEY = VK_MENU;
 
+/// File Explorer has tabs since Windows 11 22H2.
+fn tabs() -> bool {
+    windows_version::OsVersion::current().build >= 22621
+}
+
 /// One of our own menus for the program in front.
 pub fn menu(f: Of, front: &Front, sk: bool) -> Vec<Row> {
     let t = |s: &'static str, e: &'static str| if sk { s } else { e };
@@ -142,12 +147,15 @@ pub fn menu(f: Of, front: &Front, sk: bool) -> Vec<Row> {
             let mut v = vec![open(t("Nové okno", "New window"), "explorer.exe")];
             if front.kind == Kind::Files {
                 v[0] = key(t("Nové okno", "New window"), "Ctrl+N", &[&[CTRL, VK_N]]);
-                v.push(key(t("Nová karta", "New tab"), "Ctrl+T", &[&[CTRL, VK_T]]));
+                if tabs() {
+                    v.push(key(t("Nová karta", "New tab"), "Ctrl+T", &[&[CTRL, VK_T]]));
+                }
             }
             v.push(key(t("Nový priečinok", "New folder"), "Ctrl+Shift+N", &[&[CTRL, SHIFT, VK_N]]));
             v.extend([line(), key(t("Premenovať", "Rename"), "F2", &[&[VK_F2]]), key(t("Vlastnosti", "Properties"), "Alt+Enter", &[&[ALT, VK_RETURN]])]);
             if front.kind == Kind::Files {
-                v.extend([line(), key(t("Zavrieť kartu", "Close tab"), "Ctrl+W", &[&[CTRL, VK_W]])]);
+                let close = if tabs() { t("Zavrieť kartu", "Close tab") } else { t("Zavrieť okno", "Close window") };
+                v.extend([line(), key(close, "Ctrl+W", &[&[CTRL, VK_W]])]);
             }
             v
         }

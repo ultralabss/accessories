@@ -1203,7 +1203,7 @@ impl App {
             aside::run(taskbar::restore);
         }
         tray::TASKS.store(self.cfg.dock && self.cfg.hide_taskbar, Ordering::Relaxed);
-        if self.cfg.block { snapbar::hide() } else { snapbar::restore(false) }
+        if self.cfg.block && snapbar::exists() { snapbar::hide() } else { snapbar::restore(false) }
         self.real_taskbar = taskbar::real().map_or(0, |h| h.0 as isize);
     }
 
