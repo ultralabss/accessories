@@ -1518,7 +1518,9 @@ impl App {
 
     fn launch(&mut self, i: usize) {
         log(&format!("started from the dock: {}", self.apps.list[i].name));
-        apps::open(&self.apps.list[i].open);
+        let a = &self.apps.list[i];
+        // Beside our file manager the Explorer has a place of its own only for its own windows.
+        if a.is_explorer() { apps::run(&a.open) } else { apps::open(&a.open) }
         if let Some(c) = self.cells.iter().find(|c| c.kind == Kind::App(i)) {
             self.started.insert(c.key.clone(), Instant::now());
         }
@@ -2844,11 +2846,17 @@ impl App {
         if !items.is_empty() {
             items.push((0, "", false));
         }
-        items.push((1, if a.windows.is_empty() { if sk { "Otvoriť" } else { "Open" } } else if sk { "Nové okno" } else { "New window" }, false));
-        if self.cfg.files && apps::has_files() && a.is_explorer() {
+        // Most of our own programs have a single window.
+        let single = a.own().is_some_and(|o| o.key != "files" && o.key != "shot") && !a.windows.is_empty();
+        if !single {
+            items.push((1, if a.windows.is_empty() { if sk { "Otvoriť" } else { "Open" } } else if sk { "Nové okno" } else { "New window" }, false));
+        }
+        if a.own().is_some_and(|o| o.key == "files") {
             items.push((5, if sk { "Prieskumník Windowsu" } else { "File Explorer of Windows" }, false));
         }
-        items.push((2, if sk { "Ponechať v docku" } else { "Keep in dock" }, a.pinned));
+        if a.own().is_none_or(|o| o.key != "setup") {
+            items.push((2, if sk { "Ponechať v docku" } else { "Keep in dock" }, a.pinned));
+        }
         if !a.windows.is_empty() {
             items.push((0, "", false));
             items.push((3, if a.windows.len() > 1 { if sk { "Zavrieť všetky okná" } else { "Close all windows" } } else if sk { "Zavrieť" } else { "Close" }, false));

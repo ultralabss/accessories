@@ -40,6 +40,7 @@ mod snap;
 #[allow(dead_code)]
 #[path = "../../bar/src/surface.rs"]
 mod surface;
+mod tap;
 mod view;
 
 /// What `peek.rs` needs of the bar's file of this name.
@@ -283,6 +284,7 @@ impl Switch {
         self.surf.keep(|k| k.strip_prefix("icon:").is_some_and(|k| used.contains(k)));
         self.surf.plain();
         self.cards.clear();
+        self.ask(None);
         (self.show, self.shown, self.scroll) = (Spring::at(0.0), Spring::at(0.0), Spring::at(0.0));
         self.aim(true);
         self.draw(false)?;
@@ -303,8 +305,8 @@ impl Switch {
     }
     /// The window over the middle of the monitor.
     fn arrange(&mut self, m: RECT, s: f32) -> Result<()> {
-        let (w, h) = view::area((width(m) as f32 / s, height(m) as f32 / s));
-        self.plan = Plan::new(self.list.len(), w);
+        let (w, h) = view::area((width(m) as f32 / s, height(m) as f32 / s), self.cfg.previews);
+        self.plan = Plan::new(self.list.len(), (w, h), self.cfg.previews);
         self.list.truncate(self.plan.count());
         let (w, h) = ((w * s) as i32, (h * s) as i32);
         let top = m.top + height(m) / 2 - (self.plan.centre().1 * s) as i32;
@@ -389,16 +391,27 @@ impl Switch {
         let Some(e) = self.list.get(self.pick.app) else { return };
         let ats = view::row(&e.windows.iter().map(|h| ratio(*h)).collect::<Vec<_>>());
         self.cards = e.windows.iter().zip(ats).map(|(h, at)| Card { at, title: if peek::locked(*h) { e.name.clone() } else { apps::title(*h) }, icon: e.icon.clone(), key: *h }).collect();
-        for h in &e.windows {
-            // A picture from before the app lock closed the window goes too.
-            if self.peeks.get(*h).is_none_or(|p| p.sharp.is_some() && peek::locked(*h)) {
-                self.peeks.put(*h, None, view::stand_in(self.pics.get(&e.icon)));
+        self.of = self.pick.app;
+        self.ask(Some(self.pick.app));
+    }
+    /// Asks for pictures: of all windows of one program, and with previews of the last one of each.
+    fn ask(&mut self, whole: Option<usize>) {
+        let mut wanted = vec![];
+        let last = self.list.iter().filter(|_| self.cfg.previews).map(|e| (e, &e.windows[..e.windows.len().min(1)]));
+        for (e, windows) in whole.and_then(|n| self.list.get(n)).map(|e| (e, &e.windows[..])).into_iter().chain(last) {
+            for h in windows {
+                // A picture from before the app lock closed the window goes too.
+                if self.peeks.get(*h).is_none_or(|p| p.sharp.is_some() && peek::locked(*h)) {
+                    self.peeks.put(*h, None, view::stand_in(self.pics.get(&e.icon)));
+                }
+                if !peek::hands_off(&e.id.exe) && !peek::locked(*h) && !wanted.contains(h) {
+                    wanted.push(*h);
+                }
             }
         }
-        if !peek::hands_off(&e.id.exe) {
-            let _ = self.peek.send((e.windows.iter().copied().filter(|h| !peek::locked(*h)).collect(), (view::PICTURE * self.surf.s * 1.5) as i32));
+        if !wanted.is_empty() {
+            let _ = self.peek.send((wanted, (view::PICTURE * self.surf.s * 1.5) as i32));
         }
-        self.of = self.pick.app;
     }
 
     /// Windows that were closed meanwhile disappear.
@@ -412,7 +425,7 @@ impl Switch {
         if self.list.is_empty() {
             return self.cancel();
         }
-        self.plan = Plan::new(self.list.len(), width(self.surf.area) as f32 / self.surf.s);
+        self.plan = Plan::new(self.list.len(), (width(self.surf.area) as f32 / self.surf.s, height(self.surf.area) as f32 / self.surf.s), self.cfg.previews);
         self.cards.clear();
         self.aim(false);
     }
@@ -594,7 +607,7 @@ impl Switch {
         self.surf.dirty = false;
         let (k, a) = view::pose(self.show.x, self.open);
         let shown = self.shown.x.max(0.0);
-        let apps: Vec<_> = self.list.iter().map(|e| (e.icon.clone(), e.name.clone(), e.windows.len())).collect();
+        let apps: Vec<_> = self.list.iter().map(|e| (e.icon.clone(), e.name.clone(), e.windows.len(), e.windows.first().copied().unwrap_or_default())).collect();
         let look = Look {
             plan: &self.plan,
             apps: &apps,

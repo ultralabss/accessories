@@ -39,7 +39,7 @@ pub fn valid(key: &str, value: &str) -> bool {
         "music" | "volume" | "power" | "headset" | "mic" | "sharing" | "vpn" | "hover" | "fullscreen_hide" => matches!(value, "0" | "1"),
         // The step the first setup has reached.
         "setup" => value == "done" || matches!(value.as_bytes(), [b'0'..=b'9'] | [b'1'..=b'9', b'0'..=b'9']),
-        "island" | "updates" | "mascot" | "desktop" | "desktop_menu" | "dock" | "dock_zoom" | "dock_preview" | "dock_desktop" | "bar" | "weather" | "block" | "block_top" | "dock_badges" | "tray_menus" | "win_mac" | "win_round" | "win_grow" | "win_glass" | "tree_scroll" | "dock_bin" | "dock_downloads" | "drop" | "widgets" | "dictate" | "app_menu" | "files" | "tasks" | "viewer" | "search" | "search_key" | "search_files" | "search_web" | "search_clip" | "switch" | "switch_windows" => matches!(value, "0" | "1"),
+        "island" | "updates" | "mascot" | "desktop" | "desktop_menu" | "dock" | "dock_zoom" | "dock_preview" | "dock_desktop" | "bar" | "weather" | "block" | "block_top" | "dock_badges" | "tray_menus" | "win_mac" | "win_round" | "win_grow" | "win_strip" | "win_glass" | "tree_scroll" | "dock_bin" | "dock_downloads" | "drop" | "widgets" | "dictate" | "app_menu" | "files" | "tasks" | "viewer" | "search" | "search_key" | "search_files" | "search_web" | "search_clip" | "switch" | "switch_windows" => matches!(value, "0" | "1"),
         "shot" | "shot_print" | "shot_save" => matches!(value, "0" | "1"),
         "shot_after" => matches!(value, "island" | "editor" | "none"),
         "win_return" | "reopen" | "focus_keep" | "sound_keep" | "mic_keep" | "keys_app" | "keys_fixed" | "keys_clean" => matches!(value, "0" | "1"),
@@ -51,6 +51,7 @@ pub fn valid(key: &str, value: &str) -> bool {
         "bar_place" => matches!(value, "corner" | "island" | "dock"),
         "bar_date" => (1..=40).contains(&value.len()) && value.chars().all(|c| "dMy .,/-".contains(c)),
         "control_center" => matches!(value, "own" | "windows"),
+        "switch_look" => matches!(value, "icons" | "previews"),
         "search_look" | "control_look" => matches!(value, "mac" | "windows"),
         "dock_look" => matches!(value, "floating" | "full"),
         "tray_icons" => matches!(value, "row" | "menu"),
@@ -149,7 +150,7 @@ mod tests {
 
     #[test]
     fn checks_values() {
-        for (k, v) in [("shot_hotkey", "Win+Shift+A"), ("shot_after", "editor"), ("shot_print", "1"), ("alarms", ""), ("alarms", "07:00,23:59"), ("shelf_hotkey", ""), ("shelf_hotkey", "Win+Shift+Z"), ("shelf_hotkey", "Shift+F9"), ("hover", "0"), ("placement", "attached"), ("dock_size", "80"), ("win_buttons", "off"), ("desktop_menu", "0"), ("desktop_sort", ""), ("desktop_sort", "za"), ("win_mac", "0"), ("search_look", "windows"), ("dock_look", "full"), ("tray_icons", "menu"), ("control_look", "windows"), ("win_open", "any"), ("app_menu", "0"), ("search_key", "0"), ("control_center", "windows"), ("bar_date", "ddd d MMM"), ("setup", "done"), ("setup", "0"), ("setup", "11"), ("updates", "0"), ("mascot", "0"), ("island", "0"), ("mic_hotkey", "Ctrl+Alt+M"), ("corner_br", "off"), ("keys_app", "1"), ("switch", "0"), ("switch_windows", "1")] {
+        for (k, v) in [("switch_look", "previews"), ("shot_hotkey", "Win+Shift+A"), ("shot_after", "editor"), ("shot_print", "1"), ("alarms", ""), ("alarms", "07:00,23:59"), ("shelf_hotkey", ""), ("shelf_hotkey", "Win+Shift+Z"), ("shelf_hotkey", "Shift+F9"), ("hover", "0"), ("placement", "attached"), ("dock_size", "80"), ("win_buttons", "off"), ("desktop_menu", "0"), ("desktop_sort", ""), ("desktop_sort", "za"), ("win_mac", "0"), ("search_look", "windows"), ("dock_look", "full"), ("tray_icons", "menu"), ("control_look", "windows"), ("win_open", "any"), ("app_menu", "0"), ("search_key", "0"), ("control_center", "windows"), ("bar_date", "ddd d MMM"), ("setup", "done"), ("setup", "0"), ("setup", "11"), ("updates", "0"), ("mascot", "0"), ("island", "0"), ("mic_hotkey", "Ctrl+Alt+M"), ("corner_br", "off"), ("keys_app", "1"), ("switch", "0"), ("switch_windows", "1")] {
             assert!(valid(k, v), "{k}={v}");
         }
         for (k, v) in [("shot_hotkey", "PrintScreen"), ("shot_after", "word"), ("shot_save", "yes"), ("alarms", "24:00"), ("alarms", "7:00"), ("alarms", "07:60"), ("alarms", "07:00,"), ("shelf_hotkey", "Shift+Z"), ("shelf_hotkey", "Z"), ("shelf_hotkey", "Ctrl+Ctrl+Z"), ("shelf_hotkey", "F9"), ("shelf_hotkey", "Ctrl+F25"), ("alarms", "01:00,02:00,03:00,04:00,05:00"), ("style", "x\ny=1"), ("other", "1"), ("dock_size", "81"), ("win_buttons", "top"), ("desktop_sort", "date"), ("search", "on"), ("control_center", "1"), ("bar_date", "HH:mm"), ("setup", ""), ("setup", "x"), ("setup", "123"), ("mic_hotkey", "M"), ("corner_br", "sleep"), ("focus_keep", "on"), ("switch", "yes")] {

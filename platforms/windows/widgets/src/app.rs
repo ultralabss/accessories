@@ -366,6 +366,9 @@ struct App {
     /// Of widgets this version does not know; they stay in the file.
     strange: Vec<Item>,
     hold: Option<Hold>,
+    mark: Option<layer::Mark>,
+    /// Where the user has put the gallery, corner and middle.
+    gallery_at: Option<((i32, i32), POINT)>,
     gallery: Option<Gallery>,
     menu: Option<Menu>,
     last: Instant,
@@ -440,7 +443,7 @@ impl App {
         if !fits {
             places.clear();
             for l in &list {
-                places.push(place::free(l.1.dips(), m.area, &places, &icons));
+                places.push(place::free(l.1.dips(), m.area, &places, &icons, self.cfg.grid));
             }
         }
         let item = |((w, size, ..), r): (&(&str, Size, f32, f32), R)| {
@@ -501,7 +504,7 @@ impl App {
             let m = &self.monitors[mon];
             let near: Vec<_> = taken.iter().filter(|t| t.0 == mon).map(|t| t.1).collect();
             // On a smaller screen they would come to lie over each other.
-            let r = place::nearest(w.item.rect(m.width(), m.area), m.area, &near);
+            let r = place::nearest(w.item.rect(m.width(), m.area), m.area, &near, self.cfg.grid);
             taken.push((mon, r));
             if jump || w.mon != mon {
                 w.jump(r);
@@ -513,6 +516,17 @@ impl App {
             w.dirty = true;
         }
         self.tell();
+    }
+    /// Where they lie now is where they belong from now on.
+    fn keep(&mut self) {
+        for w in self.widgets.iter_mut().filter(|w| !w.leaving) {
+            let (m, r) = (&self.monitors[w.mon], w.target());
+            // One of a monitor that is away just now goes back there.
+            if w.item.monitor == m.name {
+                w.item.set(r, m.width());
+            }
+        }
+        self.save();
     }
     /// Tells the icons which places are ours.
     fn tell(&mut self) {
@@ -721,6 +735,12 @@ impl App {
             }
         }
         self.widgets.retain(|w| !w.leaving || w.show.x > 0.02 && !w.hidden);
+        if let Some(m) = &mut self.mark {
+            busy |= m.step(dt, still);
+            if m.show.to == 0.0 && m.show.x <= 0.01 {
+                self.mark = None;
+            }
+        }
         if let Some(g) = &mut self.gallery {
             if g.step(dt, still) {
                 busy = true;
@@ -826,7 +846,22 @@ impl App {
         }
         let (w, h) = self.widgets[n].item.size.dips();
         let r = [(p.x - m.rect.left) as f32 / m.s - grip.0, (p.y - m.rect.top) as f32 / m.s - grip.1, w, h];
-        let r = place::snap(r, m.area, &self.others(mon, id));
+        let others = self.others(mon, id);
+        // In the grid it follows the hand, and a frame shows the cell it will take.
+        let r = if self.cfg.grid {
+            let (r, s) = (place::inside(r, m.area), m.s);
+            let to = place::nearest(r, m.area, &others, true);
+            let at = (m.rect.left as f32 + to[0] * s, m.rect.top as f32 + to[1] * s);
+            if first || self.mark.is_none() {
+                self.mark = self.new_mark(self.widgets[n].hwnd);
+            }
+            if let Some(k) = &mut self.mark {
+                k.to(at.0, at.1, (w, h), s);
+            }
+            r
+        } else {
+            place::snap(r, m.area, &others)
+        };
         let w = &mut self.widgets[n];
         if w.mon != mon {
             w.mon = mon;
@@ -838,7 +873,23 @@ impl App {
         w.go(r);
         self.wall(mon);
     }
+    /// Right below the widget in the hand.
+    fn new_mark(&self, below: HWND) -> Option<layer::Mark> {
+        unsafe {
+            let ex = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT;
+            let h = CreateWindowExW(ex, WIDGET, None, WS_POPUP, 0, 0, 1, 1, None, None, Some(GetModuleHandleW(None).ok()?.into()), None).ok()?;
+            let on = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+            let _ = SetWindowPos(h, Some(if raised() { HWND_TOPMOST } else { HWND_BOTTOM }), 0, 0, 0, 0, on | SWP_SHOWWINDOW);
+            if raised() {
+                let _ = SetWindowPos(below, Some(HWND_TOPMOST), 0, 0, 0, 0, on);
+            }
+            Some(layer::Mark::new(h))
+        }
+    }
     fn drop(&mut self) {
+        if let Some(m) = &mut self.mark {
+            m.show.to = 0.0;
+        }
         let Some(h) = self.hold.take() else { return };
         let Some(n) = self.find(h.id) else { return };
         self.widgets[n].press.to = 0.0;
@@ -848,7 +899,7 @@ impl App {
         let mon = self.widgets[n].mon;
         let others = self.others(mon, h.id);
         let (m, w) = (&self.monitors[mon], &mut self.widgets[n]);
-        let r = place::nearest(w.target(), m.area, &others);
+        let r = place::nearest(w.target(), m.area, &others, self.cfg.grid);
         w.go(r);
         w.item.set(r, m.width());
         w.item.monitor = m.name.clone();
@@ -971,9 +1022,12 @@ impl App {
         }
         let mut p = POINT::default();
         let _ = unsafe { GetCursorPos(&mut p) };
-        let mon = self.monitor_at(p);
+        // Where it was left, if there is still a screen.
+        let sees = |p: POINT| self.monitors.iter().any(|m| p.x >= m.rect.left && p.x < m.rect.right && p.y >= m.rect.top && p.y < m.rect.bottom);
+        let at = self.gallery_at.filter(|a| sees(a.1));
+        let mon = self.monitor_at(at.map_or(p, |a| a.1));
         self.wall(mon);
-        let made = self.panel().and_then(|h| Gallery::new(h, &self.monitors[mon].screen(), self.defs.clone(), self.cfg.glass, self.sk).inspect_err(|_| hide(h)));
+        let made = self.panel().and_then(|h| Gallery::new(h, &self.monitors[mon].screen(), at.map(|a| a.0), self.defs.clone(), self.cfg.glass, self.sk).inspect_err(|_| hide(h)));
         match made {
             Ok(g) => {
                 show(g.sheet.pane.hwnd);
@@ -985,6 +1039,11 @@ impl App {
     fn gallery_mouse(&mut self, k: Mouse, p: POINT) {
         let Some(g) = &mut self.gallery else { return };
         match k {
+            Mouse::Move if g.sheet.drag(p) => {}
+            Mouse::Up | Mouse::Lost if g.sheet.let_go(p) => {
+                let _ = unsafe { ReleaseCapture() };
+                self.gallery_at = Some(g.sheet.place());
+            }
             Mouse::Move => {
                 // Pulled away from its place: it goes along as a real widget.
                 if let Some(Key::Size(s)) = g.sheet.down.filter(|d| g.sheet.hot == Some(*d) || g.sheet.hot.is_none()) {
@@ -1006,7 +1065,7 @@ impl App {
             Mouse::Down => {
                 g.over(p);
                 g.pressed = p;
-                if g.sheet.press().is_some() {
+                if g.sheet.press().is_some() || g.sheet.grab(p) {
                     unsafe { SetCapture(g.sheet.pane.hwnd) };
                 }
             }
@@ -1037,7 +1096,7 @@ impl App {
     fn put(&mut self, d: Rc<Def>, size: Size, mon: usize) {
         let mut i = self.new_item(&d, size, mon);
         let m = &self.monitors[mon];
-        let r = place::free(size.dips(), m.area, &self.others(mon, i.id), &self.icons(mon));
+        let r = place::free(size.dips(), m.area, &self.others(mon, i.id), &self.icons(mon), self.cfg.grid);
         i.set(r, m.width());
         self.add(i, d);
         self.settle(mon, r);
@@ -1148,7 +1207,7 @@ impl App {
         let x = if w.item.right { from[0] + from[2] - nw } else { from[0] };
         let others = self.others(mon, id);
         let (m, w) = (&self.monitors[mon], &mut self.widgets[n]);
-        let r = place::nearest([x, from[1], nw, nh], m.area, &others);
+        let r = place::nearest([x, from[1], nw, nh], m.area, &others, self.cfg.grid);
         w.old = Some((std::mem::take(&mut w.ops), w.item.size.dips()));
         w.blend = 0.0;
         w.item.size = size;
@@ -1212,6 +1271,12 @@ impl App {
                         w.dirty = true;
                     }
                     menu_entry(&self.prefix, self.sk);
+                    if old.grid != self.cfg.grid {
+                        if self.cfg.grid {
+                            self.arrange(false);
+                        }
+                        self.keep();
+                    }
                     if old.dock != self.cfg.dock {
                         self.timer(LAYOUT, 400);
                     }
@@ -1357,6 +1422,8 @@ fn run(prefix: &[&str], gallery: bool) -> Result<()> {
             widgets: vec![],
             strange: vec![],
             hold: None,
+            mark: None,
+            gallery_at: None,
             gallery: None,
             menu: None,
             last: Instant::now(),

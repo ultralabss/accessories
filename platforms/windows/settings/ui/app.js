@@ -257,11 +257,12 @@ const PAGES = {
   frames: {
     color: "#5e5ce6",
     icon: '<rect x="2" y="2.8" width="12" height="10.4" rx="2.4"/><path d="M2 6.2h12"/><circle class="f" cx="4.4" cy="4.6" r=".7"/><circle class="f" cx="6.6" cy="4.6" r=".7"/>',
-    finds: ["win_mac", "win_buttons", "win_grow", "win_round", "win_glass", "tree_scroll", "win_open"],
+    finds: ["win_mac", "win_buttons", "win_strip", "win_grow", "win_round", "win_glass", "tree_scroll", "win_open"],
     intro: true,
     body: () => [
       card(flag("win_mac", "win_mac", "win_macNote")),
       ...(val("win_mac") === "1" ? [card(row("win_buttons", tr("win_buttons"), tr("win_buttonsNote"), segments("win_buttons", tr("win_buttons"), [["left", tr("left")], ["right", tr("right")], ["off", tr("soundOff")]])),
+        val("win_buttons") === "left" ? flag("win_strip", "win_strip", "win_stripNote") : null,
         val("win_buttons") === "off" ? null : flag("win_grow", "win_grow", "win_growNote")),
       card(flag("win_round", "win_round", "win_roundNote"))] : []),
       card(
@@ -272,9 +273,14 @@ const PAGES = {
   switcher: {
     color: "#34c759",
     icon: '<rect x="1.8" y="4.4" width="7.4" height="7.4" rx="2.2"/><path d="M11.4 5h.6c1.2 0 2.2 1 2.2 2.2v1.8c0 1.2-1 2.2-2.2 2.2h-.6"/>',
-    finds: ["switch_on", "switch_windows"],
+    finds: ["switch_on", "switch_look", "switch_windows"],
     intro: true,
-    body: () => [card(flag("switch", "switch_on", "switch_onNote"), val("switch") === "1" ? flag("switch_windows", "switch_windows", "switch_windowsNote") : null)],
+    body: () => [
+      card(flag("switch", "switch_on", "switch_onNote"),
+        ...(val("switch") === "1" ? [
+          row("switch_look", tr("switch_look"), tr("switch_lookNote"), segments("switch_look", tr("switch_look"), [["icons", tr("switchIcons")], ["previews", tr("switchPreviews")]])),
+          flag("switch_windows", "switch_windows", "switch_windowsNote")] : [])),
+    ],
   },
   find: {
     color: "#ff375f",

@@ -104,8 +104,6 @@ impl Front {
         let files = if sk { "Prieskumník" } else { "File Explorer" };
         let name = match (kind, app) {
             (Kind::Desk | Kind::Files, _) => files.to_string(),
-            // Our file manager, which stands at the Explorer's icon.
-            (Kind::Web, Some(a)) if a.is_explorer() => if sk { "Súbory" } else { "Files" }.to_string(),
             (_, Some(a)) if !a.name.is_empty() => a.name.clone(),
             _ => nice(&file),
         };

@@ -2,6 +2,8 @@
 /// Which files our viewer opens. Here, because the switcher uses this file too.
 #[path = "../../viewer/src/types.rs"]
 mod viewer;
+#[path = "../../ui/own.rs"]
+pub mod own;
 use std::{
     collections::HashMap,
     path::PathBuf,
@@ -38,7 +40,7 @@ fn explorer() -> String {
 fn is_explorer(what: &str) -> bool {
     what.rsplit('\\').next().is_some_and(|f| f.eq_ignore_ascii_case("explorer.exe"))
 }
-/// The part of our program a process runs, such as `--files`. `None` for other programs.
+/// The part of our program a process runs, such as `--files`, empty without one. `None` for other programs.
 fn part(exe: &str, p: HANDLE) -> Option<String> {
     let me = std::env::current_exe().ok()?;
     if !me.to_string_lossy().trim_start_matches(r"\\?\").eq_ignore_ascii_case(exe) {
@@ -55,7 +57,7 @@ fn part(exe: &str, p: HANDLE) -> Option<String> {
     }
     let len = (b[0] as u16 / 2) as usize;
     let text: Vec<u16> = b[2..].iter().flat_map(|v| (0..4).map(move |i| (v >> (16 * i)) as u16)).take(len).collect();
-    second(&String::from_utf16_lossy(&text))
+    Some(second(&String::from_utf16_lossy(&text)).unwrap_or_default())
 }
 /// The first argument after the program, which may be in quotes.
 fn second(line: &str) -> Option<String> {
@@ -76,6 +78,10 @@ pub struct Ident {
     pub about: String,
 }
 impl Ident {
+    /// One of our own programs, `key` as in `own.rs`.
+    fn own(key: &str) -> Ident {
+        Ident { aumid: Some(format!("own:{key}")), ..Default::default() }
+    }
     /// Two different application ids are two programs even when they share an exe, such as web apps in a browser.
     pub fn same(&self, o: &Ident) -> bool {
         if self.version_of(&o.exe) || o.version_of(&self.exe) {
@@ -100,6 +106,7 @@ impl Ident {
     /// What the shell can open and draw an icon for.
     fn source(&self) -> String {
         match &self.aumid {
+            Some(a) if a.starts_with("own:") => a.clone(),
             Some(a) if self.exe.is_empty() || a.contains('!') => format!("shell:AppsFolder\\{a}"),
             _ => self.exe.clone(),
         }
@@ -120,6 +127,9 @@ impl App {
     pub fn is_explorer(&self) -> bool {
         self.id.aumid.as_deref() == Some(EXPLORER) || is_explorer(&self.id.exe)
     }
+    pub fn own(&self) -> Option<&'static own::Own> {
+        own::get(self.id.aumid.as_deref()?)
+    }
     /// A pinned launcher whose program runs from a folder below its own under the same name.
     fn starts(&self, o: &Ident) -> bool {
         let (run, start) = (o.exe.to_lowercase(), self.id.exe.to_lowercase());
@@ -133,7 +143,10 @@ fn pins_path() -> PathBuf {
     crate::data_dir().join("dock.txt")
 }
 fn write_pins(apps: &[App]) -> String {
-    apps.iter().filter(|a| a.pinned).map(|a| format!("{}\t{}\t{}\t{}\n", a.name, a.open, a.id.aumid.as_deref().unwrap_or(""), a.id.exe)).collect()
+    let mut kept: Vec<App> = apps.iter().filter(|a| a.pinned).cloned().collect();
+    // Our file manager is noted as the Explorer it stands in for, which older versions know as well.
+    stand_in(&mut kept, false);
+    kept.iter().map(|a| format!("{}\t{}\t{}\t{}\n", a.name, a.open, a.id.aumid.as_deref().unwrap_or(""), a.id.exe)).collect()
 }
 fn read_pins(s: &str) -> Vec<App> {
     s.lines()
@@ -226,6 +239,11 @@ pub fn program(h: isize) -> String {
 
 fn identify(h: HWND) -> Ident {
     unsafe {
+        // Wine does not tell the command line, so there a title such as `own:tasks` stands for it.
+        #[cfg(feature = "shots")]
+        if let Some(o) = own::get(&title(h.0 as isize)) {
+            return Ident::own(o.key);
+        }
         let mut pid = 0;
         GetWindowThreadProcessId(h, Some(&mut pid));
         let mut id = Ident { aumid: SHGetPropertyStoreForWindow::<IPropertyStore>(h).ok().and_then(|s| property(&s, &PKEY_AUMID)), ..Default::default() };
@@ -234,10 +252,9 @@ fn identify(h: HWND) -> Ident {
             if QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(b.as_mut_ptr()), &mut n).is_ok() {
                 id.exe = String::from_utf16_lossy(&b[..n as usize]);
             }
-            if part(&id.exe, p).as_deref() == Some("--files") {
-                // Our file manager stands at the icon of the Explorer.
+            if let Some(o) = part(&id.exe, p).filter(|_| has_files()).and_then(|a| own::of(&a)) {
                 let _ = CloseHandle(p);
-                return Ident { aumid: Some(EXPLORER.into()), exe: explorer(), ..Default::default() };
+                return Ident::own(o.key);
             }
             let mut n = 512;
             // Wine, where the test build runs, does not have this function.
@@ -278,10 +295,17 @@ impl Apps {
         Apps { list: vec![], known: Default::default() }
     }
     pub fn load() -> Apps {
-        let list = match std::fs::read_to_string(pins_path()) {
+        let mut list = match std::fs::read_to_string(pins_path()) {
             Ok(s) => read_pins(&s),
             Err(_) => windows_pins(),
         };
+        // Kept before our programs had names: the exe of some version, whichever part it was.
+        let me = std::env::current_exe().ok().and_then(|e| Some(e.file_name()?.to_string_lossy().to_lowercase())).filter(|_| has_files());
+        for a in list.iter_mut().filter(|a| a.id.aumid.is_none() && me.is_some() && a.id.exe.rsplit('\\').next().map(str::to_lowercase) == me) {
+            a.id = Ident::own("settings");
+            a.open = a.id.source();
+        }
+        stand_in(&mut list, OWN_FILES.load(Ordering::Relaxed));
         let a = Apps { list, known: Default::default() };
         a.save();
         a
@@ -320,14 +344,44 @@ impl Apps {
         }
         self.known.retain(|h, _| found.iter().any(|f| f.0 == *h));
         let old = self.list.clone();
+        stand_in(&mut self.list, OWN_FILES.load(Ordering::Relaxed));
         merge(&mut self.list, found);
-        for a in self.list.iter_mut().filter(|a| a.name.is_empty()) {
+        for a in self.list.iter_mut() {
+            if let Some(o) = a.own() {
+                // Also after the language has changed.
+                let name = if crate::slovak() { o.sk } else { o.en };
+                if a.name != name {
+                    a.name = name.into();
+                }
+            }
+            if !a.name.is_empty() {
+                continue;
+            }
             let src = a.id.source();
             let stem = || std::path::Path::new(&a.id.exe).file_stem().map(|s| s.to_string_lossy().to_string());
             a.name = describe(&src, !src.starts_with("shell:")).or_else(stem).unwrap_or_else(|| a.windows.first().map_or(String::new(), |h| title(*h)));
         }
         old != self.list
     }
+}
+
+/// The Explorer kept in the dock is our file manager while that opens in its place, and the Explorer again after. Its
+/// windows go to the one they belong to with the next `merge`.
+fn stand_in(list: &mut Vec<App>, ours: bool) {
+    let files = Ident::own("files");
+    let (from, to) = if ours { (Ident { aumid: Some(EXPLORER.into()), exe: explorer(), ..Default::default() }, files) } else { (files, Ident { aumid: Some(EXPLORER.into()), exe: explorer(), ..Default::default() }) };
+    let Some(n) = list.iter().position(|a| a.pinned && (a.id.same(&from) || ours && a.is_explorer())) else { return };
+    list[n] = App { open: to.source(), id: to.clone(), pinned: true, ..Default::default() };
+    if !ours {
+        list[n].open = explorer();
+        list[n].name = if crate::slovak() { "Prieskumník" } else { "File Explorer" }.into();
+    }
+    // One that is open is at a place of its own so far.
+    let mut k = 0;
+    list.retain(|a| {
+        k += 1;
+        k - 1 == n || !a.id.same(&to)
+    });
 }
 
 /// Sorts windows into the list: known windows keep their order, new ones go last.
@@ -349,6 +403,9 @@ fn merge(list: &mut Vec<App>, found: Vec<(isize, Ident)>) {
 }
 
 pub fn open(what: &str) {
+    if let Some(o) = own::get(what) {
+        return start_own(o);
+    }
     if is_explorer(what) && OWN_FILES.load(Ordering::Relaxed) {
         return files("home");
     }
@@ -356,6 +413,28 @@ pub fn open(what: &str) {
         return;
     }
     run(what);
+}
+/// One of our own programs. Those that run already bring their window to the front.
+fn start_own(o: &own::Own) {
+    let args: &[&str] = match o.key {
+        "files" => return files("home"),
+        // Without a picture there is nothing to show, so it lets one be chosen.
+        "view" => {
+            let at = unsafe { SHGetKnownFolderPath(&FOLDERID_Pictures, KF_FLAG_DEFAULT, None) }.map(|p| {
+                let s = unsafe { p.to_string() }.unwrap_or_default();
+                unsafe { CoTaskMemFree(Some(p.0 as _)) };
+                s
+            });
+            return at.map_or_else(|e| crate::log(&format!("pictures: {e}")), |p| folder(std::path::Path::new(&p)));
+        }
+        "shot" => &["--shot", "area", "--wait", "350"],
+        _ => &[o.part],
+    };
+    match std::env::current_exe().and_then(|e| std::process::Command::new(e).args(args).spawn()) {
+        // The dock took the click without coming to the front, so that right has to be passed on.
+        Ok(c) => drop(unsafe { AllowSetForegroundWindow(c.id()) }),
+        Err(e) => crate::log(&format!("{}: {e}", o.part)),
+    }
 }
 /// Our screenshots in place of the tool of Windows. Set with the settings.
 pub static OWN_SHOTS: AtomicBool = AtomicBool::new(false);
@@ -382,15 +461,7 @@ fn files(at: &str) {
 /// Our own task manager where the program has one, otherwise that of Windows.
 pub fn task_manager(own: bool) {
     if own && has_files() {
-        match std::env::current_exe().and_then(|e| std::process::Command::new(e).arg("--tasks").spawn()) {
-            Ok(c) => {
-                // The dock took the click without coming to the front; so the question about
-                // administrator rights and a window already open may.
-                let _ = unsafe { AllowSetForegroundWindow(c.id()) };
-                return;
-            }
-            Err(e) => crate::log(&format!("task manager: {e}")),
-        }
+        return open("own:tasks");
     }
     run("taskmgr.exe");
 }
@@ -506,6 +577,9 @@ pub fn pictured(name: &str) -> bool {
 /// An icon by its shell path, `bin:empty` and `bin:full`, or `file:` and the path of a file whose
 /// contents are shown where Windows has a picture of them.
 fn picture(what: &str) -> Result<Pixels> {
+    if let Some(o) = own::get(what) {
+        return crate::gfx::decode_pixels(o.icon, None);
+    }
     if let Some(full) = what.strip_prefix("bin:") {
         return bin(full).or_else(|_| icon("shell:RecycleBinFolder"));
     }
@@ -649,8 +723,37 @@ mod tests {
         assert!(is_explorer("explorer.exe") && is_explorer(r"C:\Windows\Explorer.EXE") && !is_explorer(r"C:\x\myexplorer.exe"));
         // This very process, started as the tests are.
         let me = std::env::current_exe().unwrap().to_string_lossy().trim_start_matches(r"\\?\").to_string();
-        assert_eq!(part(&me, unsafe { GetCurrentProcess() }), std::env::args().nth(1).map(|a| a.trim_matches('"').to_string()));
+        // Wine does not tell the command line.
+        if let Some(p) = part(&me, unsafe { GetCurrentProcess() }) {
+            assert_eq!(p, std::env::args().nth(1).map_or(String::new(), |a| a.trim_matches('"').to_string()));
+        }
         assert!(part(r"C:\Windows\notepad.exe", unsafe { GetCurrentProcess() }).is_none());
+    }
+
+    #[test]
+    fn our_programs_have_their_own_places() {
+        assert_eq!(["--files", "--tasks", "", "--autostart"].map(|p| own::of(p).unwrap().key), ["files", "tasks", "settings", "settings"]);
+        assert!(own::of("--bar").is_none() && own::get("own:x").is_none() && own::get("files").is_none());
+        for o in own::ALL {
+            let (w, h, px) = { let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }; picture(&format!("own:{}", o.key)).unwrap() };
+            assert!((w, h) == (256, 256) && px[3] == 0 && px[(128 * 256 + 128) * 4 + 3] == 255, "{}", o.key);
+        }
+        let mut list = read_pins("Prieskumník\tC:\\Windows\\explorer.exe\tMicrosoft.Windows.Explorer\tC:\\Windows\\explorer.exe\nChrome\tC:\\c.lnk\t\tC:\\chrome.exe\n");
+        let open = || vec![(1, Ident::own("tasks")), (2, Ident::own("files")), (3, id(EXPLORER, "C:\\Windows\\explorer.exe"))];
+        let look = |l: &Vec<App>| l.iter().map(|a| (a.open.rsplit('\\').next().unwrap().to_lowercase(), a.windows.clone())).collect::<Vec<_>>();
+        merge(&mut list, open());
+        let w = |s: &str, w: isize| (s.to_string(), vec![w]);
+        assert_eq!(look(&list), [w("explorer.exe", 3), ("c.lnk".into(), vec![]), w("own:tasks", 1), w("own:files", 2)]);
+        // Our file manager opens in place of the Explorer, whose own windows go to the end.
+        for _ in 0..2 {
+            stand_in(&mut list, true);
+            merge(&mut list, open());
+            assert_eq!(look(&list), [w("own:files", 2), ("c.lnk".into(), vec![]), w("own:tasks", 1), w("explorer.exe", 3)]);
+            list = { let l = read_pins(&write_pins(&list)); let mut l = l; merge(&mut l, open()); l };
+        }
+        stand_in(&mut list, false);
+        merge(&mut list, open());
+        assert_eq!(look(&list), [w("explorer.exe", 3), ("c.lnk".into(), vec![]), w("own:tasks", 1), w("own:files", 2)]);
     }
 
     #[test]

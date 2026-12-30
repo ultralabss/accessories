@@ -18,6 +18,24 @@ pub struct Picture {
     px: Vec<u8>,
 }
 impl Picture {
+    /// All of the screen as it is now, with `patch` lying at `at`; that may be empty.
+    pub fn screen(at: RECT, patch: &[u8]) -> Option<Picture> {
+        let n = |i| unsafe { GetSystemMetrics(i) };
+        let (l, t, w, h) = (n(SM_XVIRTUALSCREEN), n(SM_YVIRTUALSCREEN), n(SM_CXVIRTUALSCREEN), n(SM_CYVIRTUALSCREEN));
+        let screen = RECT { left: l, top: t, right: l + w, bottom: t + h };
+        let mut px = crate::layer::screen(screen)?;
+        let wide = (at.right - at.left) as usize * 4;
+        let (from, to) = (at.left.max(l), at.right.min(l + w));
+        if from < to && !patch.is_empty() {
+            for (row, y) in patch.chunks_exact(wide).zip(at.top..at.bottom).filter(|r| r.1 >= t && r.1 < t + h) {
+                let o = ((y - t) * w + from - l) as usize * 4;
+                let n = (to - from) as usize * 4;
+                let i = (from - at.left) as usize * 4;
+                px[o..o + n].copy_from_slice(&row[i..i + n]);
+            }
+        }
+        Some(Picture { screen, w: w as usize, h: h as usize, px })
+    }
     /// `w` × `h` pixels from a place on the screen. Past the edge its last pixels go on.
     pub fn cut(&self, x: i32, y: i32, w: i32, h: i32) -> Vec<u8> {
         let mut out = Vec::with_capacity((w * h * 4) as usize);

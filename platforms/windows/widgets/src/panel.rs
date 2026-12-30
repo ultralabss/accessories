@@ -62,6 +62,9 @@ pub struct Sheet {
     pub hot: Option<Key>,
     pub down: Option<Key>,
     drawn: bool,
+    /// Held at a place without a button: where the pointer was, and the corner of the window then.
+    held: Option<(POINT, (i32, i32))>,
+    to: Option<(i32, i32)>,
 }
 impl Sheet {
     fn new(hwnd: HWND, screen: &Screen, at: (f32, f32), size: (f32, f32), from: (f32, f32), glass: bool) -> Result<Sheet> {
@@ -70,11 +73,37 @@ impl Sheet {
         let area = RECT { left: x, top: y, right: x + ((size.0 + 2.0 * M) * s).ceil() as i32, bottom: y + ((size.1 + 2.0 * M) * s).ceil() as i32 };
         let mut show = Spring::at(0.0);
         show.to = 1.0;
-        Ok(Sheet { pane: Pane::new(hwnd, area, s, glass)?, size, from, show, feels: Default::default(), hot: None, down: None, drawn: false })
+        Ok(Sheet { pane: Pane::new(hwnd, area, s, glass)?, size, from, show, feels: Default::default(), hot: None, down: None, drawn: false, held: None, to: None })
     }
     /// A point on the screen in dips of the panel.
     fn dips(&self, p: POINT) -> (f32, f32) {
         ((p.x - self.pane.area.left) as f32 / self.pane.s - M, (p.y - self.pane.area.top) as f32 / self.pane.s - M)
+    }
+    /// Takes hold of the panel itself. False beside it, where only its shadow is.
+    pub fn grab(&mut self, p: POINT) -> bool {
+        if self.closing() || !inside([0.0, 0.0, self.size.0, self.size.1], self.dips(p)) {
+            return false;
+        }
+        self.pane.lift();
+        self.held = Some((p, (self.pane.area.left, self.pane.area.top)));
+        true
+    }
+    /// True while it is held.
+    pub fn drag(&mut self, p: POINT) -> bool {
+        let Some((from, at)) = self.held else { return false };
+        self.to = Some((at.0 + p.x - from.x, at.1 + p.y - from.y));
+        true
+    }
+    /// True when it was held.
+    pub fn let_go(&mut self, p: POINT) -> bool {
+        self.drag(p);
+        self.held.take().is_some()
+    }
+    /// The corner of its window and its middle, in pixels.
+    pub fn place(&self) -> ((i32, i32), POINT) {
+        let a = self.pane.area;
+        let (x, y) = self.to.unwrap_or((a.left, a.top));
+        ((x, y), POINT { x: x + (a.right - a.left) / 2, y: y + (a.bottom - a.top) / 2 })
     }
     pub fn close(&mut self) {
         self.show.aim(0.0, 1.5);
@@ -108,6 +137,13 @@ impl Sheet {
         };
         moving |= self.feels.step(dt, still, keys.iter().copied(), self.hot);
         moving |= !std::mem::replace(&mut self.drawn, true);
+        if let Some(to) = self.to.take() {
+            self.pane.go(to.0, to.1);
+            moving = true;
+        }
+        if self.held.is_none() {
+            self.pane.rest();
+        }
         moving
     }
     fn frame(&self, draw: impl FnOnce(&Kit)) -> Result<()> {
@@ -158,9 +194,17 @@ pub struct Gallery {
     widths: RefCell<HashMap<(String, u32), f32>>,
 }
 impl Gallery {
-    pub fn new(hwnd: HWND, screen: &Screen, defs: Vec<Rc<Def>>, glass: bool, sk: bool) -> Result<Gallery> {
+    /// `at`: the corner of its window where it was left the last time, in pixels.
+    pub fn new(hwnd: HWND, screen: &Screen, at: Option<(i32, i32)>, defs: Vec<Rc<Def>>, glass: bool, sk: bool) -> Result<Gallery> {
         let (w, h) = ((screen.rect.right - screen.rect.left) as f32 / screen.s, (screen.rect.bottom - screen.rect.top) as f32 / screen.s);
-        let at = ((w - GALLERY.0) / 2.0, ((h - GALLERY.1) / 2.0).max(8.0));
+        let at = match at {
+            // Left half outside, it comes back whole.
+            Some((x, y)) => {
+                let (x, y) = ((x - screen.rect.left) as f32 / screen.s + M, (y - screen.rect.top) as f32 / screen.s + M);
+                (x.min(w - GALLERY.0 - 8.0).max(8.0), y.min(h - GALLERY.1 - 8.0).max(8.0))
+            }
+            None => ((w - GALLERY.0) / 2.0, ((h - GALLERY.1) / 2.0).max(8.0)),
+        };
         let sheet = Sheet::new(hwnd, screen, at, GALLERY, (GALLERY.0 / 2.0, GALLERY.1 / 2.0), glass)?;
         Ok(Gallery { sheet, defs, at: 0, pressed: POINT::default(), old: 0, turn: 1.0, mark: Spring::at(0.0), data: crate::sample::data(sk), sk, widths: Default::default() })
     }

@@ -29,9 +29,10 @@ In `%APPDATA%\Ultra Accessories\island.cfg`, default first. After a change, broa
 
 | Key | Values |
 | --- | --- |
-| `win_mac` | `1`, `0`; `0` turns off the next three without changing them |
+| `win_mac` | `1`, `0`; `0` turns off the next four without changing them |
 | `win_round` | `1`, `0` |
-| `win_buttons` | `left`, `right`, `off`; `left` applies to title bars drawn by Windows, others get them on the right |
+| `win_buttons` | `left`, `right`, `off`; for menus and tabs on the left side of a program's own title bar see `win_strip` |
+| `win_strip` | `1`, `0`; with `win_buttons` = `left`: a title bar of ours above windows that have menus or tabs on the left |
 | `win_grow` | `1`, `0` (own movement for the green and the yellow button) |
 | `win_glass` | `1`, `0` (liquid glass for File Explorer, Settings, Notepad, Calculator and Clock) |
 | `tree_scroll` | `1`, `0` (the folder tree of File Explorer scrolls sideways) |
@@ -47,7 +48,13 @@ directly above the window they belong to, so whatever covers the window covers t
   wallpaper file. For other windows Windows is asked to round them (`DWMWA_WINDOW_CORNER_PREFERENCE`).
 - **Buttons** (`probe.rs`): `WM_NCHITTEST` tells where a window's own buttons are. Over a title bar drawn by Windows we draw
   a new one with the title in the middle; clicks beside the buttons go through to the real one. Programs with their own title
-  bar get the buttons in place of the old ones, with close still in the corner. The colour is read from the screen.
+  bar get them on the left if nothing would be lost there (`probe::room`): the place is empty, or only drags the
+  window, such as an icon and a title. The old buttons are then painted over. Otherwise they go into a
+  title bar above the window, or without `win_strip` in place of the old ones, with close still in the corner. The colour is read from the screen, on each side for itself.
+- **Title bar above** (`strip.rs`): 28 dips, in the colour of the program's own. Dragging and double clicking it works as on
+  a real one. Windows are moved down when there is no room for it; maximized ones get lower by as much and are noted in
+  `frames.restore` (`low <window>`). A program that keeps moving back is left alone after five times (`does not stay down` in the log)
+  and has its buttons on the right.
 - **Drawn buttons**: Discord, Razer Synapse, Medal and others draw their buttons as part of a web page and answer nothing.
   In every window that stays silent a flat line, a square and a cross with even distances (or a line and a cross) are
   looked for in the picture at the upper right. Found once, they are remembered for the window. `frames.log` notes for every window what was found.
