@@ -291,7 +291,7 @@ struct App {
     covered: bool,
     span: (i32, i32),
     looked: Instant,
-    doubt: bool,
+    doubt: under::Doubt,
     /// The pointer that calls it from the edge, and until when it waits for it.
     edge: under::Edge,
     called: Option<Instant>,
@@ -426,7 +426,7 @@ impl App {
             covered: false,
             span: (0, 0),
             looked: Instant::now(),
-            doubt: false,
+            doubt: Default::default(),
             edge: Default::default(),
             called: None,
             press: Spring::at(0.0),
@@ -894,21 +894,19 @@ config::set("style", if glass { "glass" } else { "solid" });
     /// Makes room for a window under it and comes back when it is called or the place is free.
     fn check_under(&mut self, news: bool, now: Instant) {
         if self.cfg.edge || self.screen != State::Shown {
-            (self.covered, self.doubt, self.called) = (false, false, None);
+            (self.covered, self.doubt, self.called) = (false, Default::default(), None);
             return;
         }
         if news || now - self.looked >= LOOK {
             self.looked = now;
             let deep = ((self.top() + view::SIDE_H) * self.scale) as i32;
             let new = under::covered(RECT { left: self.span.0, top: self.area.top, right: self.span.1, bottom: self.area.top + deep });
-            // One look can meet a window that is only passing by.
-            let differs = new != self.covered;
-            if differs && (news || self.doubt) {
+            // One look can meet a window that is only passing by, or not in its place yet.
+            if self.doubt.step(self.covered, new, news, new && !self.covered && under::landing(), now) {
                 self.covered = new;
                 self.called = None;
                 self.retarget();
             }
-            self.doubt = differs && !news;
         }
         let mut p = POINT::default();
         if self.covered && !self.shown() {

@@ -1,7 +1,7 @@
 //! Whether a window of a program lies under the island, which then makes room for it, and the
 //! pointer that waits at the very top of the screen to call the island back.
 use std::time::{Duration, Instant};
-use windows::{core::BOOL, Win32::{
+use windows::{core::{w, BOOL}, Win32::{
     Foundation::*,
     Graphics::Dwm::*,
     UI::WindowsAndMessaging::*,
@@ -64,6 +64,36 @@ unsafe fn bounds(h: HWND) -> Option<RECT> {
 }
 
 /// The pointer at the top edge.
+/// A window has to stay under the island for this long before it makes room. Windows that come
+/// back from the desktop stand in their old place first and are moved below the top row then.
+const REST: Duration = Duration::from_millis(600);
+
+/// The dock covers returning windows with a still picture until they are in their places.
+pub fn landing() -> bool {
+    unsafe { FindWindowW(w!("UltraBarStill"), None).is_ok_and(|h| IsWindowVisible(h).as_bool()) }
+}
+
+/// Since when the looks have said something else than what is shown.
+#[derive(Default)]
+pub struct Doubt(Option<Instant>);
+impl Doubt {
+    /// Whether to believe the new look. `news`: something has just changed, so a free place is
+    /// free at once. `landing`: windows are still on their way.
+    pub fn step(&mut self, covered: bool, new: bool, news: bool, landing: bool, now: Instant) -> bool {
+        if new == covered || landing {
+            self.0 = None;
+            return false;
+        }
+        let known = self.0.is_some();
+        let since = *self.0.get_or_insert(now);
+        let sure = if new { now - since >= REST } else { news || known };
+        if sure {
+            self.0 = None;
+        }
+        sure
+    }
+}
+
 #[derive(Default)]
 pub struct Edge {
     since: Option<Instant>,
@@ -99,6 +129,22 @@ mod tests {
         assert!(!e.step(false, false, at(6100)));
         // Waiting there.
         assert!(!e.step(true, false, at(6200)) && !e.step(true, false, at(6600)) && e.step(true, false, at(6700)));
+    }
+
+    #[test]
+    fn returning_windows_do_not_hide_it() {
+        let (mut d, t) = (Doubt::default(), Instant::now());
+        let at = |ms| t + Duration::from_millis(ms);
+        // Restored in the old place, brought to the front, moved away.
+        assert!(!d.step(false, true, true, false, at(0)) && !d.step(false, true, true, false, at(300)) && !d.step(false, false, false, false, at(500)));
+        // Under the still picture it does not matter for how long, and the time starts after it.
+        assert!(!d.step(false, true, true, true, at(1000)) && !d.step(false, true, false, true, at(3000)));
+        assert!(!d.step(false, true, false, false, at(3300)) && !d.step(false, true, false, false, at(3600)));
+        // One that stays does hide it.
+        assert!(d.step(false, true, false, false, at(3900)));
+        // A free place counts at once after a change, otherwise at the second look.
+        assert!(d.step(true, false, true, false, at(4000)));
+        assert!(!d.step(true, false, false, false, at(5000)) && d.step(true, false, false, false, at(5300)));
     }
 
     #[test]
