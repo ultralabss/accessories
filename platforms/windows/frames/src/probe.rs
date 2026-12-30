@@ -32,6 +32,8 @@ pub struct Look {
     pub drawn: bool,
     /// In a title bar of the program's own: how much of its left side our buttons may take.
     pub room: Option<i32>,
+    /// There is something on the left side that must not be covered.
+    pub tabs: bool,
 }
 
 pub fn class(h: HWND) -> String {
@@ -57,7 +59,9 @@ pub fn frame(h: HWND) -> RECT {
         }
         if IsZoomed(h).as_bool() {
             let w = monitor(h).rcWork;
-            r = RECT { left: r.left.max(w.left), top: r.top.max(w.top), right: r.right.min(w.right), bottom: r.bottom.min(w.bottom) };
+            // One that was moved down for our title bar still has its invisible border at the top.
+            let top = if r.top > w.top { r.top + (w.left - r.left).max(0) } else { w.top };
+            r = RECT { left: r.left.max(w.left), top, right: r.right.min(w.right), bottom: r.bottom.min(w.bottom) };
         }
     }
     r
@@ -314,7 +318,7 @@ fn symbols(px: &[Rgb], w: i32, n: i32, s: f32) -> Option<Look> {
         return None;
     }
     let left = (w - ((line[0] - pitch / 2.0) * s) as i32).min(w);
-    Some(Look { plain: false, left, right: 0, height: (cross[2].min(22.0) * 2.0 * s) as i32, has, drawn: true, room: None })
+    Some(Look { plain: false, left, right: 0, height: (cross[2].min(22.0) * 2.0 * s) as i32, has, drawn: true, room: None, tabs: false })
 }
 
 fn find(h: HWND, r: RECT, s: f32, at: &dyn Fn(POINT) -> POINT) -> Asked<Option<Look>> {
@@ -386,7 +390,7 @@ fn search(r: RECT, s: f32, client: i32, ask: &dyn Fn(i32, i32) -> Asked<u32>) ->
         }
         height = height.max(b + 1 - r.top);
     }
-    Ok(Some(Look { plain, left: r.right - left, right: r.right - right, height, has, drawn: false, room: None }))
+    Ok(Some(Look { plain, left: r.right - left, right: r.right - right, height, has, drawn: false, room: None, tabs: false }))
 }
 
 #[cfg(test)]
@@ -408,7 +412,7 @@ mod tests {
     #[test]
     fn windows_title_bar() {
         let l = search(R, 1.0, 31, &|x, y| Ok(bar(x, y, HTCAPTION)));
-        assert_eq!(l, Ok(Some(Look { plain: true, left: 138, right: 0, height: 30, has: [true; 3], drawn: false, room: None })));
+        assert_eq!(l, Ok(Some(Look { plain: true, left: 138, right: 0, height: 30, has: [true; 3], drawn: false, room: None, tabs: false })));
     }
     #[test]
     fn own_title_bar_with_tabs() {

@@ -85,6 +85,15 @@ impl Pic {
             }
         }
     }
+    /// Below row `y`, what lies outside of the upper corners of a window that begins there, and its thin border.
+    pub fn join(&mut self, y: i32, r: f32, c: Rgb) {
+        for x in 0..self.w {
+            for i in 0..self.h - y {
+                let a = if i == 0 { 1.0 } else { outside(x.min(self.w - 1 - x) as f32 + 0.5, i as f32 + 0.5, r) };
+                self.px[((y + i) * self.w + x) as usize] = pack(c, a);
+            }
+        }
+    }
     /// One line of text, centred at `mid` and shortened to stay between `from` and `to`.
     pub fn text(&mut self, s: &str, size: f32, mid: i32, from: i32, to: i32, c: Rgb, a: f32) {
         let mut t: Vec<u16> = s.encode_utf16().collect();

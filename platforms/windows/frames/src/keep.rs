@@ -3,7 +3,7 @@
 //! What we draw belongs to our process and vanishes with it. In the other windows live on the corner
 //! preference, a switched off transition and the folder tree's style. Their handles are noted in
 //! `frames.restore`; a second small process waits for this one to end and resets them.
-use crate::tree;
+use crate::{strip, tree};
 use std::{collections::{BTreeMap, BTreeSet}, path::PathBuf, time::Duration};
 use windows::{
     core::BOOL,
@@ -19,6 +19,8 @@ pub struct Kept {
     windows: BTreeSet<isize>,
     /// Folder trees, and whether they moved sideways by themselves.
     trees: BTreeMap<isize, bool>,
+    /// Moved down for a title bar of ours.
+    low: BTreeSet<isize>,
 }
 
 fn prefer(h: HWND, p: DWM_WINDOW_CORNER_PREFERENCE) -> windows::core::Result<()> {
@@ -38,8 +40,10 @@ impl Kept {
     fn note(&mut self) -> bool {
         self.windows.retain(there);
         self.trees.retain(|h, _| there(h));
+        self.low.retain(there);
         let mut s: String = self.windows.iter().map(|h| format!("{h}\n")).collect();
         s.extend(self.trees.iter().map(|(h, a)| format!("{} {h}\n", if *a { "tree-auto" } else { "tree" })));
+        s.extend(self.low.iter().map(|h| format!("low {h}\n")));
         std::fs::write(marker(), s).map_err(|e| crate::log(&format!("no note, windows stay as they are: {e}"))).is_ok()
     }
     /// Asks Windows to round windows it would leave square. Without `round` they are only noted, for the animation.
@@ -61,6 +65,9 @@ impl Kept {
             new.iter().for_each(|(h, a)| tree::sideways(*h, true, *a));
         }
     }
+    pub fn low(&mut self, h: HWND) -> bool {
+        !self.low.insert(h.0 as isize) || self.note()
+    }
     pub fn undo(&mut self) {
         *self = Kept::default();
         restore();
@@ -74,6 +81,7 @@ pub fn restore() {
         let Some(h) = h.parse::<isize>().ok().filter(there).map(|h| HWND(h as _)) else { continue };
         match kind {
             "tree" | "tree-auto" => tree::sideways(h, false, kind == "tree-auto"),
+            "low" => strip::raise(h),
             "" => {
                 let _ = prefer(h, DWMWCP_DEFAULT);
                 transitions(h, true);
