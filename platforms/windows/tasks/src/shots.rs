@@ -1,4 +1,4 @@
-//! Pictures of the window with made-up programs, for visual review: `--shots <folder>`, which holds `wall.png`.
+//! Pictures of the window with made-up programs, for visual review: `--shots <folder>`.
 //! `icons/<file>.png` there are drawn instead of the icons of programs.
 use crate::{act, draw::*, gfx::*, model::*, sample::*, surface::consts, system::Load, view::*};
 use std::collections::HashMap;
@@ -75,7 +75,6 @@ pub fn run(dir: &str) -> Result<()> {
     unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED).ok()? };
     let s = std::env::var("ULTRA_TEST_SCALE").ok().and_then(|s| s.parse().ok()).unwrap_or(1.0f32);
     let only = std::env::var("ULTRA_TEST_ONLY").unwrap_or_default();
-    let wall = act::small(&format!("{dir}/wall.png")).ok();
     set_accent([124, 92, 255]);
     let full = Spring::at(1.0);
     type Make = fn(&mut Ui, Spring);
@@ -114,7 +113,7 @@ pub fn run(dir: &str) -> Result<()> {
             u.slow.clear();
         }),
         ("12-small", false, false, |u, _| (u.w, u.h) = LEAST),
-        ("13-solid", true, false, |_, _| {}),
+        ("13-solid", true, false, |u, _| u.plain = true),
     ];
     for (name, sk, light, make) in cases {
         if !only.is_empty() && !only.split(',').any(|o| name.split('-').next() == Some(o)) {
@@ -125,7 +124,7 @@ pub fn run(dir: &str) -> Result<()> {
         u.light = light as u8 as f32;
         let (w, h) = ((u.w * s) as u32, (u.h * s) as u32);
         let mut g = Gfx::new(Target::Offscreen, w, h)?;
-        g.set_background(&background(wall.as_ref().filter(|_| name != "13-solid"), w, h, light));
+        g.set_background(&background(u.plain, w, h, light));
         if let Ok(f) = std::fs::read(format!("{dir}/font.ttf")) {
             println!("font {:?}", g.use_font(&f));
         }

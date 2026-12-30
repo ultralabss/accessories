@@ -2,7 +2,8 @@
 
 `UltraAccessories.exe --tasks`, or `UltraTasks.exe` on its own. Drawn natively like the dock and the island, not a web
 page, so that it opens at once also when the PC is busy. Looks like our file manager (`../files`): sizes, colours,
-the font Inter and the sidebar come from its `style.css` (`../ui/DESIGN.md`). Follows `settings_theme`, `accent`, `style`,
+the font Inter and the sidebar come from its `style.css` (`../ui/DESIGN.md`), and
+so do the blue and violet gradients in the glass (`view::background`); the wallpaper is not used. Follows `settings_theme`, `accent`, `style`,
 `win_glass` and `lang`.
 
 | Page | What it does |

@@ -92,6 +92,8 @@ pub struct Ui {
     pub w: f32,
     pub h: f32,
     pub large: bool,
+    /// The look without glass.
+    pub plain: bool,
     pub admin: bool,
     pub page: Page,
     /// The mark in the sidebar and under the filters glide.
@@ -151,6 +153,7 @@ impl Ui {
             w: FIRST.0,
             h: FIRST.1,
             large: false,
+            plain: false,
             admin: false,
             page: Page::Programs,
             mark: zero,
@@ -456,8 +459,9 @@ impl Ui {
         i.view(k.view);
         // The same two halves as in our file manager: the sidebar is the clearer one.
         let l = self.light;
-        i.g.rrect([0.0, 0.0, SIDE, self.h], 0.0, mix([0.0; 3], [0.08, 0.08, 0.14], l), 0.05);
-        i.g.rrect([SIDE, 0.0, self.w - SIDE, self.h], 0.0, mix([0.094, 0.094, 0.106], [0.98, 0.98, 0.988], l), 0.62 + 0.08 * l);
+        i.g.rrect([0.0, 0.0, SIDE, self.h], 0.0, mix([0.0; 3], [0.08, 0.08, 0.14], l), 0.12 - 0.02 * l);
+        i.g.rrect([0.0, 0.0, SIDE, self.h], 0.0, WHITE, 0.045 * (1.0 - l));
+        i.g.rrect([SIDE, 0.0, self.w - SIDE, self.h], 0.0, mix([0.094, 0.094, 0.106], [0.955, 0.955, 0.97], l), 0.62 + 0.08 * l);
         i.g.rrect([SIDE - 1.0, 0.0, 1.0, self.h], 0.0, [0.0; 3], 0.35 - 0.26 * l);
         i.g.rrect([SIDE - 2.0, 0.0, 1.0, self.h], 0.0, WHITE, 0.07 + 0.23 * l);
         self.sidebar(&k);
@@ -479,6 +483,11 @@ impl Ui {
         }
         i.view(View { k: 1.0, x: 0.0, y: 0.0 });
         self.over_all(i);
+        // The light along the rim of the pane, on top of everything as in the file manager.
+        if !self.plain && !self.large {
+            i.g.rrect_line([0.35, 0.35, self.w - 0.7, self.h - 0.7], 7.65, 0.7, WHITE, 0.17 + 0.53 * l);
+            i.g.rrect([8.0, 0.7, self.w - 16.0, 1.0], 0.5, WHITE, 0.16 + 0.44 * l);
+        }
     }
 
     /// A flat card or field with a fine rim, lit from above.
@@ -1073,38 +1082,56 @@ fn plot(i: &Ink, r: Rect, v: &[f32], glide: f32, rgb: [f32; 3], a: f32, line: f3
 pub fn shape(w: f32, h: f32) -> Shape {
     Shape { rect: [-40.0, -40.0, w + 80.0, h + 80.0], r: 0.0, attached: false, alpha: 1.0, tint: 0.0 }
 }
-/// The picture behind the glass: the wallpaper as a blur of light, calm enough to read on.
-pub fn background(wall: Option<&act::Pixels>, w: u32, h: u32, light: bool) -> Vec<u8> {
-    let base = if light { [246.0, 244.0, 244.0] } else { [30.0, 27.0, 27.0f32] };
-    let share = if light { 0.60 } else { 0.50 };
+/// What lies behind the glass: always the same blue and violet of our own, whatever the wallpaper is. The same gradients
+/// as `#wall` in the file manager's `style.css` (`../ui/DESIGN.md`). `plain` is the look without glass. BGRA.
+pub fn background(plain: bool, w: u32, h: u32, light: bool) -> Vec<u8> {
     let mut out = vec![255u8; (w * h * 4) as usize];
-    let Some((sw, sh, px)) = wall else {
-        out.chunks_exact_mut(4).for_each(|p| (0..3).for_each(|k| p[k] = base[k] as u8));
+    if plain {
+        let base = if light { [246, 244, 244] } else { [30, 27, 27] };
+        out.chunks_exact_mut(4).for_each(|p| p[..3].copy_from_slice(&base));
         return out;
+    }
+    let rgb = |c: u32| [(c >> 16 & 255) as f32, (c >> 8 & 255) as f32, (c & 255) as f32];
+    let (corner, shine) = if light { (rgb(0xc3ddf4), (0.40, 0.24)) } else { (rgb(0x123b68), (0.055, 0.035)) };
+    let base: &[(f32, [f32; 3])] = if light {
+        &[(0.0, rgb(0xd5c8f3)), (0.60, rgb(0xccd3f6))]
+    } else {
+        &[(0.0, rgb(0x43248c)), (0.24, rgb(0x3b278e)), (0.70, rgb(0x1e328e))]
     };
-    let get = |x: usize, y: usize| -> [f32; 3] {
-        let p = &px[(y * *sw as usize + x) * 4..];
-        std::array::from_fn(|k| p[k] as f32)
+    let (fw, fh) = (w as f32, h as f32);
+    // Where a point lies along a CSS linear-gradient, from 0 to 1.
+    let along = |deg: f32| {
+        let (s, c) = deg.to_radians().sin_cos();
+        let len = (fw * s).abs() + (fh * c).abs();
+        move |x: f32, y: f32| ((x - fw / 2.0) * s - (y - fh / 2.0) * c) / len + 0.5
     };
-    let soft = |t: f32| t * t * (3.0 - 2.0 * t);
-    // Every fourth pixel is enough for something this soft.
-    let across: Vec<(usize, f32)> = (0..w).map(|x| {
-        let u = (x as f32 + 0.5) / w as f32 * (*sw - 1) as f32;
-        ((u as usize).min(*sw as usize - 2), soft(u.fract()))
-    }).collect();
-    let mut row = vec![[0f32; 3]; w as usize];
-    for y in 0..h {
-        if y % 4 == 0 {
-            let v = (y as f32 + 0.5) / h as f32 * (*sh - 1) as f32;
-            let (j, t) = ((v as usize).min(*sh as usize - 2), soft(v.fract()));
-            let lines: Vec<[f32; 3]> = (0..*sw as usize).map(|x| { let (a, b) = (get(x, j), get(x, j + 1)); std::array::from_fn(|k| a[k] + (b[k] - a[k]) * t) }).collect();
-            for (x, (n, s)) in across.iter().enumerate() {
-                row[x] = std::array::from_fn(|k| base[k] + (lines[*n][k] + (lines[n + 1][k] - lines[*n][k]) * s - base[k]) * share);
-            }
+    let (sheen, slope) = (along(118.0), along(100.0));
+    let colour = |x: f32, y: f32| -> [u8; 3] {
+        let t = slope(x, y);
+        let mut c = base[base.len() - 1].1;
+        if t <= base[0].0 {
+            c = base[0].1;
+        } else if let Some(s) = base.windows(2).find(|s| t < s[1].0) {
+            c = mix(s[0].1, s[1].1, (t - s[0].0) / (s[1].0 - s[0].0));
         }
-        for (p, c) in out[(y * w * 4) as usize..].chunks_exact_mut(4).zip(&row) {
-            (p[0], p[1], p[2]) = (c[0] as u8, c[1] as u8, c[2] as u8);
+        if !light {
+            c = mix(c, [10.0, 4.0, 20.0], 0.3 * ((y / fh - 0.45) / 0.55).max(0.0));
         }
+        let far = ((x - fw) / (1.2 * fw)).hypot((y - fh) / (1.3 * fh));
+        c = mix(c, corner, (1.0 - far / 0.70).max(0.0));
+        let t = sheen(x, y);
+        c = mix(c, [255.0; 3], shine.0 * (1.0 - t / 0.26).clamp(0.0, 1.0) + shine.1 * ((t - 0.72) / 0.28).clamp(0.0, 1.0));
+        [(c[2] + 0.5) as u8, (c[1] + 0.5) as u8, (c[0] + 0.5) as u8]
+    };
+    // One colour for four by four pixels is enough for something this soft, and quick while the window is sized.
+    let line = w as usize * 4;
+    for (j, rows) in out.chunks_mut(line * 4).enumerate() {
+        let (first, rest) = rows.split_at_mut(line);
+        for (n, four) in first.chunks_mut(16).enumerate() {
+            let c = colour(n as f32 * 4.0 + 2.0, j as f32 * 4.0 + 2.0);
+            four.chunks_exact_mut(4).for_each(|p| p[..3].copy_from_slice(&c));
+        }
+        rest.chunks_exact_mut(line).for_each(|r| r.copy_from_slice(first));
     }
     out
 }

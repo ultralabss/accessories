@@ -233,33 +233,6 @@ pub fn icon(path: &str) -> Option<Pixels> {
     }
 }
 
-/// The wallpaper, very small, which makes it a blur once it is drawn large.
-pub fn wallpaper() -> Option<Pixels> {
-    unsafe {
-        let d: IDesktopWallpaper = CoCreateInstance(&DesktopWallpaper, None, CLSCTX_ALL).ok()?;
-        let p = d.GetWallpaper(None).or_else(|_| d.GetWallpaper(PCWSTR(d.GetMonitorDevicePathAt(0)?.0))).ok()?;
-        let file = p.to_string().unwrap_or_default();
-        CoTaskMemFree(Some(p.0 as _));
-        if file.is_empty() {
-            return None;
-        }
-        small(&file).ok()
-    }
-}
-pub fn small(file: &str) -> Result<Pixels> {
-    unsafe {
-        let f: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
-        let pic = f.CreateDecoderFromFilename(&HSTRING::from(file), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)?.GetFrame(0)?;
-        let s = f.CreateBitmapScaler()?;
-        let (w, h) = (16, 10);
-        s.Initialize(&pic, w, h, WICBitmapInterpolationModeFant)?;
-        let c = f.CreateFormatConverter()?;
-        c.Initialize(&s, &GUID_WICPixelFormat32bppBGR, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)?;
-        let mut b = vec![0u8; (w * h * 4) as usize];
-        c.CopyPixels(std::ptr::null(), w * 4, &mut b)?;
-        Ok((w, h, b))
-    }
-}
 /// Shadow and round corners from Windows for a window without its frame.
 pub fn frame(h: HWND, dark: bool) {
     unsafe {
