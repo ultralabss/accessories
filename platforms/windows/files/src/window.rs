@@ -292,6 +292,9 @@ fn open(path: String, verb: String) -> Res<Option<String>> {
     if !matches!(verb.as_str(), "" | "runas" | "openas" | "print") {
         return Err("?".into());
     }
+    if verb.is_empty() && crate::viewer::view(&path) {
+        return Ok(None);
+    }
     shell::sta(move || shell::open(&path, &verb))
 }
 /// Shows a file in Windows' own File Explorer.
@@ -336,7 +339,7 @@ fn eject(app: AppHandle, path: String) -> Res<()> {
 fn new_window(app: AppHandle, at: String) -> Res<()> {
     show(&app, at)
 }
-/// Hands files to Ultra Drop, which is another part of the same exe.
+/// Hands files to uDrop, which is another part of the same exe.
 #[tauri::command(async)]
 fn send(paths: Vec<String>) -> Res<()> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;

@@ -107,10 +107,31 @@ pub fn make_device(name: Option<&str>) -> Result<(), String> {
 
 /// The bar, the desktop, the frames and the helpers put back what they changed before they end.
 pub fn close_parts() {
-    for class in [w!("UltraBarInput"), w!("UltraDesktopInput"), w!("UltraFrameInput"), w!("UltraSearch"), w!("UltraSwitch"), w!("UltraHelpers"), w!("UltraDrop"), w!("UltraWidgets")] {
+    for class in [w!("UltraBarInput"), w!("UltraDesktopInput"), w!("UltraFrameInput"), w!("UltraSearch"), w!("UltraSwitch"), w!("UltraHelpers"), w!("UltraDrop"), w!("UltraWidgets"), w!("UltraLock"), w!("UltraShot")] {
         if let Ok(h) = unsafe { FindWindowW(class, None) } {
             let _ = unsafe { PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)) };
         }
+    }
+    // Any number of screenshots can be pinned to the screen.
+    let mut last = None;
+    while let Ok(h) = unsafe { FindWindowExW(None, last, w!("UltraShotPin"), None) } {
+        let _ = unsafe { PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+        last = Some(h);
+    }
+}
+
+/// Asks the helpers how much from before the restart is not open; `open` makes them open it.
+pub fn reopen(open: bool) -> usize {
+    unsafe {
+        let Ok(h) = FindWindowW(w!("UltraHelpers"), None) else { return 0 };
+        let mut n = 0;
+        if open {
+            let mut pid = 0;
+            GetWindowThreadProcessId(h, Some(&mut pid));
+            let _ = AllowSetForegroundWindow(pid);
+        }
+        SendMessageTimeoutW(h, RegisterWindowMessageW(w!("UltraAccessories.Reopen")), WPARAM(open as usize), LPARAM(0), SMTO_ABORTIFHUNG, 500, Some(&mut n));
+        n
     }
 }
 
@@ -174,4 +195,30 @@ pub fn wall_picture(path: String) -> Result<Vec<u8>, String> {
 pub fn accent() -> Option<String> {
     let [r, g, b, _] = CURRENT_USER.open(r"Software\Microsoft\Windows\DWM").and_then(|k| k.get_u32("AccentColor")).ok()?.to_le_bytes();
     Some(format!("#{r:02x}{g:02x}{b:02x}"))
+}
+
+/// Whether Windows can read Slovak letters in a picture.
+pub fn reads_slovak() -> bool {
+    ultra_shots::reads("sk")
+}
+pub fn add_slovak() -> Result<bool, String> {
+    ultra_shots::add_slovak()
+}
+
+/// Enters the viewer of pictures and videos in Windows or takes it out.
+pub fn viewer(on: bool) {
+    if !on {
+        ultra_viewer::defaults::leave(false);
+    } else if let Err(e) = ultra_viewer::defaults::enter(ultra_viewer::slovak()) {
+        eprintln!("viewer: {e}");
+    }
+}
+/// The main types of pictures and videos, and which of them Windows opens with us.
+pub fn viewer_types() -> Vec<serde_json::Value> {
+    ultra_viewer::defaults::state().into_iter().filter_map(|d| serde_json::to_value(d).ok()).collect()
+}
+/// Opens our page among the default apps of Windows, where the user confirms them.
+pub fn viewer_ask() -> Result<(), String> {
+    viewer(true);
+    ultra_viewer::defaults::ask()
 }

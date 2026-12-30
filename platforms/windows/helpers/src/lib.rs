@@ -13,6 +13,10 @@ mod micmute;
 #[cfg(windows)]
 mod places;
 #[cfg(windows)]
+mod session;
+#[cfg(windows)]
+mod shot;
+#[cfg(windows)]
 mod sound;
 #[cfg(windows)]
 mod win;
@@ -30,19 +34,19 @@ mod app {
         focus::{self, Guard},
         keyboards::{self, Cleaner, Memory},
         places::Places,
-        sound,
+        session, shot, sound,
     };
     use std::{
         cell::RefCell,
         path::PathBuf,
-        sync::mpsc::Sender,
+        sync::{atomic::Ordering::SeqCst, mpsc::Sender},
         time::{Duration, Instant},
     };
     use windows::{
         core::*,
         Win32::{
             Foundation::*,
-            System::{Com::*, LibraryLoader::GetModuleHandleW, SystemInformation::GetTickCount},
+            System::{Com::*, LibraryLoader::GetModuleHandleW, SystemInformation::GetTickCount, Threading::SetProcessShutdownParameters},
             UI::{Accessibility::*, HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
         },
     };
@@ -51,6 +55,8 @@ mod app {
     const INPUT: PCWSTR = w!("UltraHelpers");
     const MIC: i32 = 1;
     const SIGNAL: i32 = 2;
+    const SHOT: i32 = 3;
+    const PRINT: i32 = 4;
     /// How often the windows and keyboards are looked at.
     const LOOK: Duration = Duration::from_secs(5);
     /// Nobody is here: what moves now is not the user's doing.
@@ -72,6 +78,10 @@ mod app {
 
     enum Event {
         Settings,
+        /// The bar is about to change the sound device, because the user chose one.
+        SoundChosen,
+        /// The user wants what was open before the restart.
+        Reopen,
         Screens,
         Front(isize),
         /// A window was moved or resized by hand.
@@ -89,6 +99,11 @@ mod app {
         ID.with(|i| *i)
     }
 
+    fn chosen() -> u32 {
+        thread_local!(static ID: u32 = unsafe { RegisterWindowMessageW(w!("UltraAccessories.SoundChosen")) });
+        ID.with(|i| *i)
+    }
+
     extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
         match m {
             WM_INPUT => {
@@ -99,15 +114,31 @@ mod app {
             WM_HOTKEY => push(Event::Hotkey(w.0 as i32)),
             WM_DISPLAYCHANGE => push(Event::Screens),
             WM_CLOSE => {
+                session::quit();
                 push(Event::Quit);
                 return LRESULT(0);
             }
-            WM_ENDSESSION if w.0 != 0 => {
+            WM_QUERYENDSESSION => {
+                session::ENDING.store(true, SeqCst);
+                return LRESULT(1);
+            }
+            // A program refused, Windows goes on.
+            WM_ENDSESSION if w.0 == 0 => session::ENDING.store(false, SeqCst),
+            WM_ENDSESSION => {
                 // Only a moment is left.
                 keyboards::free_shortcuts();
+                shot::free_print();
                 push(Event::Quit);
             }
             _ if m == changed() => push(Event::Settings),
+            _ if m == session::message() => {
+                // 0 only asks how many things there are.
+                if w.0 == 1 {
+                    push(Event::Reopen);
+                }
+                return LRESULT(session::COUNT.load(SeqCst) as _);
+            }
+            _ if m == chosen() => push(Event::SoundChosen),
             _ => {}
         }
         unsafe { DefWindowProcW(h, m, w, l) }
@@ -131,6 +162,7 @@ mod app {
         cleaner: Option<Cleaner>,
         corners: Corners,
         sound: Option<Sender<sound::Cmd>>,
+        session: Option<Sender<()>>,
         look: Instant,
         typed: Option<Instant>,
     }
@@ -148,6 +180,26 @@ mod app {
                         }
                     }
                 }
+                if old.as_ref().is_none_or(|o| o.shot != c.shot) {
+                    let _ = UnregisterHotKey(Some(self.input), SHOT);
+                    if let Some((m, k)) = c.shot {
+                        if let Err(e) = RegisterHotKey(Some(self.input), SHOT, HOT_KEY_MODIFIERS(m) | MOD_NOREPEAT, k) {
+                            log(&format!("screenshot shortcut: {e}"));
+                        }
+                    }
+                }
+                // At the start also what a crash has left behind.
+                if old.as_ref().is_none_or(|o| o.shot_print != c.shot_print) {
+                    let _ = UnregisterHotKey(Some(self.input), PRINT);
+                    if c.shot_print {
+                        shot::take_print();
+                        if let Err(e) = RegisterHotKey(Some(self.input), PRINT, MOD_NOREPEAT, VK_SNAPSHOT.0 as u32) {
+                            log(&format!("print screen: {e}"));
+                        }
+                    } else {
+                        shot::free_print();
+                    }
+                }
                 if c.focus_keep != self.guard.is_some() {
                     if c.focus_keep {
                         if let Err(e) = RegisterHotKey(Some(self.input), SIGNAL, HOT_KEY_MODIFIERS(0), focus::SIGNAL.0 as u32) {
@@ -162,6 +214,12 @@ mod app {
                     }
                     focus::listen(self.input, c.focus_keep);
                 }
+            }
+            if c.reopen != self.session.is_some() {
+                self.session = c.reopen.then(session::start);
+            }
+            if !c.reopen {
+                session::forget();
             }
             if !c.win_return {
                 self.places = Places::default();
@@ -196,6 +254,16 @@ mod app {
                         self.apply(Some(old));
                     }
                 }
+                Event::SoundChosen => {
+                    if let Some(s) = &self.sound {
+                        let _ = s.send(sound::Cmd::Chosen);
+                    }
+                }
+                Event::Reopen => {
+                    if let Some(s) = &self.session {
+                        let _ = s.send(());
+                    }
+                }
                 Event::Screens if self.cfg.win_return => self.places.changed(now),
                 Event::Moved if self.cfg.win_return => {
                     self.places.by_hand();
@@ -217,6 +285,7 @@ mod app {
                         g.give_back();
                     }
                 }
+                Event::Hotkey(SHOT | PRINT) => shot::start(),
                 Event::Hotkey(MIC) => {
                     if let Some(s) = &self.sound {
                         let _ = s.send(sound::Cmd::ToggleMic);
@@ -275,7 +344,11 @@ mod app {
         fn stop(mut self) {
             self.memory.take().into_iter().for_each(Memory::stop);
             keyboards::free_shortcuts();
+            shot::free_print();
             unsafe {
+                for id in [SHOT, PRINT] {
+                    let _ = UnregisterHotKey(Some(self.input), id);
+                }
                 let _ = UnregisterHotKey(Some(self.input), MIC);
                 let _ = UnregisterHotKey(Some(self.input), SIGNAL);
             }
@@ -290,6 +363,8 @@ mod app {
         unsafe {
             let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
             CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+            // To hear of the end before other programs close.
+            let _ = SetProcessShutdownParameters(0x3ff, 0);
             // A newer copy takes over once the running one has put its changes back.
             for _ in 0..40 {
                 let Ok(h) = FindWindowW(INPUT, None) else { break };
@@ -301,7 +376,7 @@ mod app {
             // Not a message-only window: these get no broadcasts.
             let input = CreateWindowExW(WS_EX_TOOLWINDOW, INPUT, None, WS_POPUP, 0, 0, 0, 0, None, None, Some(module), None)?;
             let hooks = [EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MOVESIZEEND].map(hook);
-            let mut a = App { input, cfg: read(), places: Places::default(), guard: None, memory: None, cleaner: None, corners: Corners::default(), sound: None, look: Instant::now(), typed: None };
+            let mut a = App { input, cfg: read(), places: Places::default(), guard: None, memory: None, cleaner: None, corners: Corners::default(), sound: None, session: None, look: Instant::now(), typed: None };
             a.apply(None);
             loop {
                 let wait = a.wait(Instant::now()).map_or(u32::MAX, |d| d.as_millis() as u32 + 1);
@@ -329,7 +404,8 @@ mod app {
     /// `--restore` gives back by hand what a crash has left changed.
     pub fn main(args: &[String]) {
         if args.first().is_some_and(|a| a == "--restore") {
-            return keyboards::free_shortcuts();
+            keyboards::free_shortcuts();
+            return shot::free_print();
         }
         let _ = std::fs::rename(data_dir().join("helpers.log"), data_dir().join("helpers.old.log"));
         std::panic::set_hook(Box::new(|p| log(&format!("crash: {p}"))));

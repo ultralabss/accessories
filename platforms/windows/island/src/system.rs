@@ -143,7 +143,7 @@ impl Drop for Counters {
     }
 }
 
-fn values(c: PDH_HCOUNTER) -> Vec<(String, f64)> {
+pub fn values(c: PDH_HCOUNTER) -> Vec<(String, f64)> {
     unsafe {
         let (mut size, mut n) = (0, 0);
         if c.is_invalid() || PdhGetFormattedCounterArrayW(c, FORMAT, &mut size, &mut n, None) != PDH_MORE_DATA {
@@ -178,6 +178,12 @@ impl Encoders {
         unsafe { PdhCollectQueryData(self.0) };
         encoding(&values(self.1))
     }
+    /// Percent of the busiest part of the graphics card for each process since the last call.
+    #[allow(dead_code)] // for the task manager, which shares this file
+    pub fn loads(&self) -> HashMap<u32, f32> {
+        unsafe { PdhCollectQueryData(self.0) };
+        per_process(&values(self.1))
+    }
 }
 impl Drop for Encoders {
     fn drop(&mut self) {
@@ -186,6 +192,21 @@ impl Drop for Encoders {
 }
 fn encoding(all: &[(String, f64)]) -> Vec<u32> {
     all.iter().filter(|(n, v)| *v > 0.0 && n.to_lowercase().contains("encode")).filter_map(|(n, _)| n.split('_').nth(1)?.parse().ok()).collect()
+}
+
+fn per_process(all: &[(String, f64)]) -> HashMap<u32, f32> {
+    let mut parts: HashMap<&str, f64> = HashMap::new();
+    for (name, v) in all.iter().filter(|v| v.1 > 0.0) {
+        *parts.entry(name).or_default() += v;
+    }
+    let mut out: HashMap<u32, f32> = HashMap::new();
+    for (name, v) in parts {
+        if let Some(pid) = name.split('_').nth(1).and_then(|p| p.parse().ok()) {
+            let most = out.entry(pid).or_default();
+            *most = most.max(v.min(100.0) as f32);
+        }
+    }
+    out
 }
 
 /// Load of the busiest part of one graphics card, counted over all programs.
@@ -319,6 +340,13 @@ mod tests {
         let v = |n: &str, x: f64| (n.to_string(), x);
         let all = [v("pid_26912_luid_0x00000000_0x0000D1F2_phys_0_eng_6_engtype_VideoEncode", 6.3), v("pid_4_luid_0x00000000_0x0000D1F2_phys_0_eng_6_engtype_VideoEncode", 0.0), v("pid_9_luid_0x00000000_0x0000D1F2_phys_0_eng_0_engtype_3D", 50.0)];
         assert_eq!(encoding(&all), [26912]);
+    }
+
+    #[test]
+    fn busiest_part_of_each_process() {
+        let v = |n: &str, x: f64| (n.to_string(), x);
+        let m = per_process(&[v("pid_7_luid_0x0_0x1_phys_0_eng_0_engtype_3D", 20.0), v("pid_7_luid_0x0_0x1_phys_0_eng_4_engtype_Copy", 30.0), v("pid_9_luid_0x0_0x1_phys_0_eng_0_engtype_3D", 0.0)]);
+        assert_eq!(m, HashMap::from([(7, 30.0)]));
     }
 
     #[test]

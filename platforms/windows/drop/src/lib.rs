@@ -1,4 +1,4 @@
-//! Ultra Drop: sends files to devices on the same network that run our app, and with a page
+//! uDrop: sends files to devices on the same network that run our app, and with a page
 //! for phones without it. See README.md.
 
 pub mod account;
@@ -70,3 +70,6 @@ mod words;
 pub use panel::main;
 #[cfg(windows)]
 pub(crate) use system::{data_dir, log};
+#[cfg(not(windows))]
+#[allow(dead_code)]
+pub(crate) fn log(_: &str) {}

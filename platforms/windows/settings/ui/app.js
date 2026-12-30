@@ -41,6 +41,7 @@ function recorder(key) {
 
 /** A shortcut that can be recorded and taken away. */
 const hotkeyRow = (key, id, note) => row(id, tr(id), tr(note), recorder(key), val(key) ? el("button", { class: "x", "aria-label": tr("remove"), title: tr("remove"), onclick: () => set(key, "") }, svg(10, CROSS)) : null);
+
 const CROSS = '<path d="m1 1 8 8M9 1 1 9"/>';
 function alarmRows() {
   const list = val("alarms").split(",").filter(Boolean);
@@ -119,7 +120,7 @@ const pageIcon = p => el("span", { class: "ico", style: `--c:${PAGES[p].color}` 
 /** Label on the left, small pictures on the right. */
 const pictures = (id, key, options, ...how) => el("div", { class: "row top", "data-id": id }, el("div", { class: "l" }, el("span", {}, tr(id)), TEXT[id + "Note"] ? info(tr(id), tr(id + "Note")) : null), choice("tiles", "tile", tr(id), key, options, ...how));
 
-/** Nobody can sign in yet. Later the program sends `account` with a name and a picture. */
+/** The program sends `account` with a name and a picture once somebody is signed in. */
 const avatar = () => state.account?.picture
   ? el("img", { class: "avatar", src: state.account.picture, alt: "" })
   : el("span", { class: "avatar" }, svg(16, '<circle cx="8" cy="6.1" r="2.7"/><path d="M2.9 14.2a5.2 5.2 0 0 1 10.2 0z"/>'));
@@ -134,16 +135,17 @@ const PAGES = {
   account: {
     hidden: true,
     finds: [],
-    body: () => [card(el("div", { class: "intro", "data-id": "who" }, avatar(), accountText()), state.account ? null : row("signIn", tr("signIn"), null, el("span", { class: "v" }, tr("signInSoon"))))],
+    // In account.js.
+    body: () => [],
   },
   general: {
     color: "#8e8e93",
     icon: '<circle cx="8" cy="8" r="5.5" stroke-dasharray="1.2 1.68" stroke-width="1.5" stroke-linecap="butt"/><circle cx="8" cy="8" r="4.5" stroke-width="1"/><path stroke-width="1" d="M8 8h4.4M8 8l-2.2 3.8M8 8 5.8 4.2"/>',
-    finds: ["autostart", "fullscreen", "lang", "setup"],
+    finds: ["autostart", "fullscreen", "tasks", "lang", "mascot", "setup"],
     intro: true,
     body: () => [
-      card(row("autostart", tr("autostart"), tr("autostartNote"), toggle(tr("autostart"), state.autostart, on => change("set_autostart", { on }))), flag("fullscreen_hide", "fullscreen", "fullscreenNote")),
-      card(row("lang", tr("lang"), null, segments("lang", tr("lang"), [["auto", tr("auto")], ["sk", "Slovenčina"], ["en", "English"]]))),
+      card(row("autostart", tr("autostart"), tr("autostartNote"), toggle(tr("autostart"), state.autostart, on => change("set_autostart", { on }))), flag("fullscreen_hide", "fullscreen", "fullscreenNote"), flag("tasks", "tasks", "tasksNote")),
+      card(row("lang", tr("lang"), null, segments("lang", tr("lang"), [["auto", tr("auto")], ["sk", "Slovenčina"], ["en", "English"]])), flag("mascot", "mascot", "mascotNote")),
       card(row("setup", tr("setup"), tr("setupNote"), el("button", { class: "btn", onclick: openSetup }, tr("openIt"))), row("quitAll", tr("quitAll"), tr("quitAllNote"), el("button", { class: "btn", onclick: () => change("quit") }, tr("quitIt")))),
     ],
   },
@@ -291,6 +293,20 @@ const PAGES = {
     intro: true,
     body: () => [card(flag("files", "files_use", "files_useNote"), row("files_open", tr("files_open"), null, el("button", { class: "btn", onclick: () => change("open_files") }, tr("openIt"))))],
   },
+  viewer: {
+    color: "#ff6482",
+    icon: '<rect x="2" y="3" width="12" height="10" rx="2.2"/><circle cx="5.6" cy="6.4" r="1.2"/><path d="m3 12 3.6-3.4 2 1.8 2.6-2.9L14 10.6"/>',
+    finds: ["viewer_use", "viewer_ask"],
+    intro: true,
+    body: () => {
+      const types = state.viewer_types ?? [], ours = types.filter(t => t.ours).length;
+      return [card(
+        flag("viewer", "viewer_use", "viewer_useNote"),
+        val("viewer") === "1" ? row("viewer_ask", tr("viewer_ask"), tr("viewer_askNote"), types.length ? el("span", { class: "dim" }, ours === types.length ? tr("viewer_all") : tr("viewer_some").replace("%", ours).replace("%", types.length)) : null, el("button", { class: "btn", onclick: () => change("viewer_ask") }, tr("viewer_go"))) : null,
+        val("viewer") === "1" && types.length ? el("div", { class: "row chips", "data-id": "viewer_types" }, ...types.map(t => el("span", { class: t.ours ? "chip on" : "chip", "data-id": "type-" + t.ext, title: tr(t.ours ? "viewer_ours" : "viewer_other") }, t.ext.toUpperCase()))) : null,
+      )];
+    },
+  },
   drop: {
     color: "#30b0c7",
     icon: '<path d="M8 9.6V2.4M5.2 5 8 2.2 10.8 5"/><path d="M4.6 7.6H3.8c-.9 0-1.6.7-1.6 1.6v2.8c0 .9.7 1.6 1.6 1.6h8.4c.9 0 1.6-.7 1.6-1.6V9.2c0-.9-.7-1.6-1.6-1.6h-.8"/>',
@@ -336,6 +352,7 @@ const PAGES = {
       card(row("data", tr("data"), "%APPDATA%\\Ultra Accessories", el("button", { class: "btn", onclick: () => change("open_data") }, tr("open"))),
         row("licenses", tr("licenses"), null, el("button", { class: "btn", "aria-expanded": String(!!licenses), onclick: showLicenses }, tr(licenses ? "hide" : "show_"))),
         licenses ? el("div", { class: "row report", "data-id": "licenseText" }, el("pre", { tabindex: "0", "aria-label": tr("licenses") }, licenses)) : null),
+      el("div", { class: "sits", "data-id": "nova" }, nova("hello")),
     ],
   },
 };
@@ -416,7 +433,7 @@ function renderNav() {
       if (fold(tr(f)).includes(q)) items.push(el("button", { onclick: () => go(p, f) }, icon(p), el("span", {}, tr(f), el("small", {}, tr(p)))));
     }
   }
-  morph($("nav"), el("nav", { id: "nav" }, ...(items.length ? items : [el("p", {}, tr("nothing"))])));
+  morph($("nav"), el("nav", { id: "nav" }, ...(items.length ? items : [el("p", {}, tr("nothing")), el("div", { class: "ledge", "data-id": "nova" }, nova("lost", true))])));
   if (renderNav.page !== page) $("nav").querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" });
   renderNav.page = page;
   placeMark();
@@ -595,3 +612,5 @@ addEventListener("keydown", e => {
 
 reload().catch(e => { state = { values: {}, version: "", running: false, autostart: false, glass: false }; render(); toast(String(e)); })
   .finally(() => { backend.onChange(() => reload().catch(e => toast(String(e)))); backend.onMove(wall.moved); backend.show(); });
+
+visits.start();

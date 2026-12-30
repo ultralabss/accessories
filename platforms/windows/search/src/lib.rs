@@ -3,6 +3,8 @@
 #![allow(clippy::too_many_arguments)]
 
 mod calc;
+#[path = "../../viewer/src/types.rs"]
+mod viewer;
 mod clips;
 #[path = "../../island/src/capture.rs"]
 mod capture;
@@ -930,7 +932,7 @@ impl App {
             Do::File(p) if side && self.cfg.own_files => show_here(p),
             Do::File(p) if side => run_shell("open", "explorer.exe".into(), Some(format!("/select,\"{}\"", p.display()))),
             Do::File(p) if self.cfg.own_files => open_here(p),
-            Do::File(p) => run_shell("open", p.to_string_lossy().into(), None),
+            Do::File(p) => open_file(p),
             Do::Page(p) => run_shell("open", p, None),
             Do::Web(q) => run_shell("open", format!("https://www.google.com/search?q={}", encode(&q)), None),
             Do::Link(a) => run_shell("open", a, None),
@@ -939,6 +941,12 @@ impl App {
                 return self.close(true);
             }
             Do::Run(p, a) if self.cfg.own_files && !side && a.is_empty() && p == "explorer.exe" => open_here(PathBuf::new()),
+            Do::Run(p, _) if self.cfg.own_tasks && !side && p == "taskmgr.exe" => {
+                if let Err(e) = std::env::current_exe().and_then(|e| std::process::Command::new(e).arg("--tasks").spawn()) {
+                    log(&format!("tasks: {e}"));
+                    run_shell("open", p, None);
+                }
+            }
             Do::Run(p, a) => run_shell(if side { "runas" } else { "open" }, p, (!a.is_empty()).then_some(a)),
             Do::Dir(p) if side && self.cfg.own_files => open_here(p),
             Do::Dir(p) if side => run_shell("open", p.to_string_lossy().into(), None),
@@ -1590,13 +1598,23 @@ fn pose(x: f32, open: bool) -> (f32, f32) {
     (far + (1.0 - far) * x, (x * if open { 1.6 } else { 1.0 }).clamp(0.0, 1.0))
 }
 
+/// A picture or video in our viewer, anything else as the shell would.
+fn open_file(p: PathBuf) {
+    std::thread::spawn(move || {
+        let _ = unsafe { AllowSetForegroundWindow(u32::MAX) };
+        let p = p.to_string_lossy().to_string();
+        if !viewer::view(&p) {
+            run_shell("open", p, None);
+        }
+    });
+}
 /// Opens a folder in our own file manager, which nothing stands for as its first page, and a file
 /// as the shell would.
 fn open_here(p: PathBuf) {
     std::thread::spawn(move || {
         let whole = p.to_string_lossy().to_string();
         if !whole.is_empty() && !p.is_dir() {
-            return run_shell("open", whole, None);
+            return open_file(p);
         }
         if !own_files(&[if whole.is_empty() { "home" } else { &whole }]) {
             run_shell("open", if whole.is_empty() { "explorer.exe".into() } else { whole }, None);

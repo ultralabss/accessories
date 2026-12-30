@@ -117,6 +117,7 @@ extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as _),
             WM_SETCURSOR => return pointer::answer(),
             WM_INPUT if snap::is_shot(l) => push(Event::Shot),
+            _ if m == snap::message() => push(Event::Shot),
             WM_CLOSE => {
                 unsafe { PostQuitMessage(0) };
                 return LRESULT(0);

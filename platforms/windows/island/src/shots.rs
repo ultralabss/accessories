@@ -19,7 +19,7 @@ pub fn run(dir: &str) -> Result<()> {
         let mut g = Gfx::new(Target::Offscreen, w, h)?;
         g.set_background(&px);
         let media = Media { title: "Midnight City Lights".into(), artist: "Aurora Lane".into(), playing: true, duration: 214.0, position: 83.0, stamp: crate::media::unix_like_now(), ..Default::default() };
-        let mut d = Model { sk: true, time: "20:51".into(), date: "pondelok, 28. december".into(), battery: Some((76, false)), headset: None, offer: 0, mic: vec![], mic_muted: false, voice: 0.0, tip: false, tip_w: 0.0, roll: 0.0, sharing: false, vpn: vec![], vpn_time: vec![], vpn_turn: 0.0, vpn_tip: false, vpn_tip_w: 0.0, devices: vec![], shelf: Shelf::default(), volume: 0.62, muted: false, media: None, art: None, bars: [0.5, 0.9, 0.65, 1.0, 0.4], timer: None, glass: true, stopwatch: None, load: crate::system::Load { cpu: 0.27, gpu: Some(0.82), cpu_temp: Some(54.0), gpu_temp: Some(78.0), ghz: Some(4.24), ram: 0.61, ram_used: 10_300_000_000, disk: 0.43, disk_free: 530_000_000_000, down: 3_400_000.0, up: 182_000.0 }, alarms: vec![], setting: (7, 0), ring: "Budík 07:00".into() };
+        let mut d = Model { sk: true, time: "20:51".into(), date: "pondelok, 28. december".into(), battery: Some((76, false)), headset: None, offer: 0, shot: None, note: String::new(), mic: vec![], mic_muted: false, voice: 0.0, tip: false, tip_w: 0.0, roll: 0.0, sharing: false, vpn: vec![], vpn_time: vec![], vpn_turn: 0.0, vpn_tip: false, vpn_tip_w: 0.0, devices: vec![], shelf: Shelf::default(), volume: 0.62, muted: false, media: None, art: None, bars: [0.5, 0.9, 0.65, 1.0, 0.4], timer: None, glass: true, stopwatch: None, load: crate::system::Load { cpu: 0.27, gpu: Some(0.82), cpu_temp: Some(54.0), gpu_temp: Some(78.0), ghz: Some(4.24), ram: 0.61, ram_used: 10_300_000_000, disk: 0.43, disk_free: 530_000_000_000, down: 3_400_000.0, up: 182_000.0 }, alarms: vec![], setting: (7, 0), ring: "Budík 07:00".into() };
         let cases = [
             ("idle", Mode::Compact, false, false),
             ("music", Mode::Compact, true, false),
@@ -88,6 +88,10 @@ pub fn run(dir: &str) -> Result<()> {
             ("muted-system", Mode::System, true, false),
             ("offer", Mode::Offer, true, false),
             ("offer-vpn-mic", Mode::Offer, true, false),
+            ("shot", Mode::Shot, true, false),
+            ("shot-tall", Mode::Shot, true, false),
+            ("note", Mode::Note, true, false),
+            ("note-none", Mode::Note, true, false),
             ("share-timer", Mode::Compact, true, true),
             ("att-vpn-share-mic", Mode::Compact, true, false),
             ("vpn-share-mic-main", Mode::Main, true, false),
@@ -133,6 +137,12 @@ pub fn run(dir: &str) -> Result<()> {
             };
             d.mic = if name.contains("mic") { vec!["Discord".into(), "Google Chrome".into(), "Medal".into()] } else { vec![] };
             d.offer = if name == "offer" { 5 } else { 1 };
+            d.shot = name.starts_with("shot").then(|| {
+                let (w, h) = if name == "shot-tall" { (60, 200) } else { (320, 180) };
+                let px: Vec<u8> = (0..w * h).flat_map(|i| if i / w < h / 9 { [236, 230, 228, 255] } else if (i / w / 14) % 2 == 0 && i % w > w / 8 && i % w < w * 5 / 8 { [120, 112, 104, 255] } else { [252, 250, 250, 255] }).collect();
+                Shot { path: "a.png".into(), size: "1 280 × 720".into(), bmp: g.bitmap(w, h, &px).ok(), px: (w, h, px), send: name == "shot" }
+            });
+            d.note = if name == "note" { "Faktúra č. 2026-118, Kaviareň Pod lipou".into() } else { String::new() };
             d.mic_muted = name.contains("muted");
             d.voice = name.contains("mic-on") as u8 as f32;
             (d.tip, d.sharing) = (name.contains("tip"), name.contains("share"));

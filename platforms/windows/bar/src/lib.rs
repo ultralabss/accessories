@@ -243,6 +243,7 @@ extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             }
             WM_MOUSEACTIVATE => return LRESULT(if TAKES.get() == h.0 as isize { MA_ACTIVATE } else { MA_NOACTIVATE } as _),
             WM_SETCURSOR => return pointer::answer(),
+            _ if m == snap::message() => push(Event::Shot),
             WM_INPUT => {
                 if snap::is_shot(l) {
                     push(Event::Shot);
@@ -2026,7 +2027,7 @@ impl App {
         if !self.cfg.preview || self.full() || peek::hands_off(&a.id.exe) {
             return;
         }
-        let list: Vec<isize> = a.windows.iter().take(4).copied().filter(|h| block::frame(HWND(*h as _)) != self.screen.m).collect();
+        let list: Vec<isize> = a.windows.iter().take(4).copied().filter(|h| !peek::locked(*h) && block::frame(HWND(*h as _)) != self.screen.m).collect();
         if !list.is_empty() {
             let _ = self.peek_tx.send((list, (pop::THUMB * self.screen.s).round() as i32));
         }
@@ -2038,6 +2039,12 @@ impl App {
         let Some(i) = self.over_index() else { return };
         let Kind::App(n) = self.cells[i].kind else { return };
         let a = &self.apps.list[n];
+        // Neither a picture nor a title of a locked program.
+        if a.windows.iter().any(|h| peek::locked(*h)) {
+            let (at, dir) = self.tip_at(i);
+            self.tip.open_at(Content::Label(self.name(i)), &self.d, at, dir, true);
+            return self.capture_mask();
+        }
         let list = a.windows.iter().take(4).map(|h| {
             let r = block::frame(HWND(*h as _));
             let minimized = unsafe { IsIconic(HWND(*h as _)) }.as_bool();
@@ -2447,7 +2454,7 @@ impl App {
             }
             Act::Night => apps::open("ms-settings:nightlight"),
             Act::Access => apps::open("ms-settings:easeofaccess"),
-            Act::Shot => apps::open("ms-screenclip:"),
+            Act::Shot => apps::shot(),
             Act::SoundSettings => apps::open("ms-settings:sound"),
             Act::Output(i) => {
                 if let Some(o) = st.outputs.get(i) {
@@ -2832,7 +2839,7 @@ impl App {
         let Kind::App(n) = self.cells[i].kind else { return };
         let a = self.apps.list[n].clone();
         let sk = self.d.sk;
-        let titles: Vec<String> = a.windows.iter().take(5).map(|h| apps::title(*h)).collect();
+        let titles: Vec<String> = a.windows.iter().take(5).map(|h| if peek::locked(*h) { a.name.clone() } else { apps::title(*h) }).collect();
         let mut items: Vec<(u32, &str, bool)> = titles.iter().enumerate().map(|(k, t)| (100 + k as u32, if t.is_empty() { "–" } else { t.as_str() }, false)).collect();
         if !items.is_empty() {
             items.push((0, "", false));

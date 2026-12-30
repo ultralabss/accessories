@@ -122,6 +122,7 @@ struct App {
     hwnd: HWND,
     set: Settings,
     me: String,
+    account: Follow,
     engine: Option<Arc<Engine>>,
     surf: Surface,
     monitor: RECT,
@@ -181,6 +182,7 @@ impl App {
     // Being seen
 
     fn switch_on(&mut self) {
+        self.account.start();
         if self.engine.is_some() {
             return;
         }
@@ -200,6 +202,7 @@ impl App {
             *e.own.lock().unwrap() = account::state().map(|a| a.ids()).unwrap_or_default();
             if me != self.me {
                 e.rename(me.clone());
+                self.account.ask();
             }
         }
         self.me = me;
@@ -781,6 +784,7 @@ impl App {
                     self.back = Some(Place::Near);
                 }
                 self.refresh();
+                self.account.ask();
                 self.appear(true)?;
             }
             WM_CLOSE => self.quit = true,
@@ -984,7 +988,7 @@ fn make() -> Result<App> {
     unsafe {
         let hi: HINSTANCE = GetModuleHandleW(None)?.into();
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: hi, hCursor: LoadCursorW(None, IDC_ARROW)?, lpszClassName: CLASS, ..Default::default() });
-        let hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP, CLASS, w!("Ultra Drop"), WS_POPUP, 0, 0, 10, 10, None, None, Some(hi), None)?;
+        let hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP, CLASS, w!("uDrop"), WS_POPUP, 0, 0, 10, 10, None, None, Some(hi), None)?;
         DragAcceptFiles(hwnd, true);
         if let Some(c) = accent_color() {
             draw::set_accent(c);
@@ -997,6 +1001,7 @@ fn make() -> Result<App> {
             hwnd,
             set: settings(),
             me,
+            account: Follow::default(),
             engine: None,
             surf: Surface::new(hwnd),
             monitor: RECT::default(),
@@ -1137,6 +1142,35 @@ fn hand_over(files: &[PathBuf]) {
             SendMessageTimeoutW(h, WM_COPYDATA, WPARAM(0), LPARAM(&c as *const _ as _), SMTO_ABORTIFHUNG, 3000, None);
         }
         let _ = PostMessageW(Some(h), WM_OPEN, WPARAM(0), LPARAM(0));
+    }
+}
+
+/// Keeps the devices of the account as the server has them, on a thread of its own.
+#[derive(Default)]
+struct Follow(Option<std::sync::mpsc::Sender<()>>);
+impl Follow {
+    fn start(&mut self) {
+        if self.0.is_some() {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.0 = Some(tx);
+        std::thread::spawn(move || {
+            loop {
+                // Does nothing while nobody is signed in; what changed comes as a message of the settings.
+                let _ = account::refresh();
+                match rx.recv_timeout(std::time::Duration::from_secs(30 * 60)) {
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
+                    _ => while rx.try_recv().is_ok() {},
+                }
+            }
+        });
+    }
+    /// Sooner than in half an hour.
+    fn ask(&self) {
+        if let Some(tx) = &self.0 {
+            let _ = tx.send(());
+        }
     }
 }
 

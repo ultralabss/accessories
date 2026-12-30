@@ -13,7 +13,7 @@ use windows::{
 use windows_registry::{Type, Value, CURRENT_USER, LOCAL_MACHINE};
 
 /// What was changed, to be given back also after a crash.
-const NOTE: &str = r"Software\Ultra Accessories\Helpers";
+pub const NOTE: &str = r"Software\Ultra Accessories\Helpers";
 
 // Every program its own layout
 

@@ -3,8 +3,8 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") && std::env::var_os("CARGO_FEATURE_STANDALONE").is_some() {
         let mut r = winresource::WindowsResource::new();
         r.set_icon_with_id("assets/icon.ico", "1");
-        r.set("ProductName", "Ultra Drop");
-        r.set("FileDescription", "Ultra Drop");
+        r.set("ProductName", "uDrop");
+        r.set("FileDescription", "uDrop");
         r.set("CompanyName", "Ultra Labs");
         r.set_manifest(
             r#"<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">

@@ -120,6 +120,8 @@ pub struct Gfx {
     brush: ID2D1SolidColorBrush,
     dwrite: IDWriteFactory,
     family: HSTRING,
+    /// Fonts of our own; otherwise those of Windows.
+    fonts: Option<IDWriteFontCollection>,
     formats: RefCell<HashMap<(u32, i32, i32), IDWriteTextFormat>>,
     pub w: u32,
     pub h: u32,
@@ -191,6 +193,19 @@ fn texture(dev: &ID3D11Device, w: u32, h: u32) -> Result<Tex> {
         dev.CreateRenderTargetView(&tex, None, Some(&mut r))?;
         Ok(Tex { tex, srv: s.unwrap(), rtv: r.unwrap(), w, h })
     }
+}
+
+/// Lets Direct2D draw into a texture.
+fn draws_to(d2d: &ID2D1DeviceContext, t: &Tex) -> Result<ID2D1Bitmap1> {
+    let surf: IDXGISurface = t.tex.cast()?;
+    let look = D2D1_BITMAP_PROPERTIES1 {
+        pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+        dpiX: 96.0,
+        dpiY: 96.0,
+        bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+        ..Default::default()
+    };
+    unsafe { d2d.CreateBitmapFromDxgiSurface(&surf, Some(&look)) }
 }
 
 impl Gfx {
@@ -273,17 +288,7 @@ impl Gfx {
             let content = texture(&dev, w, h)?;
             let d2d_factory: ID2D1Factory1 = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
             let d2d = d2d_factory.CreateDevice(&dxgi)?.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
-            let surf: IDXGISurface = content.tex.cast()?;
-            let target = d2d.CreateBitmapFromDxgiSurface(
-                &surf,
-                Some(&D2D1_BITMAP_PROPERTIES1 {
-                    pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
-                    dpiX: 96.0,
-                    dpiY: 96.0,
-                    bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
-                    ..Default::default()
-                }),
-            )?;
+            let target = draws_to(&d2d, &content)?;
             d2d.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
             let brush = d2d.CreateSolidColorBrush(&D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }, None)?;
 
@@ -325,12 +330,74 @@ impl Gfx {
                 brush,
                 dwrite,
                 family,
+
+                fonts: None,
                 formats: Default::default(),
                 w,
                 h,
                 has_bg: false,
             })
         }
+    }
+
+    /// Writes with a font that comes with the app instead of one of Windows: a TTF, or a WOFF2 that Windows unpacks.
+    /// On trouble the font stays as it was.
+    #[allow(dead_code)]
+    pub fn use_font(&mut self, data: &[u8]) -> Result<()> {
+        unsafe {
+            let f: IDWriteFactory5 = self.dwrite.cast()?;
+            let mut raw = vec![];
+            if data.starts_with(b"wOF2") {
+                let s = f.UnpackFontFile(DWRITE_CONTAINER_TYPE_WOFF2, data.as_ptr() as _, data.len() as u32)?;
+                let size = s.GetFileSize()?;
+                let (mut p, mut held) = (std::ptr::null_mut(), std::ptr::null_mut());
+                s.ReadFileFragment(&mut p, 0, size, &mut held)?;
+                raw = std::slice::from_raw_parts(p as *const u8, size as usize).to_vec();
+                s.ReleaseFileFragment(held);
+            }
+            let data = if raw.is_empty() { data } else { &raw };
+            let loader = f.CreateInMemoryFontFileLoader()?;
+            f.RegisterFontFileLoader(&loader)?;
+            // Without an owner Windows makes a copy of the data.
+            let file = loader.CreateInMemoryFontFileReference(&f, data.as_ptr() as _, data.len() as u32, None)?;
+            let b = f.CreateFontSetBuilder()?;
+            b.AddFontFile(&file)?;
+            let all: IDWriteFontCollection = f.CreateFontCollectionFromFontSet(&b.CreateFontSet()?)?.cast()?;
+            let names = all.GetFontFamily(0)?.GetFamilyNames()?;
+            let mut n = vec![0u16; names.GetStringLength(0)? as usize + 1];
+            names.GetString(0, &mut n)?;
+            n.pop();
+            (self.family, self.fonts) = (HSTRING::from_wide(&n), Some(all));
+            self.formats.borrow_mut().clear();
+        }
+        Ok(())
+    }
+
+    /// A new size for a window that is being dragged larger, without making everything again.
+    #[allow(dead_code)] // only windows with a frame of their own
+    pub fn resize(&mut self, w: u32, h: u32) -> Result<()> {
+        if (w, h) == (self.w, self.h) {
+            return Ok(());
+        }
+        unsafe {
+            self.d2d.SetTarget(None);
+            self.ctx.ClearState();
+            self.ctx.Flush();
+            if let Some(s) = &self.swap {
+                s.ResizeBuffers(0, w, h, DXGI_FORMAT_UNKNOWN, DXGI_SWAP_CHAIN_FLAG(0))?;
+            }
+        }
+        #[cfg(feature = "shots")]
+        if self.offscreen.is_some() {
+            self.offscreen = Some(texture(&self.dev, w, h)?);
+        }
+        self.bg = texture(&self.dev, w, h)?;
+        self.half_a = texture(&self.dev, w.div_ceil(2), h.div_ceil(2))?;
+        self.half_b = texture(&self.dev, w.div_ceil(2), h.div_ceil(2))?;
+        self.content = texture(&self.dev, w, h)?;
+        self.target = draws_to(&self.d2d, &self.content)?;
+        (self.w, self.h, self.has_bg) = (w, h, false);
+        Ok(())
     }
 
     /// Whether Windows can move the finished picture itself, see `slide.rs`.
@@ -581,7 +648,7 @@ impl Gfx {
         let mut formats = self.formats.borrow_mut();
         if !formats.contains_key(&key) {
             let make = || unsafe {
-                let f = self.dwrite.CreateTextFormat(&self.family, None, DWRITE_FONT_WEIGHT(weight), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!("en-us"))?;
+                let f = self.dwrite.CreateTextFormat(&self.family, self.fonts.as_ref(), DWRITE_FONT_WEIGHT(weight), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!("en-us"))?;
                 f.SetTextAlignment(match align {
                     -1 => DWRITE_TEXT_ALIGNMENT_LEADING,
                     0 => DWRITE_TEXT_ALIGNMENT_CENTER,
@@ -609,7 +676,7 @@ impl Gfx {
     pub fn text_width(&self, s: &str, size: f32, weight: i32) -> f32 {
         let u: Vec<u16> = s.encode_utf16().collect();
         let measure = || unsafe {
-            let f = self.dwrite.CreateTextFormat(&self.family, None, DWRITE_FONT_WEIGHT(weight), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!("en-us"))?;
+            let f = self.dwrite.CreateTextFormat(&self.family, self.fonts.as_ref(), DWRITE_FONT_WEIGHT(weight), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!("en-us"))?;
             let l = self.dwrite.CreateTextLayout(&u, &f, 4000.0, 100.0)?;
             let mut m = DWRITE_TEXT_METRICS::default();
             l.GetMetrics(&mut m)?;

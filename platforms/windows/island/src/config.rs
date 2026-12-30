@@ -99,6 +99,11 @@ fn with(old: &str, key: &str, value: &str) -> String {
 }
 
 /// Changes one key and tells the other programs.
+/// Whether a part of ours is turned on.
+pub fn on(key: &str) -> bool {
+    let s = String::from_utf8_lossy(&std::fs::read(path()).unwrap_or_default()).into_owned();
+    s.lines().filter_map(|l| l.split_once('=')).filter(|(k, _)| k.trim() == key).next_back().is_some_and(|(_, v)| v.trim() == "1")
+}
 pub fn set(key: &str, value: &str) {
     let write = || {
         let old = match std::fs::read_to_string(path()) {

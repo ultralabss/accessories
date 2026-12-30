@@ -1,5 +1,5 @@
 //! The file manager. In the single exe it is `UltraAccessories.exe --files [place or folder]`.
-mod model;
+pub mod model;
 
 #[cfg(windows)]
 mod apps;
@@ -8,13 +8,16 @@ mod holders;
 #[cfg(windows)]
 mod map;
 #[cfg(windows)]
-mod ops;
+pub mod ops;
 #[cfg(windows)]
-mod places;
+pub mod places;
 #[cfg(windows)]
-mod shell;
+pub mod shell;
 #[cfg(windows)]
 mod updates;
+#[cfg(windows)]
+#[path = "../../viewer/src/types.rs"]
+mod viewer;
 #[cfg(windows)]
 mod window;
 /// The wallpaper under a window, for every window of ours that makes its own glass.

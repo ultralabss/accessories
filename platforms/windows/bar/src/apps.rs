@@ -1,4 +1,7 @@
 //! Running and pinned programs: which windows belong to which, their names, icons and starting.
+/// Which files our viewer opens. Here, because the switcher uses this file too.
+#[path = "../../viewer/src/types.rs"]
+mod viewer;
 use std::{
     collections::HashMap,
     path::PathBuf,
@@ -349,7 +352,22 @@ pub fn open(what: &str) {
     if is_explorer(what) && OWN_FILES.load(Ordering::Relaxed) {
         return files("home");
     }
+    if viewer::view(what) {
+        return;
+    }
     run(what);
+}
+/// Our screenshots in place of the tool of Windows. Set with the settings.
+pub static OWN_SHOTS: AtomicBool = AtomicBool::new(false);
+/// Lets the user choose a part of the screen, once the panel is gone from it.
+pub fn shot() {
+    if !OWN_SHOTS.load(Ordering::Relaxed) {
+        return open("ms-screenclip:");
+    }
+    match std::env::current_exe().and_then(|e| std::process::Command::new(e).args(["--shot", "area", "--wait", "350"]).spawn()) {
+        Ok(c) => drop(unsafe { windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(c.id()) }),
+        Err(e) => crate::log(&format!("screenshot: {e}")),
+    }
 }
 /// A folder, in our file manager or the Explorer.
 pub fn folder(path: &std::path::Path) {
@@ -365,7 +383,12 @@ fn files(at: &str) {
 pub fn task_manager(own: bool) {
     if own && has_files() {
         match std::env::current_exe().and_then(|e| std::process::Command::new(e).arg("--tasks").spawn()) {
-            Ok(_) => return,
+            Ok(c) => {
+                // The dock took the click without coming to the front; so the question about
+                // administrator rights and a window already open may.
+                let _ = unsafe { AllowSetForegroundWindow(c.id()) };
+                return;
+            }
             Err(e) => crate::log(&format!("task manager: {e}")),
         }
     }
