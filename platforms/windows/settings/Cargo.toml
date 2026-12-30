@@ -12,6 +12,7 @@ serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 tauri = { version = "2", default-features = false, features = ["wry", "custom-protocol"] }
 tauri-plugin-single-instance = "2"
+ultra-dictate = { path = "../dictate", default-features = false }
 ultra-optimize = { path = "../optimize" }
 ultra-system = { path = "../system" }
 ultra-vpn = { path = "../vpn" }
@@ -25,7 +26,6 @@ ultra-frames = { path = "../frames", default-features = false }
 ultra-helpers = { path = "../helpers", default-features = false }
 ultra-island = { path = "../island", default-features = false }
 ultra-lock = { path = "../lock", default-features = false }
-ultra-dictate = { path = "../dictate", default-features = false }
 ultra-shots = { path = "../shots" }
 ultra-search = { path = "../search", default-features = false }
 ultra-tasks = { path = "../tasks", default-features = false }
