@@ -148,7 +148,8 @@ pub fn windows() -> Vec<Window> {
 pub fn alone(h: isize) -> Option<Picture> {
     let h = HWND(h as _);
     unsafe {
-        if crate::peek::hands_off(&crate::apps::program(h.0 as isize)) || IsHungAppWindow(h).as_bool() {
+        // A locked one would show what is behind its lock.
+        if crate::peek::locked(h.0 as isize) || crate::peek::hands_off(&crate::apps::program(h.0 as isize)) || IsHungAppWindow(h).as_bool() {
             return None;
         }
         let mut r = RECT::default();
