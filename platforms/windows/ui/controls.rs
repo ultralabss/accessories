@@ -16,6 +16,8 @@ pub const SLIDER: f32 = 62.0;
 pub const SMALL: f32 = 70.0;
 /// Height of a `contact`.
 pub const CONTACT: f32 = 100.0;
+/// Height of a `level`.
+pub const LEVEL: f32 = 46.0;
 const NAME: f32 = 10.2;
 const TRACK_Y: f32 = 42.0;
 /// Note of a row that is the chosen one.
@@ -123,7 +125,7 @@ pub struct Kit<'a> {
 }
 impl Kit<'_> {
     /// Draws pressed in; everything in dips of the panel.
-    fn bounce(&self, r: [f32; 4], f: &Feel, draw: impl FnOnce()) {
+    pub fn bounce(&self, r: [f32; 4], f: &Feel, draw: impl FnOnce()) {
         self.i.view(pressed(r, f).within(self.view));
         draw();
         self.i.view(self.view);
@@ -263,6 +265,26 @@ impl Kit<'_> {
             self.i.icon(picture, (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0), size, weight, self.c, 0.94 * self.a);
         });
     }
+    /// The volume of one thing among many, `LEVEL` high: name, a note on the right and a track, which
+    /// `track` and `slid` know. The caller draws a picture at `portrait`; with `more` an arrow opens something.
+    pub fn level(&self, r: [f32; 4], name: &str, note: &str, v: f32, f: &Feel, more: Option<([f32; 4], &Feel)>) {
+        let (i, c, a) = (self.i, self.c, self.a);
+        let (x, len) = track(r);
+        let side = if note.is_empty() { 0.0 } else { 0.44 * len };
+        i.g.text(name, [x, r[1] + 4.0, len - side, 17.0], 12.0, 600, -1, c, 0.96 * a);
+        i.g.text(note, [x + len - side, r[1] + 4.0, side, 17.0], 11.0, 500, 1, c, 0.62 * a);
+        let y = r[1] + 31.0;
+        i.g.rrect([x, y - 3.0, len, 6.0], 3.0, c, 0.18 * a);
+        i.g.rrect([x, y - 3.0, (len * v).max(6.0), 6.0], 3.0, active(), a);
+        let k = 14.0 + 2.0 * f.hover.x;
+        self.knob((x + (len - 8.0) * v + 4.0, y), (k + 4.0 * f.press.x.max(0.0), k), f.press.x);
+        if let Some((r, m)) = more {
+            self.bounce(r, m, || {
+                i.g.rrect(r, 9.0, c, 0.11 * m.hover.x * a);
+                i.icon(icons::CHEVRON_RIGHT, (r[0] + r[2] / 2.0 + m.hover.x, r[1] + r[3] / 2.0), 14.0, 1.7, c, (0.7 + 0.25 * m.hover.x) * a);
+            });
+        }
+    }
     /// `SWITCH` large. The knob turns into a bubble while it is held.
     pub fn switch(&self, r: [f32; 4], f: &Feel) {
         let on = f.on.x.clamp(0.0, 1.0);
@@ -364,6 +386,15 @@ pub fn track(r: [f32; 4]) -> (f32, f32) {
 pub fn slid(r: [f32; 4], x: f32) -> f32 {
     let (l, w) = track(r);
     ((x - l) / w).clamp(0.0, 1.0)
+}
+/// Place of the picture of a `level`.
+pub fn portrait(r: [f32; 4]) -> [f32; 4] {
+    [r[0] + 5.0, r[1] + 7.0, 32.0, 32.0]
+}
+/// The part of a `level` that moves it, and its arrow.
+pub fn level_parts(r: [f32; 4]) -> ([f32; 4], [f32; 4]) {
+    let (x, w) = track(r);
+    ([x - 7.0, r[1] + 20.0, w + 14.0, 24.0], [r[0] + r[2] - 34.0, r[1] + 7.0, 30.0, 32.0])
 }
 /// The part of a slider tile that moves it.
 pub fn slides(r: [f32; 4]) -> [f32; 4] {

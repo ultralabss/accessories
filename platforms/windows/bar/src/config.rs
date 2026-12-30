@@ -63,6 +63,8 @@ pub struct Config {
     pub app_menu: bool,
     /// Our own file manager in place of the Explorer.
     pub files: bool,
+    /// Our own task manager opens instead of that of Windows.
+    pub tasks: bool,
     /// Badges on the icons of programs with something new.
     pub badges: bool,
     /// Whether other windows stay out of the row of the island at the top.
@@ -129,6 +131,7 @@ impl Config {
             win_panel: get("control_look") == Some("windows"),
             app_menu: on("app_menu"),
             files: on("files"),
+            tasks: get("tasks") == Some("1"),
             badges: on("dock_badges"),
             // Like in Windows itself, windows go up to the edge there unless told otherwise.
             top: get("block_top").map_or(get("dock_look") != Some("full"), |v| v != "0"),

@@ -35,6 +35,7 @@ mod controls;
 | `thick` | A slider with a thick track, plain at rest, a wide bubble of glass while held; `slid` for the pointer |
 | `bare` | An icon alone that lights up under the pointer |
 | `slider` | Name and what is chosen in the first row, icon, track and icon in the second; `slides`, `slid`, `track` for the pointer |
+| `level` | The volume of one thing among many, `LEVEL` high: name, note, track, and an arrow if there is more; the caller draws a picture at `portrait` |
 | `round` | Round icon button inside a box, also switched on or not usable yet |
 | `switch` | 44 x 26 |
 | `contact` | A device or a person to choose: large round glass, name and note below, progress as a ring; `CONTACT` high |
