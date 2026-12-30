@@ -1,0 +1,111 @@
+{
+  "format": 1,
+  "id": "network",
+  "name": {"en": "Network", "sk": "Sieť"},
+  "note": {"en": "Speed of downloads and uploads", "sk": "Rýchlosť sťahovania a odosielania"},
+  "icon": "network",
+  "click": "network",
+  "sizes": {
+    "small": {
+      "column": [
+        {
+          "row": [
+            {"icon": "network", "size": 16, "color": "secondary"},
+            {"text": {"en": "Network", "sk": "Sieť"}, "size": 12.5, "weight": 600, "color": "secondary"}
+          ],
+          "gap": 6,
+          "height": 18
+        },
+        {
+          "row": [{"icon": "arrow-down", "size": 15, "color": "blue"}, {"text": "{system.down|rate|or:–}", "size": 13, "weight": 600}],
+          "gap": 6,
+          "height": 21
+        },
+        {
+          "row": [{"icon": "arrow-up", "size": 15, "color": "orange"}, {"text": "{system.up|rate|or:–}", "size": 13, "weight": 600}],
+          "gap": 6,
+          "height": 21
+        },
+        {
+          "graph": [{"values": "system.history.down", "color": "blue"}, {"values": "system.history.up", "color": "orange"}],
+          "max": "system.peak",
+          "grow": 1
+        }
+      ],
+      "gap": 4
+    },
+    "medium": {
+      "row": [
+        {
+          "column": [
+            {
+              "row": [
+                {"icon": "network", "size": 16, "color": "secondary"},
+                {"text": {"en": "Network", "sk": "Sieť"}, "size": 12.5, "weight": 600, "color": "secondary"}
+              ],
+              "gap": 6,
+              "height": 18
+            },
+            {"space": true},
+            {
+              "row": [{"icon": "arrow-down", "size": 17, "color": "blue"}, {"text": "{system.down|rate|or:–}", "size": 15, "weight": 600}],
+              "gap": 6,
+              "height": 23
+            },
+            {
+              "row": [{"icon": "arrow-up", "size": 17, "color": "orange"}, {"text": "{system.up|rate|or:–}", "size": 15, "weight": 600}],
+              "gap": 6,
+              "height": 23
+            }
+          ],
+          "width": 112,
+          "gap": 4
+        },
+        {
+          "graph": [{"values": "system.history.down", "color": "blue"}, {"values": "system.history.up", "color": "orange"}],
+          "max": "system.peak",
+          "grow": 1
+        }
+      ],
+      "gap": 12
+    },
+    "large": {
+      "column": [
+        {
+          "row": [
+            {"icon": "network", "size": 16, "color": "secondary"},
+            {"text": {"en": "Network", "sk": "Sieť"}, "size": 12.5, "weight": 600, "color": "secondary"}
+          ],
+          "gap": 6,
+          "height": 18
+        },
+        {
+          "graph": [{"values": "system.history.down", "color": "blue"}, {"values": "system.history.up", "color": "orange"}],
+          "max": "system.peak",
+          "grow": 1
+        },
+        {
+          "row": [
+            {"icon": "arrow-down", "size": 16, "color": "blue"},
+            {"text": {"en": "Download", "sk": "Sťahovanie"}, "size": 12.5, "weight": 600, "color": "secondary"},
+            {"space": true},
+            {"text": "{system.down|rate|or:–}", "size": 14, "weight": 600}
+          ],
+          "gap": 6,
+          "height": 22
+        },
+        {
+          "row": [
+            {"icon": "arrow-up", "size": 16, "color": "orange"},
+            {"text": {"en": "Upload", "sk": "Odosielanie"}, "size": 12.5, "weight": 600, "color": "secondary"},
+            {"space": true},
+            {"text": "{system.up|rate|or:–}", "size": 14, "weight": 600}
+          ],
+          "gap": 6,
+          "height": 22
+        }
+      ],
+      "gap": 10
+    }
+  }
+}

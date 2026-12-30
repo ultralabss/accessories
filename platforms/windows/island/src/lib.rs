@@ -113,7 +113,7 @@ extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                 unsafe { PostQuitMessage(0) };
                 return LRESULT(0);
             }
-            _ if m == taskbar_created() || m == config::changed_message() => push(Event::Island(m, w, l)),
+            _ if m == taskbar_created() || m == reopen() || m == config::changed_message() => push(Event::Island(m, w, l)),
             _ => {}
         }
     }
@@ -140,6 +140,14 @@ fn clicked() -> bool {
 fn button_down() -> bool {
     unsafe { [VK_LBUTTON, VK_RBUTTON].into_iter().any(|k| GetAsyncKeyState(k.0 as i32) < 0) }
 }
+/// The helpers count what was open before the restart; sent back to them it opens that again.
+const REOPEN: PCWSTR = w!("UltraAccessories.Reopen");
+/// How long it is offered; the settings have the same button for later.
+const OFFER: Duration = Duration::from_secs(20);
+fn reopen() -> u32 {
+    static ID: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *ID.get_or_init(|| unsafe { RegisterWindowMessageW(REOPEN) })
+}
 fn taskbar_created() -> u32 {
     static ID: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     *ID.get_or_init(|| unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) })
@@ -149,8 +157,11 @@ const MICROPHONE: PCWSTR = w!("UltraAccessories.Microphone");
 
 /// Sends a registered message to the top bar; false when there is none.
 fn tell_bar(name: PCWSTR, w: usize) -> bool {
+    tell(w!("UltraBarInput"), Some(w!("Ultra Bar input")), name, w)
+}
+fn tell(class: PCWSTR, title: Option<PCWSTR>, name: PCWSTR, w: usize) -> bool {
     unsafe {
-        let Ok(h) = FindWindowW(w!("UltraBarInput"), w!("Ultra Bar input")) else { return false };
+        let Ok(h) = FindWindowW(class, title.unwrap_or(PCWSTR::null())) else { return false };
         let mut pid = 0;
         GetWindowThreadProcessId(h, Some(&mut pid));
         // It may open a menu, which has to come to the front.
@@ -307,6 +318,8 @@ struct App {
 
     expanded: Option<Mode>,
     transient: Option<(Mode, Instant)>,
+    /// Until when it offers to reopen what was open before the restart.
+    offer: Option<Instant>,
     hover: bool,
     /// When the pointer entered or left; acted upon after a short delay.
     hover_since: Option<Instant>,
@@ -361,7 +374,7 @@ impl App {
             render,
             input,
             gfx,
-            d: Model { sk: slovak(), time, date, battery: battery(), headset: None, mic: vec![], mic_muted: false, voice: 0.0, tip: false, tip_w: 0.0, roll: 0.0, sharing: false, vpn: vec![], vpn_time: vec![], vpn_turn: 0.0, vpn_tip: false, vpn_tip_w: 0.0, devices: vec![], shelf, volume, muted, media: None, art: None, bars: [0.0; 5], timer: None, glass, stopwatch: None, load: Default::default(), alarms: cfg.alarms.clone(), setting: (7, 0), ring: String::new() },
+            d: Model { sk: slovak(), time, date, battery: battery(), headset: None, offer: 0, mic: vec![], mic_muted: false, voice: 0.0, tip: false, tip_w: 0.0, roll: 0.0, sharing: false, vpn: vec![], vpn_time: vec![], vpn_turn: 0.0, vpn_tip: false, vpn_tip_w: 0.0, devices: vec![], shelf, volume, muted, media: None, art: None, bars: [0.0; 5], timer: None, glass, stopwatch: None, load: Default::default(), alarms: cfg.alarms.clone(), setting: (7, 0), ring: String::new() },
             cfg,
             clipboard: None,
             stopwatch: None,
@@ -424,6 +437,7 @@ impl App {
             lit: [Spring::at(0.0); 3],
             expanded: None,
             transient: None,
+            offer: None,
             hover: false,
             hover_since: None,
             pointer: (-1.0, -1.0),
@@ -852,7 +866,7 @@ config::set("style", if glass { "glass" } else { "solid" });
             State::Called => return true,
             State::Shown => {}
         }
-        !self.waits() || self.called.is_some() || self.expanded.is_some() || self.transient.is_some() || self.hover || self.hover_since.is_some()
+        !self.waits() || self.called.is_some() || self.expanded.is_some() || self.transient.is_some() || self.offer.is_some() || self.hover || self.hover_since.is_some()
     }
 
     /// Whether it is away until something happens.
@@ -908,6 +922,7 @@ config::set("style", if glass { "glass" } else { "solid" });
             (_, Some((Mode::Ring, _))) => Mode::Ring,
             (Some(m), _) => m,
             (_, Some((m, _))) => m,
+            _ if self.offer.is_some() => Mode::Offer,
             _ => Mode::Compact,
         }
     }
@@ -1073,7 +1088,7 @@ config::set("style", if glass { "glass" } else { "solid" });
     /// Shows the hand over what can be clicked.
     fn show_hand(&self) {
         // The resting island opens wherever it is clicked.
-        let hand = self.hover && (self.expanded.is_none() || self.pick.is_some() || self.dots.is_some() || view::on_dots(self.mode, &self.d, self.pointer) || self.hot().is_some());
+        let hand = self.hover && (self.expanded.is_none() && self.mode != Mode::Offer || self.pick.is_some() || self.dots.is_some() || view::on_dots(self.mode, &self.d, self.pointer) || self.hot().is_some());
         if HAND.swap(hand, Ordering::Relaxed) != hand && self.hover {
             point();
         }
@@ -1179,6 +1194,14 @@ config::set("style", if glass { "glass" } else { "solid" });
             }
             Action::File(_) | Action::AllFiles => return,
             Action::Mute => return privacy::toggle_mute(),
+            Action::Reopen | Action::Dismiss => {
+                if a == Action::Reopen && !tell(w!("UltraHelpers"), None, REOPEN, 1) {
+                    log("reopen: nobody is there to do it");
+                }
+                self.offer = None;
+                self.hover_since = None;
+                return self.retarget();
+            }
             Action::RemoveFile(i) => {
                 self.d.shelf.remove(i);
                 self.dirty = true;
@@ -1327,7 +1350,12 @@ config::set("style", if glass { "glass" } else { "solid" });
                 if self.expanded.is_none() && self.on_side() {
                     privacy::toggle_mute();
                 } else if self.expanded.is_none() {
-                    if self.mode == Mode::Ring {
+                    if self.mode == Mode::Offer {
+                        // Only its buttons do something.
+                        if let Some(a) = self.hot() {
+                            self.act(a);
+                        }
+                    } else if self.mode == Mode::Ring {
                         self.silence();
                         self.transient = None;
                         self.retarget();
@@ -1443,6 +1471,11 @@ config::set("style", if glass { "glass" } else { "solid" });
                 self.check_screen(true);
             }
             _ if m == config::changed_message() => self.reload()?,
+            _ if m == reopen() => {
+                self.d.offer = w.0.min(999);
+                self.offer = (w.0 > 0).then(|| Instant::now() + OFFER);
+                self.retarget();
+            }
             _ if m == taskbar_created() => {
                 self.tray(NIM_ADD);
                 self.appbar(ABM_NEW);
@@ -1624,7 +1657,7 @@ config::set("style", if glass { "glass" } else { "solid" });
                 self.hover_since = None;
                 if self.on_side() || self.on_left() {
                     // Here it only says who listens or which VPN it is.
-                } else if self.hover && self.expanded.is_none() && self.mode != Mode::Ring && self.cfg.hover && !self.waits() {
+                } else if self.hover && self.expanded.is_none() && !matches!(self.mode, Mode::Ring | Mode::Offer) && self.cfg.hover && !self.waits() {
                     // An island that waits behind the edge only shows itself; a click opens it.
                     self.expand();
                 } else if !self.hover && self.hold.is_none() {
@@ -1632,6 +1665,11 @@ config::set("style", if glass { "glass" } else { "solid" });
                     self.retarget();
                 }
             }
+        }
+        if self.offer.is_some_and(|t| now >= t) {
+            // Not while the pointer is on its way to the button.
+            self.offer = (self.hover && self.mode == Mode::Offer).then(|| now + Duration::from_secs(2));
+            self.retarget();
         }
         if self.transient.is_some_and(|(_, until)| now >= until) {
             self.transient = None;
@@ -1790,6 +1828,9 @@ config::set("style", if glass { "glass" } else { "solid" });
         }
         if let Some((secs, true)) = self.d.stopwatch.filter(|_| !hidden) {
             wait = wait.min(Duration::from_millis(if self.mode == Mode::Clock { 100 } else { ((1.0 - secs.fract()) * 1000.0) as u64 + 5 }));
+        }
+        if let Some(t) = self.offer {
+            wait = wait.min(t.saturating_duration_since(now));
         }
         if let Some((_, until)) = self.transient {
             wait = wait.min(until.saturating_duration_since(now));

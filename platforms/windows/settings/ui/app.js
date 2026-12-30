@@ -139,10 +139,10 @@ const PAGES = {
   general: {
     color: "#8e8e93",
     icon: '<circle cx="8" cy="8" r="5.5" stroke-dasharray="1.2 1.68" stroke-width="1.5" stroke-linecap="butt"/><circle cx="8" cy="8" r="4.5" stroke-width="1"/><path stroke-width="1" d="M8 8h4.4M8 8l-2.2 3.8M8 8 5.8 4.2"/>',
-    finds: ["autostart", "fullscreen", "lang", "setup"],
+    finds: ["autostart", "fullscreen", "tasks", "lang", "setup"],
     intro: true,
     body: () => [
-      card(row("autostart", tr("autostart"), tr("autostartNote"), toggle(tr("autostart"), state.autostart, on => change("set_autostart", { on }))), flag("fullscreen_hide", "fullscreen", "fullscreenNote")),
+      card(row("autostart", tr("autostart"), tr("autostartNote"), toggle(tr("autostart"), state.autostart, on => change("set_autostart", { on }))), flag("fullscreen_hide", "fullscreen", "fullscreenNote"), flag("tasks", "tasks", "tasksNote")),
       card(row("lang", tr("lang"), null, segments("lang", tr("lang"), [["auto", tr("auto")], ["sk", "Slovenčina"], ["en", "English"]]))),
       card(row("setup", tr("setup"), tr("setupNote"), el("button", { class: "btn", onclick: openSetup }, tr("openIt"))), row("quitAll", tr("quitAll"), tr("quitAllNote"), el("button", { class: "btn", onclick: () => change("quit") }, tr("quitIt")))),
     ],
@@ -189,7 +189,7 @@ const PAGES = {
     finds: ["taskbar", "block_top", "block"],
     body: () => [
       card(screen()),
-      card(link("desk_dock"), link("desk_bar"), link("desk_icons")),
+      card(link("desk_dock"), link("desk_bar"), link("desk_icons"), link("widgets")),
       head("windowsBar"),
       // The taskbar always stays when there is no dock.
       card(val("dock") === "1" ? row("taskbar", tr("taskbar"), null, toggle(tr("taskbar"), val("taskbar") === "hide", on => set("taskbar", on ? "hide" : "keep"))) : null, flag("block_top", "block_top", "block_topNote"), flag("block", "block", "blockNote")),
@@ -238,6 +238,20 @@ const PAGES = {
         val("desktop") === "1" ? flag("desktop_menu", "desktop_menu", "desktop_menuNote") : null),
     ],
   },
+  widgets: {
+    parent: "desk",
+    color: "#34c759",
+    icon: '<rect x="2.4" y="2.4" width="4.9" height="4.9" rx="1.5"/><rect x="8.9" y="2.4" width="4.7" height="4.9" rx="1.5"/><rect x="2.4" y="8.9" width="11.2" height="4.7" rx="1.5"/>',
+    finds: ["widgets_on", "widgets_open"],
+    body: () => [card(
+      row("widgets_on", tr("widgets_on"), tr("widgets_onNote"), toggle(tr("widgets_on"), val("widgets") === "1", async on => {
+        await set("widgets", on ? "1" : "0");
+        // Off ends them by itself.
+        if (on && val("widgets") === "1") await change("open_widgets", { gallery: false });
+      })),
+      val("widgets") === "1" ? row("widgets_open", tr("widgets_open"), null, el("button", { class: "btn", onclick: () => change("open_widgets", { gallery: true }) }, tr("openIt"))) : null,
+    )],
+  },
   frames: {
     color: "#5e5ce6",
     icon: '<rect x="2" y="2.8" width="12" height="10.4" rx="2.4"/><path d="M2 6.2h12"/><circle class="f" cx="4.4" cy="4.6" r=".7"/><circle class="f" cx="6.6" cy="4.6" r=".7"/>',
@@ -252,6 +266,13 @@ const PAGES = {
         row("win_open", tr("win_open"), tr("win_openNote"), toggle(tr("win_open"), val("win_open") === "normal", on => set("win_open", on ? "normal" : "any"))),
         flag("win_glass", "win_glass", "win_glassNote"), flag("tree_scroll", "tree_scroll", "tree_scrollNote")),
     ],
+  },
+  switcher: {
+    color: "#34c759",
+    icon: '<rect x="1.8" y="4.4" width="7.4" height="7.4" rx="2.2"/><path d="M11.4 5h.6c1.2 0 2.2 1 2.2 2.2v1.8c0 1.2-1 2.2-2.2 2.2h-.6"/>',
+    finds: ["switch_on", "switch_windows"],
+    intro: true,
+    body: () => [card(flag("switch", "switch_on", "switch_onNote"), val("switch") === "1" ? flag("switch_windows", "switch_windows", "switch_windowsNote") : null)],
   },
   find: {
     color: "#ff375f",
@@ -352,6 +373,32 @@ function fold(s) {
   return s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 }
 
+/** Which pages the sidebar lists: those of Windows or ours. A page opened from elsewhere brings its own list. */
+let side = "app";
+const sideOf = p => PAGES[p].hidden ? side : PAGES[p].group ?? "app";
+const lastIn = { app: "general", windows: "sys_network" };
+function renderSides() {
+  const s = choice("seg", null, tr("sidePick"), null, [["windows", tr("sideWindows")], ["app", tr("sideApp")]], side, v => v !== side && go(lastIn[v]));
+  s.prepend(el("span", { class: "thumb" }));
+  morph($("sides"), el("div", { id: "sides" }, s));
+}
+/** The other list comes from its side of the switch, after the old one has gone. */
+function turnNav() {
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const way = side === "app" ? 1 : -1;
+  const old = $("nav").cloneNode(true), box = $("nav").getBoundingClientRect(), up = $("side").getBoundingClientRect();
+  old.id = "oldnav";
+  old.inert = true;
+  Object.assign(old.style, { left: box.left - up.left + "px", top: box.top - up.top + "px", width: box.width + "px", height: box.height + "px" });
+  document.querySelector("#oldnav")?.remove();
+  $("side").append(old);
+  old.scrollTop = $("nav").scrollTop;
+  const OUT = 130, IN = 250;
+  old.animate([{ opacity: 1 }, { opacity: 0, transform: `translateX(${-22 * way}px)` }], { duration: OUT, easing: "cubic-bezier(.6, 0, .9, .5)", fill: "forwards" }).finished.finally(() => old.remove());
+  $("nav").animate([{ opacity: 0, transform: `translateX(${26 * way}px)` }, { opacity: 1, transform: "none" }], { duration: IN, delay: OUT, easing: "cubic-bezier(.5, 0, .1, 1)", fill: "backwards" });
+  $("mark").animate([{ opacity: 0 }, { opacity: 0, offset: .6 }, { opacity: 1 }], { duration: OUT + IN, easing: "ease-in-out" });
+}
+
 function renderNav() {
   const q = fold($("q").value.trim());
   const icon = pageIcon;
@@ -359,7 +406,7 @@ function renderNav() {
   // Other files add pages too; About stays last.
   for (const p of Object.keys(PAGES).sort((a, b) => (a === "about") - (b === "about"))) {
     if (!q) {
-      if (PAGES[p].hidden || PAGES[p].parent) continue;
+      if (PAGES[p].hidden || PAGES[p].parent || (PAGES[p].group ?? "app") !== side) continue;
       if (PAGES[p].gap) items.push(el("div", { class: "gap" }));
       items.push(el("button", { "aria-current": p === top_(page) && "page", "data-id": p, onclick: () => go(p) }, icon(p), tr(p)));
       continue;
@@ -370,6 +417,8 @@ function renderNav() {
     }
   }
   morph($("nav"), el("nav", { id: "nav" }, ...(items.length ? items : [el("p", {}, tr("nothing"))])));
+  if (renderNav.page !== page) $("nav").querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" });
+  renderNav.page = page;
   placeMark();
 }
 
@@ -387,7 +436,9 @@ function placeMark() {
   const n = $("nav").getBoundingClientRect();
   // A row scrolled out of the list takes its highlight along.
   const cut = b.id === "account" ? [0, 0] : [n.top - r.top, r.bottom - n.bottom].map(v => Math.min(r.height, Math.max(0, v)));
-  const next = { transform: `translate(${r.left - s.left}px, ${r.top - s.top}px)`, width: r.width + "px", height: r.height + "px", clipPath: `inset(${cut[0]}px 0px ${cut[1]}px)` };
+  // Measured from the list, which may be sliding in.
+  const x = b.id === "account" ? r.left - s.left : r.left - n.left + $("nav").offsetLeft;
+  const next = { transform: `translate(${x}px, ${r.top - s.top}px)`, width: r.width + "px", height: r.height + "px", clipPath: `inset(${cut[0] || -20}px -20px ${cut[1] || -20}px)` };
   const text = JSON.stringify(next);
   if (text === placeMark.last && placeMark.page === page) return;
   m.className = placeMark.page && placeMark.page !== page ? "" : "now";
@@ -401,7 +452,7 @@ function render() {
   const theme = val("settings_theme");
   root.lang = sk() ? "sk" : "en";
   root.dataset.theme = theme === "auto" ? (systemDark.matches ? "dark" : "light") : theme;
-  root.toggleAttribute("data-glass", state.glass);
+  wall.dress(state.glass, val("win_glass") === "1");
   // The program sets the blur too, or takes it away.
   if (render.look !== theme + state.glass) {
     render.look = theme + state.glass;
@@ -427,6 +478,15 @@ function render() {
   else $("side").prepend($("lights"));
   morph($("account"), el("button", { id: "account", type: "button", "aria-current": page === "account" && "page" }, avatar(), accountText()));
 
+  if (sideOf(page) !== side) {
+    // Asked first: the old list is still there.
+    side = sideOf(page);
+    turnNav();
+    placeMark.page = null;
+    $("nav").scrollTop = 0;
+  }
+  if (!PAGES[page].hidden) lastIn[side] = page;
+  renderSides();
   renderNav();
   const old = $("page").firstElementChild;
   const view = el("div", { "data-id": page }, PAGES[page].intro ? intro(page) : null, ...PAGES[page].body());
@@ -524,7 +584,7 @@ for (const id of ["close", "redlight"]) $(id).addEventListener("click", () => ba
 $("account").addEventListener("click", () => go("account"));
 for (const e of ["focus", "blur"]) addEventListener(e, () => document.documentElement.toggleAttribute("data-back", !document.hasFocus()));
 document.fonts.ready.then(() => state && (placeThumbs(), placeMark()));
-$("nav").addEventListener("scroll", placeMark);
+$("nav").addEventListener("scroll", () => { $("nav").toggleAttribute("data-down", $("nav").scrollTop > 4); placeMark(); });
 new ResizeObserver(() => state && placeMark()).observe($("nav"));
 $("page").addEventListener("scroll", hideTip);
 systemDark.addEventListener("change", () => state && render());
@@ -534,4 +594,4 @@ addEventListener("keydown", e => {
 });
 
 reload().catch(e => { state = { values: {}, version: "", running: false, autostart: false, glass: false }; render(); toast(String(e)); })
-  .finally(() => { backend.onChange(() => reload().catch(e => toast(String(e)))); backend.show(); });
+  .finally(() => { backend.onChange(() => reload().catch(e => toast(String(e)))); backend.onMove(wall.moved); backend.show(); });

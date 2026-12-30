@@ -939,6 +939,12 @@ impl App {
                 return self.close(true);
             }
             Do::Run(p, a) if self.cfg.own_files && !side && a.is_empty() && p == "explorer.exe" => open_here(PathBuf::new()),
+            Do::Run(p, _) if self.cfg.own_tasks && !side && p == "taskmgr.exe" => {
+                if let Err(e) = std::env::current_exe().and_then(|e| std::process::Command::new(e).arg("--tasks").spawn()) {
+                    log(&format!("tasks: {e}"));
+                    run_shell("open", p, None);
+                }
+            }
             Do::Run(p, a) => run_shell(if side { "runas" } else { "open" }, p, (!a.is_empty()).then_some(a)),
             Do::Dir(p) if side && self.cfg.own_files => open_here(p),
             Do::Dir(p) if side => run_shell("open", p.to_string_lossy().into(), None),

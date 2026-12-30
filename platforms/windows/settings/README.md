@@ -9,13 +9,14 @@ libraries from the neighbouring folders. Each part runs as its own process of th
 | `--island` | Dynamic Island |
 | `--bar` | dock and top bar; `--bar --restore` brings the Windows taskbar back by hand |
 | `--search` | the search box that opens with the Windows key |
+| `--switch` | Alt+Tab with one icon for each program, see `../switch` |
 | `--desktop` | positions and order of the desktop icons; `--desktop --restore` puts back the layout of Windows by hand |
 | `--frames` | corners and buttons of other programs' windows; `--frames --restore` resets them by hand |
 | `--files [where]` | the file manager, only while a window of it is open, see `../files` |
 | `--helpers` | small fixes of how Windows behaves; `--helpers --restore` gives back by hand what they changed, see `../helpers` |
 | `--empty-bin` | asks, then empties the Recycle Bin of the user and shows the progress, see `../trash` |
 | `--drop [files]` | sends files to devices nearby; `--drop --background` waits hidden for others and ends where it is off, see `../drop` |
-| `--settings` | the settings window, only while it is open |
+| `--settings [page]` | the settings window, only while it is open; `page` is a page of `ui/app.js` or `ui/system.js` such as `sys_sound`, or an address of Windows such as `ms-settings:sound` |
 | `--setup` | the first setup, see below |
 | `--autostart` | everything, as Windows starts it at sign-in |
 | `--optimize …` | started by the settings window with administrator rights for one change, see `../optimize` |
@@ -30,6 +31,9 @@ Linux: install `gcc-mingw-w64-x86-64`, then
 `rustup target add x86_64-pc-windows-gnu && cargo build --release --target x86_64-pc-windows-gnu`.
 This build carries `WebView2Loader.dll` inside and unpacks it to `%LOCALAPPDATA%\Ultra Accessories` when settings open
 (`src/webview2.rs`), so no file is needed beside the exe.
+
+The look is that of the file manager, written down in `../ui/DESIGN.md`. Where Windows does not blur, `ui/wall.js` lays the
+blurred wallpaper under the window (off with `win_glass=0`); `?wall` shows it on sample data.
 
 To work on the page, open `ui/index.html` in a browser; it then runs on sample data.
 
@@ -62,6 +66,11 @@ VPN imports, and do not start it. What asks for the version of Windows:
   Microsoft's page. The other parts do not need it.
 
 Not yet tried on a real Windows 10.
+
+## Settings of Windows
+
+The switch at the top of the sidebar chooses between the pages of Windows and ours. Those of Windows are in `ui/system.js`
+with `group: "windows"`; what they read and change is in `../system`. They never write to `island.cfg`.
 
 ## Shared settings
 
@@ -103,6 +112,7 @@ message `UltraAccessories.SettingsChanged`; the others then reread the file.
 | `win_grow` | `1`, `0`: own animation of the yellow and green buttons |
 | `search` | `1`, `0`: the search box |
 | `files` | `1`, `0`: the dock, bar and search open folders in our file manager (`--files <folder>`), or in Explorer |
+| `tasks` | `1`, `0`: the dock opens our Task Manager (`--tasks`), or the one of Windows |
 | `search_look` | `mac`, `windows` |
 | `dock_look` | `floating`, `full`: full width at the edge |
 | `dock_badges` | `1`, `0`: what is new in a program, on its icon in the dock |
@@ -117,6 +127,8 @@ message `UltraAccessories.SettingsChanged`; the others then reread the file.
 | `search_files` | `1`, `0` |
 | `search_clip` | `1`, `0`: clipboard history in the search |
 | `search_web` | `1`, `0`: a last row that opens the web search |
+| `switch` | `1`, `0`: our Alt+Tab, or that of Windows |
+| `switch_windows` | `1`, `0`: Alt with the key above Tab goes through the windows of one program |
 | `desktop_menu` | `1`, `0`: the menu of the desktop in our glass |
 | `desktop` | `1`, `0`: our desktop icons and `Sort By` in the menu of the desktop |
 | `desktop_sort` | empty (as Windows has them), `none`, `grid`, `name`, `kind`, `opened`, `added`, `modified`, `created`, `size`, `tags`, `az`, `za` |
@@ -129,6 +141,7 @@ message `UltraAccessories.SettingsChanged`; the others then reread the file.
 | `keys_fixed` | `0`, `1`: Alt + Shift and Ctrl + Shift do not change the layout |
 | `keys_clean` | `0`, `1`: layouts missing in Windows' list are removed |
 | `corner_tl`, `corner_tr`, `corner_bl`, `corner_br` | `none`, `desktop`, `windows`, `search`, `lock`, `off` (the screen) |
+| `widgets` | `1`, `0`: widgets on the desktop. After setting `1` start `--widgets`; `0` ends it. Which there are is in `widgets.json` |
 | `settings_theme` | `auto`, `light`, `dark`: this window only |
 | `accent` | `windows` (the Windows accent color), `blue`, `purple`, `pink`, `red`, `orange`, `yellow`, `green`, `gray`: what is switched on in all parts |
 | `island` | `1`, `0`: Dynamic Island starts with the others |

@@ -222,7 +222,7 @@ fn entries(s: &Windows, only: Option<Place>) -> Vec<Found> {
 }
 
 /// What the program says about itself, such as `FileDescription`.
-fn about(exe: &str, what: &str) -> Option<String> {
+pub fn about(exe: &str, what: &str) -> Option<String> {
     unsafe {
         let file = HSTRING::from(exe);
         let len = GetFileVersionInfoSizeW(&file, None);

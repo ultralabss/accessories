@@ -165,7 +165,9 @@ fn result(s: &Seen) -> Res<()> {
     let name = p.rsplit('\\').next().unwrap_or(p);
     let more = if s.failed.len() > 1 { format!(" (+{})", s.failed.len() - 1) } else { String::new() };
     let why = text(Error::from_hresult(*r));
-    Err(format!("{name}{more}: {why}"))
+    // The page asks who holds it.
+    let held = [ERROR_SHARING_VIOLATION.to_hresult(), ERROR_LOCK_VIOLATION.to_hresult(), E_ACCESSDENIED, COPYENGINE_E_SHARING_VIOLATION_SRC, COPYENGINE_E_SHARING_VIOLATION_DEST, COPYENGINE_E_ACCESS_DENIED_SRC].contains(r);
+    Err(format!("{}{name}{more}: {why}", if held { "held|" } else { "" }))
 }
 fn keep(b: Back) {
     let mut l = BACK.lock().unwrap();

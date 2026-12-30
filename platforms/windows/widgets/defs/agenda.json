@@ -1,0 +1,113 @@
+{
+  "format": 1,
+  "id": "agenda",
+  "name": {"en": "Events", "sk": "Udalosti"},
+  "note": {"en": "What is next in your calendars", "sk": "Čo ťa čaká v kalendároch"},
+  "icon": "list-checks",
+  "click": "clock",
+  "sizes": {
+    "small": {
+      "column": [
+        {"text": "{clock.now|date:dddd}", "size": 12.5, "weight": 700, "color": "red"},
+        {"text": "{clock.now|date:d}", "size": 38, "weight": 300, "height": 42},
+        {"space": true},
+        {
+          "column": [
+            {
+              "row": [
+                {"fill": "accent", "round": 2, "width": 3, "space": true},
+                {
+                  "column": [{"text": "{item.title}", "size": 12.5, "weight": 600}, {"text": "{item.when}", "size": 11, "weight": 500, "color": "secondary"}],
+                  "grow": 1
+                }
+              ],
+              "gap": 8,
+              "height": 34
+            }
+          ],
+          "each": "calendar.events",
+          "take": 1,
+          "gap": 6
+        },
+        {"text": "{calendar.note}", "size": 12, "weight": 500, "color": "secondary", "lines": 3, "when": "calendar.events|not", "valign": "top"}
+      ]
+    },
+    "medium": {
+      "row": [
+        {
+          "column": [
+            {"text": "{clock.now|date:dddd}", "size": 12.5, "weight": 700, "color": "red"},
+            {"text": "{clock.now|date:d}", "size": 42, "weight": 300, "height": 48}
+          ],
+          "width": 86
+        },
+        {
+          "stack": [
+            {
+              "column": [
+                {
+                  "row": [
+                    {"fill": "accent", "round": 2, "width": 3, "space": true},
+                    {
+                      "column": [
+                        {"text": "{item.title}", "size": 12.5, "weight": 600},
+                        {"text": "{item.when}", "size": 11, "weight": 500, "color": "secondary"}
+                      ],
+                      "grow": 1
+                    }
+                  ],
+                  "gap": 8,
+                  "height": 34
+                }
+              ],
+              "each": "calendar.events",
+              "take": 3,
+              "gap": 6
+            },
+            {"text": "{calendar.note}", "size": 12, "weight": 500, "color": "secondary", "lines": 4, "when": "calendar.events|not", "valign": "top"}
+          ],
+          "grow": 1,
+          "valign": "top"
+        }
+      ],
+      "gap": 14
+    },
+    "large": {
+      "column": [
+        {
+          "row": [{"text": {"en": "{clock.now|date:dddd d MMMM}", "sk": "{clock.now|date:dddd d. MMMM}"}, "size": 14, "weight": 700, "color": "red"}],
+          "height": 20
+        },
+        {
+          "stack": [
+            {
+              "column": [
+                {
+                  "row": [
+                    {"fill": "accent", "round": 2, "width": 3, "space": true},
+                    {
+                      "column": [
+                        {"text": "{item.title}", "size": 12.5, "weight": 600},
+                        {"text": "{item.when}", "size": 11, "weight": 500, "color": "secondary"}
+                      ],
+                      "grow": 1
+                    }
+                  ],
+                  "gap": 8,
+                  "height": 34
+                }
+              ],
+              "each": "calendar.events",
+              "take": 7,
+              "gap": 6
+            },
+            {"text": "{calendar.note}", "size": 12, "weight": 500, "color": "secondary", "lines": 4, "when": "calendar.events|not", "valign": "top"}
+          ],
+          "grow": 1,
+          "valign": "top"
+        }
+      ],
+      "gap": 10
+    }
+  }
+}

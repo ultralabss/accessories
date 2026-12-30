@@ -78,16 +78,29 @@ Kto funkciu dokončí alebo zmení, upraví tu jej riadok. Číslo verzie dopĺ�
 | Žiadne klávesnice navyše (No stray layouts) | Anglická klávesnica, ktorú si nepridal nikto, zmizne. | Správanie › Klávesnica | v37 | nie | nemusí sa podariť pri každej |
 | Rohy obrazovky (Hot corners) | Prídeš myšou do rohu a ukáže sa plocha, hľadanie alebo sa počítač zamkne. | Správanie › Rohy obrazovky | v37 | nie | |
 
+## Nové vo verzii v38
+
+| Funkcia | Jednou vetou | Kde | Stav | Overené | Nesľubovať |
+| --- | --- | --- | --- | --- | --- |
+| Alt+Tab ako na Macu (Mac-like Alt+Tab) | Každá appka má jednu ikonu, nie pätnásť malých okien. | Prepínanie appiek | v38 | nie | v hrách a na celej obrazovke ostáva Alt+Tab z Windowsu |
+| Widgety (Widgets) | Počasie, hodiny, kalendár a vyťaženie počítača priamo na ploche. | plocha, Dock a lišta › Widgety | v38 | nie | |
+| Hlasitosť pre každú appku (Volume for each app) | Hru stíšiš a hovor necháš nahlas, každej appke vyberieš aj jej výstup. | ovládacie centrum, stránka zvuku | v38 | nie | výstup nemusí fungovať pri každej appke |
+| Nezaspať (Keep awake) | Jedným klikom počítač nezaspí, kým nechceš. | ovládacie centrum | v38 | nie | |
+| Kto to používa? (Who is using it) | Súbor alebo USB nejde odpojiť? Ukáže ti, ktorý program ho drží. | Prieskumník, ponuka súboru a disku | v38 | nie | |
+| Zvyšky po odinštalovaní (Uninstall leftovers) | Po odinštalovaní appky nájde, čo po nej ostalo. | Prieskumník, Aplikácie | v38 | nie | |
+| Mapa disku (Disk map) | Na jeden pohľad vidíš, čo zaberá miesto. | Prieskumník, Počítač | v38 | nie | rýchlosť na veľkom disku |
+| Aktualizovať appky (App updates) | Nové verzie appiek na jednom mieste. | Prieskumník, Aplikácie | v38 | nie | len appky, ktoré pozná winget |
+| Úvodné nastavenie (First setup) | Po prvom spustení si appku nastavíš krok za krokom. | prvé spustenie | v36 | nie | |
+
+## Nové vo verzii v39
+
+| Funkcia | Jednou vetou | Kde | Stav | Overené | Nesľubovať |
+| --- | --- | --- | --- | --- | --- |
+| Správca úloh (Task Manager) | Vidíš, čo zaťažuje počítač, a jedným klikom to ukončíš. | pravé tlačidlo na docku, ovládacie centrum | v39 | nie | bez práv správcu nevidí všetko |
+| Nastavenia Windowsu (Windows settings) | Zvuk, obrazovky, sieť a ďalšie nastavenia Windowsu v jednom peknom okne. | nastavenia, Windows | v39 | nie | nie všetky nastavenia Windowsu |
+
 ## Objednané, názov ešte príde
 
 | Funkcia | Kde bude |
 | --- | --- |
-| Hlasitosť a výstup zvlášť pre každú appku | ovládacie centrum, stránka zvuku |
-| Nenechať počítač zaspať | dlaždica v ovládacom centre |
-| Alt+Tab ako na Macu | Alt + Tab |
 | Zámok appiek cez Windows Hello | nastavenia |
-| Kto drží súbor alebo USB | prieskumník, ponuka súboru a disku |
-| Zvyšky po odinštalovaní | prieskumník, Aplikácie |
-| Mapa disku | prieskumník, Počítač |
-| Aktualizovať všetky appky | prieskumník, Aplikácie |
-| Úvodné nastavenie, widgety | vlastné vlákna projektu |

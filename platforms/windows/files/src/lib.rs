@@ -4,19 +4,28 @@ mod model;
 #[cfg(windows)]
 mod apps;
 #[cfg(windows)]
+mod holders;
+#[cfg(windows)]
+mod map;
+#[cfg(windows)]
 mod ops;
 #[cfg(windows)]
 mod places;
 #[cfg(windows)]
 mod shell;
 #[cfg(windows)]
+mod updates;
+#[cfg(windows)]
 mod window;
+/// The wallpaper under a window, for every window of ours that makes its own glass.
+#[cfg(windows)]
+pub use shell::{wall, wall_picture, Wall};
 #[cfg(windows)]
 pub use window::main;
 
 #[cfg(all(test, windows))]
 mod tests {
-    use crate::{apps, ops, places, shell};
+    use crate::{apps, holders, map, ops, places, shell};
     use std::{fs, path::PathBuf};
 
     fn dir(name: &str) -> PathBuf {
@@ -116,6 +125,61 @@ mod tests {
         fs::write(std::env::temp_dir().join("ultra-icon.bmp"), b).unwrap();
         let dir = s(d.join("a"));
         assert_eq!(shell::open(&dir, "").unwrap(), Some(dir));
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn who_holds_it() {
+        let d = dir("held");
+        let f = d.join("a").join("čaj.txt");
+        assert!(holders::find(vec![s(d.clone())]).unwrap().is_empty());
+        // A program that keeps the folder as its place to work
+        let mut c = std::process::Command::new("cmd.exe").args(["/c", "set /p x="]).stdin(std::process::Stdio::piped()).current_dir(d.join("a")).spawn().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(700));
+        let l = holders::find(vec![s(d.clone())]).unwrap();
+        println!("held by {l:?}");
+        // It has no window to ask, so it has to be ended.
+        let h = l.iter().find(|h| holders::ids(h).contains(&c.id())).unwrap();
+        assert!(h.kind == "app" && holders::close(h.exe.clone(), holders::processes_of(h), true).unwrap());
+        c.wait().unwrap();
+        assert!(f.exists());
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn leftovers() {
+        let root = PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap());
+        let (a, b) = (root.join("Ultra Testovací Program"), root.join("Ultra Testovací Program 2"));
+        fs::create_dir_all(a.join("x")).unwrap();
+        fs::create_dir_all(&b).unwrap();
+        fs::write(a.join("x").join("y"), "123").unwrap();
+        let l = apps::leftovers(&crate::model::Trace { name: "Ultra Testovací Program 1.2 (x64)".into(), ..Default::default() });
+        fs::remove_dir_all(&a).unwrap();
+        fs::remove_dir_all(&b).unwrap();
+        assert_eq!(l.iter().map(|l| (l.path.clone(), l.bytes)).collect::<Vec<_>>(), [(s(a), 3)]);
+    }
+
+    #[test]
+    fn the_map() {
+        let d = dir("map");
+        fs::write(d.join("a").join("big.bin"), vec![1; 70_000]).unwrap();
+        fs::write(d.join("small.bin"), vec![1; 30_000]).unwrap();
+        map::start(&s(d.clone()), false, true);
+        let look = |p: PathBuf| serde_json::to_value(map::level(&s(p))).unwrap();
+        for _ in 0..200 {
+            if look(d.clone())["done"] == true {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let l = look(d.clone());
+        assert!(l["done"] == true && l["size"] == 100_001 && l["count"] == 3, "{l}");
+        assert!(l["tiles"][0]["n"] == "a" && l["tiles"][0]["s"] == 70_001 && l["tiles"][0]["k"][0][0] == "big.bin" && l["tiles"][1]["n"] == "small.bin", "{l}");
+        assert_eq!(look(d.join("a"))["tiles"][0]["n"], "big.bin");
+        fs::remove_file(d.join("a").join("big.bin")).unwrap();
+        map::forget(&[s(d.join("a").join("big.bin")), s(d.join("small.bin"))]);
+        assert_eq!(look(d.clone())["size"], 30_001);
+        assert_eq!(map::size(&d, std::time::Instant::now() + std::time::Duration::from_secs(5)), 30_001);
         fs::remove_dir_all(d).unwrap();
     }
 

@@ -73,7 +73,7 @@ fn escaped() -> (bool, bool) {
             String::from_utf16_lossy(&b[..n])
         };
         let menu = i.flags.0 & (GUI_INMENUMODE | GUI_POPUPMENUMODE).0 != 0;
-        (esc, menu || class(i.hwndFocus) == "Edit" || ["Windows.UI.Core.CoreWindow", "UltraSearch"].contains(&class(i.hwndActive).as_str()))
+        (esc, menu || class(i.hwndFocus) == "Edit" || ["Windows.UI.Core.CoreWindow", "UltraSearch", "UltraSwitch"].contains(&class(i.hwndActive).as_str()))
     }
 }
 

@@ -31,6 +31,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM, _: usize, 
     if m == changed() || m == WM_SETTINGCHANGE || m == WM_DWMCOLORIZATIONCOLORCHANGED {
         // The box lives as long as the program, which ends with this window.
         let _ = unsafe { &*(window as *const WebviewWindow) }.emit("changed", ());
+    } else if m == WM_MOVE {
+        let _ = unsafe { &*(window as *const WebviewWindow) }.emit("moved", [l.0 as i16, (l.0 >> 16) as i16]);
     }
     unsafe { DefSubclassProc(h, m, w, l) }
 }
@@ -105,7 +107,7 @@ pub fn make_device(name: Option<&str>) -> Result<(), String> {
 
 /// The bar, the desktop, the frames and the helpers put back what they changed before they end.
 pub fn close_parts() {
-    for class in [w!("UltraBarInput"), w!("UltraDesktopInput"), w!("UltraFrameInput"), w!("UltraSearch"), w!("UltraHelpers"), w!("UltraDrop")] {
+    for class in [w!("UltraBarInput"), w!("UltraDesktopInput"), w!("UltraFrameInput"), w!("UltraSearch"), w!("UltraSwitch"), w!("UltraHelpers"), w!("UltraDrop"), w!("UltraWidgets")] {
         if let Ok(h) = unsafe { FindWindowW(class, None) } {
             let _ = unsafe { PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)) };
         }
@@ -158,6 +160,15 @@ pub fn webview() -> bool {
         }
     }
     false
+}
+
+/// Where the wallpaper lies under the window, and the wallpaper itself: glass where Windows does not blur.
+pub fn wall(w: &WebviewWindow) -> Result<serde_json::Value, String> {
+    let at = ultra_files::wall(w.hwnd().map_err(|e| e.to_string())?.0 as isize)?;
+    serde_json::to_value(at).map_err(|e| e.to_string())
+}
+pub fn wall_picture(path: String) -> Result<Vec<u8>, String> {
+    ultra_files::wall_picture(path)
 }
 
 pub fn accent() -> Option<String> {
