@@ -9,6 +9,7 @@ libraries from the neighbouring folders. Each part runs as its own process of th
 | `--island` | Dynamic Island |
 | `--bar` | dock and top bar; `--bar --restore` brings the Windows taskbar back by hand |
 | `--search` | the search box that opens with the Windows key |
+| `--switch` | Alt+Tab with one icon for each program, see `../switch` |
 | `--desktop` | positions and order of the desktop icons; `--desktop --restore` puts back the layout of Windows by hand |
 | `--frames` | corners and buttons of other programs' windows; `--frames --restore` resets them by hand |
 | `--files [where]` | the file manager, only while a window of it is open, see `../files` |
@@ -117,6 +118,8 @@ message `UltraAccessories.SettingsChanged`; the others then reread the file.
 | `search_files` | `1`, `0` |
 | `search_clip` | `1`, `0`: clipboard history in the search |
 | `search_web` | `1`, `0`: a last row that opens the web search |
+| `switch` | `1`, `0`: our Alt+Tab, or that of Windows |
+| `switch_windows` | `1`, `0`: Alt with the key above Tab goes through the windows of one program |
 | `desktop_menu` | `1`, `0`: the menu of the desktop in our glass |
 | `desktop` | `1`, `0`: our desktop icons and `Sort By` in the menu of the desktop |
 | `desktop_sort` | empty (as Windows has them), `none`, `grid`, `name`, `kind`, `opened`, `added`, `modified`, `created`, `size`, `tags`, `az`, `za` |

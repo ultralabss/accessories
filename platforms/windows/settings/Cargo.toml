@@ -24,6 +24,7 @@ ultra-frames = { path = "../frames", default-features = false }
 ultra-helpers = { path = "../helpers", default-features = false }
 ultra-island = { path = "../island", default-features = false }
 ultra-search = { path = "../search", default-features = false }
+ultra-switch = { path = "../switch", default-features = false }
 ultra-trash = { path = "../trash", default-features = false }
 ultra-widgets = { path = "../widgets", default-features = false }
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Globalization", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_LibraryLoader"] }
@@ -52,6 +53,9 @@ opt-level = 3
 opt-level = 3
 
 [profile.release.package.ultra-search]
+opt-level = 3
+
+[profile.release.package.ultra-switch]
 opt-level = 3
 
 [profile.release.package.ultra-trash]
