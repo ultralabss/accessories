@@ -781,7 +781,8 @@ mod tests {
 
     #[test]
     fn a_missing_file_has_the_icon_of_its_kind() {
-        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        // As the thread that loads them.
+        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
         for n in [r"C:\nowhere\a.zip", r"C:\nowhere\b.pdf", r"C:\nowhere\c", r"C:\windows"] {
             let (w, h, px) = picture(&format!("file:{n}")).unwrap();
             assert!(w >= 16 && h >= 16 && px.chunks(4).any(|p| p[3] > 200), "{n} {w}x{h}");

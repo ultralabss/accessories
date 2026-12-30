@@ -212,7 +212,7 @@ mod tests {
 
     #[test]
     fn top_edge_and_badges() {
-        let top = |s| Config::parse(s).top;
+        let top = |s: &str| Config::parse(s).top;
         let dock = |s: &str| top(&format!("bar_place=dock\n{s}"));
         assert_eq!([dock(""), dock("dock_look=full"), dock("dock_look=full\nblock_top=1"), dock("block_top=0")], [true, false, true, false]);
         // At the top right the row is free whatever is set, elsewhere what was set counts again.
