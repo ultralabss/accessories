@@ -52,6 +52,9 @@ pub struct Model {
     pub mix_icons: std::collections::HashMap<String, Arc<crate::apps::Pixels>>,
     /// The computer is kept from going to sleep.
     pub awake: bool,
+    /// Chosen in `pop::AWAKE`, and the minutes left of it.
+    pub awake_for: usize,
+    pub awake_left: Option<u32>,
     pub battery: Option<(u8, bool)>,
     /// `None` for a screen that cannot be set.
     pub bright: Option<f32>,
