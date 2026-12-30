@@ -156,6 +156,10 @@ mod app {
         unsafe { DefWindowProcW(h, m, w, l) }
     }
 
+    thread_local! {
+        /// Programs whose maximized windows do not stay down for our title bar.
+        static STUBBORN: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
+    }
     /// Asks for the buttons again when a program was busy or still starting.
     const RETRY: [u64; 5] = [150, 500, 1500, 4000, 12000];
 
@@ -213,6 +217,7 @@ mod app {
         down: Option<usize>,
         active: bool,
         title: String,
+        program: String,
         /// Hidden until then, because Windows is animating the window.
         show_at: Option<Instant>,
         fade: Option<Instant>,
@@ -306,7 +311,7 @@ mod app {
     impl Frame {
         fn new(h: HWND) -> Frame {
             let now = Instant::now();
-            Frame { h, rect: probe::frame(h), zoomed: false, square: false, s: probe::scale(h), look: None, tries: 0, ask_at: Some(now), glass: None, system: glass::wanted(h), refused: false, born: None, cover: None, guard: None, lights: None, moved_icons: None, icons: vec![], pointed: None, pressed: false, no_shift: false, check_at: None, votes: 0, hits: vec![], back: false, mark: None, corners: vec![], colour: None, tone: None, unsure: false, strip: false, lowered: (None, 0), moved: now, sample_at: vec![], hover: None, inside: false, down: None, active: false, title: probe::title(h), show_at: Some(now + SETTLE), fade: None, dirty: true, desk_dirty: true }
+            Frame { h, rect: probe::frame(h), zoomed: false, square: false, s: probe::scale(h), look: None, tries: 0, ask_at: Some(now), glass: None, system: glass::wanted(h), refused: false, born: None, cover: None, guard: None, lights: None, moved_icons: None, icons: vec![], pointed: None, pressed: false, no_shift: false, check_at: None, votes: 0, hits: vec![], back: false, mark: None, corners: vec![], colour: None, tone: None, unsure: false, strip: false, lowered: (None, 0), moved: now, sample_at: vec![], hover: None, inside: false, down: None, active: false, title: probe::title(h), program: probe::program(h), show_at: Some(now + SETTLE), fade: None, dirty: true, desk_dirty: true }
         }
         fn layers(&self) -> Vec<HWND> {
             // From the lowest up.
@@ -424,13 +429,22 @@ mod app {
         }
         /// Height of our title bar above the window, or 0.
         fn above(&self, cfg: &Config) -> i32 {
+            self.above_as(cfg, self.zoomed)
+        }
+        fn above_as(&self, cfg: &Config, zoomed: bool) -> i32 {
             // A window that does not stay down is left where it wants to be.
-            let has = cfg.strip && self.lowered.1 < 5 && self.look.is_some_and(|l| !l.plain && l.tabs);
+            let stays = if zoomed { !STUBBORN.with_borrow(|s| s.contains(&self.program)) } else { self.lowered.1 < 5 };
+            let has = cfg.strip && stays && self.look.is_some_and(|l| !l.plain && l.tabs);
             if has { (strip::HEIGHT * self.s) as i32 } else { 0 }
         }
         /// The window together with it.
         fn outer(&self, cfg: &Config) -> RECT {
-            RECT { top: self.rect.top - self.above(cfg), ..self.rect }
+            RECT { top: self.rect.top - if self.waits(cfg) { 0 } else { self.above(cfg) }, ..self.rect }
+        }
+        /// It still has to move down before our title bar fits above it.
+        fn waits(&self, cfg: &Config) -> bool {
+            let n = self.above(cfg);
+            n > 0 && self.square && self.rect.top - n < probe::monitor(self.h).rcWork.top - 1
         }
         fn row(&self, cfg: &Config, l: &Look) -> Row {
             match self.above(cfg) {
@@ -447,8 +461,12 @@ mod app {
             if strip::lower(self.h, n, now.saturating_duration_since(self.moved) > CALM, || kept.low(self.h)) {
                 let again = self.lowered.0.is_some_and(|t| now - t < Duration::from_secs(4));
                 self.lowered = (Some(now), if again { self.lowered.1 + 1 } else { 1 });
-                if self.lowered.1 == 5 {
+                if self.lowered.1 == if self.zoomed { 3 } else { 5 } {
                     log(&format!("does not stay down: {} {:?}, work area {:?}, maximized {}", probe::program(self.h), self.rect, probe::monitor(self.h).rcWork, self.zoomed));
+                    if self.zoomed {
+                        STUBBORN.with_borrow_mut(|s| s.insert(self.program.clone()));
+                        self.lowered = (None, 0);
+                    }
                     strip::raise(self.h);
                     self.cover = None;
                     self.dirty = true;
@@ -974,7 +992,7 @@ mod app {
                 }
                 if self.cfg.grow && self.grow.is_none() {
                     // For the rest of its movement the front window is a picture.
-                    let low = self.frames.get(&(h.0 as isize)).map_or(0, |f| f.above(&self.cfg));
+                    let low = self.frames.get(&(h.0 as isize)).map_or(0, |f| f.above_as(&self.cfg, !f.zoomed));
                     let (wall, s) = (&mut self.wall, probe::scale(h));
                     let radius = match (IsZoomed(h).as_bool(), self.cfg.round) {
                         (true, _) => if probe::rounds() { 8.0 } else { 0.0 },
@@ -1017,11 +1035,14 @@ mod app {
             if let Some(r) = at {
                 let mut all = g.layers();
                 if let Some(f) = f.filter(|_| g.carries()) {
-                    (f.rect, f.zoomed, f.square) = (r, false, false);
+                    (f.rect, f.zoomed, f.square) = (r, g.grows(), false);
                     let _ = f.draw_buttons(&self.cfg);
+                    let n = f.above(&self.cfg);
+                    let fits = n == 0 || r.top - n >= probe::monitor(f.h).rcWork.top - 1;
+                    let guard = f.guard.as_ref().map(|g| g.hwnd);
                     [&mut f.cover, &mut f.guard, &mut f.lights].into_iter().flatten().for_each(|l| {
-                        l.show(true);
-                        all.push(l.hwnd);
+                        l.show(fits || Some(l.hwnd) == guard);
+                        all.extend(l.shown.then_some(l.hwnd));
                     });
                     if let Some(m) = &mut f.moved_icons {
                         m.top.show(true);
@@ -1184,7 +1205,8 @@ mod app {
                     let (wall, h) = (&mut self.wall, f.h);
                     g.follow(to, self.dragged == Some(h.0 as isize), || wall.tint(probe::monitor(h).rcMonitor));
                 }
-                f.each(|l| l.show(true));
+                let hidden = f.waits(&self.cfg).then(|| [&f.cover, &f.lights].map(|l| l.as_ref().map(|l| l.hwnd)));
+                f.each(|l| l.show(!hidden.is_some_and(|h| h.contains(&Some(l.hwnd)))));
                 layer::stack(f.h, &f.layers());
             }
         }

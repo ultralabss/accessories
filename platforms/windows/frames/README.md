@@ -60,7 +60,8 @@ directly above the window they belong to, so whatever covers the window covers t
   there changes, and every 15 seconds in the front window (`PrintWindow`, which sees below our layers).
 - **Title bar above** (`strip.rs`): 28 dips, in the colour of the program's own. Dragging and double clicking it works as on
   a real one. Windows are moved down when there is no room for it; maximized ones get lower by as much and are noted in
-  `frames.restore` (`low <window>`). A program that keeps moving back is left alone after five times (`does not stay down` in the log)
+  `frames.restore` (`low <window>`). A program that keeps moving back is left alone after five times, or three when maximized, which is
+  remembered for the program (`does not stay down` in the log; Opera),
   and has its buttons on the right.
 - **Glass while a window changes its size**: old and new picture are shown without glass and one glass lies over both.
   Windows' own animations are off for windows with glass (undone like the rest), so it is there at once in every other case.

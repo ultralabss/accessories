@@ -202,6 +202,9 @@ impl Grow {
     pub fn over(&self) -> Option<HWND> {
         self.glass.as_ref().map(|g| g.1.hwnd)
     }
+    pub fn grows(&self) -> bool {
+        self.way == Way::Bigger
+    }
     /// Our buttons ride along while the window changes its size.
     pub fn carries(&self) -> bool {
         self.way != Way::Away
