@@ -39,7 +39,7 @@ pub fn valid(key: &str, value: &str) -> bool {
         "music" | "volume" | "power" | "headset" | "mic" | "sharing" | "vpn" | "hover" | "fullscreen_hide" => matches!(value, "0" | "1"),
         // The step the first setup has reached.
         "setup" => value == "done" || matches!(value.as_bytes(), [b'0'..=b'9'] | [b'1'..=b'9', b'0'..=b'9']),
-        "island" | "updates" | "mascot" | "desktop" | "desktop_menu" | "dock" | "dock_zoom" | "dock_preview" | "dock_desktop" | "bar" | "weather" | "block" | "block_top" | "dock_badges" | "tray_menus" | "win_mac" | "win_round" | "win_grow" | "win_glass" | "tree_scroll" | "dock_bin" | "dock_downloads" | "drop" | "widgets" | "app_menu" | "files" | "tasks" | "viewer" | "search" | "search_key" | "search_files" | "search_web" | "search_clip" | "switch" | "switch_windows" => matches!(value, "0" | "1"),
+        "island" | "updates" | "mascot" | "desktop" | "desktop_menu" | "dock" | "dock_zoom" | "dock_preview" | "dock_desktop" | "bar" | "weather" | "block" | "block_top" | "dock_badges" | "tray_menus" | "win_mac" | "win_round" | "win_grow" | "win_glass" | "tree_scroll" | "dock_bin" | "dock_downloads" | "drop" | "widgets" | "dictate" | "app_menu" | "files" | "tasks" | "viewer" | "search" | "search_key" | "search_files" | "search_web" | "search_clip" | "switch" | "switch_windows" => matches!(value, "0" | "1"),
         "shot" | "shot_print" | "shot_save" => matches!(value, "0" | "1"),
         "shot_after" => matches!(value, "island" | "editor" | "none"),
         "win_return" | "reopen" | "focus_keep" | "sound_keep" | "mic_keep" | "keys_app" | "keys_fixed" | "keys_clean" => matches!(value, "0" | "1"),
@@ -58,7 +58,7 @@ pub fn valid(key: &str, value: &str) -> bool {
         "win_buttons" => matches!(value, "left" | "right" | "off"),
         "taskbar" => matches!(value, "hide" | "keep"),
         "alarms" => value.is_empty() || (value.split(',').all(time) && value.split(',').count() <= 4),
-        "shelf_hotkey" | "mic_hotkey" | "shot_hotkey" => value.is_empty() || hotkey(value).is_some(),
+        "shelf_hotkey" | "mic_hotkey" | "shot_hotkey" | "dictate_key" => value.is_empty() || hotkey(value).is_some(),
         _ => false,
     }
 }

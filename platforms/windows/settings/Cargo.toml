@@ -25,6 +25,7 @@ ultra-frames = { path = "../frames", default-features = false }
 ultra-helpers = { path = "../helpers", default-features = false }
 ultra-island = { path = "../island", default-features = false }
 ultra-lock = { path = "../lock", default-features = false }
+ultra-dictate = { path = "../dictate", default-features = false }
 ultra-shots = { path = "../shots" }
 ultra-search = { path = "../search", default-features = false }
 ultra-tasks = { path = "../tasks", default-features = false }
@@ -43,6 +44,9 @@ tauri-build = { version = "2", default-features = false }
 opt-level = 3
 
 [profile.release.package.ultra-desktop]
+opt-level = 3
+
+[profile.release.package.ultra-dictate]
 opt-level = 3
 
 [profile.release.package.ultra-drop]

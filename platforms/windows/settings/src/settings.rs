@@ -181,6 +181,37 @@ fn open_widgets(gallery: bool) -> Result<(), String> {
     c.spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
+/// Starts the dictation; it downloads what it needs. A running one makes way for the new one.
+#[tauri::command]
+fn open_dictate() -> Result<(), String> {
+    crate::start("--dictate").map_err(|e| e.to_string())
+}
+#[derive(serde::Serialize)]
+struct Dictate {
+    ready: bool,
+    done: u64,
+    total: u64,
+    fault: String,
+}
+#[tauri::command]
+fn dictate_state() -> Dictate {
+    let s = ultra_dictate::state();
+    Dictate { ready: s.ready, done: s.done, total: s.total, fault: s.fault }
+}
+/// Deletes what was downloaded. The dictation, just switched off, needs a moment to let go of it.
+#[tauri::command(async)]
+fn dictate_remove() -> Result<(), String> {
+    let mut r = Ok(());
+    for _ in 0..10 {
+        r = ultra_dictate::fetch::remove(&ultra_dictate::fetch::dir());
+        if r.is_ok() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(300));
+    }
+    r.map_err(|e| e.to_string())
+}
+
 /// Lets the user take a picture of the screen, as the shortcut does.
 #[tauri::command]
 fn shot_take() -> Result<(), String> {
@@ -269,7 +300,7 @@ fn wall_picture(path: String) -> Result<tauri::ipc::Response, String> {
 /// Texts that must be shipped with the program.
 #[tauri::command]
 fn licenses() -> String {
-    let ours = concat!(include_str!("../../optimize/THIRD-PARTY.md"), "\n## Lucide\n\nhttps://lucide.dev\n\n", include_str!("../../bar/assets/LUCIDE.txt"), "\n## MET Norway\n\nWeather data from MET Norway, CC BY 4.0, https://api.met.no\n\n## Inter\n\nhttps://github.com/rsms/inter\n\n", include_str!("../ui/font/LICENSE.txt"));
+    let ours = concat!(include_str!("../../optimize/THIRD-PARTY.md"), "\n", include_str!("../../dictate/THIRD-PARTY.md"), "\n## Lucide\n\nhttps://lucide.dev\n\n", include_str!("../../bar/assets/LUCIDE.txt"), "\n## MET Norway\n\nWeather data from MET Norway, CC BY 4.0, https://api.met.no\n\n## Inter\n\nhttps://github.com/rsms/inter\n\n", include_str!("../ui/font/LICENSE.txt"));
     format!("{ours}\n## WireGuardNT\n\nhttps://git.zx2c4.com/wireguard-nt/\n\n{}", ultra_vpn::LICENSE)
 }
 
@@ -371,7 +402,7 @@ fn run(context: tauri::Context) {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![state, set, set_running, finish_setup, open_setup, quit, set_autostart, hotkey_free, headset_report, open_data, open_files, system_read, system_set, system_open, empty_bin, visit, open_drop, reopen, open_widgets, shot_take, shot_slovak, shot_add_slovak, viewer_ask, rename_device, look, wall, wall_picture, licenses, optimize_state, optimize_set, optimize_basic, optimize_undo, optimize_remove_app, optimize_restore_app, optimize_index, optimize_rebuild_index, optimize_startup, optimize_set_startup, optimize_sleep, optimize_awake, optimize_onedrive, optimize_onedrive_back, optimize_onedrive_stop, account_sign_in, account_cancel, account_refresh, account_rename, account_remove, account_sign_out, lock_state, lock_programs, lock_add, lock_remove, lock_turn, lock_again, lock_hello, lock_pin])
+        .invoke_handler(tauri::generate_handler![state, set, set_running, finish_setup, open_setup, quit, set_autostart, hotkey_free, headset_report, open_data, open_files, system_read, system_set, system_open, empty_bin, visit, open_drop, reopen, open_widgets, open_dictate, dictate_state, dictate_remove, shot_take, shot_slovak, shot_add_slovak, viewer_ask, rename_device, look, wall, wall_picture, licenses, optimize_state, optimize_set, optimize_basic, optimize_undo, optimize_remove_app, optimize_restore_app, optimize_index, optimize_rebuild_index, optimize_startup, optimize_set_startup, optimize_sleep, optimize_awake, optimize_onedrive, optimize_onedrive_back, optimize_onedrive_stop, account_sign_in, account_cancel, account_refresh, account_rename, account_remove, account_sign_out, lock_state, lock_programs, lock_add, lock_remove, lock_turn, lock_again, lock_hello, lock_pin])
         .run(context)
         .expect("the window could not start");
 }

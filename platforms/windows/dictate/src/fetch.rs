@@ -77,6 +77,10 @@ pub fn all(d: &Path, get: impl Fn(&str, u64, &mut dyn FnMut(&[u8]) -> bool) -> R
             fs::remove_file(&part).map_err(disk)?;
             have = 0;
         }
+        // What is here from before counts from the beginning.
+        if !tell(before + have) {
+            return Ok(false);
+        }
         if have < f.size {
             let mut out = OpenOptions::new().create(true).append(true).open(&part).map_err(disk)?;
             let url = if f.url.starts_with("https:") { f.url.into() } else { format!("{MODEL}{}", f.url) };
@@ -175,6 +179,7 @@ fn unpack(z: &[u8], name: &str) -> Option<Vec<u8>> {
 #[cfg(windows)]
 pub fn get(url: &str, from: u64, sink: &mut dyn FnMut(&[u8]) -> bool) -> Result<(), String> {
     use windows::{core::*, Win32::Networking::WinHttp::*};
+    const AGAIN: u32 = 1;
     struct Handle(*mut core::ffi::c_void);
     impl Drop for Handle {
         fn drop(&mut self) {
@@ -182,18 +187,34 @@ pub fn get(url: &str, from: u64, sink: &mut dyn FnMut(&[u8]) -> bool) -> Result<
         }
     }
     let open = |h: *mut core::ffi::c_void| if h.is_null() { Err(Error::from_thread()) } else { Ok(Handle(h)) };
-    let (host, path) = url.strip_prefix("https://").and_then(|u| u.split_once('/')).ok_or("address")?;
-    let mut run = || -> Result<u32> {
+    let split = |u: &str| u.strip_prefix("https://").and_then(|u| u.split_once('/')).map(|(h, p)| (h.to_string(), format!("/{p}")));
+    let mut to = split(url).ok_or("address")?;
+    // Follows a redirection by itself, so that the range is asked for there too and never without encryption.
+    let mut run = |to: &mut (String, String)| -> Result<u32> {
         unsafe {
             let s = open(WinHttpOpen(w!("UltraAccessories/1"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, None, None, 0))?;
             WinHttpSetTimeouts(s.0, 15_000, 15_000, 30_000, 30_000)?;
-            let c = open(WinHttpConnect(s.0, &HSTRING::from(host), 443, 0))?;
-            let r = open(WinHttpOpenRequest(c.0, w!("GET"), &HSTRING::from(format!("/{path}")), None, None, std::ptr::null(), WINHTTP_FLAG_SECURE))?;
+            let c = open(WinHttpConnect(s.0, &HSTRING::from(&to.0), 443, 0))?;
+            let r = open(WinHttpOpenRequest(c.0, w!("GET"), &HSTRING::from(&to.1), None, None, std::ptr::null(), WINHTTP_FLAG_SECURE))?;
+            WinHttpSetOption(Some(r.0), WINHTTP_OPTION_REDIRECT_POLICY, Some(&WINHTTP_OPTION_REDIRECT_POLICY_NEVER.to_ne_bytes()))?;
             let range: Vec<u16> = if from > 0 { format!("Range: bytes={from}-").encode_utf16().collect() } else { vec![] };
             WinHttpSendRequest(r.0, (!range.is_empty()).then_some(&range[..]), None, 0, 0, 0)?;
             WinHttpReceiveResponse(r.0, std::ptr::null_mut())?;
             let (mut code, mut n) = (0u32, 4u32);
             WinHttpQueryHeaders(r.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, None, Some(&mut code as *mut _ as _), &mut n, std::ptr::null_mut())?;
+            if matches!(code, 301 | 302 | 303 | 307 | 308) {
+                let (mut b, mut n) = ([0u16; 8192], 16384u32);
+                WinHttpQueryHeaders(r.0, WINHTTP_QUERY_LOCATION, None, Some(b.as_mut_ptr() as _), &mut n, std::ptr::null_mut())?;
+                let l = String::from_utf16_lossy(&b[..n as usize / 2]);
+                let next = if l.starts_with('/') && !l.starts_with("//") { Some((to.0.clone(), l)) } else { split(&l) };
+                return Ok(match next {
+                    Some(t) => {
+                        *to = t;
+                        AGAIN
+                    }
+                    None => code,
+                });
+            }
             // 206 is the rest of a file that was asked for.
             if code != if from > 0 { 206 } else { 200 } {
                 return Ok(code);
@@ -208,11 +229,15 @@ pub fn get(url: &str, from: u64, sink: &mut dyn FnMut(&[u8]) -> bool) -> Result<
             }
         }
     };
-    match run() {
-        Ok(0) => Ok(()),
-        Ok(code) => Err(format!("answer {code}")),
-        Err(e) => Err(e.to_string()),
+    for _ in 0..6 {
+        match run(&mut to) {
+            Ok(0) => return Ok(()),
+            Ok(AGAIN) => {}
+            Ok(code) => return Err(format!("answer {code}")),
+            Err(e) => return Err(e.to_string()),
+        }
     }
+    Err("too many redirections".into())
 }
 
 #[cfg(test)]

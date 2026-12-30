@@ -16,6 +16,7 @@
 //!   and ends at once where it is switched off
 //! - `--shot`: takes a picture of the screen, `--shot --edit <path>` marks one up; ends with its windows
 //! - `--lock`: keeps chosen programs locked, and ends at once where none is; `--lock --ask …` asks one question
+//! - `--dictate`: typing by voice; ends at once where it is off,
 //! - `--widgets [--gallery]`: widgets on the desktop, and the window where they are added; ends at once where
 //!   they are switched off
 //! - `--settings`: settings window
@@ -84,6 +85,8 @@ fn main() {
         #[cfg(windows)]
         Some("--tasks") => ultra_tasks::main(&std::env::args().skip(2).collect::<Vec<_>>()),
         #[cfg(windows)]
+        Some("--dictate") => ultra_dictate::main(&std::env::args().skip(2).collect::<Vec<_>>()),
+        #[cfg(windows)]
         Some("--drop") => ultra_drop::main(&std::env::args().skip(2).collect::<Vec<_>>()),
         #[cfg(windows)]
         Some("--lock") => std::process::exit(ultra_lock::main(&std::env::args().skip(2).collect::<Vec<_>>())),
@@ -121,6 +124,7 @@ fn main() {
             let _ = start("--helpers");
             let _ = start("--drop --background");
             let _ = start("--widgets");
+            let _ = start("--dictate");
             if settings::on("island") {
                 island();
             } else if how != Some("--autostart") && !settings::on("bar") && !settings::on("dock") {

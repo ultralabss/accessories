@@ -17,6 +17,7 @@ libraries from the neighbouring folders. Each part runs as its own process of th
 | `--helpers` | small fixes of how Windows behaves; `--helpers --restore` gives back by hand what they changed, see `../helpers` |
 | `--shot [area, window, screen or text]` | takes a picture of the screen; `--shot --edit <path>` marks one up, `--pin <path>` keeps it over other windows, see `../shots` |
 | `--empty-bin` | asks, then empties the Recycle Bin of the user and shows the progress, see `../trash` |
+| `--dictate` | typing by voice; ends where it is off, see `../dictate` |
 | `--drop [files]` | sends files to devices nearby; `--drop --background` waits hidden for others and ends where it is off, see `../drop` |
 | `--lock` | keeps chosen programs locked, ends at once where none is; `--lock --ask confirm`, `pin` or `hello` asks one question for the settings, see `../lock` |
 | `--settings [page]` | the settings window, only while it is open; `page` is a page of `ui/app.js` or `ui/system.js` such as `sys_sound`, or an address of Windows such as `ms-settings:sound` |
@@ -159,6 +160,8 @@ message `UltraAccessories.SettingsChanged`; the others then reread the file.
 | `keys_fixed` | `0`, `1`: Alt + Shift and Ctrl + Shift do not change the layout |
 | `keys_clean` | `0`, `1`: layouts missing in Windows' list are removed |
 | `corner_tl`, `corner_tr`, `corner_bl`, `corner_br` | `none`, `desktop`, `windows`, `search`, `lock`, `off` (the screen) |
+| `dictate` | `0`, `1`: typing by voice. After setting `1` start `--dictate`, which downloads the model; `0` ends it |
+| `dictate_key` | `Win+Shift+D`, empty (none) or a shortcut as in `shelf_hotkey` |
 | `widgets` | `1`, `0`: widgets on the desktop. After setting `1` start `--widgets`; `0` ends it. Which there are is in `widgets.json` |
 | `settings_theme` | `auto`, `light`, `dark`: this window only |
 | `accent` | `windows` (the Windows accent color), `blue`, `purple`, `pink`, `red`, `orange`, `yellow`, `green`, `gray`: what is switched on in all parts |

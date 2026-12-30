@@ -59,6 +59,18 @@ const backend = (() => {
     open_drop() {},
     reopen: a => { const n = s.closed ?? 5; if (a.open) s.closed = 0; return n; },
     shot_take() {},
+    dictate_state: () => {
+      const d = s.dictate ??= { ready: false, done: 0, total: 688923705, fault: "" };
+      // `?fault=net` stops the download halfway.
+      if (s.values.dictate === "1" && !d.ready && !d.fault) {
+        d.done = Math.min(d.total, d.done + 35e6);
+        d.ready = d.done === d.total;
+        if (q.has("fault") && d.done > 3e8 && !d.tried) d.fault = q.get("fault");
+      }
+      return structuredClone(d);
+    },
+    open_dictate: () => { if (s.dictate?.fault) { s.dictate.tried = true; s.dictate.fault = ""; } },
+    dictate_remove: () => { s.dictate = null; },
     // `?letters` is a Windows that reads Slovak already.
     shot_slovak: () => !!s.letters || q.has("letters"),
     shot_add_slovak: () => { s.letters = true; return true; },

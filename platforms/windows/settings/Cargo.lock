@@ -3814,6 +3814,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "ultra-bar",
  "ultra-desktop",
+ "ultra-dictate",
  "ultra-drop",
  "ultra-files",
  "ultra-frames",
@@ -3855,6 +3856,18 @@ version = "0.1.0"
 dependencies = [
  "windows",
  "windows-registry",
+ "winresource",
+]
+
+[[package]]
+name = "ultra-dictate"
+version = "0.1.0"
+dependencies = [
+ "miniz_oxide 0.9.1",
+ "sha2 0.10.9",
+ "windows",
+ "windows-core",
+ "windows-numerics",
  "winresource",
 ]
 

@@ -365,6 +365,10 @@ impl App {
             let s = if heard == Heard::Dead { self.t("Mikrofón je stlmený", "The microphone is muted") } else { self.t("Nič nebolo počuť", "Nothing was heard") };
             return self.drop_with(s);
         }
+        // Pressed by mistake.
+        if x.len() < cut::RATE / 4 {
+            return self.drop_with("");
+        }
         if x.len() > r.sent {
             let _ = self.asks.send(Ask::Piece(r.n, x[r.sent..].to_vec()));
         }
