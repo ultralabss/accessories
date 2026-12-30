@@ -1,5 +1,5 @@
 //! The settings window. It is a process of its own and runs only while it is open.
-use crate::{config, lock::*, os};
+use crate::{account::*, config, lock::*, os};
 use std::{collections::BTreeMap, path::PathBuf};
 use tauri::{Emitter, Manager, WebviewWindow};
 
@@ -36,6 +36,8 @@ struct State {
     /// The name of this computer for devices nearby.
     device: Option<String>,
     account: Option<serde_json::Value>,
+    /// There is a server to sign in to.
+    account_ready: bool,
     /// Types of pictures and videos: `ext`, `video`, and `ours` if Windows opens them with us.
     viewer_types: Vec<serde_json::Value>,
 }
@@ -57,6 +59,7 @@ fn state() -> Result<State, String> {
         setup,
         device: os::device(),
         account: os::account(),
+        account_ready: ready(),
         viewer_types: os::viewer_types(),
     })
 }
@@ -352,7 +355,7 @@ fn run(context: tauri::Context) {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![state, set, set_running, finish_setup, open_setup, quit, set_autostart, hotkey_free, headset_report, open_data, open_files, system_read, system_set, system_open, empty_bin, visit, open_drop, reopen, open_widgets, viewer_ask, rename_device, look, wall, wall_picture, licenses, optimize_state, optimize_set, optimize_basic, optimize_undo, optimize_remove_app, optimize_restore_app, optimize_index, optimize_rebuild_index, optimize_startup, optimize_set_startup, optimize_sleep, optimize_awake, optimize_onedrive, optimize_onedrive_back, optimize_onedrive_stop, lock_state, lock_programs, lock_add, lock_remove, lock_turn, lock_again, lock_hello, lock_pin])
+        .invoke_handler(tauri::generate_handler![state, set, set_running, finish_setup, open_setup, quit, set_autostart, hotkey_free, headset_report, open_data, open_files, system_read, system_set, system_open, empty_bin, visit, open_drop, reopen, open_widgets, viewer_ask, rename_device, look, wall, wall_picture, licenses, optimize_state, optimize_set, optimize_basic, optimize_undo, optimize_remove_app, optimize_restore_app, optimize_index, optimize_rebuild_index, optimize_startup, optimize_set_startup, optimize_sleep, optimize_awake, optimize_onedrive, optimize_onedrive_back, optimize_onedrive_stop, account_sign_in, account_cancel, account_refresh, account_rename, account_remove, account_sign_out, lock_state, lock_programs, lock_add, lock_remove, lock_turn, lock_again, lock_hello, lock_pin])
         .run(context)
         .expect("the window could not start");
 }

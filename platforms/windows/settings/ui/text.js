@@ -14,8 +14,6 @@ const TEXT = {
   close: ["Zavrieť", "Close"],
   account: ["Účet", "Account"],
   signedOut: ["Neprihlásený", "Not signed in"],
-  signIn: ["Prihlásenie", "Sign in"],
-  signInSoon: ["Pripravujeme", "Coming soon"],
   general: ["Všeobecné", "General"],
   generalIntro: ["Spúšťanie a jazyk Ultra Accessories.", "Startup and language of Ultra Accessories."],
   look: ["Vzhľad", "Appearance"],

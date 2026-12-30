@@ -18,7 +18,24 @@ const backend = (() => {
   const paint = c => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect x="3" y="3" width="42" height="42" rx="11" fill="${c}"/><circle cx="24" cy="24" r="9" fill="#fff"/></svg>`)}`;
   const apps = [["Discord", "#5865f2", true], ["Spotify", "#1db954", true], ["1Password", "#0a6cff"], ["Fotky", "#e5679a"], ["Google Chrome", "#f2a600"], ["Obsidian", "#7c3aed"], ["Poznámkový blok", "#4aa8d8"], ["Signal", "#3a76f0"], ["WhatsApp", "#25d366"]].map(([name, c, open]) => ({ key: "exe:" + name, name, source: "", icon: paint(c), open: !!open }));
   const lock = { on: true, again: "one", hello: false, ready: true, pin: false, reset: null, apps: [] };
+  // `?account` shows the page as it is with a server.
+  s.account_ready = q.has("account");
+  let stop = () => {};
+  const people = () => [
+    { id: "b", name: "MacBook", kind: "mac", current: false, seen: Date.now() - 3 * 3600e3 },
+    { id: "a", name: "Sample PC", kind: "desktop", current: true, seen: Date.now() },
+    { id: "c", name: "Notebook", kind: "laptop", current: false, seen: Date.now() - 5 * 86400e3 },
+  ];
   const calls = {
+    account_sign_in: () => new Promise((yes, no) => {
+      const t = setTimeout(() => { s.account = { name: "Jana Vzorová", picture: null, devices: people() }; yes(); }, 1500);
+      stop = () => { clearTimeout(t); no("cancelled"); };
+    }),
+    account_cancel: () => stop(),
+    account_refresh() {},
+    account_rename: a => { s.account.devices.find(d => d.id === a.id).name = a.name; },
+    account_remove: a => { s.account.devices = s.account.devices.filter(d => d.id !== a.id); },
+    account_sign_out: () => { s.account = null; },
     lock_state: () => structuredClone(lock),
     lock_programs: () => structuredClone(apps),
     lock_add: a => { if (!lock.pin) lock.hello = true; lock.apps.push(apps.find(b => b.key === a.app.key)); return true; },

@@ -120,7 +120,7 @@ const pageIcon = p => el("span", { class: "ico", style: `--c:${PAGES[p].color}` 
 /** Label on the left, small pictures on the right. */
 const pictures = (id, key, options, ...how) => el("div", { class: "row top", "data-id": id }, el("div", { class: "l" }, el("span", {}, tr(id)), TEXT[id + "Note"] ? info(tr(id), tr(id + "Note")) : null), choice("tiles", "tile", tr(id), key, options, ...how));
 
-/** Nobody can sign in yet. Later the program sends `account` with a name and a picture. */
+/** The program sends `account` with a name and a picture once somebody is signed in. */
 const avatar = () => state.account?.picture
   ? el("img", { class: "avatar", src: state.account.picture, alt: "" })
   : el("span", { class: "avatar" }, svg(16, '<circle cx="8" cy="6.1" r="2.7"/><path d="M2.9 14.2a5.2 5.2 0 0 1 10.2 0z"/>'));
@@ -135,7 +135,8 @@ const PAGES = {
   account: {
     hidden: true,
     finds: [],
-    body: () => [card(el("div", { class: "intro", "data-id": "who" }, avatar(), accountText()), state.account ? null : row("signIn", tr("signIn"), null, el("span", { class: "v" }, tr("signInSoon"))))],
+    // In account.js.
+    body: () => [],
   },
   general: {
     color: "#8e8e93",

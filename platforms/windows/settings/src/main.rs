@@ -23,6 +23,7 @@
 #![windows_subsystem = "windows"]
 
 mod config;
+mod account;
 mod lock;
 #[cfg(windows)]
 #[path = "windows.rs"]
