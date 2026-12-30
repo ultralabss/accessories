@@ -5,6 +5,30 @@
 const mascot = mood => span(`mascot m-${mood}`, nova(mood));
 
 let at = 0, device = null, autostart = null, busy = false;
+/** Signing in happens in the browser; meanwhile it can be called off or left behind. Without a server there is nothing to press. */
+let signing = false;
+async function signIn() {
+  if (signing) return;
+  signing = true;
+  render();
+  try {
+    // Signing in makes this computer a device, so its name comes first.
+    if (device?.trim()) await backend.call("rename_device", { name: device.trim() });
+    await backend.call("account_sign_in");
+  } catch (e) {
+    if (e !== "cancelled") toast(tr(["offline", "denied", "time", "full"].includes(e) ? "s_sign_" + e : "s_sign_failed"));
+  }
+  signing = false;
+  last = "";
+  await reload().catch(e => toast(String(e)));
+}
+const signOff = () => signing && backend.call("account_cancel").catch(() => {});
+function accountCard() {
+  const who = state.account, ready = state.account_ready;
+  const does = who ? span("v", tr("s_signed")) : !ready ? span("v", tr("s_soon")) : el("button", { class: "btn", "data-id": "sign", onclick: signing ? signOff : signIn }, tr(signing ? "s_signStop" : "s_sign"));
+  return card(named("account", el("div", { class: "row acc" }, el("span", { class: "avatar" }, svg(16, '<circle cx="8" cy="6.1" r="2.7"/><path d="M2.9 14.2a5.2 5.2 0 0 1 10.2 0z"/>')), el("div", { class: "l" }, who?.name ?? tr("s_account"), el("small", {}, state.device ?? "")), does)),
+    who ? null : el("div", { class: "row note", "data-id": "accountNote" }, tr(signing ? "s_signWait" : ready ? "s_signText" : "s_accountText")));
+}
 const flags = (...keys) => keys.map(([key, id, note]) => flag(key, id, note));
 const big = (id, key, options, ...how) => el("div", { class: "row big", "data-id": id }, el("div", { class: "l" }, tr(id)), choice("tiles", "tile", tr(id), key, options, ...how));
 const either = (id, key, options, note) => row(id, tr(id), note && tr(note), segments(key, tr(id), options));
@@ -89,7 +113,7 @@ const STEPS = [
   ] },
   { id: "updates", mood: "wait", body: () => [
     lead("updates", "s_wantUpdates", el("div", { class: "row note", "data-id": "wantNote" }, tr("s_wantNote"))),
-    card(named("account", el("div", { class: "row acc" }, el("span", { class: "avatar" }, svg(16, '<circle cx="8" cy="6.1" r="2.7"/><path d="M2.9 14.2a5.2 5.2 0 0 1 10.2 0z"/>')), el("div", { class: "l" }, state.account?.name ?? tr("s_account"), el("small", {}, (state.device ?? ""))), state.account ? null : span("v", tr("s_soon")))), state.account ? null : el("div", { class: "row note", "data-id": "accountNote" }, tr("s_accountText"))),
+    accountCard(),
   ] },
   { id: "done", mood: "cheer", body: () => [
     el("div", { class: "chips", "data-id": "chips" }, ...[[state.running, "s_island"], [val("bar") === "1", "s_bar"], [val("dock") === "1", "s_dock"], [val("search") === "1", "s_search"], [val("win_mac") === "1", "win_mac"], [val("files") === "1", "files"], [val("drop") === "1", "drop"], [val("desktop") === "1", "s_icons"]].filter(c => c[0]).map(([, k], n) => el("span", { style: `--n:${n}` }, svg(10, '<path d="m2 5.4 2 2 4-4.6"/>'), tr(k)))),
@@ -168,6 +192,7 @@ function turn(old, view) {
 
 async function go(n) {
   if (busy || n < 0 || n >= STEPS.length || n === at) return;
+  signOff();
   way = n > at ? 1 : -1;
   at = n;
   beat = 0;
