@@ -36,6 +36,9 @@ An uninstaller must call `defaults::leave(true)`.
   extensions from the Microsoft Store; the page then says so and offers them. We ship no codecs
 - AVI, WMV and MPG are not ours, they stay with the program that has them
 
+"Edit" and "Copy text" in the menu start `../shots` (`--shot --edit`, `--shot --read`), which writes a new file beside any
+picture that is not one of our screenshots. SVG and GIF have neither.
+
 Turning a JPEG is saved without loss, by its orientation tag. Files go to the bin only; where a drive has none the page asks
 first. The place in a video is kept in `viewer.json` beside `island.cfg`. The order of files is that of the file manager.
 

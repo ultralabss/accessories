@@ -73,6 +73,11 @@ const tests = {
     await p.locator(".wrong .gbtn").last().click(); await p.locator(".menu button", { hasText: "Skicár" }).click(); assert.equal((await calls(p, "open_with"))[0].name, "Skicár");
     await p.keyboard.press("PageUp"); await on(p, "hevc.webm"); await p.locator(".wrong", { hasText: "HEVC" }).waitFor();
   },
+  async "edits and reads the text of still pictures only"(p) {
+    await on(p, "foto.jpg"); await p.keyboard.press("e"); await p.locator("#more").click(); await p.locator(".menu button", { hasText: "text z obrázka" }).click();
+    assert.equal((await calls(p, "edit")).length, 1); assert.equal((await calls(p, "read")).length, 1);
+    await p.keyboard.press("PageDown"); await p.waitForFunction(() => shot && !/foto/.test(shot.i.n)); await p.keyboard.press("e"); assert.equal((await calls(p, "edit")).length, 1);
+  },
   async "picture into the clipboard"(p) {
     await on(p, "foto.jpg"); await p.keyboard.press("Control+c"); await p.locator("#toast.on", { hasText: "schránke" }).waitFor();
     assert.equal(await p.evaluate(async () => { const b = await createImageBitmap(await (await navigator.clipboard.read())[0].getType("image/png")); return b.width; }), 1200);
@@ -98,6 +103,7 @@ const tests = {
   },
 };
 const START = {
+  "edits and reads the text of still pictures only": "files=foto.jpg,hory.svg",
   "sorted as in the file manager": "by=size&down", "turning fits again and only a JPEG can keep it": "files=foto.jpg,hory.svg", "picture into the clipboard": "files=foto.jpg",
   "asks where there is no bin, and the last one leaves an empty window": "files=hory.svg&nobin", "what cannot be shown says what is missing": "files=hevc.webm,IMG_2041.heic&at=IMG_2041.heic", "video plays, seeks, and remembers its place": "files=film.webm,hory.svg&subs",
 };

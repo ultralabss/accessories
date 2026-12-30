@@ -34,7 +34,7 @@ const backend = (() => {
     turn: a => { if (!/\.jpe?g$/.test(a.path)) throw "turn"; }, undo: () => { const i = bin.pop(); if (i) items.push(i); return !!i; },
     trash: a => { const i = items.findIndex(x => x.p === a.path); bin.push(...items.splice(i, 1)); }, has_bin: () => !q.has("nobin"),
     apps: () => ["Fotky", "Skicár", "Figma"],
-    wallpaper() {}, copy_file() {}, reveal() {}, send() {}, open_with() {}, print() {}, store() {}, fit() {},
+    wallpaper() {}, copy_file() {}, reveal() {}, send() {}, edit() {}, read() {}, open_with() {}, print() {}, store() {}, fit() {},
   };
   return {
     log: [],
