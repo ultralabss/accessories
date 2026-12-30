@@ -144,7 +144,9 @@ impl Config {
             tasks: on("tasks"),
             badges: on("dock_badges"),
             // Like in Windows itself, windows go up to the edge there unless told otherwise.
-            top: get("block_top").map_or(get("dock_look") != Some("full"), |v| v != "0"),
+            // The bar in the top right corner would lie on their tabs and buttons, so there the row is
+            // always free. The setting itself stays as it is and counts again elsewhere.
+            top: on("bar") && !matches!(get("bar_place"), Some("island")) && !(dock && get("bar_place") == Some("dock")) || get("block_top").map_or(get("dock_look") != Some("full"), |v| v != "0"),
         }
     }
 }
@@ -210,8 +212,11 @@ mod tests {
 
     #[test]
     fn top_edge_and_badges() {
-        let top = |s| Config::parse(s).top;
-        assert_eq!([top(""), top("dock_look=full"), top("dock_look=full\nblock_top=1"), top("block_top=0")], [true, false, true, false]);
+        let top = |s: &str| Config::parse(s).top;
+        let dock = |s: &str| top(&format!("bar_place=dock\n{s}"));
+        assert_eq!([dock(""), dock("dock_look=full"), dock("dock_look=full\nblock_top=1"), dock("block_top=0")], [true, false, true, false]);
+        // At the top right the row is free whatever is set, elsewhere what was set counts again.
+        assert_eq!(["bar_place=corner", "", "bar_place=island", "bar=0", "bar_place=dock\ndock=0"].map(|p| top(&format!("{p}\nblock_top=0"))), [true, true, false, false, true]);
         assert!(Config::parse("").badges && !Config::parse("dock_badges=0").badges);
     }
 

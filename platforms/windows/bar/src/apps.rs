@@ -18,9 +18,9 @@ use windows::{
     Win32::{
         Foundation::*,
         Graphics::{Dwm::*, Gdi::*, Imaging::*},
-        Storage::Packaging::Appx::GetApplicationUserModelId,
+        Storage::{FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL}, Packaging::Appx::GetApplicationUserModelId},
         System::{Com::{StructuredStorage::PropVariantToStringAlloc, *}, Registry::*, Threading::*},
-        UI::{Input::KeyboardAndMouse::IsWindowEnabled, Shell::{PropertiesSystem::*, *}, WindowsAndMessaging::*},
+        UI::{Controls::{IImageList, ILD_TRANSPARENT}, Input::KeyboardAndMouse::IsWindowEnabled, Shell::{PropertiesSystem::*, *}, WindowsAndMessaging::*},
     },
 };
 
@@ -590,7 +590,42 @@ fn picture(what: &str) -> Result<Pixels> {
         return Ok((w, h, px));
     }
     let r = image(path, SIIGBF_RESIZETOFIT, pictured(path));
-    if pictured(path) { r } else { r.map(trim) }
+    let r = if pictured(path) { r } else { r.map(trim) };
+    // One that is locked, half gone or kept elsewhere still has the icon of its kind.
+    r.or_else(|e| kind_icon(path).map_err(|_| e))
+}
+/// The icon Windows has for files that end like this one; the file itself is not opened.
+fn kind_icon(path: &str) -> Result<Pixels> {
+    let what = if std::path::Path::new(path).is_dir() { FILE_ATTRIBUTE_DIRECTORY } else { FILE_ATTRIBUTE_NORMAL };
+    let mut i = SHFILEINFOW::default();
+    unsafe {
+        if SHGetFileInfoW(&HSTRING::from(path), what, Some(&mut i), size_of::<SHFILEINFOW>() as u32, SHGFI_SYSICONINDEX | SHGFI_USEFILEATTRIBUTES) == 0 {
+            return Err(E_FAIL.into());
+        }
+        let find = |size: u32| -> Result<Pixels> {
+            let list: IImageList = SHGetImageList(size as i32)?;
+            from_icon(list.GetIcon(i.iIcon, ILD_TRANSPARENT.0)?)
+        };
+        find(SHIL_JUMBO).or_else(|_| find(SHIL_EXTRALARGE))
+    }
+}
+/// Its pixels; the icon is destroyed.
+fn from_icon(icon: HICON) -> Result<Pixels> {
+    unsafe {
+        let read = || -> Result<Pixels> {
+            let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+            let to = wic.CreateFormatConverter()?;
+            to.Initialize(&wic.CreateBitmapFromHICON(icon)?, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)?;
+            let (mut w, mut h) = (0, 0);
+            to.GetSize(&mut w, &mut h)?;
+            let mut px = vec![0; (w * h * 4) as usize];
+            to.CopyPixels(std::ptr::null(), w * 4, &mut px)?;
+            Ok((w, h, px))
+        };
+        let r = read();
+        let _ = DestroyIcon(icon);
+        r.map(trim)
+    }
 }
 pub(crate) fn icon(what: &str) -> Result<Pixels> {
     // The shortcut's target draws the icon without the little arrow.
@@ -615,19 +650,7 @@ fn bin(which: &str) -> Result<Pixels> {
         if !matches!(PrivateExtractIconsW(&path, index, 256, 256, Some(&mut found), None, 0), 1..=9) || found[0].is_invalid() {
             return Err(E_FAIL.into());
         }
-        let read = || -> Result<Pixels> {
-            let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
-            let to = wic.CreateFormatConverter()?;
-            to.Initialize(&wic.CreateBitmapFromHICON(found[0])?, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)?;
-            let (mut w, mut h) = (0, 0);
-            to.GetSize(&mut w, &mut h)?;
-            let mut px = vec![0; (w * h * 4) as usize];
-            to.CopyPixels(std::ptr::null(), w * 4, &mut px)?;
-            Ok((w, h, px))
-        };
-        let r = read();
-        let _ = DestroyIcon(found[0]);
-        r.map(trim)
+        from_icon(found[0])
     }
 }
 
@@ -754,6 +777,16 @@ mod tests {
         stand_in(&mut list, false);
         merge(&mut list, open());
         assert_eq!(look(&list), [w("explorer.exe", 3), ("c.lnk".into(), vec![]), w("own:tasks", 1), w("own:files", 2)]);
+    }
+
+    #[test]
+    fn a_missing_file_has_the_icon_of_its_kind() {
+        // As the thread that loads them.
+        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        for n in [r"C:\nowhere\a.zip", r"C:\nowhere\b.pdf", r"C:\nowhere\c", r"C:\windows"] {
+            let (w, h, px) = picture(&format!("file:{n}")).unwrap();
+            assert!(w >= 16 && h >= 16 && px.chunks(4).any(|p| p[3] > 200), "{n} {w}x{h}");
+        }
     }
 
     #[test]

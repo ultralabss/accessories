@@ -317,8 +317,9 @@ pub fn run(dir: &str) -> Result<()> {
             let (sw, sh, g) = (w as f32 / S, h as f32 / S, *glass as u8 as f32);
             let upright = *edge != Edge::Bottom;
             let long = if upright { sh } else { sw };
-            let (depth, size) = (174.0, 48.0f32);
-            let mut t = size + PAD * 2.0;
+            // As small as it gets at the left, where the bar is the wider one.
+            let (depth, size) = (174.0, if *edge == Edge::Left { 28.0f32 } else { 48.0 });
+            let mut t = size + pad(size, upright && *beside) * 2.0;
             let form = match (beside, upright) {
                 (false, _) => bar::Form::Line,
                 (_, false) => bar::Form::Row(t),
@@ -347,7 +348,7 @@ pub fn run(dir: &str) -> Result<()> {
             }
             let len = arrange(&mut cells, size, true);
             let mid = long / 2.0 - if *beside { (bl + GAP) / 2.0 } else { 0.0 };
-            let stand = Stand { edge: *edge, mid, depth, size, gap: if full { 0.0 } else { GAP }, full: full.then_some(long) };
+            let stand = Stand { edge: *edge, mid, depth, size, gap: if full { 0.0 } else { GAP }, pad: pad(size, upright && *beside), full: full.then_some(long) };
             let (mid, stand) = if full { (long / 2.0, Stand { mid: long / 2.0, ..stand }) } else { (mid, stand) };
             cells[4].mag = Spring::at(*z);
             let lens = lens(&cells, size, len);
