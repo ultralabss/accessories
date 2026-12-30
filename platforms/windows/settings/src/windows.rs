@@ -96,7 +96,7 @@ pub fn close_settings() {
 }
 /// The bar, the desktop and the frames put back what they changed before they end.
 pub fn close_parts() {
-    for class in [w!("UltraBarInput"), w!("UltraDesktopInput"), w!("UltraFrameInput"), w!("UltraSearch"), w!("UltraDrop")] {
+    for class in [w!("UltraBarInput"), w!("UltraDesktopInput"), w!("UltraFrameInput"), w!("UltraSearch"), w!("UltraDrop"), w!("UltraLock")] {
         if let Ok(h) = unsafe { FindWindowW(class, None) } {
             let _ = unsafe { PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)) };
         }

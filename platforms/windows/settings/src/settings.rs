@@ -1,5 +1,5 @@
 //! The settings window. It is a process of its own and runs only while it is open.
-use crate::{config, os};
+use crate::{config, lock::*, os};
 use std::{collections::BTreeMap, path::PathBuf};
 use tauri::{Manager, WebviewWindow};
 
@@ -195,7 +195,7 @@ pub fn main() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![state, set, set_running, set_autostart, hotkey_free, headset_report, open_data, open_files, open_drop, rename_device, look, licenses, optimize_state, optimize_set, optimize_basic, optimize_undo, optimize_remove_app, optimize_restore_app, optimize_index, optimize_rebuild_index, optimize_startup, optimize_set_startup])
+        .invoke_handler(tauri::generate_handler![state, set, set_running, set_autostart, hotkey_free, headset_report, open_data, open_files, open_drop, rename_device, look, licenses, optimize_state, optimize_set, optimize_basic, optimize_undo, optimize_remove_app, optimize_restore_app, optimize_index, optimize_rebuild_index, optimize_startup, optimize_set_startup, lock_state, lock_programs, lock_add, lock_remove, lock_turn, lock_again, lock_hello, lock_pin])
         .run(tauri::generate_context!())
         .expect("the settings window could not start");
 }

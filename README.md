@@ -10,5 +10,6 @@ Small, fast tools that improve the desktop. One repository for all platforms.
 | `platforms/windows/bar` | Ultra Bar, a dock and a top bar in place of the taskbar (Rust, prototype) |
 | `platforms/windows/frames` | Ultra Frames, rounded corners and Mac-like buttons for all windows (Rust, prototype) |
 | `platforms/windows/desktop` | Ultra Desktop, free positions and sorting of the desktop icons (Rust, prototype) |
+| `platforms/windows/lock` | Ultra Lock, chosen apps open only after Windows Hello or a PIN (Rust, prototype) |
 | `platforms/linux` | not started |
 | `platforms/mac` | not started |

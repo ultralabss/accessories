@@ -14,6 +14,7 @@ libraries from the neighbouring folders. Each part runs as its own process of th
 | `--files [where]` | the file manager, only while a window of it is open, see `../files` |
 | `--empty-bin` | asks, then empties the Recycle Bin of the user and shows the progress, see `../trash` |
 | `--drop [files]` | sends files to devices nearby; `--drop --background` waits hidden for others and ends where it is off, see `../drop` |
+| `--lock` | keeps chosen programs locked, ends at once where none is; `--lock --ask confirm`, `pin` or `hello` asks one question for the settings, see `../lock` |
 | `--settings` | the settings window, only while it is open |
 | `--optimize …` | started by the settings window with administrator rights for one change, see `../optimize` |
 

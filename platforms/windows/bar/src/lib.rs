@@ -1997,7 +1997,7 @@ impl App {
         if !self.cfg.preview || self.full() || peek::hands_off(&a.id.exe) {
             return;
         }
-        let list: Vec<isize> = a.windows.iter().take(4).copied().filter(|h| block::frame(HWND(*h as _)) != self.screen.m).collect();
+        let list: Vec<isize> = a.windows.iter().take(4).copied().filter(|h| !peek::locked(*h) && block::frame(HWND(*h as _)) != self.screen.m).collect();
         if !list.is_empty() {
             let _ = self.peek_tx.send((list, (pop::THUMB * self.screen.s).round() as i32));
         }
@@ -2009,6 +2009,12 @@ impl App {
         let Some(i) = self.over_index() else { return };
         let Kind::App(n) = self.cells[i].kind else { return };
         let a = &self.apps.list[n];
+        // Neither a picture nor a title of a locked program.
+        if a.windows.iter().any(|h| peek::locked(*h)) {
+            let (at, dir) = self.tip_at(i);
+            self.tip.open_at(Content::Label(self.name(i)), &self.d, at, dir, true);
+            return self.capture_mask();
+        }
         let list = a.windows.iter().take(4).map(|h| {
             let r = block::frame(HWND(*h as _));
             let minimized = unsafe { IsIconic(HWND(*h as _)) }.as_bool();

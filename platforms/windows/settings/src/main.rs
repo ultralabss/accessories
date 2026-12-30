@@ -11,10 +11,12 @@
 //! - `--empty-bin`: asks and empties the Recycle Bin, then ends
 //! - `--drop [files]`: sends files to devices nearby; `--drop --background` waits hidden for others,
 //!   and ends at once where it is switched off
+//! - `--lock`: keeps chosen programs locked, and ends at once where none is; `--lock --ask …` asks one question
 //! - `--settings`: settings window
 #![windows_subsystem = "windows"]
 
 mod config;
+mod lock;
 #[cfg(windows)]
 #[path = "windows.rs"]
 mod os;
@@ -64,6 +66,8 @@ fn main() {
         #[cfg(windows)]
         Some("--drop") => ultra_drop::main(&std::env::args().skip(2).collect::<Vec<_>>()),
         #[cfg(windows)]
+        Some("--lock") => std::process::exit(ultra_lock::main(&std::env::args().skip(2).collect::<Vec<_>>())),
+        #[cfg(windows)]
         Some("--island") => island(),
         #[cfg(windows)]
         _ => {
@@ -81,6 +85,8 @@ fn main() {
             }
             // Before the bar takes its strip and Windows moves icons out of it.
             ultra_desktop::remember();
+            // First, so that locked programs that start with Windows are not open for long.
+            let _ = start("--lock");
             let _ = start("--desktop");
             let _ = start("--bar");
             let _ = start("--frames");

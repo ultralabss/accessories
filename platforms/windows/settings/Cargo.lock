@@ -3733,6 +3733,7 @@ dependencies = [
  "ultra-files",
  "ultra-frames",
  "ultra-island",
+ "ultra-lock",
  "ultra-optimize",
  "ultra-search",
  "ultra-trash",
@@ -3811,6 +3812,19 @@ dependencies = [
 name = "ultra-island"
 version = "0.9.5"
 dependencies = [
+ "windows",
+ "windows-core",
+ "windows-future",
+ "windows-numerics",
+ "winresource",
+]
+
+[[package]]
+name = "ultra-lock"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
  "windows",
  "windows-core",
  "windows-future",
