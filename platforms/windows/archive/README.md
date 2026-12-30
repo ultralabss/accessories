@@ -27,8 +27,8 @@ Any part finds the others beside it; one that is missing is named. Ours are cut 
 
 ## Licences
 
-All in Rust, no C. `rars` (RAR, MIT or Apache-2.0) is written from descriptions, not from the code of UnRAR; it is only used for reading.
-`sevenz-rust2` and `lzma-rust2` are Apache-2.0, `zip`, `tar`, `bzip2`, `flate2` MIT or Apache-2.0, `zstd` BSD-3-Clause.
+All in Rust, no C. `rars` (RAR, Apache-2.0) is written from descriptions, not from the code of UnRAR; it is only used for reading.
+`sevenz-rust2` and `lzma-rust2` are Apache-2.0, `zip` MIT, `tar`, `bzip2`, `flate2` MIT or Apache-2.0, `zstd` BSD-3-Clause.
 
 ## Tests
 
