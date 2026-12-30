@@ -13,9 +13,12 @@ libraries from the neighbouring folders. Each part runs as its own process of th
 | `--desktop` | positions and order of the desktop icons; `--desktop --restore` puts back the layout of Windows by hand |
 | `--frames` | corners and buttons of other programs' windows; `--frames --restore` resets them by hand |
 | `--files [where]` | the file manager, only while a window of it is open, see `../files` |
+| `--view <path>` | a picture or video, only while a window of it is open, see `../viewer` |
 | `--helpers` | small fixes of how Windows behaves; `--helpers --restore` gives back by hand what they changed, see `../helpers` |
+| `--shot [area, window, screen or text]` | takes a picture of the screen; `--shot --edit <path>` marks one up, `--pin <path>` keeps it over other windows, see `../shots` |
 | `--empty-bin` | asks, then empties the Recycle Bin of the user and shows the progress, see `../trash` |
 | `--drop [files]` | sends files to devices nearby; `--drop --background` waits hidden for others and ends where it is off, see `../drop` |
+| `--lock` | keeps chosen programs locked, ends at once where none is; `--lock --ask confirm`, `pin` or `hello` asks one question for the settings, see `../lock` |
 | `--settings [page]` | the settings window, only while it is open; `page` is a page of `ui/app.js` or `ui/system.js` such as `sys_sound`, or an address of Windows such as `ms-settings:sound` |
 | `--setup` | the first setup, see below |
 | `--autostart` | everything, as Windows starts it at sign-in |
@@ -51,6 +54,13 @@ with Windows and starts everything. A new part that is on by default belongs int
 windows need into `ui/kit.js`.
 
 Updates and the account need a server that does not exist yet: the setup only stores `updates` and shows the state.
+
+## Nova, the mascot
+
+`nova(mood, head)` in `ui/nova.js` returns her as an inline SVG: moods `hello`, `wait`, `cheer`, `shy`, `lost`; `head` for the
+head and paws alone. The drawing is the object `NOVA`, one entry per part; a new drawing keeps those names and the size
+1536 x 1536, and `ui/nova.css` moves the parts around the pivots set there. She is in the setup, at the end of About, under
+an empty search and, through `visits`, at free places on the edges of the window.
 
 ## Windows 10
 
@@ -113,6 +123,12 @@ message `UltraAccessories.SettingsChanged`; the others then reread the file.
 | `search` | `1`, `0`: the search box |
 | `files` | `1`, `0`: the dock, bar and search open folders in our file manager (`--files <folder>`), or in Explorer |
 | `tasks` | `1`, `0`: the dock opens our Task Manager (`--tasks`), or the one of Windows |
+| `viewer` | `1`, `0`: pictures and videos open in our viewer (`--view <path>`) from the file manager, dock, search and island. Whoever changes it calls `ultra_viewer::defaults::enter` or `leave(false)`, as `set` does |
+| `shot` | `1`, `0`: our screenshots by the shortcut and the tile, or the tool of Windows |
+| `shot_hotkey` | `Win+Shift+A`, empty (none) or a shortcut as in `shelf_hotkey` |
+| `shot_print` | `0`, `1`: Print Screen starts it too; the helpers take it from Windows and give it back |
+| `shot_save` | `1`, `0`: into the folder Screenshots, or only the clipboard and a day in our own folder |
+| `shot_after` | `island`, `editor`, `none`: where the finished picture shows up |
 | `search_look` | `mac`, `windows` |
 | `dock_look` | `floating`, `full`: full width at the edge |
 | `dock_badges` | `1`, `0`: what is new in a program, on its icon in the dock |
@@ -133,6 +149,7 @@ message `UltraAccessories.SettingsChanged`; the others then reread the file.
 | `desktop` | `1`, `0`: our desktop icons and `Sort By` in the menu of the desktop |
 | `desktop_sort` | empty (as Windows has them), `none`, `grid`, `name`, `kind`, `opened`, `added`, `modified`, `created`, `size`, `tags`, `az`, `za` |
 | `drop` | absent (never used, off), `1`, `0`: devices nearby see this computer and can ask to send files. After setting `1` start `--drop --background`; `0` ends it |
+| `reopen` | `1`, `0`: what was open is noted and offered after the next sign-in |
 | `win_return` | `1`, `0`: windows go back to their places when the same monitors are there again |
 | `focus_keep` | `0`, `1`: no other window takes the keyboard while the user types |
 | `sound_keep`, `mic_keep` | `0`, `1`: sound and the microphone stay on their device when another one is connected |
@@ -146,6 +163,7 @@ message `UltraAccessories.SettingsChanged`; the others then reread the file.
 | `accent` | `windows` (the Windows accent color), `blue`, `purple`, `pink`, `red`, `orange`, `yellow`, `green`, `gray`: what is switched on in all parts |
 | `island` | `1`, `0`: Dynamic Island starts with the others |
 | `updates` | `1`, `0`: the user wants updates. Nothing reads it yet |
+| `mascot` | `1`, `0`: Nova peeks into the settings window now and then |
 | `setup` | the step the first setup has reached, `done` when it is finished; see below |
 
 The island is found by its window class `UltraIslandInput`; `WM_CLOSE` quits it.

@@ -1,4 +1,4 @@
-# Ultra Drop for Windows
+# uDrop for Windows
 
 Sends files to devices on the same network and receives theirs, like AirDrop, under our own name. In the single exe it
 is `UltraAccessories.exe --drop [files or folders…]`; `--drop --background` waits hidden for others and ends at once
@@ -96,7 +96,11 @@ Signing in is not here yet, as there is no server for it. It has to offer, for a
    `{"name","picture","devices":[{"id","name","kind"}]}`
 4. renaming and removing a device
 
-The private key never leaves the computer, so the same keys can later encrypt what the user owns.
+Adding a device that is there already (the same `id`, after signing in again) updates it and does not count twice.
+Removing one also ends its sign-in. `name` has up to 40 characters; an unknown `kind` is stored as it came.
+
+The private key never leaves the computer. It only signs: to encrypt what the user owns, each device later gets a second
+key for that, signed by this one, so the server cannot put in a key of its own.
 
 ## Build and checks
 

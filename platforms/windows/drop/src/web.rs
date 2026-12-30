@@ -234,7 +234,7 @@ impl Web {
             return "ask";
         }
         let waits = c.values().any(|c| !self.engine.stage(c.job).over());
-        let Some(total) = total.filter(|_| !waits && c.len() < 500 && !a.files.is_empty() && a.files.len() <= 5000 && self.engine.may_ask(ip)) else { return "refused" };
+        let Some(total) = total.filter(|_| !waits && c.len() < 500 && !a.files.is_empty() && a.files.len() <= 5000 && self.engine.may_ask(&[ip.to_string()])) else { return "refused" };
         let (peer, kind) = who(agent);
         let first = names::clean(&a.files[0].0).pop().unwrap_or_default();
         let job = self.engine.begin(Job { id: 0, incoming: true, peer: peer.into(), kind, own: false, first, count: a.files.len(), total, done: 0, stage: Stage::Ask, places: vec![] });
@@ -243,7 +243,7 @@ impl Web {
         drop(c);
         // Remembers a no, and ends a question nobody answers.
         let e = self.engine.clone();
-        std::thread::spawn(move || e.decided(job, ip, || true));
+        std::thread::spawn(move || e.decided(job, &[ip.to_string()], || true));
         "ask"
     }
     fn put(&self, p: Piece, b: &[u8]) -> &'static str {

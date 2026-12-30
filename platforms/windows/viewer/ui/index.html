@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Ultra View</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="viewer.css">
+</head>
+<body>
+<svg id="lenses" width="0" height="0" aria-hidden="true"><defs></defs></svg>
+<div id="light" aria-hidden="true"></div>
+<main id="view" tabindex="-1"></main>
+<header id="top">
+  <div id="lights">
+    <button id="redlight" type="button"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="m3.6 3.6 4.8 4.8M8.4 3.6 3.6 8.4"/></svg></button>
+    <button id="yellowlight" type="button"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 6h6"/></svg></button>
+    <button id="greenlight" type="button"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M4 6.8V8h1.2M8 5.2V4H6.8"/></svg></button>
+  </div>
+  <div id="title"><strong></strong><small></small></div>
+  <div id="tools">
+    <button id="infos" class="glass" type="button"></button>
+    <button id="more" class="glass" type="button"></button>
+  </div>
+</header>
+<button id="before" class="glass side" type="button"></button>
+<button id="next" class="glass side" type="button"></button>
+<aside id="info" class="glass" inert></aside>
+<div id="low">
+  <div id="bar" class="glass" role="toolbar"></div>
+  <div id="strip" role="listbox"></div>
+</div>
+<div id="hint" class="glass" aria-hidden="true"></div>
+<div id="work"></div>
+<div id="toast" role="status"></div>
+<script src="words.js"></script>
+<script src="icons.js"></script>
+<script src="bridge.js"></script>
+<script src="glass.js"></script>
+<script src="picture.js"></script>
+<script src="video.js"></script>
+<script src="viewer.js"></script>
+</body>
+</html>

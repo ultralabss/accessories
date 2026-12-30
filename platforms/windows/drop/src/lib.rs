@@ -1,4 +1,4 @@
-//! Ultra Drop: sends files to devices on the same network that run our app, and with a page
+//! uDrop: sends files to devices on the same network that run our app, and with a page
 //! for phones without it. See README.md.
 
 pub mod account;

@@ -191,6 +191,9 @@ pub fn drag_out(hwnd: HWND, files: &[PathBuf]) -> Result<bool> {
 }
 
 pub fn open(p: &Path) {
+    if crate::viewer::view(&p.to_string_lossy()) {
+        return;
+    }
     unsafe { ShellExecuteW(None, w!("open"), &wide(p), None, None, SW_SHOWNORMAL) };
 }
 

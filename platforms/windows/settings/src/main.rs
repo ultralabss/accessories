@@ -9,10 +9,13 @@
 //! - `--search`: search box for the Windows key
 //! - `--switch`: Alt+Tab with one icon for each program
 //! - `--files [place or folder]`, `--files --select <path>`: file manager, only while a window of it is open
+//! - `--view <path>`: a picture or video, only while a window of it is open
 //! - `--helpers`: small fixes of how Windows behaves
 //! - `--empty-bin`: asks and empties the Recycle Bin, then ends
 //! - `--drop [files]`: sends files to devices nearby; `--drop --background` waits hidden for others,
 //!   and ends at once where it is switched off
+//! - `--shot`: takes a picture of the screen, `--shot --edit <path>` marks one up; ends with its windows
+//! - `--lock`: keeps chosen programs locked, and ends at once where none is; `--lock --ask …` asks one question
 //! - `--widgets [--gallery]`: widgets on the desktop, and the window where they are added; ends at once where
 //!   they are switched off
 //! - `--settings`: settings window
@@ -21,6 +24,7 @@
 #![windows_subsystem = "windows"]
 
 mod config;
+mod lock;
 #[cfg(windows)]
 #[path = "windows.rs"]
 mod os;
@@ -71,11 +75,17 @@ fn main() {
         #[cfg(windows)]
         Some("--files") => ultra_files::main(tauri::generate_context!("../files/tauri.conf.json"), &std::env::args().skip(2).collect::<Vec<_>>()),
         #[cfg(windows)]
+        Some("--view") => ultra_viewer::main(|| os::webview().then(|| tauri::generate_context!("../viewer/tauri.conf.json")), &std::env::args().skip(2).collect::<Vec<_>>()),
+        #[cfg(windows)]
+        Some("--shot") => ultra_shots::main(|| os::webview().then(|| tauri::generate_context!("../shots/tauri.conf.json")), &std::env::args().skip(2).collect::<Vec<_>>()),
+        #[cfg(windows)]
         Some("--empty-bin") => ultra_trash::main(&std::env::args().skip(2).collect::<Vec<_>>()),
         #[cfg(windows)]
         Some("--tasks") => ultra_tasks::main(&std::env::args().skip(2).collect::<Vec<_>>()),
         #[cfg(windows)]
         Some("--drop") => ultra_drop::main(&std::env::args().skip(2).collect::<Vec<_>>()),
+        #[cfg(windows)]
+        Some("--lock") => std::process::exit(ultra_lock::main(&std::env::args().skip(2).collect::<Vec<_>>())),
         #[cfg(windows)]
         Some("--widgets") => ultra_widgets::main(&["--widgets"], &std::env::args().skip(2).collect::<Vec<_>>()),
         #[cfg(windows)]
@@ -96,8 +106,12 @@ fn main() {
                     }
                 });
             }
+            // Windows learns where this version is, for pictures and videos the user has given to us.
+            std::thread::spawn(|| os::viewer(ultra_viewer::on()));
             // Before the bar takes its strip and Windows moves icons out of it.
             ultra_desktop::remember();
+            // First, so that locked programs that start with Windows are not open for long.
+            let _ = start("--lock");
             let _ = start("--desktop");
             let _ = start("--bar");
             let _ = start("--frames");

@@ -388,14 +388,15 @@ impl Switch {
     fn lay(&mut self) {
         let Some(e) = self.list.get(self.pick.app) else { return };
         let ats = view::row(&e.windows.iter().map(|h| ratio(*h)).collect::<Vec<_>>());
-        self.cards = e.windows.iter().zip(ats).map(|(h, at)| Card { at, title: apps::title(*h), icon: e.icon.clone(), key: *h }).collect();
+        self.cards = e.windows.iter().zip(ats).map(|(h, at)| Card { at, title: if peek::locked(*h) { e.name.clone() } else { apps::title(*h) }, icon: e.icon.clone(), key: *h }).collect();
         for h in &e.windows {
-            if self.peeks.get(*h).is_none() {
+            // A picture from before the app lock closed the window goes too.
+            if self.peeks.get(*h).is_none_or(|p| p.sharp.is_some() && peek::locked(*h)) {
                 self.peeks.put(*h, None, view::stand_in(self.pics.get(&e.icon)));
             }
         }
         if !peek::hands_off(&e.id.exe) {
-            let _ = self.peek.send((e.windows.clone(), (view::PICTURE * self.surf.s * 1.5) as i32));
+            let _ = self.peek.send((e.windows.iter().copied().filter(|h| !peek::locked(*h)).collect(), (view::PICTURE * self.surf.s * 1.5) as i32));
         }
         self.of = self.pick.app;
     }

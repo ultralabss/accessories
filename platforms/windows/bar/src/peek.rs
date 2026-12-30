@@ -159,6 +159,10 @@ fn take(h: HWND, high: i32) -> Option<Pixels> {
     }
 }
 
+/// The app lock keeps this window closed (`../lock`), so nothing of it is shown.
+pub fn locked(h: isize) -> bool {
+    !unsafe { GetPropW(HWND(h as _), windows::core::w!("UltraLocked")) }.is_invalid()
+}
 /// Programs whose windows are never asked for a picture.
 pub fn hands_off(exe: &str) -> bool {
     let e = exe.to_lowercase();

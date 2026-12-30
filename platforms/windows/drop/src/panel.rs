@@ -984,7 +984,7 @@ fn make() -> Result<App> {
     unsafe {
         let hi: HINSTANCE = GetModuleHandleW(None)?.into();
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: hi, hCursor: LoadCursorW(None, IDC_ARROW)?, lpszClassName: CLASS, ..Default::default() });
-        let hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP, CLASS, w!("Ultra Drop"), WS_POPUP, 0, 0, 10, 10, None, None, Some(hi), None)?;
+        let hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP, CLASS, w!("uDrop"), WS_POPUP, 0, 0, 10, 10, None, None, Some(hi), None)?;
         DragAcceptFiles(hwnd, true);
         if let Some(c) = accent_color() {
             draw::set_accent(c);
