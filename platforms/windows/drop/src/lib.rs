@@ -70,3 +70,6 @@ mod words;
 pub use panel::main;
 #[cfg(windows)]
 pub(crate) use system::{data_dir, log};
+#[cfg(not(windows))]
+#[allow(dead_code)]
+pub(crate) fn log(_: &str) {}

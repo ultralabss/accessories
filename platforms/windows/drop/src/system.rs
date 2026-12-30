@@ -52,6 +52,15 @@ pub fn settings() -> Settings {
     };
     Settings { sk, glass: get("style") != Some("solid"), on: get("drop").map(|v| v == "1"), files: get("files") != Some("0") }
 }
+/// The server for accounts, if one is set.
+pub fn issuer() -> Option<String> {
+    config::parse(&config::read(&dir().join("island.cfg")).unwrap_or_default()).get("account_issuer").filter(|v| !v.is_empty()).cloned()
+}
+/// Shows an address in the user's browser.
+pub fn browse(url: &str) -> bool {
+    let r = unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(url), None, None, SW_SHOWNORMAL) };
+    r.0 as usize > 32
+}
 /// The message of all parts that the settings are not what they were.
 pub fn changed() -> u32 {
     static ID: std::sync::OnceLock<u32> = std::sync::OnceLock::new();

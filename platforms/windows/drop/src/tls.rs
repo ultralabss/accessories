@@ -35,18 +35,24 @@ pub fn random<const N: usize>() -> [u8; N] {
     b
 }
 
+/// With `url` as addresses need it, without `=` at the end.
+pub fn base64(b: &[u8], url: bool) -> String {
+    let signs: &[u8; 64] = if url { b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_" } else { b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/" };
+    let mut s = String::with_capacity(b.len().div_ceil(3) * 4);
+    for t in b.chunks(3) {
+        let v = t.iter().fold(0u32, |v, b| v << 8 | *b as u32) << (8 * (3 - t.len()));
+        s.extend((0..=t.len()).map(|k| signs[(v >> (18 - 6 * k)) as usize & 63] as char));
+        if !url {
+            s.extend(std::iter::repeat_n('=', 3 - t.len()));
+        }
+    }
+    s
+}
 /// A certificate as text.
 fn pem(cert: &[u8]) -> String {
-    const SIGNS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut s = String::from("-----BEGIN CERTIFICATE-----");
-    for (n, t) in cert.chunks(3).enumerate() {
-        if n % 16 == 0 {
-            s.push('\n');
-        }
-        let v = t.iter().fold(0u32, |v, b| v << 8 | *b as u32) << (8 * (3 - t.len()));
-        s.extend((0..4).map(|k| if k > t.len() { '=' } else { SIGNS[(v >> (18 - 6 * k)) as usize & 63] as char }));
-    }
-    s + "\n-----END CERTIFICATE-----\n"
+    let b = base64(cert, false);
+    let lines: Vec<&str> = (0..b.len()).step_by(64).map(|n| &b[n..b.len().min(n + 64)]).collect();
+    format!("-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n", lines.join("\n"))
 }
 
 pub struct Me {
@@ -76,7 +82,6 @@ impl Me {
         me.server().map(|_| me)
     }
     /// Signs a server's challenge.
-    #[cfg_attr(not(windows), allow(dead_code))]
     pub fn prove(&self, challenge: &str) -> Result<Proof, String> {
         let rng = ring::rand::SystemRandom::new();
         let key = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, self.key.secret_der(), &rng).map_err(|e| e.to_string())?;

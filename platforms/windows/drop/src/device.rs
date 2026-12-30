@@ -63,11 +63,6 @@ pub fn rename(name: &str) -> Result<Device, String> {
     crate::system::tell();
     Ok(d)
 }
-/// Signs what a server asks, to add this device to an account.
-#[cfg(windows)]
-pub fn prove(challenge: &str) -> Result<Proof, String> {
-    open(&crate::data_dir())?.1.prove(challenge)
-}
 
 fn fresh() -> Device {
     #[cfg(windows)]
@@ -89,7 +84,11 @@ fn save(dir: &Path, d: &Device) -> Result<(), String> {
 }
 /// Several of our processes may come at the same time; the first one makes the device.
 fn alone(dir: &Path) -> Result<fs::File, String> {
-    let f = fs::create_dir_all(dir).and_then(|_| fs::OpenOptions::new().create(true).truncate(false).write(true).open(dir.join("device.lock"))).map_err(|e| e.to_string())?;
+    lock(dir, "device.lock")
+}
+/// Held until the file is let go.
+pub(crate) fn lock(dir: &Path, name: &str) -> Result<fs::File, String> {
+    let f = fs::create_dir_all(dir).and_then(|_| fs::OpenOptions::new().create(true).truncate(false).write(true).open(dir.join(name))).map_err(|e| e.to_string())?;
     f.lock().map_err(|e| e.to_string())?;
     Ok(f)
 }
@@ -138,7 +137,7 @@ pub fn rename_in(dir: &Path, name: &str) -> Result<Device, String> {
 
 /// Locks to this Windows account, or unlocks.
 #[cfg(windows)]
-fn tied(b: &[u8], lock: bool) -> Result<Vec<u8>, String> {
+pub(crate) fn tied(b: &[u8], lock: bool) -> Result<Vec<u8>, String> {
     use windows::Win32::{Foundation::*, Security::Cryptography::*};
     let from = CRYPT_INTEGER_BLOB { cbData: b.len() as u32, pbData: b.as_ptr() as *mut u8 };
     let mut to = CRYPT_INTEGER_BLOB::default();
@@ -151,7 +150,7 @@ fn tied(b: &[u8], lock: bool) -> Result<Vec<u8>, String> {
 }
 /// Elsewhere this program is only tested.
 #[cfg(not(windows))]
-fn tied(b: &[u8], _: bool) -> Result<Vec<u8>, String> {
+pub(crate) fn tied(b: &[u8], _: bool) -> Result<Vec<u8>, String> {
     Ok(b.to_vec())
 }
 
