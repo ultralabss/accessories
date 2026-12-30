@@ -39,6 +39,7 @@ Kto funkciu dokončí alebo zmení, upraví tu jej riadok. Číslo verzie dopĺ�
 | --- | --- | --- | --- | --- | --- |
 | Tlačidlá ako na Macu (Mac-style buttons) | Zaoblené okná s červeným, žltým a zeleným tlačidlom. | Okná | v6 | nie | vľavo len v časti okien |
 | Liquid Glass v oknách Windowsu (Glass in Windows' own apps) | Prieskumník, Nastavenia a Kalkulačka v skle. | Okná | v22 | nie | |
+| Prepínanie appiek (App switcher) | Alt + Tab ukáže jednu ikonku na appku, naposledy použitú ako prvú, a šípkou dole aj náhľady jej okien. | Prepínanie appiek | pripravuje sa | nie | v hrách ostáva pôvodný Alt + Tab z Windowsu |
 | Voľné ikony na ploche (Free desktop icons) | Ikony dáš kamkoľvek alebo ich necháš samé zoradiť. | Dock a lišta › Ikony na ploche | v12 | nie | |
 
 ## Hľadanie a súbory
@@ -89,6 +90,5 @@ Kto funkciu dokončí alebo zmení, upraví tu jej riadok. Číslo verzie dopĺ�
 | --- | --- |
 | Hlasitosť a výstup zvlášť pre každú appku | ovládacie centrum, stránka zvuku |
 | Nenechať počítač zaspať | dlaždica v ovládacom centre |
-| Alt+Tab ako na Macu | Alt + Tab |
 | Zámok appiek cez Windows Hello | nastavenia |
 | Widgety | vlastné vlákno projektu |
