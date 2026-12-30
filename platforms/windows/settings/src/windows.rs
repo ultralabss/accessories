@@ -105,10 +105,25 @@ pub fn make_device(name: Option<&str>) -> Result<(), String> {
 
 /// The bar, the desktop, the frames and the helpers put back what they changed before they end.
 pub fn close_parts() {
-    for class in [w!("UltraBarInput"), w!("UltraDesktopInput"), w!("UltraFrameInput"), w!("UltraSearch"), w!("UltraHelpers"), w!("UltraDrop")] {
+    for class in [w!("UltraBarInput"), w!("UltraDesktopInput"), w!("UltraFrameInput"), w!("UltraSearch"), w!("UltraSwitch"), w!("UltraHelpers"), w!("UltraDrop"), w!("UltraWidgets")] {
         if let Ok(h) = unsafe { FindWindowW(class, None) } {
             let _ = unsafe { PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)) };
         }
+    }
+}
+
+/// Asks the helpers how much from before the restart is not open; `open` makes them open it.
+pub fn reopen(open: bool) -> usize {
+    unsafe {
+        let Ok(h) = FindWindowW(w!("UltraHelpers"), None) else { return 0 };
+        let mut n = 0;
+        if open {
+            let mut pid = 0;
+            GetWindowThreadProcessId(h, Some(&mut pid));
+            let _ = AllowSetForegroundWindow(pid);
+        }
+        SendMessageTimeoutW(h, RegisterWindowMessageW(w!("UltraAccessories.Reopen")), WPARAM(open as usize), LPARAM(0), SMTO_ABORTIFHUNG, 500, Some(&mut n));
+        n
     }
 }
 

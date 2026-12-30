@@ -28,6 +28,10 @@ pub fn add(command: &str, now: Option<Sort>, check: &str) -> Result<()> {
     }
     Ok(())
 }
+/// The entry of the widgets, which take it away themselves unless they were ended the hard way.
+pub fn remove_widgets() {
+    let _ = CURRENT_USER.remove_tree(r"Software\Classes\DesktopBackground\Shell\UltraAccessories.Widgets");
+}
 pub fn remove() {
     let _ = CURRENT_USER.remove_tree(KEY);
 }

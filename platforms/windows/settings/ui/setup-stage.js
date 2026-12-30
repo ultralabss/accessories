@@ -26,6 +26,8 @@ const LINE = {
   gauge: '<path d="M2.6 11.4a5.8 5.8 0 1 1 10.8 0M8 9.6l2.6-3.2"/>',
   shield: '<path d="M8 2 3.4 3.8v3.6c0 3 1.9 5.3 4.6 6.6 2.7-1.3 4.6-3.6 4.6-6.6V3.8zM6.2 8l1.3 1.3L10 6.8"/>',
   calendar: '<rect x="2.4" y="3.2" width="11.2" height="10.4" rx="2.2"/><path d="M2.4 6.6h11.2M5.4 2v2M10.6 2v2"/>',
+  clock: '<circle cx="8" cy="8" r="5.6"/><path d="M8 4.8V8l2.2 1.4"/>',
+  screen: '<rect x="2" y="3" width="12" height="8" rx="1.8"/><path d="M5.8 13.4h4.4"/>',
   apps: '<rect x="2.6" y="2.6" width="4.4" height="4.4" rx="1.3"/><rect x="9" y="2.6" width="4.4" height="4.4" rx="1.3"/><rect x="2.6" y="9" width="4.4" height="4.4" rx="1.3"/><rect x="9" y="9" width="4.4" height="4.4" rx="1.3"/>',
 };
 const line = (name, cls) => { const s = svg(16, LINE[name]); s.setAttribute("class", "ln " + (cls ?? "")); return s; };

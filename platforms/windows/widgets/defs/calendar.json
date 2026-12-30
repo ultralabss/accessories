@@ -1,0 +1,139 @@
+{
+  "format": 1,
+  "id": "calendar",
+  "name": {"en": "Calendar", "sk": "Kalendár"},
+  "note": {"en": "The month, with booked days", "sk": "Mesiac s obsadenými dňami"},
+  "icon": "calendar",
+  "click": "clock",
+  "sizes": {
+    "small": {
+      "column": [
+        {
+          "row": [{"text": "{item.name}", "size": 8.5, "weight": 600, "color": "secondary", "align": "center", "grow": 1}],
+          "each": "calendar.names",
+          "height": 15
+        },
+        {
+          "column": [
+            {
+              "row": [
+                {
+                  "stack": [
+                    {"fill": "accent", "round": 50, "width": 18, "height": 18, "space": true, "when": "item.today"},
+                    {"text": "{item.day}", "size": 10, "weight": 600, "color": "{item.tone}", "align": "center"}
+                  ],
+                  "align": "center",
+                  "valign": "center",
+                  "grow": 1
+                }
+              ],
+              "each": "item.days",
+              "grow": 1
+            }
+          ],
+          "each": "calendar.weeks",
+          "grow": 1
+        }
+      ],
+      "gap": 2,
+      "grow": 1
+    },
+    "medium": {
+      "row": [
+        {
+          "column": [
+            {"text": "{clock.now|date:dddd}", "size": 13, "weight": 700, "color": "red"},
+            {"text": "{clock.now|date:d}", "size": 50, "weight": 300, "height": 54},
+            {"space": true},
+            {"text": "{calendar.events.0.title}", "size": 12.5, "weight": 600, "when": "calendar.events"},
+            {"text": "{calendar.events.0.when}", "size": 11, "weight": 500, "color": "secondary", "when": "calendar.events"}
+          ],
+          "grow": 1
+        },
+        {
+          "column": [
+            {
+              "row": [{"text": "{item.name}", "size": 8.5, "weight": 600, "color": "secondary", "align": "center", "grow": 1}],
+              "each": "calendar.names",
+              "height": 15
+            },
+            {
+              "column": [
+                {
+                  "row": [
+                    {
+                      "stack": [
+                        {"fill": "accent", "round": 50, "width": 18, "height": 18, "space": true, "when": "item.today"},
+                        {"text": "{item.day}", "size": 10, "weight": 600, "color": "{item.tone}", "align": "center"}
+                      ],
+                      "align": "center",
+                      "valign": "center",
+                      "grow": 1
+                    }
+                  ],
+                  "each": "item.days",
+                  "grow": 1
+                }
+              ],
+              "each": "calendar.weeks",
+              "grow": 1
+            }
+          ],
+          "gap": 2,
+          "width": 150
+        }
+      ],
+      "gap": 14
+    },
+    "large": {
+      "column": [
+        {
+          "row": [
+            {"text": "{clock.now|date:LLLL}", "size": 13, "weight": 700, "color": "red"},
+            {"space": true},
+            {"text": "{clock.now|date:yyyy}", "size": 13, "weight": 600, "color": "secondary"}
+          ]
+        },
+        {
+          "column": [
+            {
+              "row": [{"text": "{item.name}", "size": 11.5, "weight": 600, "color": "secondary", "align": "center", "grow": 1}],
+              "each": "calendar.names",
+              "height": 18
+            },
+            {
+              "column": [
+                {
+                  "row": [
+                    {
+                      "stack": [
+                        {"fill": "accent", "round": 50, "width": 28, "height": 28, "space": true, "when": "item.today"},
+                        {"text": "{item.day}", "size": 13, "weight": 600, "color": "{item.tone}", "align": "center"},
+                        {
+                          "column": [{"fill": "{item.tone}", "round": 2, "width": 4, "height": 4, "space": true}],
+                          "when": "item.busy",
+                          "valign": "bottom",
+                          "align": "center"
+                        }
+                      ],
+                      "align": "center",
+                      "valign": "center",
+                      "grow": 1
+                    }
+                  ],
+                  "each": "item.days",
+                  "grow": 1
+                }
+              ],
+              "each": "calendar.weeks",
+              "grow": 1
+            }
+          ],
+          "gap": 2,
+          "grow": 1
+        }
+      ],
+      "gap": 8
+    }
+  }
+}

@@ -144,6 +144,12 @@ fn rename_device(name: String) -> Result<(), String> {
     os::rename_device(&name)
 }
 
+/// How many things from before the restart can be opened again; `open` also opens them.
+#[tauri::command]
+fn reopen(open: bool) -> usize {
+    os::reopen(open)
+}
+
 /// Sends files to devices nearby; hidden, it only waits for theirs.
 #[tauri::command]
 fn open_drop(hidden: bool) -> Result<(), String> {
@@ -151,6 +157,17 @@ fn open_drop(hidden: bool) -> Result<(), String> {
     c.arg("--drop");
     if hidden {
         c.arg("--background");
+    }
+    c.spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// The widgets on the desktop, or the window where they are added.
+#[tauri::command]
+fn open_widgets(gallery: bool) -> Result<(), String> {
+    let mut c = std::process::Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
+    c.arg("--widgets");
+    if gallery {
+        c.arg("--gallery");
     }
     c.spawn().map(|_| ()).map_err(|e| e.to_string())
 }
@@ -277,7 +294,7 @@ fn run(context: tauri::Context) {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![state, set, set_running, finish_setup, open_setup, quit, set_autostart, hotkey_free, headset_report, open_data, open_files, open_drop, rename_device, look, licenses, optimize_state, optimize_set, optimize_basic, optimize_undo, optimize_remove_app, optimize_restore_app, optimize_index, optimize_rebuild_index, optimize_startup, optimize_set_startup, optimize_sleep, optimize_awake, optimize_onedrive, optimize_onedrive_back, optimize_onedrive_stop])
+        .invoke_handler(tauri::generate_handler![state, set, set_running, finish_setup, open_setup, quit, set_autostart, hotkey_free, headset_report, open_data, open_files, open_drop, reopen, open_widgets, rename_device, look, licenses, optimize_state, optimize_set, optimize_basic, optimize_undo, optimize_remove_app, optimize_restore_app, optimize_index, optimize_rebuild_index, optimize_startup, optimize_set_startup, optimize_sleep, optimize_awake, optimize_onedrive, optimize_onedrive_back, optimize_onedrive_stop])
         .run(context)
         .expect("the window could not start");
 }

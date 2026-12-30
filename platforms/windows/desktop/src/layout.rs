@@ -109,6 +109,8 @@ pub struct Rect {
 pub struct Grid {
     pub places: Vec<Point>,
     cell: Point,
+    /// From the corner of a cell to the position of its icon.
+    inner: Point,
 }
 impl Grid {
     pub fn new(areas: &[Rect], cell: Point, icon: i32) -> Grid {
@@ -122,7 +124,34 @@ impl Grid {
                 places.extend((0..rows.max(0)).map(|r| (a.left + c * cell.0 + dx, a.top + r * cell.1 + dy)));
             }
         }
-        Grid { places, cell }
+        Grid { places, cell, inner: (dx, dy) }
+    }
+    fn hit(&self, p: Point, a: &Rect) -> bool {
+        let (x, y) = (p.0 - self.inner.0, p.1 - self.inner.1);
+        x < a.right && x + self.cell.0 > a.left && y < a.bottom && y + self.cell.1 > a.top
+    }
+    /// Without the places that something else on the desktop covers.
+    pub fn without(mut self, taken: &[Rect]) -> Grid {
+        let free: Vec<_> = self.places.iter().copied().filter(|p| !taken.iter().any(|a| self.hit(*p, a))).collect();
+        // Covered icons are still better than none.
+        if !free.is_empty() {
+            self.places = free;
+        }
+        self
+    }
+    /// New places for the icons that something covers; the others stay.
+    pub fn uncover(&self, now: &Layout, taken: &[Rect]) -> Layout {
+        let (under, rest): (Vec<_>, Vec<_>) = now.iter().partition(|(_, p)| taken.iter().any(|a| self.hit(**p, a)));
+        let mut full: Vec<Point> = rest.into_iter().map(|(_, p)| *p).collect();
+        let mut out = Layout::new();
+        for (id, p) in under {
+            let free = self.places.iter().copied().filter(|q| !full.iter().any(|o| self.close(*o, *q)));
+            if let Some(q) = free.min_by_key(|q| distance(*p, *q)) {
+                full.push(q);
+                out.insert(id.clone(), q);
+            }
+        }
+        out
     }
     fn nearest(&self, p: Point, taken: &HashSet<Point>) -> Option<Point> {
         self.places.iter().copied().filter(|q| !taken.contains(q)).min_by_key(|q| distance(p, *q))
@@ -243,6 +272,19 @@ mod tests {
         assert!(l["a"] != l["b"] && l["a"] != l["c"]);
         let crowd: Layout = (0..9).map(|i| (i.to_string(), (0, 0))).collect();
         assert_eq!(grid().snap(&crowd).values().collect::<HashSet<_>>().len(), 9);
+    }
+    #[test]
+    fn gives_way_to_widgets() {
+        let area = [Rect { left: 60, top: 40, right: 190, bottom: 240 }];
+        let g = grid().without(&area);
+        // What is left: the last row of the main monitor and the other one.
+        assert_eq!(g.places, [(21, 242), (111, 242), (-79, 2), (-79, 102), (-79, 202)]);
+        let now = at(&[("a", (111, 42)), ("b", (111, 242)), ("c", (21, 142)), ("d", (-60, 50))]);
+        let l = g.uncover(&now, &area);
+        assert_eq!(l, at(&[("a", (-79, 102)), ("c", (21, 242))]));
+        // With widgets everywhere the icons keep their places.
+        let all = [Rect { left: -500, top: -500, right: 900, bottom: 900 }];
+        assert_eq!(grid().without(&all).places.len(), 9);
     }
     #[test]
     fn comes_back() {

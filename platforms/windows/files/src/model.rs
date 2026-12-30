@@ -200,6 +200,101 @@ pub fn entry_of(name: &str, exe: &str, all: &[Entry]) -> Option<usize> {
     one(&icon).or_else(|| one(&|e| inside(exe, &e.dir)))
 }
 
+/// What is remembered of a program before it is removed, to find what it leaves behind.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct Trace {
+    pub name: String,
+    pub publisher: String,
+    pub dir: String,
+    pub exe: String,
+}
+/// Words that many programs or Windows itself use for their folders.
+const COMMON: [&str; 46] = [
+    "app", "apps", "application", "bin", "cache", "client", "common", "commonfiles", "config", "data", "desktop", "driver", "drivers", "game", "games", "google", "helper", "host", "install", "installer", "intel", "java", "launcher", "local", "main", "microsoft", "nvidia", "amd", "packages", "programs", "program", "python", "roaming", "runtime", "server", "service", "setup",
+    "start", "system", "temp", "tools", "uninstall", "unins000", "update", "updater", "windows",
+];
+/// Names a folder of the program may have.
+pub fn trace_names(t: &Trace) -> Vec<String> {
+    let stem = t.exe.rsplit('\\').next().unwrap_or("").rsplit_once('.').map_or("", |p| p.0);
+    let mut l = vec![short(&t.name), plain(&t.name), plain(stem)];
+    l.retain(|n| n.chars().count() >= 3 && !COMMON.contains(&n.as_str()));
+    l.sort();
+    l.dedup();
+    l
+}
+/// Whether a folder called `folder` belongs to the program alone. `others` are the names of all that is still installed.
+pub fn is_trace(folder: &str, names: &[String], others: &[String]) -> bool {
+    let f = plain(folder);
+    let core = f.strip_suffix("updater").unwrap_or(&f);
+    (names.contains(&f) || names.iter().any(|n| n == core)) && !others.iter().any(|o| *o == f || o == core)
+}
+/// The publisher's folder may hold those of its programs.
+pub fn is_publisher(folder: &str, publisher: &str) -> bool {
+    let end = ["inc", "llc", "ltd", "gmbh", "sro", "bv", "ab", "corp", "corporation", "software", "limited", "technologies"];
+    let p = publisher.to_lowercase().replace('.', "");
+    let words: Vec<_> = p.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty() && !end.contains(w)).collect();
+    let (f, p) = (plain(folder), words.concat());
+    p.len() >= 2 && (f == p || f == plain(publisher))
+}
+
+/// A program winget has a newer version of.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Update {
+    pub name: String,
+    pub id: String,
+    pub version: String,
+    pub new: String,
+}
+pub fn good_id(id: &str) -> bool {
+    id.contains('.') && !id.starts_with('-') && id.chars().all(|c| c.is_ascii_alphanumeric() || "._+-".contains(c))
+}
+/// Reads the tables `winget upgrade` prints. Their heads are in the language of Windows, so only the order of the columns
+/// counts: name, id, version, available. A second table lists what winget updates only when named; it is left out.
+pub fn updates(s: &str) -> Vec<Update> {
+    let l: Vec<&str> = s.lines().map(|l| l.rsplit('\r').next().unwrap_or("")).collect();
+    let Some(line) = l.iter().position(|l| l.len() > 9 && l.chars().all(|c| c == '-')) else { return vec![] };
+    let Some(head) = line.checked_sub(1).map(|h| l[h].chars().collect::<Vec<_>>()) else { return vec![] };
+    let at: Vec<usize> = (0..head.len()).filter(|i| head[*i] != ' ' && (*i == 0 || head[i - 1] == ' ')).collect();
+    if at.len() < 4 {
+        return vec![];
+    }
+    l[line + 1..]
+        .iter()
+        // Below the table is a line with the number of updates.
+        .take_while(|r| r.chars().count() > at[3])
+        .filter_map(|r| {
+            let mut cols = [const { String::new() }; 5];
+            let mut x = 0;
+            for c in r.chars() {
+                let k = at.iter().rposition(|a| *a <= x).unwrap_or(0).min(4);
+                cols[k].push(c);
+                // Wide characters take two places in the table.
+                x += if matches!(c as u32, 0x1100..=0x115f | 0x2e80..=0xa4cf | 0xac00..=0xd7a3 | 0xf900..=0xfaff | 0xfe30..=0xfe6f | 0xff00..=0xff60 | 0x1f300..=0x1faff) { 2 } else { 1 };
+            }
+            let [name, id, version, new, _] = cols.map(|c| c.trim().to_string());
+            let cut = id.strip_suffix('…').is_some_and(|i| i.len() > 5);
+            ((good_id(&id) || cut) && !name.is_empty() && new.starts_with(|c: char| c.is_ascii_alphanumeric())).then_some(Update { name, id, version, new })
+        })
+        .collect()
+}
+/// Ids in the file of `winget export`.
+pub fn exported(s: &str) -> Vec<String> {
+    let v: serde_json::Value = serde_json::from_str(s.trim_start_matches('\u{feff}')).unwrap_or_default();
+    v["Sources"].as_array().into_iter().flatten().flat_map(|s| s["Packages"].as_array().into_iter().flatten()).filter_map(|p| p["PackageIdentifier"].as_str().map(String::from)).collect()
+}
+/// Completes an id that was cut. False when it stays unknown.
+pub fn whole_id(id: &mut String, all: &[String]) -> bool {
+    let Some(head) = id.strip_suffix('…') else { return true };
+    let mut l = all.iter().filter(|a| a.starts_with(head) && good_id(a));
+    match (l.next(), l.next()) {
+        (Some(a), None) => {
+            *id = a.clone();
+            true
+        }
+        _ => false,
+    }
+}
+
 /// A file that something happened to lately.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Recent {
@@ -294,6 +389,31 @@ mod tests {
         assert_eq!(entry_of("Other", r"C:\Program Files\Other\x.exe", &l), None);
         assert_eq!(entry_of("Twin", "", &l), None);
         assert_eq!(entry_of("", "", &l), None);
+    }
+
+    #[test]
+    fn only_folders_of_the_program_are_left_over() {
+        let t = |name: &str, publisher: &str, exe: &str| Trace { name: name.into(), publisher: publisher.into(), exe: exe.into(), dir: String::new() };
+        let n = trace_names(&t("Razer Synapse 4.0 (x64)", "Razer Inc.", r"C:\x\RazerAppEngine.exe"));
+        assert!(is_trace("Razer Synapse", &n, &[]) && is_trace("razerappengine", &n, &[]) && is_trace("razer-synapse-updater", &n, &[]));
+        assert!(!is_trace("Razer", &n, &[]) && !is_trace("Microsoft", &n, &[]) && !is_trace("Synapse", &n, &[]));
+        // Another program that is still there uses the same folder.
+        assert!(!is_trace("Razer Synapse", &n, &["razersynapse".into()]));
+        // Names that say nothing match nothing.
+        assert!(trace_names(&t("Launcher", "", r"C:\a\update.exe")).is_empty());
+        assert!(trace_names(&t("Go", "", "")).is_empty());
+        assert!(is_publisher("Razer", "Razer Inc.") && is_publisher("Telegram FZ-LLC", "Telegram FZ-LLC") && !is_publisher("Other", "Razer Inc.") && !is_publisher("", ""));
+    }
+
+    #[test]
+    fn the_table_of_updates() {
+        let t = "\r   - \r   \\ \rNázov              Id                 Verzia  Dostupné  Zdroj\n--------------------------------------------------------------\nSpotify            Spotify.Spotify    1.2.3   1.2.4     winget\n音楽 Player        Foo.Player         2       3         winget\nCut                Very.Long.Identif… 1.0     1.1       winget\n<bad>              a & del.x          1       2         winget\n3 upgrades available.\n\nThe following packages have an upgrade available, but require explicit targeting:\nName    Id       Version Available\n----------------------------------\nDiscord Discord.Discord 1 2\n";
+        let mut u = updates(t);
+        assert_eq!(u.iter().map(|u| [&u.name[..], &u.id, &u.version, &u.new]).collect::<Vec<_>>(), [["Spotify", "Spotify.Spotify", "1.2.3", "1.2.4"], ["音楽 Player", "Foo.Player", "2", "3"], ["Cut", "Very.Long.Identif…", "1.0", "1.1"]]);
+        let ids = exported(r#"{"Sources":[{"Packages":[{"PackageIdentifier":"Very.Long.Identifier"},{"PackageIdentifier":"A.B"}]}]}"#);
+        assert!(whole_id(&mut u[2].id, &ids) && u[2].id == "Very.Long.Identifier");
+        assert!(!whole_id(&mut "Nope.Nothing…".into(), &ids));
+        assert!(updates("No installed package found.").is_empty() && updates("----------").is_empty() && !good_id("--id.x"));
     }
 
     #[test]

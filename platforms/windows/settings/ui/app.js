@@ -190,7 +190,7 @@ const PAGES = {
     finds: ["taskbar", "block_top", "block"],
     body: () => [
       card(screen()),
-      card(link("desk_dock"), link("desk_bar"), link("desk_icons")),
+      card(link("desk_dock"), link("desk_bar"), link("desk_icons"), link("widgets")),
       head("windowsBar"),
       // The taskbar always stays when there is no dock.
       card(val("dock") === "1" ? row("taskbar", tr("taskbar"), null, toggle(tr("taskbar"), val("taskbar") === "hide", on => set("taskbar", on ? "hide" : "keep"))) : null, flag("block_top", "block_top", "block_topNote"), flag("block", "block", "blockNote")),
@@ -239,6 +239,20 @@ const PAGES = {
         val("desktop") === "1" ? flag("desktop_menu", "desktop_menu", "desktop_menuNote") : null),
     ],
   },
+  widgets: {
+    parent: "desk",
+    color: "#34c759",
+    icon: '<rect x="2.4" y="2.4" width="4.9" height="4.9" rx="1.5"/><rect x="8.9" y="2.4" width="4.7" height="4.9" rx="1.5"/><rect x="2.4" y="8.9" width="11.2" height="4.7" rx="1.5"/>',
+    finds: ["widgets_on", "widgets_open"],
+    body: () => [card(
+      row("widgets_on", tr("widgets_on"), tr("widgets_onNote"), toggle(tr("widgets_on"), val("widgets") === "1", async on => {
+        await set("widgets", on ? "1" : "0");
+        // Off ends them by itself.
+        if (on && val("widgets") === "1") await change("open_widgets", { gallery: false });
+      })),
+      val("widgets") === "1" ? row("widgets_open", tr("widgets_open"), null, el("button", { class: "btn", onclick: () => change("open_widgets", { gallery: true }) }, tr("openIt"))) : null,
+    )],
+  },
   frames: {
     color: "#5e5ce6",
     icon: '<rect x="2" y="2.8" width="12" height="10.4" rx="2.4"/><path d="M2 6.2h12"/><circle class="f" cx="4.4" cy="4.6" r=".7"/><circle class="f" cx="6.6" cy="4.6" r=".7"/>',
@@ -253,6 +267,13 @@ const PAGES = {
         row("win_open", tr("win_open"), tr("win_openNote"), toggle(tr("win_open"), val("win_open") === "normal", on => set("win_open", on ? "normal" : "any"))),
         flag("win_glass", "win_glass", "win_glassNote"), flag("tree_scroll", "tree_scroll", "tree_scrollNote")),
     ],
+  },
+  switcher: {
+    color: "#34c759",
+    icon: '<rect x="1.8" y="4.4" width="7.4" height="7.4" rx="2.2"/><path d="M11.4 5h.6c1.2 0 2.2 1 2.2 2.2v1.8c0 1.2-1 2.2-2.2 2.2h-.6"/>',
+    finds: ["switch_on", "switch_windows"],
+    intro: true,
+    body: () => [card(flag("switch", "switch_on", "switch_onNote"), val("switch") === "1" ? flag("switch_windows", "switch_windows", "switch_windowsNote") : null)],
   },
   find: {
     color: "#ff375f",

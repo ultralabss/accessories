@@ -12,6 +12,7 @@ In `%APPDATA%\Ultra Accessories\island.cfg`, read again after the message `Ultra
 | Key | Default | Does |
 | --- | --- | --- |
 | `win_return` | `1` | windows go back to their places when the same monitors are there again |
+| `reopen` | `1` | programs, folders and documents that were open are offered after the next sign-in |
 | `focus_keep` | `0` | another window that takes the keyboard while the user types is sent back |
 | `sound_keep`, `mic_keep` | `0` | sound and the microphone stay on their device when another one is connected |
 | `mic_hotkey` | empty | mutes all microphones, with `../island/src/micmute.rs`; the island shows it |
@@ -27,6 +28,12 @@ Nothing is injected and there is no keyboard or mouse hook. Riot's games are nev
 - **Places** (`places.rs`): while it is calm, every five seconds and after each move by hand, the places are noted for the
   current arrangement of monitors. After a change they are put back 1.2 s later and checked twice more. Only the place
   changes; a window minimized or maximized meanwhile stays so. Programs with administrator rights refuse.
+- **Session** (`session.rs`): every five seconds what is open goes to `session.txt`. After a new sign-in, told by a registry
+  key that lasts only until sign-out, it becomes `session.last.txt`. 15 s later the island gets `UltraAccessories.Reopen` with
+  the number of things that are missing (0 takes the offer away). The same message to `UltraHelpers` with 1 opens them, with
+  0 only answers how many there are. Left out: programs with administrator rights, installers, games in full screen, and
+  programs started with a script. Of the arguments only existing documents are used. Quitting the program empties the
+  list, turning it off deletes both files. An unused offer survives another restart within ten minutes.
 - **Focus** (`focus.rs`): Windows has no permitted way to forbid it from outside, so the other window is in front for a
   moment. Typing means a writing key within 1.5 s and no mouse after it. Raw input tells about keys; only the time of the
   last one is kept, never which it was. A program that insists a third time within ten seconds is let through.
@@ -42,9 +49,11 @@ Nothing is injected and there is no keyboard or mouse hook. Riot's games are nev
 ## Files
 
 `helpers.log` and `helpers.old.log`: what was done, with names of programs only. `keyboards.txt`: programs and their layouts.
+`session.txt`, `session.last.txt`: programs, folders and documents that were open, never sent anywhere.
 
 ## Tests
 
 `cargo test --lib --target x86_64-pc-windows-gnu`, also under Wine. Wine reports no foreground changes of other programs;
-the feature `poll` asks for them instead. Under Wine the return of the keyboard was tried with two programs. Monitors, sound
+the feature `poll` asks for them instead. Under Wine the return of the keyboard was tried with two programs. Reopening was tried
+there with Notepad; documents, folders and programs from the Store were not, Wine does not tell them. Monitors, sound
 devices, `keys_app`, `keys_clean` and the actions of the corners need a real Windows and have not been tried there yet.
