@@ -1,5 +1,5 @@
 "use strict";
-const DEFAULTS = { style: "glass", lang: "auto", settings_theme: "auto", accent: "windows", music: "1", volume: "1", power: "1", headset: "1", mic: "1", sharing: "1", vpn: "1", sounds: "glass", dock: "1", dock_pos: "bottom", dock_size: "48", dock_zoom: "1", dock_preview: "1", dock_desktop: "1", desktop_menu: "1", bar: "1", bar_place: "corner", bar_date: "ddd dd MM", weather: "1", taskbar: "hide", block: "1", control_center: "own", tray_menus: "1", win_mac: "1", win_round: "1", win_buttons: "left", win_grow: "1", win_glass: "1", tree_scroll: "1", win_open: "normal", search_look: "mac", dock_look: "floating", tray_icons: "row", control_look: "mac", dock_bin: "1", dock_downloads: "1", dock_badges: "1", app_menu: "1", files: "1", desktop: "1", desktop_menu: "1", desktop_sort: "", search: "1", search_key: "1", search_files: "1", search_web: "1", search_clip: "1", hover: "1", fullscreen_hide: "1", placement: "floating", visibility: "always", shelf_hotkey: "Win+Shift+Z", alarms: "" };
+const DEFAULTS = { style: "glass", lang: "auto", settings_theme: "auto", accent: "windows", music: "1", volume: "1", power: "1", headset: "1", mic: "1", sharing: "1", vpn: "1", sounds: "glass", dock: "1", dock_pos: "bottom", dock_size: "48", dock_zoom: "1", dock_preview: "1", dock_desktop: "1", desktop_menu: "1", bar: "1", bar_place: "corner", bar_date: "ddd dd MM", weather: "1", taskbar: "hide", block: "1", control_center: "own", tray_menus: "1", win_mac: "1", win_round: "1", win_buttons: "left", win_grow: "1", win_glass: "1", tree_scroll: "1", win_open: "normal", search_look: "mac", dock_look: "floating", tray_icons: "row", control_look: "mac", dock_bin: "1", dock_downloads: "1", dock_badges: "1", app_menu: "1", files: "1", drop: "0", desktop: "1", desktop_menu: "1", desktop_sort: "", search: "1", search_key: "1", search_files: "1", search_web: "1", search_clip: "1", hover: "1", fullscreen_hide: "1", placement: "floating", visibility: "always", shelf_hotkey: "Win+Shift+Z", alarms: "" };
 const $ = id => document.getElementById(id);
 const systemDark = matchMedia("(prefers-color-scheme: dark)");
 let state, page = "general", recording = false;
@@ -489,6 +489,20 @@ const PAGES = {
     finds: ["files_use", "files_open"],
     intro: true,
     body: () => [card(flag("files", "files_use", "files_useNote"), row("files_open", tr("files_open"), null, el("button", { class: "btn", onclick: () => change("open_files") }, tr("openIt"))))],
+  },
+  drop: {
+    color: "#30b0c7",
+    icon: '<path d="M8 9.6V2.4M5.2 5 8 2.2 10.8 5"/><path d="M4.6 7.6H3.8c-.9 0-1.6.7-1.6 1.6v2.8c0 .9.7 1.6 1.6 1.6h8.4c.9 0 1.6-.7 1.6-1.6V9.2c0-.9-.7-1.6-1.6-1.6h-.8"/>',
+    finds: ["drop_on", "drop_open"],
+    intro: true,
+    body: () => [card(
+      row("drop_on", tr("drop_on"), tr("drop_onNote"), toggle(tr("drop_on"), val("drop") === "1", async on => {
+        await set("drop", on ? "1" : "0");
+        // Off ends it by itself.
+        if (on && val("drop") === "1") await change("open_drop", { hidden: true });
+      })),
+      row("drop_open", tr("drop_open"), null, el("button", { class: "btn", onclick: () => change("open_drop", { hidden: false }) }, tr("openIt"))),
+    )],
   },
   alarms: {
     color: "#ff9500",

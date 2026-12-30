@@ -22,6 +22,7 @@ const backend = (() => {
     licenses: () => "# Third-party notices\n\nMIT License\n",
     open_data() {},
     open_files() {},
+    open_drop() {},
     look() {},
   };
   return { sample: s, call: async (n, a) => calls[n](a), onChange() {}, show() {}, minimize() {}, close() {} };

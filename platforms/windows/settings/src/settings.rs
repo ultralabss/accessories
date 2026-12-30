@@ -85,6 +85,17 @@ fn open_data() -> Result<(), String> {
     std::process::Command::new("explorer.exe").arg(d).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
+/// Sends files to devices nearby; hidden, it only waits for theirs.
+#[tauri::command]
+fn open_drop(hidden: bool) -> Result<(), String> {
+    let mut c = std::process::Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
+    c.arg("--drop");
+    if hidden {
+        c.arg("--background");
+    }
+    c.spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
 /// Our own file manager, in a process of its own.
 #[tauri::command]
 fn open_files() -> Result<(), String> {
@@ -169,7 +180,7 @@ pub fn main() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![state, set, set_running, set_autostart, hotkey_free, headset_report, open_data, open_files, look, licenses, optimize_state, optimize_set, optimize_basic, optimize_undo, optimize_remove_app, optimize_restore_app, optimize_index, optimize_rebuild_index, optimize_startup, optimize_set_startup])
+        .invoke_handler(tauri::generate_handler![state, set, set_running, set_autostart, hotkey_free, headset_report, open_data, open_files, open_drop, look, licenses, optimize_state, optimize_set, optimize_basic, optimize_undo, optimize_remove_app, optimize_restore_app, optimize_index, optimize_rebuild_index, optimize_startup, optimize_set_startup])
         .run(tauri::generate_context!())
         .expect("the settings window could not start");
 }
