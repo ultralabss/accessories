@@ -3822,6 +3822,7 @@ dependencies = [
  "ultra-optimize",
  "ultra-search",
  "ultra-switch",
+ "ultra-system",
  "ultra-trash",
  "ultra-viewer",
  "ultra-vpn",
@@ -3909,7 +3910,7 @@ dependencies = [
 
 [[package]]
 name = "ultra-island"
-version = "0.9.6"
+version = "0.9.7"
 dependencies = [
  "windows",
  "windows-core",
@@ -3950,6 +3951,18 @@ dependencies = [
  "windows-core",
  "windows-numerics",
  "winresource",
+]
+
+[[package]]
+name = "ultra-system"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "windows",
+ "windows-core",
+ "windows-future",
+ "windows-registry",
+ "windows-version",
 ]
 
 [[package]]

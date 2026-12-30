@@ -1,5 +1,8 @@
 // Every visible string: [Slovak, English].
 const TEXT = {
+  sideWindows: ["Windows", "Windows"],
+  sideApp: ["Accessories", "Accessories"],
+  sidePick: ["Čo nastaviť", "What to set"],
   info: ["Info", "Info"],
   back: ["Späť", "Back"],
   forward: ["Ďalej", "Forward"],

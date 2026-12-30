@@ -300,7 +300,7 @@ const PAGES = {
       const types = state.viewer_types ?? [], ours = types.filter(t => t.ours).length;
       return [card(
         flag("viewer", "viewer_use", "viewer_useNote"),
-        val("viewer") === "1" ? row("viewer_ask", tr("viewer_ask"), tr("viewer_askNote"), types.length ? el("span", { class: "dim" }, ours === types.length ? tr("viewer_all") : tr("viewer_some").replace("%", ours).replace("%", types.length)) : null, el("button", { class: ours === types.length ? "btn" : "btn main", onclick: () => change("viewer_ask") }, tr("viewer_go"))) : null,
+        val("viewer") === "1" ? row("viewer_ask", tr("viewer_ask"), tr("viewer_askNote"), types.length ? el("span", { class: "dim" }, ours === types.length ? tr("viewer_all") : tr("viewer_some").replace("%", ours).replace("%", types.length)) : null, el("button", { class: "btn", onclick: () => change("viewer_ask") }, tr("viewer_go"))) : null,
         val("viewer") === "1" && types.length ? el("div", { class: "row chips", "data-id": "viewer_types" }, ...types.map(t => el("span", { class: t.ours ? "chip on" : "chip", "data-id": "type-" + t.ext, title: tr(t.ours ? "viewer_ours" : "viewer_other") }, t.ext.toUpperCase()))) : null,
       )];
     },
@@ -387,6 +387,32 @@ function fold(s) {
   return s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 }
 
+/** Which pages the sidebar lists: those of Windows or ours. A page opened from elsewhere brings its own list. */
+let side = "app";
+const sideOf = p => PAGES[p].hidden ? side : PAGES[p].group ?? "app";
+const lastIn = { app: "general", windows: "sys_network" };
+function renderSides() {
+  const s = choice("seg", null, tr("sidePick"), null, [["windows", tr("sideWindows")], ["app", tr("sideApp")]], side, v => v !== side && go(lastIn[v]));
+  s.prepend(el("span", { class: "thumb" }));
+  morph($("sides"), el("div", { id: "sides" }, s));
+}
+/** The other list comes from its side of the switch, after the old one has gone. */
+function turnNav() {
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const way = side === "app" ? 1 : -1;
+  const old = $("nav").cloneNode(true), box = $("nav").getBoundingClientRect(), up = $("side").getBoundingClientRect();
+  old.id = "oldnav";
+  old.inert = true;
+  Object.assign(old.style, { left: box.left - up.left + "px", top: box.top - up.top + "px", width: box.width + "px", height: box.height + "px" });
+  document.querySelector("#oldnav")?.remove();
+  $("side").append(old);
+  old.scrollTop = $("nav").scrollTop;
+  const OUT = 130, IN = 250;
+  old.animate([{ opacity: 1 }, { opacity: 0, transform: `translateX(${-22 * way}px)` }], { duration: OUT, easing: "cubic-bezier(.6, 0, .9, .5)", fill: "forwards" }).finished.finally(() => old.remove());
+  $("nav").animate([{ opacity: 0, transform: `translateX(${26 * way}px)` }, { opacity: 1, transform: "none" }], { duration: IN, delay: OUT, easing: "cubic-bezier(.5, 0, .1, 1)", fill: "backwards" });
+  $("mark").animate([{ opacity: 0 }, { opacity: 0, offset: .6 }, { opacity: 1 }], { duration: OUT + IN, easing: "ease-in-out" });
+}
+
 function renderNav() {
   const q = fold($("q").value.trim());
   const icon = pageIcon;
@@ -394,7 +420,7 @@ function renderNav() {
   // Other files add pages too; About stays last.
   for (const p of Object.keys(PAGES).sort((a, b) => (a === "about") - (b === "about"))) {
     if (!q) {
-      if (PAGES[p].hidden || PAGES[p].parent) continue;
+      if (PAGES[p].hidden || PAGES[p].parent || (PAGES[p].group ?? "app") !== side) continue;
       if (PAGES[p].gap) items.push(el("div", { class: "gap" }));
       items.push(el("button", { "aria-current": p === top_(page) && "page", "data-id": p, onclick: () => go(p) }, icon(p), tr(p)));
       continue;
@@ -405,6 +431,8 @@ function renderNav() {
     }
   }
   morph($("nav"), el("nav", { id: "nav" }, ...(items.length ? items : [el("p", {}, tr("nothing"))])));
+  if (renderNav.page !== page) $("nav").querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" });
+  renderNav.page = page;
   placeMark();
 }
 
@@ -422,7 +450,9 @@ function placeMark() {
   const n = $("nav").getBoundingClientRect();
   // A row scrolled out of the list takes its highlight along.
   const cut = b.id === "account" ? [0, 0] : [n.top - r.top, r.bottom - n.bottom].map(v => Math.min(r.height, Math.max(0, v)));
-  const next = { transform: `translate(${r.left - s.left}px, ${r.top - s.top}px)`, width: r.width + "px", height: r.height + "px", clipPath: `inset(${cut[0]}px 0px ${cut[1]}px)` };
+  // Measured from the list, which may be sliding in.
+  const x = b.id === "account" ? r.left - s.left : r.left - n.left + $("nav").offsetLeft;
+  const next = { transform: `translate(${x}px, ${r.top - s.top}px)`, width: r.width + "px", height: r.height + "px", clipPath: `inset(${cut[0] || -20}px -20px ${cut[1] || -20}px)` };
   const text = JSON.stringify(next);
   if (text === placeMark.last && placeMark.page === page) return;
   m.className = placeMark.page && placeMark.page !== page ? "" : "now";
@@ -436,7 +466,7 @@ function render() {
   const theme = val("settings_theme");
   root.lang = sk() ? "sk" : "en";
   root.dataset.theme = theme === "auto" ? (systemDark.matches ? "dark" : "light") : theme;
-  root.toggleAttribute("data-glass", state.glass);
+  wall.dress(state.glass, val("win_glass") === "1");
   // The program sets the blur too, or takes it away.
   if (render.look !== theme + state.glass) {
     render.look = theme + state.glass;
@@ -462,6 +492,15 @@ function render() {
   else $("side").prepend($("lights"));
   morph($("account"), el("button", { id: "account", type: "button", "aria-current": page === "account" && "page" }, avatar(), accountText()));
 
+  if (sideOf(page) !== side) {
+    // Asked first: the old list is still there.
+    side = sideOf(page);
+    turnNav();
+    placeMark.page = null;
+    $("nav").scrollTop = 0;
+  }
+  if (!PAGES[page].hidden) lastIn[side] = page;
+  renderSides();
   renderNav();
   const old = $("page").firstElementChild;
   const view = el("div", { "data-id": page }, PAGES[page].intro ? intro(page) : null, ...PAGES[page].body());
@@ -559,7 +598,7 @@ for (const id of ["close", "redlight"]) $(id).addEventListener("click", () => ba
 $("account").addEventListener("click", () => go("account"));
 for (const e of ["focus", "blur"]) addEventListener(e, () => document.documentElement.toggleAttribute("data-back", !document.hasFocus()));
 document.fonts.ready.then(() => state && (placeThumbs(), placeMark()));
-$("nav").addEventListener("scroll", placeMark);
+$("nav").addEventListener("scroll", () => { $("nav").toggleAttribute("data-down", $("nav").scrollTop > 4); placeMark(); });
 new ResizeObserver(() => state && placeMark()).observe($("nav"));
 $("page").addEventListener("scroll", hideTip);
 systemDark.addEventListener("change", () => state && render());
@@ -569,4 +608,4 @@ addEventListener("keydown", e => {
 });
 
 reload().catch(e => { state = { values: {}, version: "", running: false, autostart: false, glass: false }; render(); toast(String(e)); })
-  .finally(() => { backend.onChange(() => reload().catch(e => toast(String(e)))); backend.show(); });
+  .finally(() => { backend.onChange(() => reload().catch(e => toast(String(e)))); backend.onMove(wall.moved); backend.show(); });

@@ -17,7 +17,7 @@ libraries from the neighbouring folders. Each part runs as its own process of th
 | `--helpers` | small fixes of how Windows behaves; `--helpers --restore` gives back by hand what they changed, see `../helpers` |
 | `--empty-bin` | asks, then empties the Recycle Bin of the user and shows the progress, see `../trash` |
 | `--drop [files]` | sends files to devices nearby; `--drop --background` waits hidden for others and ends where it is off, see `../drop` |
-| `--settings` | the settings window, only while it is open |
+| `--settings [page]` | the settings window, only while it is open; `page` is a page of `ui/app.js` or `ui/system.js` such as `sys_sound`, or an address of Windows such as `ms-settings:sound` |
 | `--setup` | the first setup, see below |
 | `--autostart` | everything, as Windows starts it at sign-in |
 | `--optimize …` | started by the settings window with administrator rights for one change, see `../optimize` |
@@ -32,6 +32,9 @@ Linux: install `gcc-mingw-w64-x86-64`, then
 `rustup target add x86_64-pc-windows-gnu && cargo build --release --target x86_64-pc-windows-gnu`.
 This build carries `WebView2Loader.dll` inside and unpacks it to `%LOCALAPPDATA%\Ultra Accessories` when settings open
 (`src/webview2.rs`), so no file is needed beside the exe.
+
+The look is that of the file manager, written down in `../ui/DESIGN.md`. Where Windows does not blur, `ui/wall.js` lays the
+blurred wallpaper under the window (off with `win_glass=0`); `?wall` shows it on sample data.
 
 To work on the page, open `ui/index.html` in a browser; it then runs on sample data.
 
@@ -64,6 +67,11 @@ VPN imports, and do not start it. What asks for the version of Windows:
   Microsoft's page. The other parts do not need it.
 
 Not yet tried on a real Windows 10.
+
+## Settings of Windows
+
+The switch at the top of the sidebar chooses between the pages of Windows and ours. Those of Windows are in `ui/system.js`
+with `group: "windows"`; what they read and change is in `../system`. They never write to `island.cfg`.
 
 ## Shared settings
 
