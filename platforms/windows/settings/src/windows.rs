@@ -129,6 +129,7 @@ pub fn rename_device(name: &str) -> Result<(), String> {
 /// Nobody while signing in does not exist.
 pub fn account() -> Option<serde_json::Value> {
     ultra_drop::account::state().and_then(|a| serde_json::to_value(a).ok())
+}
 
 /// Our windows are web pages. Windows 11 always has what shows them, a few computers with Windows 10 do not.
 /// Without it the user is asked to get it from Microsoft, instead of nothing happening.
