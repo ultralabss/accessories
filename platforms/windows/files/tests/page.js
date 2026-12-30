@@ -182,6 +182,41 @@ const tests = {
     await p.locator("#where .here").click({ button: "right" }); await p.locator(".menu button", { hasText: "Vypísať surovú cestu" }).click(); await p.waitForTimeout(300);
     assert.equal(await p.locator("#where input").inputValue(), U + "\\Downloads"); await p.keyboard.type("C:/Riot Games"); await p.keyboard.press("Enter"); await p.waitForFunction(() => tab().at === "C:\\Riot Games");
   },
+  async "a double click on the path types it"(p) {
+    await p.evaluate(() => go("C:\\Riot Games\\VALORANT")); const box = p.locator("#where input"), way = p.locator("#where button");
+    await way.nth(1).dblclick(); await box.waitFor(); assert.equal(await box.inputValue(), "C:\\Riot Games\\VALORANT"); await p.waitForTimeout(400); assert.equal(await at(p), "C:\\Riot Games\\VALORANT"); await p.keyboard.press("Escape");
+    await way.nth(3).dblclick(); await box.waitFor(); await p.keyboard.press("Escape");
+    // Slow: the folder has opened already, and the way is taken back.
+    const m = await mid(way.nth(1)), past = await p.evaluate(() => tab().past.length); await p.mouse.click(m.x, m.y); await p.waitForTimeout(290); await p.mouse.click(m.x, m.y, { clickCount: 2 }); await box.waitFor(); assert.equal(await box.inputValue(), "C:\\Riot Games\\VALORANT"); assert.equal(await p.evaluate(() => tab().past.length), past);
+    await p.keyboard.press("Escape"); const w = await p.locator("#where").boundingBox(); await p.mouse.dblclick(w.x + w.width - 20, w.y + 15); await box.waitFor(); assert.equal(await p.evaluate(() => getSelection().toString()), "C:\\Riot Games\\VALORANT"); await p.keyboard.press("Escape");
+    await way.nth(2).click(); await p.waitForFunction(() => view.at === "C:\\Riot Games");
+  },
+  async "folders side by side in columns"(p) {
+    const cols = () => p.evaluate(() => view.columns?.map(c => c.at.split("\\").at(-1))), more = p.locator("#views button").nth(2), wide = () => p.evaluate(() => document.getElementById("views").offsetWidth);
+    const col = i => p.locator(".column:not([inert])").nth(i), row = (i, t) => col(i).locator(".cell", { hasText: t }).first(), upto = n => p.waitForFunction(n => view.columns?.length === n && !view.leaving, n);
+    await p.keyboard.press("Control+1"); await p.waitForTimeout(500); const narrow = await wide(); await p.keyboard.press("Control+2"); await p.waitForTimeout(500); assert.ok(await wide() > narrow + 30);
+    await more.click(); await upto(1); await p.waitForTimeout(400);
+    await row(0, "Ultra Accessories").click(); await upto(2); await row(1, "v21").click(); await upto(3); assert.deepEqual(await cols(), ["Downloads", "Ultra Accessories", "v21"]);
+    assert.deepEqual(await p.locator("#where button").allTextContents().then(l => l.slice(-3)), ["Stiahnuté", "Ultra Accessories", "v21"]);
+    // A sibling takes its place and is no step in the way back.
+    await row(1, "v20").click(); await p.waitForFunction(() => view.columns[2]?.at.endsWith("v20")); await p.click("#back"); await p.waitForFunction(() => !tab().open && tab().at.endsWith("Ultra Accessories")); await p.waitForTimeout(400);
+    // One file shows itself; what was open closes.
+    await row(0, "poznámky").click(); await p.locator(".pane strong", { hasText: "poznámky" }).waitFor(); assert.deepEqual(await cols(), ["Downloads"]);
+    await p.locator("#q").fill("fonty"); await p.waitForFunction(() => view.found && !view.columns); await p.locator("#q").fill(""); await upto(1); await p.waitForTimeout(400);
+    // Keys lead in and out.
+    await row(0, "Ultra Accessories").click(); await upto(2); await p.keyboard.press("ArrowRight"); await p.waitForFunction(() => view.col === 1 && chosen().length === 1); await p.keyboard.press("ArrowLeft"); await p.waitForFunction(() => view.col === 0 && chosen()[0].n === "Ultra Accessories");
+    // A new folder comes where one is, and dragging goes from column to column.
+    await p.keyboard.press("Control+Shift+N"); await p.locator(".column input, .cell input").first().waitFor(); await p.keyboard.type("Nový"); await p.keyboard.press("Enter"); await p.waitForFunction(() => view.columns[1]?.all.some(i => i.n === "Nový")); await p.waitForTimeout(500);
+    await drag(p, await mid(row(0, "song demo").locator(".hug, .name").first()), await mid(row(1, "Nový"))); await p.mouse.up(); await p.waitForFunction(() => backend.log.some(l => l[0] === "move" || JSON.stringify(l).includes("song demo"))); await p.waitForTimeout(600);
+    assert.equal(await row(0, "song demo").count(), 0);
+    await p.keyboard.press("Control+2"); await p.waitForFunction(() => view && !view.columns && view.files); assert.equal(await p.evaluate(() => Object.values(prefs.views).some(v => v.mode === "columns")), false);
+  },
+  async "many columns scroll sideways"(p) {
+    await p.evaluate(() => go("C:\\")); await p.keyboard.press("Control+3"); await p.waitForFunction(() => view.columns); await p.evaluate(() => { view.columns.forEach((c, i) => width(c, 420)); widths.push(420, 420, 420, 420); });
+    const row = (i, t) => p.locator(".column:not([inert])").nth(i).locator(".cell", { hasText: t }).first();
+    await row(0, "Riot Games").click(); await row(1, "VALORANT").click(); await row(2, "live").click(); await p.waitForFunction(() => view.columns.length === 4 && view.el.scrollLeft > 100 && view.el.scrollLeft > view.el.scrollWidth - view.el.clientWidth - 2);
+    await p.waitForTimeout(500); await p.mouse.move(600, 400); await p.mouse.wheel(-2000, 0); await p.waitForTimeout(400); assert.equal(await p.evaluate(() => view.el.scrollLeft), 0);
+  },
   async "one mark glides in the sidebar"(p) {
     const ys = await p.evaluate(async () => { const m = document.getElementById("mark"), y = () => m.getBoundingClientRect().y, l = [y()]; [...document.querySelectorAll("#nav .row")][0].click(); const end = performance.now() + 700; while (performance.now() < end) { await new Promise(requestAnimationFrame); l.push(y()); } return l; });
     const [a, c] = [ys[0], ys.at(-1)]; assert.ok(a - c > 100 && ys.filter(y => y < a - 5 && y > c + 5).length > 1, ys.map(Math.round).join());
@@ -205,7 +240,7 @@ const START = { "one thing shown in its folder": `select:C:\\Big\\file 15000.TXT
 (async () => {
   const b = await chromium.launch();
   let bad = 0;
-  await Promise.all(Object.entries(tests).map(async ([name, f]) => {
+  await Promise.all(Object.entries(tests).filter(([n]) => !process.argv[2] || n.includes(process.argv[2])).map(async ([name, f]) => {
     const c = await b.newContext({ viewport: { width: 1080, height: 680 }, locale: "sk-SK", colorScheme: "dark" }), p = await c.newPage(), errors = [];
     p.setDefaultTimeout(8000);
     p.on("pageerror", e => errors.push(e.stack));
