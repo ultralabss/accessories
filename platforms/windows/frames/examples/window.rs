@@ -1,5 +1,6 @@
 //! A window that draws its own title bar and tells Windows where its buttons are, for trying Ultra Frames.
 //! With the argument `silent` it does not tell; with `page` it does not either, but draws the usual symbols;
+//! with `icons` it tells and has a few icons there, whose clicks it counts in its title;
 //! with `free` it tells and has only a title on its left side, no tab.
 #![windows_subsystem = "windows"]
 use windows::{core::*, Win32::{Foundation::*, Graphics::Gdi::*, System::LibraryLoader::*, UI::{HiDpi::*, WindowsAndMessaging::*}}};
@@ -12,10 +13,11 @@ extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             WM_NCCALCSIZE if w.0 != 0 => return LRESULT(0),
             WM_NCHITTEST if std::env::args().nth(1).as_deref() != Some("silent") => {
                 let free = std::env::args().nth(1).as_deref() == Some("free");
-                let page = !free && std::env::args().nth(1).is_some();
+                let icons = std::env::args().nth(1).as_deref() == Some("icons");
+                let page = !free && !icons && std::env::args().nth(1).is_some();
                 let (x, y) = ((l.0 & 0xffff) as i16 as i32, (l.0 >> 16 & 0xffff) as i16 as i32);
                 return LRESULT(match (r.right - 1 - x) / 46 {
-                    _ if y > r.top + 34 || x < r.left + 200 && !free => HTCLIENT,
+                    _ if y > r.top + 34 || x < r.left + if icons { 130 } else { 200 } && !free => HTCLIENT,
                     0..=2 if page => HTCLIENT,
                     0 => HTCLOSE,
                     1 => HTMAXBUTTON,
@@ -26,9 +28,9 @@ extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             WM_PAINT => {
                 let mut p = PAINTSTRUCT::default();
                 let dc = BeginPaint(h, &mut p);
-                let free = std::env::args().nth(1).as_deref() == Some("free");
+                let icons = std::env::args().nth(1).as_deref() == Some("icons");
                 let (cw, ch) = (r.right - r.left, r.bottom - r.top);
-                for (q, c) in [((0, 0, cw, ch), 0xf4f0ec), ((0, 0, cw, 34), 0x5a3c28), ((8, if free { 12 } else { 6 }, if free { 100 } else { 180 }, if free { 22 } else { 34 }), 0x8a6a50), ((cw - 46, 0, cw, 34), 0x2020c0), ((cw - 92, 0, cw - 46, 34), 0x20c020), ((cw - 138, 0, cw - 92, 34), 0x20c0c0)] {
+                for (q, c) in [((0, 0, cw, ch), 0xf4f0ec), ((0, 0, cw, 34), 0x5a3c28), (match std::env::args().nth(1).as_deref() { Some("free") => (8, 12, 100, 22), Some("icons") => (18, 10, 33, 24), _ => (8, 6, 180, 34) }, 0x8a6a50), (if icons { (50, 10, 66, 24) } else { (0, 0, 0, 0) }, 0x40c0ff), (if icons { (82, 10, 90, 24) } else { (0, 0, 0, 0) }, 0xffffff), ((cw - 46, 0, cw, 34), 0x2020c0), ((cw - 92, 0, cw - 46, 34), 0x20c020), ((cw - 138, 0, cw - 92, 34), 0x20c0c0)] {
                     let b = CreateSolidBrush(COLORREF(c));
                     FillRect(dc, &RECT { left: q.0, top: q.1, right: q.2, bottom: q.3 }, b);
                     let _ = DeleteObject(b.into());
@@ -50,6 +52,10 @@ extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                 }
                 let _ = EndPaint(h, &p);
                 return LRESULT(0);
+            }
+            WM_LBUTTONUP => {
+                let t: Vec<u16> = format!("Clicked at {}, {}\0", l.0 as i16, (l.0 >> 16) as i16).encode_utf16().collect();
+                let _ = SetWindowTextW(h, PCWSTR(t.as_ptr()));
             }
             WM_SIZE => {
                 let _ = InvalidateRect(Some(h), None, false);
