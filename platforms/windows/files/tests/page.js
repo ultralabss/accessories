@@ -221,6 +221,53 @@ const tests = {
     await cell(p, "Fonty").click(); await cell(p, "poznámky").click({ modifiers: ["Control"] }); await cell(p, "poznámky").click({ button: "right" }); await p.locator(".menu button", { hasText: "Poslať cez Ultra Drop" }).click();
     await p.waitForFunction(() => backend.log.some(l => l[0] === "send")); assert.deepEqual((await calls(p, "send"))[0].paths.sort(), [U + "\\Downloads\\Fonty", U + "\\Downloads\\poznámky.txt"]);
   },
+  async "who holds a drive or a file"(p) {
+    const line = t => p.locator(".ask .line", { hasText: t }), eject = () => p.locator('.row[data-drive="E:\\\\"] .eject').click();
+    await eject(); await line("Spotify").waitFor(); assert.equal((await calls(p, "eject")).length, 0);
+    // Word stays when asked and has to be ended; when all is closed the drive goes by itself.
+    await line("Spotify").locator("button").click(); await line("Spotify").waitFor({ state: "detached" });
+    await line("Word").locator("button", { hasText: "Zavrieť" }).click(); await line("Word").locator("button", { hasText: "Ukončiť" }).click();
+    await p.waitForFunction(() => backend.log.some(l => l[0] === "eject")); assert.equal(await p.locator(".veil:not([inert])").count(), 0);
+    assert.deepEqual((await calls(p, "close_program")).map(c => c.force), [false, false, true]);
+    await cell(p, "Fonty").click({ button: "right" }); await p.locator(".menu button", { hasText: "Kto to používa?" }).click(); await p.locator("#toast.on", { hasText: "Fonty nikto nepoužíva" }).waitFor();
+  },
+  async "a held file goes when it is free"(p) {
+    await p.goto(p.url() + "&held=1"); await p.waitForFunction(() => typeof view !== "undefined" && view?.drawn); await p.waitForTimeout(400);
+    await cell(p, "Zmluva").click(); await p.keyboard.press("Delete"); await p.locator(".ask .line", { hasText: "Word" }).waitFor(); await p.keyboard.press("Escape"); await p.waitForTimeout(300); assert.equal(await cell(p, "Zmluva").count(), 1);
+    await p.keyboard.press("Delete"); await p.locator(".ask .line button").nth(1).click(); await p.locator(".ask .line button", { hasText: "Zavrieť" }).click(); await p.locator(".ask .line button", { hasText: "Ukončiť" }).click();
+    await p.waitForFunction(() => !view.items.some(i => i.n.startsWith("Zmluva")));
+  },
+  async "what a removed program left goes to the bin"(p) {
+    await p.evaluate(() => go("apps")); await cell(p, "Discord").click({ button: "right" }); await p.locator(".menu button", { hasText: "Odinštalovať" }).click(); await p.locator(".ask .red").click();
+    const rows = p.locator(".ask .line"); await rows.first().waitFor(); assert.equal(await rows.count(), 2); const sum = await p.locator(".sum").textContent();
+    await rows.nth(1).click(); assert.equal(await rows.nth(1).getAttribute("aria-checked"), "false"); assert.notEqual(await p.locator(".sum").textContent(), sum);
+    await p.locator(".ask .main").click(); await p.waitForFunction(() => backend.log.some(l => l[0] === "work")); assert.deepEqual((await calls(p, "work"))[0].job.paths, [U + "\\AppData\\Roaming\\discord"]); assert.equal((await calls(p, "work"))[0].job.kind, "trash");
+    // Nothing to ask about the others
+    await p.waitForTimeout(400); await cell(p, "Figma").click({ button: "right" }); await p.locator(".menu button", { hasText: "Odinštalovať" }).click(); await p.locator(".ask .red").click(); await cell(p, "Figma").waitFor({ state: "detached" }); await p.waitForTimeout(300); assert.equal((await calls(p, "leftovers")).length, 1);
+  },
+  async "new versions of programs"(p) {
+    const badge = p.locator('.row[data-at="apps"] .count'); assert.equal(await badge.textContent(), "5");
+    await p.locator('.row[data-at="apps"]').click(); await p.locator(".news strong", { hasText: "5 appiek má novú verziu" }).waitFor();
+    await p.locator(".newshead .round").click(); await p.locator(".news .line", { hasText: "7-Zip" }).locator("button").click(); await p.waitForFunction(() => news.list.length === 4 && !news.now); assert.equal(await badge.textContent(), "4");
+    await p.locator(".newshead .gbtn").click(); await p.locator(".ask .main").click(); await p.waitForFunction(() => news.list.length === 1 && !news.now);
+    assert.deepEqual((await calls(p, "update_program")).map(c => c.id), ["7zip.7zip", "Discord.Discord", "Valve.Steam", "Microsoft.VisualStudioCode", "Opera.OperaGX"]); assert.match(await p.locator(".news .line", { hasText: "Steam" }).textContent(), /najprv ju zavri/);
+    // It is still there after another look at the page
+    await p.keyboard.press("F5"); await p.waitForTimeout(300); assert.equal(await p.locator(".news").count(), 1);
+  },
+  async "the map of a drive"(p) {
+    const tile = t => p.locator(".tiles > .tilebox", { has: p.locator("strong", { hasText: new RegExp("^" + t.replace(/[().]/g, "\\$&") + "$") }) });
+    await p.evaluate(() => go("pc")); await p.locator('.drive[data-drive="C:\\\\"] .mapit').click(); await tile("Users").waitFor(); await p.waitForFunction(() => view.level?.done); await p.waitForTimeout(600);
+    // Tiles fill the place, do not overlap, and are as large as their folders.
+    const r = await p.evaluate(() => { const b = view.box, l = [...b.children].map(e => [e.offsetLeft, e.offsetTop, e.offsetWidth, e.offsetHeight, e.it.s]); return { W: b.clientWidth, H: b.clientHeight, l }; });
+    const area = r.l.reduce((n, t) => n + (t[2] + 4) * (t[3] + 4), 0); assert.ok(Math.abs(area / (r.W * r.H) - 1) < .03, area / (r.W * r.H));
+    for (const a of r.l) for (const c of r.l) if (a !== c) assert.ok(a[0] + a[2] <= c[0] + 1 || c[0] + c[2] <= a[0] + 1 || a[1] + a[3] <= c[1] + 1 || c[1] + c[3] <= a[1] + 1);
+    await tile("Users").click({ position: { x: 20, y: 12 } }); await tile("sample").waitFor(); await p.waitForTimeout(700); assert.equal(await p.locator(".layer").count(), 0); assert.equal(await p.locator(".tiles > .tilebox").count(), 3);
+    assert.deepEqual(await p.locator("#where button").allTextContents(), ["Tento počítač", "Mapa disku C:", "Users"]);
+    // Quickly in and back out: nothing of the old stays.
+    await tile("sample").click({ position: { x: 20, y: 12 } }); await p.waitForTimeout(150); await p.click("#back"); await p.waitForTimeout(100); await p.click("#back"); await p.waitForTimeout(900); assert.equal(await at(p), "map:C:\\"); assert.equal(await p.locator(".layer").count(), 0); assert.equal(await p.locator(".tiles > .tilebox").count(), 10);
+    await tile("Riot Games").click({ button: "right", position: { x: 20, y: 12 } }); await p.locator(".menu button", { hasText: "Presunúť do koša" }).click(); await tile("Riot Games").waitFor({ state: "detached" });
+    await tile("Users").click({ button: "right", position: { x: 20, y: 12 } }); await p.locator(".menu button", { hasText: /^Otvoriť$/ }).click(); await p.waitForFunction(() => view.at === "C:\\Users" && view.files);
+  },
   async "one mark glides in the sidebar"(p) {
     const ys = await p.evaluate(async () => { const m = document.getElementById("mark"), y = () => m.getBoundingClientRect().y, l = [y()]; [...document.querySelectorAll("#nav .row")][0].click(); const end = performance.now() + 700; while (performance.now() < end) { await new Promise(requestAnimationFrame); l.push(y()); } return l; });
     const [a, c] = [ys[0], ys.at(-1)]; assert.ok(a - c > 100 && ys.filter(y => y < a - 5 && y > c + 5).length > 1, ys.map(Math.round).join());

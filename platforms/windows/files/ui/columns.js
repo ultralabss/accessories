@@ -196,6 +196,7 @@ async function refreshColumns(v, n) {
 }
 /** Lets go of what the page holds, before another place comes. */
 function dispose() {
+  if (view?.map) { clearTimeout(view.wait); view.watch.disconnect(); }
   if (view?.columns) view.columns.forEach(c => c.files?.gone()); else view?.files?.gone();
 }
 // Whatever is done in a column gives it the focus first.
