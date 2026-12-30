@@ -174,3 +174,9 @@ message `UltraAccessories.SettingsChanged`; the others then reread the file.
 | `setup` | the step the first setup has reached, `done` when it is finished; see below |
 
 The island is found by its window class `UltraIslandInput`; `WM_CLOSE` quits it.
+
+## Live examples
+
+A page whose settings change something visible shows it at once in a box above its rows, on a made-up desktop. The parts of that desktop are in `ui/setup-stage.js` and `ui/stage.css` (shared with the first setup), the boxes in `ui/live.js`: one line in `LIVE` per page, with the drawing and whether it moves by itself. A new page of that kind gets its line there. Selectors in `stage.css` live in `@scope (.scene)` and see only the scene; it is written `:scope` there.
+
+Without an account the user is a blob (`ui/blob.js`); the seed is kept in the window's own storage under `blob`, and the pencil on the account page picks another one.

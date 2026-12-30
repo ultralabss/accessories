@@ -120,10 +120,10 @@ const pageIcon = p => el("span", { class: "ico", style: `--c:${PAGES[p].color}` 
 /** Label on the left, small pictures on the right. */
 const pictures = (id, key, options, ...how) => el("div", { class: "row top", "data-id": id }, el("div", { class: "l" }, el("span", {}, tr(id)), TEXT[id + "Note"] ? info(tr(id), tr(id + "Note")) : null), choice("tiles", "tile", tr(id), key, options, ...how));
 
-/** The program sends `account` with a name and a picture once somebody is signed in. */
-const avatar = () => state.account?.picture
+/** The program sends `account` with a name and a picture once somebody is signed in. Until then, and without a picture, a blob stands for the user. */
+const avatar = (size = 34, mood) => state.account?.picture
   ? el("img", { class: "avatar", src: state.account.picture, alt: "" })
-  : el("span", { class: "avatar" }, svg(16, '<circle cx="8" cy="6.1" r="2.7"/><path d="M2.9 14.2a5.2 5.2 0 0 1 10.2 0z"/>'));
+  : el("ultra-blob", { class: "avatar", seed: blobSeed(state.account?.id), size, state: mood });
 const accountText = () => el("span", {}, el("strong", {}, state.account?.name ?? tr("signedOut")), el("small", {}, "Ultra Account"));
 
 /** The page in the sidebar that a page belongs to. */
@@ -400,9 +400,14 @@ function fold(s) {
 let side = "app";
 const sideOf = p => PAGES[p].hidden ? side : PAGES[p].group ?? "app";
 const lastIn = { app: "general", windows: "sys_network" };
+const WINDOWS = '<path class="f" d="M2.2 2.2h5.4v5.4H2.2zM8.4 2.2h5.4v5.4H8.4zM2.2 8.4h5.4v5.4H2.2zM8.4 8.4h5.4v5.4H8.4z"/>';
+/** Our own sign in one colour: the island with its dot and its bars. */
+const OURS = '<path class="f" fill-rule="evenodd" d="M4.6 3.7h6.8a4.3 4.3 0 0 1 0 8.6H4.6a4.3 4.3 0 0 1 0-8.6zM4.9 6.2a1.8 1.8 0 1 0 0 3.6 1.8 1.8 0 0 0 0-3.6zM8.55 6.9v2.2a.45.45 0 0 0 .9 0V6.9a.45.45 0 0 0-.9 0zM10.15 5.9v4.2a.45.45 0 0 0 .9 0V5.9a.45.45 0 0 0-.9 0zM11.75 6.9v2.2a.45.45 0 0 0 .9 0V6.9a.45.45 0 0 0-.9 0z"/>';
+const sideIcon = body => svg(16, body);
 function renderSides() {
-  const s = choice("seg", null, tr("sidePick"), null, [["windows", tr("sideWindows")], ["app", tr("sideApp")]], side, v => v !== side && go(lastIn[v]));
+  const s = choice("seg", null, tr("sidePick"), null, [["windows", sideIcon(WINDOWS), el("span", { class: "sr" }, tr("sideWindows"))], ["app", sideIcon(OURS), el("span", { class: "sr" }, tr("sideApp"))]], side, v => v !== side && go(lastIn[v]));
   s.prepend(el("span", { class: "thumb" }));
+  for (const [i, k] of ["sideWindows", "sideApp"].entries()) s.querySelectorAll("button")[i].title = tr(k);
   morph($("sides"), el("div", { id: "sides" }, s));
 }
 /** One movement from the old to the new: the old picks up speed and goes, the new goes on from there and comes to rest.
@@ -417,13 +422,12 @@ function pass(old, next, way, rise = 0) {
 function turnNav() {
   if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
   const way = side === "app" ? 1 : -1;
-  const old = $("nav").cloneNode(true), box = $("nav").getBoundingClientRect(), up = $("side").getBoundingClientRect();
+  const old = $("nav").cloneNode(true), nav = $("nav");
   old.id = "oldnav";
   old.inert = true;
-  Object.assign(old.style, { left: box.left - up.left + "px", top: box.top - up.top + "px", width: box.width + "px", height: box.height + "px" });
+  Object.assign(old.style, { left: nav.offsetLeft + "px", top: nav.offsetTop + "px", width: nav.offsetWidth + "px", height: nav.offsetHeight + "px" });
   document.querySelector("#oldnav")?.remove();
-  $("side").append(old);
-  old.scrollTop = $("nav").scrollTop;
+  $("list").append(old);
   pass(old, $("nav"), way).finally(() => old.remove());
   $("mark").animate([{ opacity: 0 }, { opacity: 0, offset: .4 }, { opacity: 1 }], { duration: 300, easing: "ease-in-out" });
 }
@@ -446,8 +450,10 @@ function renderNav() {
     }
   }
   morph($("nav"), el("nav", { id: "nav" }, ...(items.length ? items : [el("p", {}, tr("nothing")), el("div", { class: "ledge", "data-id": "nova" }, nova("lost", true))])));
-  if (renderNav.page !== page) $("nav").querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" });
+  if (renderNav.page !== page) $("list").querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" });
   renderNav.page = page;
+  // A search is only about pages.
+  $("account").hidden = !!q;
   placeMark();
 }
 
@@ -462,11 +468,11 @@ function placeMark() {
   }
   const r = b.getBoundingClientRect();
   const s = $("side").getBoundingClientRect();
-  const n = $("nav").getBoundingClientRect();
+  const n = $("list").getBoundingClientRect();
   // A row scrolled out of the list takes its highlight along.
-  const cut = b.id === "account" ? [0, 0] : [n.top - r.top, r.bottom - n.bottom].map(v => Math.min(r.height, Math.max(0, v)));
+  const cut = [n.top - r.top, r.bottom - n.bottom].map(v => Math.min(r.height, Math.max(0, v)));
   // Measured from the list, which may be sliding in.
-  const x = b.id === "account" ? r.left - s.left : r.left - n.left + $("nav").offsetLeft;
+  const x = n.left - s.left + b.offsetLeft;
   const next = { translate: `${x}px ${r.top - s.top}px`, width: r.width + "px", height: r.height + "px", clipPath: `inset(${cut[0] || -20}px -20px ${cut[1] || -20}px)` };
   const text = JSON.stringify(next);
   if (text === placeMark.last && placeMark.page === page) return;
@@ -532,7 +538,7 @@ function render() {
     side = sideOf(page);
     turnNav();
     placeMark.page = null;
-    $("nav").scrollTop = 0;
+    $("list").scrollTop = 0;
   }
   if (!PAGES[page].hidden) lastIn[side] = page;
   renderSides();
@@ -631,8 +637,8 @@ for (const id of ["close", "redlight"]) $(id).addEventListener("click", () => ba
 $("account").addEventListener("click", () => go("account"));
 for (const e of ["focus", "blur"]) addEventListener(e, () => document.documentElement.toggleAttribute("data-back", !document.hasFocus()));
 document.fonts.ready.then(() => state && (placeThumbs(), placeMark()));
-$("nav").addEventListener("scroll", () => { $("nav").toggleAttribute("data-down", $("nav").scrollTop > 4); placeMark(); });
-new ResizeObserver(() => state && placeMark()).observe($("nav"));
+$("list").addEventListener("scroll", () => { $("list").toggleAttribute("data-down", $("list").scrollTop > 4); placeMark(); });
+new ResizeObserver(() => state && placeMark()).observe($("list"));
 $("page").addEventListener("scroll", hideTip);
 systemDark.addEventListener("change", () => state && render());
 addEventListener("contextmenu", e => e.target.tagName !== "INPUT" && e.preventDefault());

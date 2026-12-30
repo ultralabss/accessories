@@ -1,13 +1,23 @@
 "use strict";
 // The page of the Ultra Labs account. Loaded after app.js. Signing in itself is in platforms/windows/drop (account.rs).
-// While `state.account_ready` is false no server is set up, and the page offers no signing in at all.
+// While `state.account_ready` is false no server is set up; signing in then only explains the account and says so.
 {
   Object.assign(TEXT, {
     acc_free: ["Appka funguje celá aj bez účtu", "Everything works without an account"],
-    acc_freeText: ["Účet len prepojí tvoje zariadenia, aby sa hneď spoznali.", "An account only links your devices, so that they know each other at once."],
     acc_in: ["Prihlásiť sa", "Sign in"],
-    acc_inNote: ["Otvorí sa prehliadač. Heslo zadáš len tam, appka ho neuvidí.", "Your browser opens. You type your password only there; the app never sees it."],
-    acc_go: ["Prihlásiť", "Sign in"],
+    acc_info: ["Info", "Info"],
+    acc_close: ["Zavrieť", "Close"],
+    acc_what: ["Jeden účet pre všetky tvoje zariadenia. Appka je zadarmo a funguje celá aj bez neho.", "One account for all your devices. The app is free and works completely without it."],
+    acc_a: ["Zariadenia sa spoznajú samy", "Devices know each other"],
+    acc_aText: ["uDrop si tvoje počítače overí cez účet, kód netreba.", "uDrop checks your computers through the account, no code needed."],
+    acc_b: ["Všetky na jednom mieste", "All in one place"],
+    acc_bText: ["Premenuješ ich, alebo odoberieš to, ktoré už nemáš.", "Rename them, or remove one you no longer have."],
+    acc_c: ["Tvoje veci ostanú u teba", "Your things stay with you"],
+    acc_cText: ["Heslo zadáš len v prehliadači. Súbory a nastavenia ostanú v počítači.", "You type your password only in the browser. Files and settings stay on your computer."],
+    acc_soon: ["Prihlásenie ešte pripravujeme. Zatiaľ ti bez neho nič nechýba.", "Signing in is still being prepared. You miss nothing without it for now."],
+    acc_face: ["Vybrať iný avatar", "Pick another avatar"],
+    acc_faces: ["Vyber si avatar", "Pick your avatar"],
+    acc_more: ["Ukázať ďalšie", "Show others"],
     acc_wait: ["Čaká na prehliadač", "Waiting for the browser"],
     acc_cancel: ["Zrušiť", "Cancel"],
     acc_devices: ["Zariadenia", "Devices"],
@@ -92,16 +102,48 @@
       el("small", {}, d.current ? tr("acc_this") : seen(d))),
     d.current ? null : twice("drop-" + d.id, "acc_drop", d.name, () => ask("account_remove", { id: d.id })));
 
+  /** A question or an explanation over the window; Esc and a click beside it close it. */
+  function sheet(name, ...kids) {
+    document.querySelector("dialog")?.remove();
+    const d = el("dialog", { class: "sheet", "aria-label": name, onclick: e => e.target === e.currentTarget && close() }, el("div", {}, ...kids));
+    const close = () => { d.classList.add("bye"); setTimeout(() => d.remove(), matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 200); };
+    d.addEventListener("cancel", e => { e.preventDefault(); close(); });
+    document.body.append(d);
+    hideTip();
+    d.showModal();
+    return close;
+  }
+  const GOOD = {
+    a: '<rect x="1.8" y="3.4" width="8.6" height="6.4" rx="1.4"/><path d="M4 12.4h4.2"/><rect x="10.6" y="6" width="3.6" height="6.8" rx="1.1"/>',
+    b: '<path d="M6 4.4h7.4M6 8h7.4M6 11.6h7.4M2.8 4.4h.1M2.8 8h.1M2.8 11.6h.1"/>',
+    c: '<path d="M8 1.9 3.2 3.8v3.7c0 3.1 2 5.4 4.8 6.6 2.8-1.2 4.8-3.5 4.8-6.6V3.8zM6.1 7.9l1.4 1.4 2.5-2.6"/>',
+  };
+  function about() {
+    const close = sheet("Ultra Account", el("div", { class: "logo" }, gem()), el("h3", {}, "Ultra Account"), el("p", {}, tr("acc_what")),
+      ...Object.entries(GOOD).map(([k, icon]) => el("div", { class: "good" }, el("span", { class: "ico" }, svg(16, icon)), el("div", {}, el("strong", {}, tr("acc_" + k)), el("span", {}, tr(`acc_${k}Text`))))),
+      state.account_ready || state.account ? null : el("p", { class: "soon" }, tr("acc_soon")),
+      el("div", { class: "does" }, state.account_ready && !state.account ? el("button", { class: "btn", onclick: () => { close(); signIn(); } }, tr("acc_in")) : null, el("button", { class: "btn", autofocus: true, onclick: () => close() }, tr("acc_close"))));
+  }
+  /** Another blob for this computer; the first one is the present one. */
+  function faces() {
+    const some = first => [...(first ? [blobSeed()] : []), ...Array.from({ length: first ? 11 : 12 }, () => crypto.randomUUID())];
+    const pick = seed => { localStorage.setItem("blob", seed); close(); render(); };
+    const all = seeds => el("div", { class: "faces" }, ...seeds.map((seed, i) => el("button", { "aria-label": `${tr("acc_face")} ${i + 1}`, "aria-current": seed === blobSeed() && "true", onclick: () => pick(seed) }, el("ultra-blob", { seed, size: 52 }))));
+    const close = sheet(tr("acc_faces"), el("h3", {}, tr("acc_faces")), all(some(true)),
+      el("div", { class: "does" }, el("button", { class: "btn", onclick: e => e.currentTarget.closest("dialog").querySelector(".faces").replaceWith(all(some())) }, tr("acc_more")), el("button", { class: "btn", onclick: () => close() }, tr("acc_close"))));
+  }
+
   PAGES.account.body = () => {
-    const who = el("div", { class: "intro", "data-id": "who" }, avatar(), accountText()), a = state.account;
-    if (!a) {
-      return [
-        card(who, state.account_ready
-          ? row("acc_in", tr(waiting ? "acc_wait" : "acc_in"), tr("acc_inNote"), el("button", { class: "btn", onclick: () => waiting ? backend.call("account_cancel") : signIn() }, tr(waiting ? "acc_cancel" : "acc_go")))
-          : null),
-        card(el("div", { class: "row say", "data-id": "acc_free" }, el("div", { class: "l" }, el("strong", {}, tr("acc_free")), state.account_ready ? el("span", {}, tr("acc_freeText")) : null))),
-      ];
-    }
+    const a = state.account, own = !a?.picture && !a?.id;
+    const who = el("div", { class: "who", "data-id": "who" },
+      el("div", { class: "face" }, avatar(92, waiting ? "thinking" : null),
+        own ? el("button", { class: "badge", "aria-label": tr("acc_face"), title: tr("acc_face"), onclick: faces }, svg(16, '<path d="M3.4 12.6l.6-2.7 6.3-6.3a1.2 1.2 0 0 1 1.7 0l.4.4a1.2 1.2 0 0 1 0 1.7L6.1 12z"/>')) : null),
+      el("strong", {}, a?.name ?? tr(waiting ? "acc_wait" : "signedOut")), el("small", {}, a?.mail ?? "Ultra Account"),
+      el("div", { class: "does" },
+        a ? null : el("button", { class: "btn", "data-id": "acc_in", onclick: () => waiting ? backend.call("account_cancel") : state.account_ready ? signIn() : about() }, tr(waiting ? "acc_cancel" : "acc_in")),
+        el("button", { class: "btn", "data-id": "acc_info", onclick: about }, tr("acc_info"))),
+      a ? null : el("p", {}, tr("acc_free")));
+    if (!a) return [card(who)];
     const all = [...(a.devices ?? [])].sort((x, y) => !!y.current - !!x.current);
     return [
       card(who),

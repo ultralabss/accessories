@@ -8,6 +8,9 @@ const LINE = {
   wifi: '<path d="M2.5 6.6a8 8 0 0 1 11 0M4.7 9a4.8 4.8 0 0 1 6.6 0M8 11.8v.1"/>',
   blue: '<path d="m4.6 5.2 6.4 5.4L8 13V3l3 2.4-6.4 5.4"/>',
   moon: '<path d="M12.8 9.6A5.2 5.2 0 0 1 6.4 3.2a5.2 5.2 0 1 0 6.4 6.4z"/>',
+  headset: '<path d="M3 9.4V8a5 5 0 0 1 10 0v1.4"/><rect class="f" x="2" y="8.8" width="3" height="4.4" rx="1.4"/><rect class="f" x="11" y="8.8" width="3" height="4.4" rx="1.4"/>',
+  photo: '<rect x="2" y="3" width="12" height="10" rx="2.2"/><circle cx="5.6" cy="6.4" r="1.2"/><path d="m3 12 3.6-3.4 2 1.8 2.6-2.9L14 10.6"/>',
+  phone: '<rect x="4.6" y="1.8" width="6.8" height="12.4" rx="1.8"/><path d="M7.2 12h1.6"/>',
   mic: '<rect x="6.2" y="2.4" width="3.6" height="6.8" rx="1.8"/><path d="M4 7.6a4 4 0 0 0 8 0M8 11.6v2"/>',
   sun: '<circle cx="8" cy="8" r="2.4"/><path d="M8 2.6v.6M8 12.8v.6M2.6 8h.6M12.8 8h.6M4.2 4.2l.4.4M11.4 11.4l.4.4M11.8 4.2l-.4.4M4.6 11.4l-.4.4"/>',
   sound: '<path d="M3 6.4v3.2h2l2.8 2.2V4.2L5 6.4zM10.4 6a3 3 0 0 1 0 4M12 4.4a5.2 5.2 0 0 1 0 7.2"/>',
@@ -38,6 +41,8 @@ const shown = (cls, on, ...kids) => el("div", { class: cls + (on ? "" : " gone")
 /** What the island tells about now; `beat` moves it on. */
 let beat = 0, over = false;
 function islandNow() {
+  // A page of the settings shows what it is about.
+  if (typeof liveIsland === "function") return liveIsland();
   const all = [["music", "music"], ["music", "big"], ["volume", "volume"], ["power", "power"]].filter(([k, s]) => val(k) === "1" && (s !== "big" || val("hover") === "1" || val("visibility") === "edge"));
   if (over && val("music") === "1") return "big";
   return (step().id === "island" ? all[beat % all.length] : all[0])?.[1] ?? "idle";
@@ -46,13 +51,13 @@ function islandStage() {
   const art = () => el("i", { class: "art" });
   const bars = () => span("bars", ...[10, 16, 12, 18, 9].map(h => el("u", { style: `height:${h}px` })));
   // With "on mouse approach" it hides in every other beat.
-  const away = val("visibility") === "edge" && !over && (step().id !== "island" || beat % 3 === 2);
+  const away = $("stage") && val("visibility") === "edge" && !over && (step().id !== "island" || beat % 3 === 2);
   return el("div", { class: `isle ${val("placement")}${state.running ? "" : " gone"}${away ? " away" : ""}`, "data-id": "isle", "data-now": islandNow() },
     span("v-music", art(), "Midnight City", bars()),
     span("v-big", span("top", art(), span("names", el("b", {}, "Midnight City"), "M83"), bars()), span("time", el("u")), span("keys", line("back"), line("pause"), line("next"))),
     span("v-volume", line("sound"), span("meter", el("u")), "64"),
     span("v-power", line("bolt", "green"), tr("s_charge"), el("b", {}, "82 %")),
-    span("v-idle"));
+    ...(typeof liveIsland === "function" ? liveParts() : []), span("v-idle"));
 }
 
 const APPS = [["#3478f6", "folder"], ["#34c759", "sound"], ["#ff9500", "calendar"], ["#af52de", "moon"], ["#ff3b30", "clip"]];
@@ -123,8 +128,8 @@ function drawStage() {
 }
 
 /** Icons grow around the pointer, as in the dock itself. `at` is a place on the screen, or null. */
-function swell(at) {
-  const d = $("stage").querySelector(".dk");
+function swell(at, box = $("stage")) {
+  const d = box.querySelector(".dk");
   if (!d) return;
   const tall = !d.classList.contains("p-bottom");
   for (const i of d.querySelectorAll(":scope > i")) {
@@ -150,6 +155,7 @@ function sweep() {
 }
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
 
+if ($("stage")) {
 $("stage").addEventListener("pointermove", e => {
   const box = $("stage").getBoundingClientRect(), d = $("stage").querySelector(".dk")?.getBoundingClientRect(), i = $("stage").querySelector(".isle")?.getBoundingClientRect();
   if (d) {
@@ -162,4 +168,5 @@ $("stage").addEventListener("pointermove", e => {
   if (on !== over) { over = on; drawStage(); }
 });
 $("stage").addEventListener("pointerleave", () => { swell(null); if (over) { over = false; drawStage(); } });
-setInterval(() => { if (state && !over && step().id === "island" && document.visibilityState === "visible") { beat++; drawStage(); } }, 2600);
+}
+setInterval(() => { if ($("stage") && state && !over && step().id === "island" && document.visibilityState === "visible") { beat++; drawStage(); } }, 2600);
