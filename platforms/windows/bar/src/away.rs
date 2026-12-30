@@ -18,6 +18,8 @@ struct Gone {
     h: isize,
     rect: RECT,
     zoomed: bool,
+    /// The free part of its monitor then.
+    work: RECT,
 }
 
 #[derive(Default)]
@@ -58,6 +60,12 @@ fn place(h: isize) -> RECT {
     r
 }
 
+fn work(h: isize) -> RECT {
+    let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    let _ = unsafe { GetMonitorInfoW(MonitorFromWindow(HWND(h as _), MONITOR_DEFAULTTONEAREST), &mut m) };
+    m.rcWork
+}
+
 fn topmost(h: HWND) -> bool {
     unsafe { GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0 }
 }
@@ -96,7 +104,7 @@ impl Away {
             all.retain(|h| !iconic(*h) && MonitorFromWindow(HWND(*h as _), MONITOR_DEFAULTTONEAREST) == here);
             (self.back, self.land, self.fly) = (None, None, None);
             self.monitor = here.0 as isize;
-            self.gone = all.iter().map(|h| Gone { h: *h, rect: place(*h), zoomed: IsZoomed(HWND(*h as _)).as_bool() }).collect();
+            self.gone = all.iter().map(|h| Gone { h: *h, rect: place(*h), zoomed: IsZoomed(HWND(*h as _)).as_bool(), work: work(*h) }).collect();
             if self.gone.is_empty() {
                 return;
             }
@@ -210,7 +218,9 @@ impl Away {
             unsafe {
                 let h = HWND(g.h as _);
                 let r = g.rect;
-                if !g.zoomed && place(g.h) != r {
+                // Windows puts a maximized one back over the whole free part, also where it had made
+                // room for the title bar of `../frames`.
+                if place(g.h) != r && (!g.zoomed || (IsZoomed(h).as_bool() && work(g.h) == g.work)) {
                     let _ = SetWindowPos(h, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
                 }
                 // One that always stays on top must not pull the others up with it.
