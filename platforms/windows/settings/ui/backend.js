@@ -32,7 +32,7 @@ const backend = (() => {
     rename_device: a => { s.device = a.name.trim(); },
     look() {},
     // `?wall` lays a wallpaper under the window, as where Windows does not blur.
-    wall: () => { if (!q.has("wall")) throw "none"; return { path: "sample", colour: "#204060", how: "fill", screen: [0, 0, 1920, 1080], at: [500, 180] }; },
+    wall: () => { if (!q.has("wall")) throw "none"; const d = devicePixelRatio; return { path: "sample", colour: "#204060", how: "fill", screen: [0, 0, 1920 * d, 1080 * d], at: [500 * d, 180 * d] }; },
     wall_picture: () => {
       const c = document.createElement("canvas"), g = c.getContext("2d");
       [c.width, c.height] = [320, 180];
