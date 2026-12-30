@@ -53,7 +53,8 @@ The page changes the same keys as the settings window, at once. `finish_setup` t
 with Windows and starts everything. A new part that is on by default belongs into its steps (`ui/setup.js`), and what both
 windows need into `ui/kit.js`.
 
-Updates and the account need a server that does not exist yet: the setup only stores `updates` and shows the state.
+Updates and the account need a server that does not exist yet: until `account_ready` in the state
+is true the setup shows no signing in. Of updates it only stores `updates`.
 
 ## Nova, the mascot
 
