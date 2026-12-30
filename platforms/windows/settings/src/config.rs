@@ -37,11 +37,11 @@ pub fn valid(key: &str, value: &str) -> bool {
         "visibility" => matches!(value, "always" | "edge"),
         "settings_theme" => matches!(value, "auto" | "light" | "dark"),
         "music" | "volume" | "power" | "headset" | "mic" | "sharing" | "vpn" | "hover" | "fullscreen_hide" => matches!(value, "0" | "1"),
-        "win_return" | "focus_keep" | "sound_keep" | "mic_keep" | "keys_app" | "keys_fixed" | "keys_clean" => matches!(value, "0" | "1"),
-        "corner_tl" | "corner_tr" | "corner_bl" | "corner_br" => matches!(value, "none" | "desktop" | "windows" | "search" | "lock" | "off"),
         // The step the first setup has reached.
         "setup" => value == "done" || matches!(value.as_bytes(), [b'0'..=b'9'] | [b'1'..=b'9', b'0'..=b'9']),
         "island" | "updates" | "desktop" | "desktop_menu" | "dock" | "dock_zoom" | "dock_preview" | "dock_desktop" | "bar" | "weather" | "block" | "block_top" | "dock_badges" | "tray_menus" | "win_mac" | "win_round" | "win_grow" | "win_glass" | "tree_scroll" | "dock_bin" | "dock_downloads" | "drop" | "app_menu" | "files" | "search" | "search_key" | "search_files" | "search_web" | "search_clip" => matches!(value, "0" | "1"),
+        "win_return" | "focus_keep" | "sound_keep" | "mic_keep" | "keys_app" | "keys_fixed" | "keys_clean" => matches!(value, "0" | "1"),
+        "corner_tl" | "corner_tr" | "corner_bl" | "corner_br" => matches!(value, "none" | "desktop" | "windows" | "search" | "lock" | "off"),
         // Empty: the icons lie as Windows has them.
         "desktop_sort" => matches!(value, "" | "none" | "grid" | "name" | "kind" | "opened" | "added" | "modified" | "created" | "size" | "tags" | "az" | "za"),
         "dock_pos" => matches!(value, "bottom" | "left" | "right"),

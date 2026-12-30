@@ -18,7 +18,7 @@ Kto funkciu dokončí alebo zmení, upraví tu jej riadok. Číslo verzie dopĺ�
 | Odkladanie súborov (File shelf) | Súbory si odložíš do islandu a vytiahneš ich, keď ich potrebuješ. | island, Win + Shift + Z | v1 | nie | |
 | Budíky, časovač a stopky (Alarms, timer, stopwatch) | Zazvonia a odpočítavajú priamo v islande. | island | v1 | nie | zvonia, len keď je počítač zapnutý |
 | Kto počúva mikrofón (Microphone indicator) | Island ukáže, keď niektorý program používa mikrofón alebo zdieľa obrazovku. | island | v13 | nie | |
-| Stlmenie mikrofónu jedným klikom (One-click microphone mute) | Klikni na mikrofón v Dynamic Islande a stlmíš ho naraz pre všetky appky, preškrtnutá ikonka ti stále ukazuje, že ťa nikto nepočuje. | island (v36), skratka v Správanie › Zvuk a mikrofón pripravuje sa | v36 | nie | |
+| Stlmenie mikrofónu jedným klikom (One-click microphone mute) | Klikni na mikrofón v Dynamic Islande a stlmíš ho naraz pre všetky appky, preškrtnutá ikonka ti stále ukazuje, že ťa nikto nepočuje. | island, skratka v Správanie › Zvuk a mikrofón | v36 | nie | |
 
 ## Dock a horná lišta
 
@@ -51,7 +51,7 @@ Kto funkciu dokončí alebo zmení, upraví tu jej riadok. Číslo verzie dopĺ�
 | --- | --- | --- | --- | --- | --- |
 | Hľadanie (Search) | Programy, súbory, nastavenia aj výpočty v jednom poli, bez reklám a webu. | kláves Windows | v9 | čiastočne | hľadá v názvoch, nie v obsahu |
 | História schránky (Clipboard history) | Všetko, čo skopíruješ, nájdeš aj po reštarte, zašifrované v tvojom počítači. | hľadanie | v11 | nie | |
-| Textové skratky (Text shortcuts) | Do hľadania napíšeš krátky názov, napríklad iban, a Enter vloží celý uložený text tam, kde práve píšeš. | hľadanie | pripravuje sa | nie | len cez naše hľadanie, najviac 5000 znakov |
+| Textové skratky (Text shortcuts) | Do hľadania napíšeš krátky názov, napríklad iban, a Enter vloží celý uložený text tam, kde práve píšeš. | hľadanie | v37 | nie | len cez naše hľadanie, najviac 5000 znakov |
 | Vlastný prieskumník (File manager) | Súbory v skle s kartami, stĺpcami a rýchlym náhľadom. | Prieskumník | v23 | čiastočne | |
 | Kto to používa? (Who is using it?) | Keď sa súbor nedá zmazať alebo USB odpojiť, ukáže, ktorá appka ho drží, a jedným klikom ju zavrie. | pravý klik na súbor, priečinok alebo disk | pripravuje sa | nie | |
 | Zvyšky po odinštalovaní (Uninstall leftovers) | Po odinštalovaní appky nájde priečinky, ktoré po nej ostali, a po potvrdení ich presunie do koša. | Prieskumník › Aplikácie | pripravuje sa | nie | len priečinky, nie registre |
@@ -68,24 +68,26 @@ Kto funkciu dokončí alebo zmení, upraví tu jej riadok. Číslo verzie dopĺ�
 | Optimalizácia (Optimization) | Vypneš Copilot, reklamy a sledovanie, a všetko vieš vrátiť späť. | Optimalizácia | v2 | nie | bez čísel o zrýchlení |
 | Appky po štarte (Startup apps) | Vidíš, čo sa spúšťa s Windowsom a koľko to stojí. | Optimalizácia | v15 | nie | |
 | VPN (VPN) | WireGuard priamo v lište bez ďalšej appky. | horná lišta | v12 | nie | server si prinesieš |
-| Alt+Tab bez kariet prehliadača (Alt+Tab without browser tabs) | Alt+Tab ukáže len okná, nie jednotlivé karty z Edgu. | Optimalizácia › Vzhľad a ovládanie | pripravuje sa | nie | týka sa Edgu a programov, ktoré karty Windowsu dajú |
-| Rovnaký vzhľad všetkých priečinkov (One view for all folders) | Prieskumník Windowsu prestane meniť vzhľad podľa obsahu. | Optimalizácia › Vzhľad a ovládanie | pripravuje sa | nie | |
-| Uspávanie počítača (What keeps the PC awake) | Jedným klikom zistíš, čo nenechá počítač zaspať. | Optimalizácia › Spúšťanie a záťaž | pripravuje sa | nie | príčinu ukáže, nevypne ju |
-| Priečinky z OneDrivu (Folders back from OneDrive) | Plochu, Dokumenty a Obrázky vráti z OneDrivu na disk, nič nezmaže. | Optimalizácia | pripravuje sa | nie | treba bežiaci OneDrive a miesto na disku |
-| OneDrive nech neberie Plochu a Dokumenty (Keep OneDrive off your folders) | OneDrive prestane ponúkať, že si tieto priečinky vezme. | Optimalizácia › Na pozadí | pripravuje sa | nie | |
+| Alt+Tab bez kariet prehliadača (Alt+Tab without browser tabs) | Alt+Tab ukáže len okná, nie jednotlivé karty z Edgu. | Optimalizácia › Vzhľad a ovládanie | v37 | nie | týka sa Edgu a programov, ktoré karty Windowsu dajú |
+| Rovnaký vzhľad všetkých priečinkov (One view for all folders) | Prieskumník Windowsu prestane meniť vzhľad podľa obsahu. | Optimalizácia › Vzhľad a ovládanie | v37 | nie | |
+| Uspávanie počítača (What keeps the PC awake) | Jedným klikom zistíš, čo nenechá počítač zaspať. | Optimalizácia › Spúšťanie a záťaž | v37 | nie | príčinu ukáže, nevypne ju |
+| Priečinky z OneDrivu (Folders back from OneDrive) | Plochu, Dokumenty a Obrázky vráti z OneDrivu na disk, nič nezmaže. | Optimalizácia | v37 | nie | treba bežiaci OneDrive a miesto na disku |
+| OneDrive nech neberie Plochu a Dokumenty (Keep OneDrive off your folders) | OneDrive prestane ponúkať, že si tieto priečinky vezme. | Optimalizácia › Na pozadí | v37 | nie | |
 
 ## Správanie Windowsu
 
 | Funkcia | Jednou vetou | Kde | Stav | Overené | Nesľubovať |
 | --- | --- | --- | --- | --- | --- |
-| Okná sa vrátia na miesto (Windows return) | Monitor zaspí alebo sa odpojí, a okná sa potom vrátia presne tam, kde boli. | Správanie | pripravuje sa | nie | nie okná programov spustených ako správca |
-| Nikto ti neskočí do písania (Uninterrupted typing) | Iná appka sa otvorí uprostred vety, no klávesnica sa ti hneď vráti. | Správanie | pripravuje sa | nie | okno sa na chvíľku ukáže |
-| Zvuk ostane, kde má (Sound stays put) | Pripojíš slúchadlá alebo monitor a zvuk sa sám neprepne. | Správanie › Zvuk a mikrofón | pripravuje sa | nie | |
-| Mikrofón ostane, kde má (Microphone stays put) | Bluetooth slúchadlá hrajú naplno, lebo sa nepoužije ich mikrofón. | Správanie › Zvuk a mikrofón | pripravuje sa | nie | nie keď si ho appka vyberie sama |
-| Každej appke jej klávesnicu (A layout for each app) | V chate píšeš po slovensky, v kóde po anglicky, a appky si to pamätajú. | Správanie › Klávesnica | pripravuje sa | nie | |
-| Bez Alt + Shift (No accidental layout switch) | Klávesnica sa už neprepne omylom. | Správanie › Klávesnica | pripravuje sa | nie | |
-| Žiadne klávesnice navyše (No stray layouts) | Anglická klávesnica, ktorú si nepridal nikto, zmizne. | Správanie › Klávesnica | pripravuje sa | nie | nemusí sa podariť pri každej |
-| Rohy obrazovky (Hot corners) | Prídeš myšou do rohu a ukáže sa plocha, hľadanie alebo sa počítač zamkne. | Správanie › Rohy obrazovky | pripravuje sa | nie | |
+| Okná sa vrátia na miesto (Windows return) | Monitor zaspí alebo sa odpojí, a okná sa potom vrátia presne tam, kde boli. | Správanie | v37 | nie | nie okná programov spustených ako správca |
+| Nikto ti neskočí do písania (Uninterrupted typing) | Iná appka sa otvorí uprostred vety, no klávesnica sa ti hneď vráti. | Správanie | v37 | nie | okno sa na chvíľku ukáže |
+| Zvuk ostane, kde má (Sound stays put) | Pripojíš slúchadlá alebo monitor a zvuk sa sám neprepne. | Správanie › Zvuk a mikrofón | v37 | nie | |
+| Mikrofón ostane, kde má (Microphone stays put) | Bluetooth slúchadlá hrajú naplno, lebo sa nepoužije ich mikrofón. | Správanie › Zvuk a mikrofón | v37 | nie | nie keď si ho appka vyberie sama |
+| Každej appke jej klávesnicu (A layout for each app) | V chate píšeš po slovensky, v kóde po anglicky, a appky si to pamätajú. | Správanie › Klávesnica | v37 | nie | |
+| Bez Alt + Shift (No accidental layout switch) | Klávesnica sa už neprepne omylom. | Správanie › Klávesnica | v37 | nie | |
+| Žiadne klávesnice navyše (No stray layouts) | Anglická klávesnica, ktorú si nepridal nikto, zmizne. | Správanie › Klávesnica | v37 | nie | nemusí sa podariť pri každej |
+| Nastavenia Windowsu (Windows settings) | Sieť, obrazovky, zvuk, napájanie a ďalšie na jednom mieste, len to, čo naozaj niečo mení, s jedným hľadaním. | nastavenia, prepínač Windows / Accessories | pripravuje sa | nie | |
+| Obnovenie práce (Pick up where you left off) | Po reštarte jedným klikom otvoríš appky, priečinky a dokumenty, ktoré si mal otvorené, a okná sa vrátia na miesto. | Správanie › Obnovenie práce | pripravuje sa | nie | neuložený text nevráti, stránky v prehliadači len ak si ich pamätá prehliadač |
+| Rohy obrazovky (Hot corners) | Prídeš myšou do rohu a ukáže sa plocha, hľadanie alebo sa počítač zamkne. | Správanie › Rohy obrazovky | v37 | nie | |
 
 ## Objednané, názov ešte príde
 
