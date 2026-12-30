@@ -176,6 +176,26 @@ fn optimize_startup() -> Result<ultra_optimize::Startup, String> {
     ultra_optimize::startup()
 }
 #[tauri::command(async)]
+fn optimize_sleep() -> ultra_optimize::Sleep {
+    ultra_optimize::sleep()
+}
+#[tauri::command(async)]
+fn optimize_awake() -> Result<Vec<ultra_optimize::Awake>, String> {
+    ultra_optimize::awake()
+}
+#[tauri::command(async)]
+fn optimize_onedrive() -> Result<ultra_optimize::OneDrive, String> {
+    ultra_optimize::onedrive()
+}
+#[tauri::command(async)]
+fn optimize_onedrive_back() -> Result<(), String> {
+    ultra_optimize::onedrive_back()
+}
+#[tauri::command(async)]
+fn optimize_onedrive_stop() {
+    ultra_optimize::onedrive_stop();
+}
+#[tauri::command(async)]
 fn optimize_set_startup(ids: Vec<String>, on: bool) -> Result<(), String> {
     ultra_optimize::set_startup(&ids, on)
 }
@@ -195,7 +215,7 @@ pub fn main() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![state, set, set_running, set_autostart, hotkey_free, headset_report, open_data, open_files, open_drop, rename_device, look, licenses, optimize_state, optimize_set, optimize_basic, optimize_undo, optimize_remove_app, optimize_restore_app, optimize_index, optimize_rebuild_index, optimize_startup, optimize_set_startup])
+        .invoke_handler(tauri::generate_handler![state, set, set_running, set_autostart, hotkey_free, headset_report, open_data, open_files, open_drop, rename_device, look, licenses, optimize_state, optimize_set, optimize_basic, optimize_undo, optimize_remove_app, optimize_restore_app, optimize_index, optimize_rebuild_index, optimize_startup, optimize_set_startup, optimize_sleep, optimize_awake, optimize_onedrive, optimize_onedrive_back, optimize_onedrive_stop])
         .run(tauri::generate_context!())
         .expect("the settings window could not start");
 }
