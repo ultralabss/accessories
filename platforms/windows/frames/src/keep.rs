@@ -26,7 +26,17 @@ pub struct Kept {
 fn prefer(h: HWND, p: DWM_WINDOW_CORNER_PREFERENCE) -> windows::core::Result<()> {
     unsafe { DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, &p as *const _ as _, 4) }
 }
+thread_local! {
+    /// Windows whose own animations stay off as long as we run.
+    static STILL: std::cell::RefCell<BTreeSet<isize>> = const { std::cell::RefCell::new(BTreeSet::new()) };
+}
+pub fn is_still(h: HWND) -> bool {
+    STILL.with_borrow(|s| s.contains(&(h.0 as isize)))
+}
 pub fn transitions(h: HWND, on: bool) -> bool {
+    if on && is_still(h) {
+        return true;
+    }
     let off = BOOL::from(!on);
     unsafe { DwmSetWindowAttribute(h, DWMWA_TRANSITIONS_FORCEDISABLED, &off as *const _ as _, 4) }.is_ok()
 }
@@ -65,11 +75,19 @@ impl Kept {
             new.iter().for_each(|(h, a)| tree::sideways(*h, true, *a));
         }
     }
+    /// Windows no longer animates this one, because glass over it could not move along.
+    pub fn still(&mut self, h: HWND) {
+        self.add(&[h], false);
+        if self.windows.contains(&(h.0 as isize)) && transitions(h, false) {
+            STILL.with_borrow_mut(|s| s.insert(h.0 as isize));
+        }
+    }
     pub fn low(&mut self, h: HWND) -> bool {
         !self.low.insert(h.0 as isize) || self.note()
     }
     pub fn undo(&mut self) {
         *self = Kept::default();
+        STILL.take();
         restore();
     }
 }

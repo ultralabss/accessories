@@ -29,9 +29,10 @@ In `%APPDATA%\Ultra Accessories\island.cfg`, default first. After a change, broa
 
 | Key | Values |
 | --- | --- |
-| `win_mac` | `1`, `0`; `0` turns off the next four without changing them |
+| `win_mac` | `1`, `0`; `0` turns off the next five without changing them |
 | `win_round` | `1`, `0` |
 | `win_buttons` | `left`, `right`, `off`; for menus and tabs on the left side of a program's own title bar see `win_strip` |
+| `win_shift` | `1`, `0`; with `win_buttons` = `left`: a few icons on the left side of a program's own title bar move aside for the buttons |
 | `win_strip` | `1`, `0`; with `win_buttons` = `left`: a title bar of ours above windows that have menus or tabs on the left |
 | `win_grow` | `1`, `0` (own movement for the green and the yellow button) |
 | `win_glass` | `1`, `0` (liquid glass for File Explorer, Settings, Notepad, Calculator and Clock) |
@@ -51,10 +52,18 @@ directly above the window they belong to, so whatever covers the window covers t
   bar get them on the left if nothing would be lost there (`probe::room`): the place is empty, or only drags the
   window, such as an icon and a title. The old buttons are then painted over. Otherwise they go into a
   title bar above the window, or without `win_strip` in place of the old ones, with close still in the corner. The colour is read from the screen, on each side for itself.
+- **Icons aside** (`shift.rs`): on a Mac programs leave room for the buttons themselves. Here a live picture of the program's
+  icons (DWM thumbnail) lies further right and the place they are at is painted over. A click on the picture is posted
+  to the real place once the button is up. Only for a few small icons with enough empty space behind them (`probe::icons`);
+  text, tabs and tight rows get the title bar above. Menus the program opens from an icon appear at the icon's real
+  place, its own hover effects and right clicks do not work there. The left side is looked at again when the title, the size or what answers
+  there changes, and every 15 seconds in the front window (`PrintWindow`, which sees below our layers).
 - **Title bar above** (`strip.rs`): 28 dips, in the colour of the program's own. Dragging and double clicking it works as on
   a real one. Windows are moved down when there is no room for it; maximized ones get lower by as much and are noted in
   `frames.restore` (`low <window>`). A program that keeps moving back is left alone after five times (`does not stay down` in the log)
   and has its buttons on the right.
+- **Glass while a window changes its size**: old and new picture are shown without glass and one glass lies over both.
+  Windows' own animations are off for windows with glass (undone like the rest), so it is there at once in every other case.
 - **Drawn buttons**: Discord, Razer Synapse, Medal and others draw their buttons as part of a web page and answer nothing.
   In every window that stays silent a flat line, a square and a cross with even distances (or a line and a cross) are
   looked for in the picture at the upper right. Found once, they are remembered for the window. `frames.log` notes for every window what was found.

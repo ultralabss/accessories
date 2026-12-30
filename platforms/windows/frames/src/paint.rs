@@ -27,6 +27,15 @@ impl Pic {
         let (w, h) = (w.max(1), h.max(1));
         Pic { w, h, px: vec![0; (w * h) as usize] }
     }
+    pub fn rgb(&self) -> Vec<Rgb> {
+        self.px.iter().map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]).collect()
+    }
+    /// Left, top, right, bottom.
+    pub fn block(&mut self, b: [i32; 4], c: Rgb) {
+        for y in b[1].max(0)..b[3].min(self.h) {
+            self.px[(y * self.w + b[0].clamp(0, self.w)) as usize..(y * self.w + b[2].clamp(b[0].clamp(0, self.w), self.w)) as usize].fill(pack(c, 1.0));
+        }
+    }
     /// Unseen, but catches the mouse.
     pub fn catcher(w: i32, h: i32) -> Pic {
         let mut p = Pic::new(w, h);
@@ -84,6 +93,12 @@ impl Pic {
                 }
             }
         }
+    }
+    pub fn round(&mut self, r: f32) {
+        self.round_top(r, true, true);
+        self.px.reverse();
+        self.round_top(r, true, true);
+        self.px.reverse();
     }
     /// Below row `y`, what lies outside of the upper corners of a window that begins there, and its thin border.
     pub fn join(&mut self, y: i32, r: f32, c: Rgb) {
@@ -290,7 +305,7 @@ pub fn screen_picture(x: i32, y: i32, w: i32, h: i32) -> Option<Pic> {
     }
 }
 pub fn screen(x: i32, y: i32, w: i32, h: i32) -> Option<Vec<Rgb>> {
-    screen_picture(x, y, w, h).map(|p| p.px.iter().map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]).collect())
+    screen_picture(x, y, w, h).map(|p| p.rgb())
 }
 
 /// The colour most pixels are close to; a symbol or letter in between does not count.

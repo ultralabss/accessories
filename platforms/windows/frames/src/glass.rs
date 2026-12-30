@@ -60,6 +60,12 @@ impl Glass {
             }
         }
     }
+    /// There without fading in.
+    pub fn at_once(&mut self) {
+        self.on = true;
+        self.at = Instant::now().checked_sub(Duration::from_secs(1)).unwrap_or(self.at);
+        self.changed(60);
+    }
     fn level(&self) -> f32 {
         (self.at.elapsed().as_secs_f32() / FADE).min(1.0)
     }
