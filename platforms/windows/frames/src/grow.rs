@@ -14,12 +14,12 @@ use windows::{
 pub const CLASS: PCWSTR = w!("UltraFrameStage");
 const TIME: f32 = 0.30;
 
-struct Stage {
-    hwnd: HWND,
-    thumb: isize,
+pub struct Stage {
+    pub hwnd: HWND,
+    pub thumb: isize,
 }
 impl Stage {
-    fn new(m: RECT, source: HWND) -> Result<Stage> {
+    pub fn new(m: RECT, source: HWND) -> Result<Stage> {
         unsafe {
             let ex = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_NOREDIRECTIONBITMAP;
             let hwnd = CreateWindowExW(ex, CLASS, None, WS_POPUP, m.left, m.top, m.right - m.left, m.bottom - m.top, None, None, Some(GetModuleHandleW(None)?.into()), None)?;
@@ -29,7 +29,7 @@ impl Stage {
             Ok(s)
         }
     }
-    fn set(&self, to: RECT, from: Option<RECT>, opacity: f32) -> Result<()> {
+    pub fn set(&self, to: RECT, from: Option<RECT>, opacity: f32) -> Result<()> {
         let mut p = DWM_THUMBNAIL_PROPERTIES { dwFlags: DWM_TNP_RECTDESTINATION | DWM_TNP_OPACITY | DWM_TNP_VISIBLE, rcDestination: to, opacity: (opacity.clamp(0.0, 1.0) * 255.0) as u8, fVisible: true.into(), ..Default::default() };
         if let Some(r) = from {
             (p.dwFlags, p.rcSource) = (p.dwFlags | DWM_TNP_RECTSOURCE, r);
@@ -66,6 +66,9 @@ pub struct Grow {
     still: Layer,
     was: Stage,
     now: Option<Stage>,
+    /// The old window without our glass, which then lies over old and new alike.
+    bare: Option<Layer>,
+    glass: Option<(Layer, Stage)>,
     start: Instant,
     /// When the program has taken its new size.
     settled: Option<Instant>,
@@ -85,6 +88,18 @@ fn between(a: RECT, b: RECT, t: f32) -> RECT {
     RECT { left: f(a.left, b.left), top: f(a.top, b.top), right: f(a.right, b.right), bottom: f(a.bottom, b.bottom) }
 }
 
+/// Draws the glass for a place.
+pub type Paint<'a> = &'a mut dyn FnMut(RECT) -> paint::Pic;
+
+/// Never seen itself, only the source of a picture.
+fn source(at: RECT, p: paint::Pic) -> Result<Layer> {
+    let mut l = Layer::new(false)?;
+    let on = BOOL::from(true);
+    unsafe { DwmSetWindowAttribute(l.hwnd, DWMWA_CLOAK, &on as *const _ as _, 4)? };
+    l.draw(at.left, at.top, p, 255);
+    l.show(true);
+    Ok(l)
+}
 fn failed(why: &str) -> Error {
     crate::log(why);
     E_FAIL.into()
@@ -106,10 +121,10 @@ fn icon(h: HWND) -> Option<RECT> {
 
 impl Grow {
     /// Maximizes or restores the window. With an error the caller leaves the change to Windows.
-    pub fn size(target: HWND, low: i32) -> Result<Grow> {
+    pub fn size(target: HWND, low: i32, glass: Option<Paint>) -> Result<Grow> {
         let info = probe::monitor(target);
         let full = RECT { top: info.rcWork.top + low, ..info.rcWork };
-        if unsafe { IsZoomed(target) }.as_bool() { Self::start(target, Way::Smaller, common(restored(target)?, info.rcMonitor), low) } else { Self::start(target, Way::Bigger, full, low) }
+        if unsafe { IsZoomed(target) }.as_bool() { Self::start(target, Way::Smaller, common(restored(target)?, info.rcMonitor), low, glass) } else { Self::start(target, Way::Bigger, full, low, glass) }
     }
     /// Minimizes it into the dock, if there is one that knows its icon.
     pub fn away(target: HWND) -> Result<Grow> {
@@ -117,10 +132,10 @@ impl Grow {
         let (f, half) = (probe::frame(target), (22.0 * probe::scale(target)) as i32);
         // As wide as the icon and in the shape of the window.
         let high = half * (f.bottom - f.top) / (f.right - f.left).max(1);
-        Self::start(target, Way::Away, RECT { left: i.left - half, top: i.top - high, right: i.left + half, bottom: i.top + high }, 0)
+        Self::start(target, Way::Away, RECT { left: i.left - half, top: i.top - high, right: i.left + half, bottom: i.top + high }, 0, None)
     }
 
-    fn start(target: HWND, way: Way, to: RECT, low: i32) -> Result<Grow> {
+    fn start(target: HWND, way: Way, to: RECT, low: i32, glass: Option<Paint>) -> Result<Grow> {
         unsafe {
             let m = probe::monitor(target).rcMonitor;
             // A window may hang over the side; only what is on the screen has a picture.
@@ -139,18 +154,33 @@ impl Grow {
                 DwmSetWindowAttribute(still.hwnd, DWMWA_CLOAK, &on as *const _ as _, 4)?;
             }
             let base = (m.left, m.top);
-            let was = Stage::new(m, still.hwnd)?;
-            was.set(shift(from, base), Some(shift(from, base)), 1.0)?;
+            // Without these the old picture keeps its glass and the new one gets it in the end.
+            let glazed = glass.and_then(|draw| {
+                let mut p = probe::print(target, from.right - from.left, from.bottom - from.top)?;
+                if probe::rounds() && way == Way::Bigger {
+                    p.round(8.0 * probe::scale(target));
+                }
+                let end = RECT { top: to.top - low, ..to };
+                let g = source(end, draw(end)).ok()?;
+                let s = Stage::new(m, g.hwnd).ok()?;
+                s.set(shift(RECT { top: from.top - low, ..from }, base), None, 1.0).ok()?;
+                Some((source(from, p).ok()?, (g, s)))
+            }).filter(|_| probe::frame(target) == from);
+            let (bare, glass) = glazed.unzip();
+            let was = Stage::new(m, bare.as_ref().map_or(still.hwnd, |b| b.hwnd))?;
+            let part = if bare.is_some() { None } else { Some(shift(from, base)) };
+            was.set(shift(from, base), part, 1.0)?;
             let now = if way == Way::Away { None } else { Some(Stage::new(m, target)?) };
             if let Some(n) = &now {
                 n.set(shift(from, base), None, 0.0)?;
             }
             still.show(true);
-            for s in [Some(&was), now.as_ref()].into_iter().flatten() {
+            for s in [Some(&was), now.as_ref(), glass.as_ref().map(|g| &g.1)].into_iter().flatten() {
                 let _ = ShowWindow(s.hwnd, SW_SHOWNOACTIVATE);
             }
-            let mut g = Grow { target, way, from, to, base, still, was, now, start: Instant::now(), settled: None, low };
-            stack(target, &g.layers());
+            let mut g = Grow { target, way, from, to, base, still, was, now, bare, glass, start: Instant::now(), settled: None, low };
+            let all: Vec<_> = g.layers().into_iter().chain(g.over()).collect();
+            stack(target, &all);
             // The pictures have to be on the screen before the window under them changes.
             DwmFlush()?;
             keep::transitions(target, false);
@@ -167,6 +197,10 @@ impl Grow {
 
     pub fn layers(&self) -> Vec<HWND> {
         [Some(self.still.hwnd), Some(self.was.hwnd), self.now.as_ref().map(|n| n.hwnd)].into_iter().flatten().collect()
+    }
+    /// Lies over the buttons as well.
+    pub fn over(&self) -> Option<HWND> {
+        self.glass.as_ref().map(|g| g.1.hwnd)
     }
     /// Our buttons ride along while the window changes its size.
     pub fn carries(&self) -> bool {
@@ -209,7 +243,10 @@ impl Grow {
         // It needs a moment to draw itself in the new size.
         let mixed = ((s.elapsed().as_secs_f32() - 0.03) / 0.13).clamp(0.0, 1.0);
         let at = shift(r, self.base);
-        self.was.set(at, Some(shift(self.from, self.base)), 1.0).ok()?;
+        self.was.set(at, if self.bare.is_some() { None } else { Some(shift(self.from, self.base)) }, 1.0).ok()?;
+        if let Some((_, g)) = &self.glass {
+            g.set(RECT { top: at.top - self.low, ..at }, None, 1.0).ok()?;
+        }
         self.now.as_ref()?.set(at, None, mixed).ok()?;
         (t < TIME || mixed < 1.0).then_some(r)
     }

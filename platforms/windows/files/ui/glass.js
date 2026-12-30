@@ -27,6 +27,27 @@ function shape(tag, props, ...kids) {
 const icon = n => shape("svg", { viewBox: "0 0 24 24", class: "i", "aria-hidden": "true" }, shape("path", { d: ICONS[n] }));
 const run = (e, frames, o) => calm.matches ? { finished: Promise.resolve(), cancel() {} } : e.animate(frames, o);
 
+// A press
+
+/** What answers a press with light, and what of it swells a little. */
+const PRESSED = ".pill button, .round, #find, .gbtn, .mapit, .heads button", SWELLS = ".pill, .round, #find";
+/** Light runs out from the pointer to the edges of `e`, as if the glass had been touched there. */
+function glow(e, x, y) {
+  const r = e.getBoundingClientRect(), dx = x - r.left, dy = y - r.top;
+  const reach = Math.hypot(Math.max(dx, r.width - dx), Math.max(dy, r.height - dy));
+  const light = el("i", { class: "press", style: `--x:${dx}px;--y:${dy}px;--d:${Math.max(56, reach * 2.5)}px;--t:${Math.round(Math.min(620, 440 + reach * .6))}ms` });
+  light.addEventListener("animationend", () => light.remove());
+  e.append(light);
+  const glass = e.closest(SWELLS);
+  if (!glass) return;
+  const grown = 1 + 3 / Math.max(32, glass.offsetWidth);
+  glass.animate([{ scale: 1 }, { scale: grown, offset: .3, easing: "cubic-bezier(.4, 0, .3, 1)" }, { scale: 1 - (grown - 1) * .25, offset: .72, easing: "ease-out" }, { scale: 1 }], { duration: 460, easing: "cubic-bezier(.2, .6, .3, 1)" });
+}
+addEventListener("pointerdown", e => {
+  const b = !e.button && !calm.matches && !e.target.closest(".edge") && e.target.closest(PRESSED);
+  if (b && !b.disabled) glow(b, e.clientX, e.clientY);
+}, true);
+
 // Liquid glass
 
 const lenses = new Map();

@@ -16,6 +16,8 @@ pub struct Config {
     pub buttons: Buttons,
     /// A title bar of ours above windows without room on the left.
     pub strip: bool,
+    /// A few icons on the left move aside for them.
+    pub shift: bool,
     /// Our own movement for the green and the yellow button.
     pub grow: bool,
     /// Liquid glass for Windows' own windows.
@@ -27,7 +29,7 @@ pub struct Config {
 }
 impl Default for Config {
     fn default() -> Config {
-        Config { round: false, buttons: Buttons::Off, strip: false, grow: false, glass: false, tree: false, open: false }
+        Config { round: false, buttons: Buttons::Off, strip: false, shift: false, grow: false, glass: false, tree: false, open: false }
     }
 }
 
@@ -57,6 +59,7 @@ impl Config {
             glass,
             tree,
             open,
+            shift: buttons == Buttons::Left && get("win_shift") != Some("0"),
             strip: buttons == Buttons::Left && get("win_strip") != Some("0"),
             round: get("win_round") != Some("0"),
             grow: get("win_grow") != Some("0"),
@@ -74,11 +77,12 @@ mod tests {
 
     #[test]
     fn values() {
-        assert_eq!(Config::parse("dock=1\n"), Config { round: true, buttons: Buttons::Left, strip: true, grow: true, glass: true, tree: true, open: true });
+        assert_eq!(Config::parse("dock=1\n"), Config { round: true, buttons: Buttons::Left, strip: true, shift: true, grow: true, glass: true, tree: true, open: true });
         assert!(Config::parse("\u{feff}win_round = 0\nwin_buttons=right\nwin_buttons=off\nwin_grow=0\nwin_glass=0\ntree_scroll=0\nwin_open=any").off());
         let c = Config::parse("win_mac=0");
         assert!(c.glass && c.tree && c.open && !c.round);
         assert!(!Config::parse("win_strip=0").strip && !Config::parse("win_buttons=right").strip);
+        assert!(!Config::parse("win_shift=0").shift && Config::parse("win_shift=0").strip);
         // One switch for everything keeps the choices below it.
         assert!(Config::parse("win_mac=0\nwin_round=1\nwin_glass=0\ntree_scroll=0\nwin_open=any").off());
     }
