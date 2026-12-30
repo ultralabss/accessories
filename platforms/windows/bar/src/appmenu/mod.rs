@@ -421,10 +421,11 @@ impl App {
     fn rect(&self) -> [f32; 4] {
         [crate::TOP, self.top(), self.len.x, LINE]
     }
-    /// How far to the right it may go.
+    /// How far to the right it may go. An island that has made room for a window keeps its place,
+    /// so that nothing moves when it comes out again.
     fn limit(&self) -> f32 {
         let mut r = RECT::default();
-        let island = self.island.is_some_and(|i| unsafe { IsWindowVisible(HWND(i.0 as _)).as_bool() && GetWindowRect(HWND(i.0 as _), &mut r).is_ok() } && width(r) > 1);
+        let island = self.island.is_some_and(|i| unsafe { GetWindowRect(HWND(i.0 as _), &mut r).is_ok() } && width(r) > 1);
         let mid = self.screen.w() / 2.0;
         if island { ((r.left - self.screen.m.left) as f32 / self.screen.s).min(mid) - crate::GAP } else { mid - crate::HALF }
     }
