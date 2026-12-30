@@ -215,14 +215,14 @@ pub enum News {
     /// Nothing to read was found.
     NoText = 0x5503,
 }
-/// Tells the island. False when there is none or it hides.
+/// Tells the island. False when there is none; over a game it stays silent on purpose.
 pub fn tell(what: News, s: &str) -> bool {
     unsafe {
         let Ok(h) = FindWindowW(w!("UltraIslandInput"), None) else { return false };
         let u: Vec<u16> = s.encode_utf16().collect();
         let d = COPYDATASTRUCT { dwData: what as usize, cbData: (u.len() * 2) as u32, lpData: u.as_ptr() as _ };
         let mut r = 0;
-        SendMessageTimeoutW(h, WM_COPYDATA, WPARAM(0), LPARAM(&d as *const _ as isize), SMTO_ABORTIFHUNG, 800, Some(&mut r)).0 != 0 && r == 1
+        SendMessageTimeoutW(h, WM_COPYDATA, WPARAM(0), LPARAM(&d as *const _ as isize), SMTO_ABORTIFHUNG, 800, Some(&mut r)).0 != 0 && (r == 1 || r == 2)
     }
 }
 

@@ -13,6 +13,8 @@ mod micmute;
 #[cfg(windows)]
 mod places;
 #[cfg(windows)]
+mod shot;
+#[cfg(windows)]
 mod sound;
 #[cfg(windows)]
 mod win;
@@ -30,7 +32,7 @@ mod app {
         focus::{self, Guard},
         keyboards::{self, Cleaner, Memory},
         places::Places,
-        sound,
+        shot, sound,
     };
     use std::{
         cell::RefCell,
@@ -51,6 +53,8 @@ mod app {
     const INPUT: PCWSTR = w!("UltraHelpers");
     const MIC: i32 = 1;
     const SIGNAL: i32 = 2;
+    const SHOT: i32 = 3;
+    const PRINT: i32 = 4;
     /// How often the windows and keyboards are looked at.
     const LOOK: Duration = Duration::from_secs(5);
     /// Nobody is here: what moves now is not the user's doing.
@@ -105,6 +109,7 @@ mod app {
             WM_ENDSESSION if w.0 != 0 => {
                 // Only a moment is left.
                 keyboards::free_shortcuts();
+                shot::free_print();
                 push(Event::Quit);
             }
             _ if m == changed() => push(Event::Settings),
@@ -146,6 +151,26 @@ mod app {
                         if let Err(e) = RegisterHotKey(Some(self.input), MIC, HOT_KEY_MODIFIERS(m) | MOD_NOREPEAT, k) {
                             log(&format!("microphone shortcut: {e}"));
                         }
+                    }
+                }
+                if old.as_ref().is_none_or(|o| o.shot != c.shot) {
+                    let _ = UnregisterHotKey(Some(self.input), SHOT);
+                    if let Some((m, k)) = c.shot {
+                        if let Err(e) = RegisterHotKey(Some(self.input), SHOT, HOT_KEY_MODIFIERS(m) | MOD_NOREPEAT, k) {
+                            log(&format!("screenshot shortcut: {e}"));
+                        }
+                    }
+                }
+                // At the start also what a crash has left behind.
+                if old.as_ref().is_none_or(|o| o.shot_print != c.shot_print) {
+                    let _ = UnregisterHotKey(Some(self.input), PRINT);
+                    if c.shot_print {
+                        shot::take_print();
+                        if let Err(e) = RegisterHotKey(Some(self.input), PRINT, MOD_NOREPEAT, VK_SNAPSHOT.0 as u32) {
+                            log(&format!("print screen: {e}"));
+                        }
+                    } else {
+                        shot::free_print();
                     }
                 }
                 if c.focus_keep != self.guard.is_some() {
@@ -217,6 +242,7 @@ mod app {
                         g.give_back();
                     }
                 }
+                Event::Hotkey(SHOT | PRINT) => shot::start(),
                 Event::Hotkey(MIC) => {
                     if let Some(s) = &self.sound {
                         let _ = s.send(sound::Cmd::ToggleMic);
@@ -275,7 +301,11 @@ mod app {
         fn stop(mut self) {
             self.memory.take().into_iter().for_each(Memory::stop);
             keyboards::free_shortcuts();
+            shot::free_print();
             unsafe {
+                for id in [SHOT, PRINT] {
+                    let _ = UnregisterHotKey(Some(self.input), id);
+                }
                 let _ = UnregisterHotKey(Some(self.input), MIC);
                 let _ = UnregisterHotKey(Some(self.input), SIGNAL);
             }
@@ -329,7 +359,8 @@ mod app {
     /// `--restore` gives back by hand what a crash has left changed.
     pub fn main(args: &[String]) {
         if args.first().is_some_and(|a| a == "--restore") {
-            return keyboards::free_shortcuts();
+            keyboards::free_shortcuts();
+            return shot::free_print();
         }
         let _ = std::fs::rename(data_dir().join("helpers.log"), data_dir().join("helpers.old.log"));
         std::panic::set_hook(Box::new(|p| log(&format!("crash: {p}"))));

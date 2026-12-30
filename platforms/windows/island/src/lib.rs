@@ -7,6 +7,7 @@ mod fullscreen;
 mod gfx;
 mod headset;
 mod media;
+mod news;
 mod privacy;
 #[cfg(feature = "shots")]
 mod shots;
@@ -62,6 +63,7 @@ const WM_THUMB: u32 = WM_APP + 7;
 const WM_HEADSET: u32 = WM_APP + 8;
 const WM_LOAD: u32 = WM_APP + 9;
 const WM_PRIVACY: u32 = WM_APP + 10;
+const WM_SHOT: u32 = WM_APP + 11;
 
 pub fn data_dir() -> PathBuf {
     let d = PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("Ultra Accessories");
@@ -95,7 +97,7 @@ fn push(e: Event) {
 extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     if h.0 as isize == INPUT.load(Ordering::Relaxed) {
         match m {
-            WM_MOUSEMOVE | WM_MOUSELEAVE | WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_RBUTTONUP | WM_MOUSEWHEEL | WM_CAPTURECHANGED | WM_DISPLAYCHANGE | WM_DPICHANGED | WM_POWERBROADCAST | WM_TIMECHANGE | WM_HOTKEY | WM_CLIPBOARDUPDATE | WM_BACKGROUND..=WM_PRIVACY => {
+            WM_MOUSEMOVE | WM_MOUSELEAVE | WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_RBUTTONUP | WM_MOUSEWHEEL | WM_CAPTURECHANGED | WM_DISPLAYCHANGE | WM_DPICHANGED | WM_POWERBROADCAST | WM_TIMECHANGE | WM_HOTKEY | WM_CLIPBOARDUPDATE | WM_BACKGROUND..=WM_SHOT => {
                 push(Event::Island(m, w, l));
                 return LRESULT((m == WM_POWERBROADCAST) as _);
             }
@@ -104,6 +106,8 @@ extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                     push(Event::Shot);
                 }
             }
+            WM_COPYDATA => return LRESULT(news::take(h, l)),
+            _ if m == snap::message() => push(Event::Shot),
             WM_SETCURSOR if l.0 as u32 & 0xffff == HTCLIENT => {
                 point();
                 return LRESULT(1);
@@ -144,6 +148,8 @@ fn button_down() -> bool {
 const REOPEN: PCWSTR = w!("UltraAccessories.Reopen");
 /// How long it is offered; the settings have the same button for later.
 const OFFER: Duration = Duration::from_secs(20);
+/// How long a new picture of the screen waits for the pointer.
+const SHOWN_SHOT: Duration = Duration::from_millis(6500);
 fn reopen() -> u32 {
     static ID: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     *ID.get_or_init(|| unsafe { RegisterWindowMessageW(REOPEN) })
@@ -320,6 +326,8 @@ struct App {
     transient: Option<(Mode, Instant)>,
     /// Until when it offers to reopen what was open before the restart.
     offer: Option<Instant>,
+    /// Until when the last picture of the screen is there.
+    shot: Option<Instant>,
     hover: bool,
     /// When the pointer entered or left; acted upon after a short delay.
     hover_since: Option<Instant>,
@@ -374,7 +382,7 @@ impl App {
             render,
             input,
             gfx,
-            d: Model { sk: slovak(), time, date, battery: battery(), headset: None, offer: 0, mic: vec![], mic_muted: false, voice: 0.0, tip: false, tip_w: 0.0, roll: 0.0, sharing: false, vpn: vec![], vpn_time: vec![], vpn_turn: 0.0, vpn_tip: false, vpn_tip_w: 0.0, devices: vec![], shelf, volume, muted, media: None, art: None, bars: [0.0; 5], timer: None, glass, stopwatch: None, load: Default::default(), alarms: cfg.alarms.clone(), setting: (7, 0), ring: String::new() },
+            d: Model { sk: slovak(), time, date, battery: battery(), headset: None, offer: 0, shot: None, note: String::new(), mic: vec![], mic_muted: false, voice: 0.0, tip: false, tip_w: 0.0, roll: 0.0, sharing: false, vpn: vec![], vpn_time: vec![], vpn_turn: 0.0, vpn_tip: false, vpn_tip_w: 0.0, devices: vec![], shelf, volume, muted, media: None, art: None, bars: [0.0; 5], timer: None, glass, stopwatch: None, load: Default::default(), alarms: cfg.alarms.clone(), setting: (7, 0), ring: String::new() },
             cfg,
             clipboard: None,
             stopwatch: None,
@@ -438,6 +446,7 @@ impl App {
             expanded: None,
             transient: None,
             offer: None,
+            shot: None,
             hover: false,
             hover_since: None,
             pointer: (-1.0, -1.0),
@@ -842,10 +851,16 @@ config::set("style", if glass { "glass" } else { "solid" });
             let _ = unsafe { ShowWindow(self.render, SW_HIDE) };
         }
         self.d.art = None;
+        if let Some(s) = &mut self.d.shot {
+            s.bmp = None;
+        }
         self.d.shelf.forget_bitmaps();
         self.gfx.release();
         self.gfx = Gfx::new(Target::Window(self.render), (self.area.right - self.area.left) as u32, (self.area.bottom - self.area.top) as u32)?;
         self.load_art();
+        if let Some(s) = &mut self.d.shot {
+            s.bmp = self.gfx.bitmap(s.px.0, s.px.1, &s.px.2).ok();
+        }
         self.dirty = true;
         Ok(())
     }
@@ -866,7 +881,7 @@ config::set("style", if glass { "glass" } else { "solid" });
             State::Called => return true,
             State::Shown => {}
         }
-        !self.waits() || self.called.is_some() || self.expanded.is_some() || self.transient.is_some() || self.offer.is_some() || self.hover || self.hover_since.is_some()
+        !self.waits() || self.called.is_some() || self.expanded.is_some() || self.transient.is_some() || self.offer.is_some() || self.shot.is_some() || self.hover || self.hover_since.is_some()
     }
 
     /// Whether it is away until something happens.
@@ -922,6 +937,7 @@ config::set("style", if glass { "glass" } else { "solid" });
             (_, Some((Mode::Ring, _))) => Mode::Ring,
             (Some(m), _) => m,
             (_, Some((m, _))) => m,
+            _ if self.shot.is_some() => Mode::Shot,
             _ if self.offer.is_some() => Mode::Offer,
             _ => Mode::Compact,
         }
@@ -1088,7 +1104,7 @@ config::set("style", if glass { "glass" } else { "solid" });
     /// Shows the hand over what can be clicked.
     fn show_hand(&self) {
         // The resting island opens wherever it is clicked.
-        let hand = self.hover && (self.expanded.is_none() && self.mode != Mode::Offer || self.pick.is_some() || self.dots.is_some() || view::on_dots(self.mode, &self.d, self.pointer) || self.hot().is_some());
+        let hand = self.hover && (self.expanded.is_none() && !matches!(self.mode, Mode::Offer | Mode::Shot) || self.pick.is_some() || self.dots.is_some() || view::on_dots(self.mode, &self.d, self.pointer) || self.hot().is_some());
         if HAND.swap(hand, Ordering::Relaxed) != hand && self.hover {
             point();
         }
@@ -1194,11 +1210,30 @@ config::set("style", if glass { "glass" } else { "solid" });
             }
             Action::File(_) | Action::AllFiles => return,
             Action::Mute => return privacy::toggle_mute(),
+            Action::Dismiss if self.mode == Mode::Shot => {
+                self.shot = None;
+                self.hover_since = None;
+                return self.retarget();
+            }
             Action::Reopen | Action::Dismiss => {
                 if a == Action::Reopen && !tell(w!("UltraHelpers"), None, REOPEN, 1) {
                     log("reopen: nobody is there to do it");
                 }
                 self.offer = None;
+                self.hover_since = None;
+                return self.retarget();
+            }
+            Action::ShotPicture | Action::ShotEdit | Action::ShotText | Action::ShotPin | Action::ShotSend => {
+                if let Some(s) = &self.d.shot {
+                    let what: &[&str] = match a {
+                        Action::ShotText => &["--shot", "--read"],
+                        Action::ShotPin => &["--shot", "--pin"],
+                        Action::ShotSend => &["--drop"],
+                        _ => &["--shot", "--edit"],
+                    };
+                    news::start(what, &s.path);
+                }
+                self.shot = None;
                 self.hover_since = None;
                 return self.retarget();
             }
@@ -1295,6 +1330,16 @@ config::set("style", if glass { "glass" } else { "solid" });
                 }
                 if let Some((_, a)) = self.grip.filter(|g| (g.0 .0 - self.pointer.0).hypot(g.0 .1 - self.pointer.1) > 5.0) {
                     self.grip = None;
+                    if a == Action::ShotPicture {
+                        let list: Vec<_> = self.d.shot.iter().map(|s| s.path.clone()).collect();
+                        self.press = Spring::at(0.0);
+                        if let Err(e) = files::drag_out(self.input, &list) {
+                            log(&format!("drag: {e}"));
+                        }
+                        self.hover = false;
+                        self.shot = Some(Instant::now() + Duration::from_millis(1200));
+                        return Ok(());
+                    }
                     let all = &self.d.shelf.items;
                     let list: Vec<PathBuf> = match a {
                         Action::File(i) => all.get(i).map(|i| i.path.clone()).into_iter().collect(),
@@ -1328,7 +1373,7 @@ config::set("style", if glass { "glass" } else { "solid" });
                     self.dots = Some((self.pointer, Instant::now()));
                     unsafe { SetCapture(self.input) };
                 }
-                self.grip = self.hot().filter(|a| matches!(a, Action::File(_) | Action::AllFiles)).map(|a| (self.pointer, a));
+                self.grip = self.hot().filter(|a| matches!(a, Action::File(_) | Action::AllFiles | Action::ShotPicture)).map(|a| (self.pointer, a));
                 if let (WM_LBUTTONDBLCLK, Some(Action::File(i))) = (m, self.hot()) {
                     if let Some(i) = self.d.shelf.items.get(i) {
                         files::open(&i.path);
@@ -1350,7 +1395,7 @@ config::set("style", if glass { "glass" } else { "solid" });
                 if self.expanded.is_none() && self.on_side() {
                     privacy::toggle_mute();
                 } else if self.expanded.is_none() {
-                    if self.mode == Mode::Offer {
+                    if matches!(self.mode, Mode::Offer | Mode::Shot) {
                         // Only its buttons do something.
                         if let Some(a) = self.hot() {
                             self.act(a);
@@ -1426,6 +1471,21 @@ config::set("style", if glass { "glass" } else { "solid" });
                 }
                 self.dirty = true;
             }
+            WM_SHOT => match news::next() {
+                Some(news::News::Picture(mut s)) => {
+                    s.bmp = self.gfx.bitmap(s.px.0, s.px.1, &s.px.2).ok();
+                    self.d.shot = Some(s);
+                    self.shot = Some(Instant::now() + SHOWN_SHOT);
+                    // What was told about the one before.
+                    self.transient = self.transient.filter(|t| t.0 != Mode::Note);
+                    self.retarget();
+                }
+                Some(news::News::Text(s)) => {
+                    self.d.note = s;
+                    self.flash(Mode::Note, 3.2);
+                }
+                None => {}
+            },
             WM_PRIVACY if w.0 == 0 => self.take_privacy(),
             WM_PRIVACY => {
                 self.voice.to = l.0 as f32 / 100.0;
@@ -1657,7 +1717,7 @@ config::set("style", if glass { "glass" } else { "solid" });
                 self.hover_since = None;
                 if self.on_side() || self.on_left() {
                     // Here it only says who listens or which VPN it is.
-                } else if self.hover && self.expanded.is_none() && !matches!(self.mode, Mode::Ring | Mode::Offer) && self.cfg.hover && !self.waits() {
+                } else if self.hover && self.expanded.is_none() && !matches!(self.mode, Mode::Ring | Mode::Offer | Mode::Shot | Mode::Note) && self.cfg.hover && !self.waits() {
                     // An island that waits behind the edge only shows itself; a click opens it.
                     self.expand();
                 } else if !self.hover && self.hold.is_none() {
@@ -1669,6 +1729,10 @@ config::set("style", if glass { "glass" } else { "solid" });
         if self.offer.is_some_and(|t| now >= t) {
             // Not while the pointer is on its way to the button.
             self.offer = (self.hover && self.mode == Mode::Offer).then(|| now + Duration::from_secs(2));
+            self.retarget();
+        }
+        if self.shot.is_some_and(|t| now >= t) {
+            self.shot = (self.hover && self.mode == Mode::Shot).then(|| now + Duration::from_secs(2));
             self.retarget();
         }
         if self.transient.is_some_and(|(_, until)| now >= until) {
@@ -1750,6 +1814,7 @@ config::set("style", if glass { "glass" } else { "solid" });
             self.off = true;
             let _ = unsafe { ShowWindow(self.render, SW_HIDE) };
         }
+        news::HIDDEN.store(self.screen == State::Hidden, Ordering::Relaxed);
         // Away it needs nothing more than a strip that does not change.
         let (hidden, gone) = (self.off || away, self.off || away && self.peek.x <= 0.0);
         self.tell();

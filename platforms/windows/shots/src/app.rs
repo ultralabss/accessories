@@ -101,6 +101,10 @@ fn keep(pic: &Picture, cfg: &Config) -> Result<()> {
     output::tidy();
     Ok(())
 }
+/// The text of a picture that is there already.
+fn read(path: &str) -> Result<()> {
+    text(&output::read(&std::fs::read(path)?)?)
+}
 /// Reads the text of a picture into the clipboard.
 fn text(pic: &Picture) -> Result<()> {
     let s = match ocr::read(pic) {
@@ -157,7 +161,8 @@ fn run(args: &[String]) -> Result<()> {
 }
 
 /// What follows `--shot`: `area`, `window`, `screen` or `text`; with `--now` after `screen` nothing is
-/// asked. `--edit <path>` opens the marking up, `--pin <path>` keeps a picture over other windows.
+/// asked. `--edit <path>` opens the marking up, `--pin <path>` keeps a picture over other windows,
+/// `--read <path>` copies its text.
 /// `context` is the page of the editor; none where it cannot be shown.
 pub fn main(context: impl FnOnce() -> Option<tauri::Context>, args: &[String]) {
     // The parts start each other as they stand in the single exe.
@@ -184,6 +189,7 @@ pub fn main(context: impl FnOnce() -> Option<tauri::Context>, args: &[String]) {
             Ok(())
         }
         [a, p, ..] if a == "--pin" => begin().and_then(|_| crate::pin::run(p)),
+        [a, p, ..] if a == "--read" => begin().and_then(|_| read(p)),
         _ => run(args),
     };
     if let Err(e) = r {

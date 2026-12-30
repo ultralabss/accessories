@@ -243,6 +243,7 @@ extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             }
             WM_MOUSEACTIVATE => return LRESULT(if TAKES.get() == h.0 as isize { MA_ACTIVATE } else { MA_NOACTIVATE } as _),
             WM_SETCURSOR => return pointer::answer(),
+            _ if m == snap::message() => push(Event::Shot),
             WM_INPUT => {
                 if snap::is_shot(l) {
                     push(Event::Shot);
@@ -2447,7 +2448,7 @@ impl App {
             }
             Act::Night => apps::open("ms-settings:nightlight"),
             Act::Access => apps::open("ms-settings:easeofaccess"),
-            Act::Shot => apps::open("ms-screenclip:"),
+            Act::Shot => apps::shot(),
             Act::SoundSettings => apps::open("ms-settings:sound"),
             Act::Output(i) => {
                 if let Some(o) = st.outputs.get(i) {

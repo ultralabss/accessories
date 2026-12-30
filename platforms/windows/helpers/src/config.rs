@@ -30,6 +30,10 @@ pub struct Config {
     pub mic_keep: bool,
     /// Modifiers and key for `RegisterHotKey`.
     pub mic_hotkey: Option<(u32, u32)>,
+    /// Takes a picture of a part of the screen.
+    pub shot: Option<(u32, u32)>,
+    /// Print Screen does the same.
+    pub shot_print: bool,
     pub focus_keep: bool,
     pub keys_app: bool,
     pub keys_clean: bool,
@@ -48,6 +52,8 @@ impl Config {
             sound_keep: on("sound_keep"),
             mic_keep: on("mic_keep"),
             mic_hotkey: get("mic_hotkey").and_then(hotkey),
+            shot: hotkey(get("shot_hotkey").unwrap_or("Win+Shift+A")).filter(|_| get("shot") != Some("0")),
+            shot_print: on("shot_print") && get("shot") != Some("0"),
             focus_keep: on("focus_keep"),
             keys_app: on("keys_app"),
             keys_clean: on("keys_clean"),
@@ -86,6 +92,11 @@ mod tests {
         let c = Config::parse("");
         assert!(c.win_return && !c.sound_keep && !c.mic_keep && !c.focus_keep && !c.keys_app && !c.keys_clean && !c.keys_fixed);
         assert_eq!((c.mic_hotkey, c.corners), (None, [Act::None; 4]));
+        assert_eq!((c.shot, c.shot_print), (Some((12, 0x41)), false));
+        let c = Config::parse("shot_hotkey=\nshot_print=1\n");
+        assert_eq!((c.shot, c.shot_print), (None, true));
+        let c = Config::parse("shot=0\nshot_hotkey=Ctrl+Alt+S\nshot_print=1\n");
+        assert_eq!((c.shot, c.shot_print), (None, false));
         let c = Config::parse("\u{feff}win_return=0\r\nmic_hotkey = Ctrl+Alt+M\r\ncorner_tl=desktop\ncorner_br=off\ncorner_bl=nonsense\nfocus_keep=1\n");
         assert!(!c.win_return && c.focus_keep);
         assert_eq!((c.mic_hotkey, c.corners), (Some((3, 0x4d)), [Act::Desktop, Act::None, Act::None, Act::ScreenOff]));
