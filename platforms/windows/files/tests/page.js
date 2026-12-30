@@ -266,8 +266,19 @@ const tests = {
     await tile("Users").click({ button: "right", position: { x: 20, y: 12 } }); await p.locator(".menu button", { hasText: /^Otvoriť$/ }).click(); await p.waitForFunction(() => view.at === "C:\\Users" && view.files);
   },
   async "one mark glides in the sidebar"(p) {
-    const ys = await p.evaluate(async () => { const m = document.getElementById("mark"), y = () => m.getBoundingClientRect().y, l = [y()]; [...document.querySelectorAll("#nav .row")][0].click(); const end = performance.now() + 700; while (performance.now() < end) { await new Promise(requestAnimationFrame); l.push(y()); } return l; });
-    const [a, c] = [ys[0], ys.at(-1)]; assert.ok(a - c > 100 && ys.filter(y => y < a - 5 && y > c + 5).length > 1, ys.map(Math.round).join());
+    // Slow at first, then quick, a little too far and back, all within .4 s.
+    const go = (sel) => p.evaluate(async sel => { const m = document.getElementById("mark"), l = [], t = performance.now(); document.querySelector(sel).click(); const a = m.getAnimations(), T = Math.max(...a.map(x => x.effect.getComputedTiming().endTime)); a.forEach(x => x.pause()); for (let i = 0; i <= 40; i++) { a.forEach(x => { x.currentTime = Math.min(T * i / 40, T - .01); }); l.push(parseFloat(getComputedStyle(m).translate.split(" ")[1])); } a.forEach(x => x.finish()); return { T, l }; }, sel);
+    for (const [sel, way] of [['#nav .row[data-at="home"]', -1], ['#nav .row[data-at="pc"]', 1]]) {
+      const { T, l } = await go(sel), far = Math.abs(l.at(-1) - l[0]), way_ = l.map(y => (y - l[0]) * way), over = Math.max(...way_) - far;
+      assert.ok(T <= 400 && far > 60, `${T} ${far}`); assert.ok(way_[4] < far * .08, "slow at first"); assert.ok(way_[20] > far * .6, "then quick"); assert.ok(over > .8 && over <= 3.1, `${over} too far`); await p.waitForTimeout(500);
+    }
+  },
+  async "sections open and close by their height"(p) {
+    const tall = () => p.evaluate(() => document.querySelector("#g-pinned").offsetHeight), full = await tall();
+    const play = () => p.evaluate(async () => { const g = document.querySelector("#g-pinned"), l = [], end = performance.now() + 600; g.previousElementSibling.click();
+      // The program tells every window that the preferences have changed; this one must not be drawn anew.
+      backend.say("prefs"); while (performance.now() < end) { await new Promise(requestAnimationFrame); l.push(document.querySelector("#g-pinned").offsetHeight); } return { l, same: g.isConnected }; });
+    for (const end of [0, full]) { const { l, same } = await play(); assert.ok(same); assert.equal(l.at(-1), end); assert.ok(l.filter(h => h > 4 && h < full - 4).length > 2, l.join()); }
   },
   async "preview"(p) {
     await cell(p, "poznámky").click(); await p.keyboard.press("Space"); await p.locator(".peek pre", { hasText: "chlieb" }).waitFor(); await p.keyboard.press("Space"); await p.waitForFunction(() => !document.querySelector(".peek"));

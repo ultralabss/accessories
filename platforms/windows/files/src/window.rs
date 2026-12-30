@@ -65,6 +65,11 @@ fn state(window: WebviewWindow) -> State {
         home: places::known("home").unwrap_or_default(),
     }
 }
+/// Whether a listener is in the window `me`. Which kind it is depends on how the page listens.
+fn own(t: &tauri::EventTarget, me: &str) -> bool {
+    use tauri::EventTarget::*;
+    matches!(t, Window { label } | Webview { label } | WebviewWindow { label } if label == me)
+}
 /// Changes some of the preferences; another window may have changed the others.
 #[tauri::command(async)]
 fn set_prefs(app: AppHandle, window: WebviewWindow, change: serde_json::Map<String, serde_json::Value>) -> Res<()> {
@@ -77,7 +82,7 @@ fn set_prefs(app: AppHandle, window: WebviewWindow, change: serde_json::Map<Stri
     }
     serde_json::from_value::<Prefs>(all).map_err(|e| e.to_string())?.save(&path).map_err(|e| e.to_string())?;
     let me = window.label().to_string();
-    app.emit_filter("prefs", (), |t| !matches!(t, tauri::EventTarget::WebviewWindow { label } if *label == me)).map_err(|e| e.to_string())
+    app.emit_filter("prefs", (), |t| !own(t, &me)).map_err(|e| e.to_string())
 }
 #[tauri::command]
 fn look(window: WebviewWindow, theme: String, dark: bool) -> Res<()> {
@@ -251,7 +256,7 @@ fn set_places(app: AppHandle, window: WebviewWindow, path: String, places: Spots
     p.set(&path, places);
     p.save(&data("places.json")).map_err(|e| e.to_string())?;
     let me = window.label().to_string();
-    app.emit_filter("touched", path, |t| !matches!(t, tauri::EventTarget::WebviewWindow { label } if *label == me)).map_err(|e| e.to_string())
+    app.emit_filter("touched", path, |t| !own(t, &me)).map_err(|e| e.to_string())
 }
 #[tauri::command(async)]
 fn make(dir: String, name: String, folder: bool) -> Res<String> {

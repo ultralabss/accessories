@@ -60,8 +60,20 @@ Inter, 13 px / 1.38, letter spacing -0.006em. Title of the window 15 px / 640, h
 
 ## Movement
 
-- Whatever opens, closes, slides or changes its height is animated both ways, slow at first and then faster:
-  `cubic-bezier(.45, 0, .1, 1)`, 260 to 420 ms. What appears springs a little: `cubic-bezier(.3, 1.35, .5, 1)`.
+The user's wish (2026-12-30): solid and our own, neither cheap nor a copy of the Mac. Quick, one movement at a time, and nothing
+that stops half way.
+
+- Whatever opens, closes or changes its height is animated both ways, slow at first and then quick: `--move`, 320 to 360 ms.
+  Its contents move 10 px along and fade.
+- A mark that goes from place to place (sidebar, switches) starts slowly, runs off quickly, goes a hair too far (1 to 3 px, never
+  more) and back: 270 to 380 ms by the distance, `--glide` in CSS, `markSide` in `../files/ui/app.js` for the sidebar, where the mark
+  is also a little longer on its way.
+- Pages: the old one picks up speed (100 ms), the new one goes on from there and comes to rest (340 ms, 32 px). Never both at once.
+  Sideways is deeper or back, up and down follows the order in the sidebar (`stage`).
+- Move only `transform`, `translate` and `opacity` where a page is made at the same time; the rest stutters.
+- What appears springs a little: `cubic-bezier(.3, 1.35, .5, 1)`.
+- Do not draw a part anew while it moves. Preferences saved by a window come back to it as an event if it listens through
+  `getCurrentWindow().listen` (its kind is `Window`, not `WebviewWindow`); this had ended the movement of the sections.
 - A press shrinks to .94 to .97 and springs back.
 - The hand cursor is over everything that can be clicked.
 - Pages that take a while are read ahead; waiting is shown only where it cannot be avoided.

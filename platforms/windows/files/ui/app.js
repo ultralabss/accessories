@@ -129,7 +129,10 @@ async function go(at, way = null, keep = false) {
   if (!same(from, at)) { t.sel = new Set(); t.focus = t.anchor = -1; }
   endSearch();
   $("q").value = "";
+  markSide.way = 0;
   bars();
+  // Another place of the sidebar comes from where it lies there.
+  const rise = way ? 0 : markSide.way;
   // A place that answers slowly says so; the old one stays until then.
   const wait = setTimeout(() => n === turn && stage(el("div", { class: "loading" }, el("i"), tr("loading")), 0), 250);
   if (isMap(at)) {
@@ -138,7 +141,7 @@ async function go(at, way = null, keep = false) {
     return openMap(at, way || (f && !same(p, f) ? (under(p, f) ? 1 : under(f, p) ? -1 : 0) : 0), n);
   }
   if (look(at).mode === "columns") {
-    const ok = await openColumns(at, way, n);
+    const ok = await openColumns(at, way, n, rise);
     if (ok) return clearTimeout(wait);
   }
   let data, error;
@@ -158,7 +161,7 @@ async function go(at, way = null, keep = false) {
   }
   dispose();
   view = v;
-  stage(v.el, way);
+  stage(v.el, way, rise);
   if (v.files) arrange(v);
   (v.files?.box ?? v.el).scrollTop = keep ? t.scroll[at] ?? 0 : 0;
   // Coming back up, the folder one was in is selected.
@@ -169,16 +172,18 @@ async function go(at, way = null, keep = false) {
   bars();
   backend.call("watch", { paths: isPath(at) && !error ? [at] : [] }).catch(() => {});
 }
-/** Changes what stands in the window: the old goes, then the new comes, never both at once. */
-function stage(e, way) {
+/** Changes what stands in the window: the old goes, then the new comes, never both at once. It is one movement: the old
+    picks up speed, the new brings it to rest. `way` is deeper or back, `rise` a place further down or up in the sidebar. */
+function stage(e, way, rise = 0) {
   const box = $("stage"), old = box.lastElementChild;
   for (const x of [...box.children].slice(0, -1)) x.remove();
   if (!old || calm.matches) return box.replaceChildren(e);
   old.inert = true;
-  const OUT = 110, IN = 240;
-  run(old, [{ opacity: 1, transform: "none" }, { opacity: 0, transform: `translateX(${-24 * way}px)` }], { duration: OUT, easing: "cubic-bezier(.6, 0, .9, .5)", fill: "forwards" }).finished.finally(() => old.remove());
+  const OUT = 100, IN = 340, off = n => way ? `translateX(${n * way}px)` : `translateY(${n * (rise || .4)}px)`;
+  run(old, [{ opacity: 1, transform: "none" }, { opacity: 0, transform: off(-20) }], { duration: OUT, easing: "cubic-bezier(.6, 0, 1, .7)", fill: "forwards" }).finished.finally(() => old.remove());
   box.append(e);
-  run(e, [{ opacity: 0, transform: way ? `translateX(${28 * way}px)` : "translateY(6px)" }, { opacity: 1, offset: .6 }, { opacity: 1, transform: "none" }], { duration: IN, delay: OUT, easing: "cubic-bezier(.5, 0, .1, 1)", fill: "backwards" });
+  run(e, [{ transform: off(32) }, { transform: "none" }], { duration: IN, delay: OUT, easing: "cubic-bezier(.17, 1.12, .32, 1)", fill: "backwards" });
+  run(e, [{ opacity: 0 }, { opacity: 1 }], { duration: 170, delay: OUT, easing: "cubic-bezier(.2, .6, .4, 1)", fill: "backwards" });
 }
 /** Reads the place again after a change and keeps what is selected. */
 async function refresh() {
@@ -322,24 +327,30 @@ function markSide(still) {
   const rows = [...nav.querySelectorAll(".row[data-at]")];
   const r = rows.find(r => same(r.dataset.at, isMap(at) ? crumbs(at)[1].at.slice(4) : at)) ?? (isPath(at) ? rows.filter(r => isPath(r.dataset.at) && under(at, r.dataset.at)).sort((a, b) => b.dataset.at.length - a.dataset.at.length)[0] : null);
   for (const x of rows) x.toggleAttribute("aria-current", x === r);
-  const seen = !!m.style.transform && !m.classList.contains("off");
+  const seen = !!m.style.translate && !m.classList.contains("off");
   m.classList.toggle("off", !r || !!r.closest(".shut"));
   if (!r) { markSide.at = null; return; }
   const top = e => e.getBoundingClientRect().top - nav.getBoundingClientRect().top + nav.scrollTop;
-  const from = top(m), tall = m.offsetHeight;
-  const place = () => { m.style.transform = `translateY(${top(r)}px)`; m.style.height = r.offsetHeight + "px"; };
+  const from = top(m);
+  const place = () => { m.style.translate = `0 ${top(r)}px`; m.style.height = r.offsetHeight + "px"; };
   place();
   const to = top(r), far = to - from, key = r.dataset.at;
-  // On its way it stretches a little, as a drop does.
+  // Slow at first, then quick, a hair too far and back. On its way it is a little longer at the front, as a drop is.
+  // Only what the graphics card moves by itself is used, so it stays smooth while the page of the new place is made.
   if (seen && !still && markSide.at !== key && Math.abs(far) > 1) {
-    const h = r.offsetHeight, long = Math.min(26, Math.abs(far) * .3), mid = from + far * .55 - long * .5;
-    markSide.glide?.cancel();
-    markSide.glide = run(m, [{ transform: `translateY(${from}px)`, height: tall + "px", easing: "cubic-bezier(.5, 0, .7, .6)" }, { transform: `translateY(${mid}px)`, height: h + long + "px", offset: .42, easing: "cubic-bezier(.2, .6, .2, 1.18)" }, { transform: `translateY(${to}px)`, height: h + "px" }], { duration: 460 });
+    const way = Math.sign(far), long = Math.min(.34, .05 + Math.abs(far) / 900), over = way * Math.min(3, 1 + Math.abs(far) * .015), o = { duration: 270 + Math.min(110, Math.abs(far) * .3) };
+    markSide.way = way;
+    markSide.glide?.forEach(a => a.cancel());
+    m.style.transformOrigin = way > 0 ? "50% 0" : "50% 100%";
+    markSide.glide = [
+      run(m, [{ translate: `0 ${from}px`, easing: "cubic-bezier(.6, 0, .3, 1)" }, { translate: `0 ${to + over}px`, offset: .72, easing: "cubic-bezier(.45, 0, .4, 1)" }, { translate: `0 ${to}px` }], o),
+      run(m, [{ transform: "none", easing: "cubic-bezier(.6, 0, .6, 1)" }, { transform: `scaleY(${1 + long})`, offset: .32, easing: "cubic-bezier(.3, 0, .4, 1)" }, { transform: "none", offset: .74 }, { transform: "none" }], o),
+    ];
   }
   markSide.at = key;
   // Rows move for a moment while a part opens or closes above them.
   const turn = markSide.turn = {};
-  if (still && !calm.matches) { const end = performance.now() + 380; const f = () => { if (markSide.turn !== turn) return; place(); if (performance.now() < end) requestAnimationFrame(f); }; requestAnimationFrame(f); }
+  if (still && !calm.matches) { const end = performance.now() + 420; const f = () => { if (markSide.turn !== turn) return; place(); if (performance.now() < end) requestAnimationFrame(f); }; requestAnimationFrame(f); }
 }
 async function loadSide() {
   side = await backend.call("side");
@@ -986,7 +997,8 @@ async function reload() {
   backend.show();
   backend.on("touched", p => (same(p, tab().at) || view?.columns?.some(c => same(p, c.at))) && touched());
   backend.on("changed", async () => { await reload(); drawSide(); bars(); if (view?.files) arrange(view); });
-  backend.on("prefs", async () => { await reload(); await loadSide(); bars(); });
+  // Only what another window has changed: drawing the sidebar anew would end the movement in it.
+  backend.on("prefs", async () => { const was = JSON.stringify(prefs); await reload(); if (JSON.stringify(prefs) === was) return; await loadSide(); bars(); });
   let drivesWait;
   backend.on("drives", () => { clearTimeout(drivesWait); drivesWait = setTimeout(async () => { await loadSide(); if (view?.at === "pc") go("pc", 0, true); else if (view?.at === "home") refresh(); }, 700); });
   systemDark.addEventListener("change", dress);

@@ -52,7 +52,7 @@ function marks(v = view) {
 const watched = v => backend.call("watch", { paths: v.columns.filter(c => c.files).map(c => c.at) }).catch(() => {});
 
 /** Shows the columns down to `at`. Those that are there already stay. False when `at` cannot be read. */
-async function openColumns(at, way, n) {
+async function openColumns(at, way, n, rise = 0) {
   const way_ = crumbs(at).filter(c => isPath(c.at)).map(c => c.at), old = view?.columns && !view.found ? view : null;
   let keep = 0;
   while (old && keep < way_.length && same(old.columns[keep]?.at, way_[keep]) && old.columns[keep].files) keep++;
@@ -60,7 +60,7 @@ async function openColumns(at, way, n) {
   if (n !== turn) return true;
   if (got.at(-1)?.[2]) return false;
   const v = keep ? old : { at, columns: [], el: el("div", { class: "columns" }) }, fresh = !keep;
-  if (fresh) { dispose(); view = v; stage(v.el, way); }
+  if (fresh) { dispose(); view = v; stage(v.el, way, rise); }
   v.token = {};
   const gone = cutColumns(v, keep), added = got.map(g => column(...g));
   swap(v, gone, added);
