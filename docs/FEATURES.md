@@ -49,6 +49,10 @@ Kto funkciu dokončí alebo zmení, upraví tu jej riadok. Číslo verzie dopĺ�
 | História schránky (Clipboard history) | Všetko, čo skopíruješ, nájdeš aj po reštarte, zašifrované v tvojom počítači. | hľadanie | v11 | nie | |
 | Textové skratky (Text shortcuts) | Do hľadania napíšeš krátky názov, napríklad iban, a Enter vloží celý uložený text tam, kde práve píšeš. | hľadanie | pripravuje sa | nie | len cez naše hľadanie, najviac 5000 znakov |
 | Vlastný prieskumník (File manager) | Súbory v skle s kartami, stĺpcami a rýchlym náhľadom. | Prieskumník | v23 | čiastočne | |
+| Kto to používa? (Who is using it?) | Keď sa súbor nedá zmazať alebo USB odpojiť, ukáže, ktorá appka ho drží, a jedným klikom ju zavrie. | pravý klik na súbor, priečinok alebo disk | pripravuje sa | nie | |
+| Zvyšky po odinštalovaní (Uninstall leftovers) | Po odinštalovaní appky nájde priečinky, ktoré po nej ostali, a po potvrdení ich presunie do koša. | Prieskumník › Aplikácie | pripravuje sa | nie | len priečinky, nie registre |
+| Mapa disku (Disk map) | Celý disk ako dlaždice podľa veľkosti, takže hneď vidno, čo zaberá miesto. | Prieskumník › Tento počítač | pripravuje sa | nie | |
+| Aktualizovať všetky appky (Update all apps) | Ukáže, ktoré programy majú novú verziu, a aktualizuje ich naraz alebo po jednom. | Prieskumník › Aplikácie | pripravuje sa | nie | len programy, ktoré pozná winget, nie appky z Microsoft Store |
 | Ultra Drop (Ultra Drop) | Pošli súbory na iný počítač alebo telefón v tej istej Wi-Fi, šifrovane a bez cloudu. | Ultra Drop | v33 | nie | nie je to AirDrop, Mac a iPhone idú cez QR kód |
 | Rýchle vysypanie koša (Fast bin emptying) | Kôš s tisíckami súborov vysype naraz viacerými vláknami. | kôš v docku | v20 | nie | |
 
@@ -87,8 +91,4 @@ Kto funkciu dokončí alebo zmení, upraví tu jej riadok. Číslo verzie dopĺ�
 | Nenechať počítač zaspať | dlaždica v ovládacom centre |
 | Alt+Tab ako na Macu | Alt + Tab |
 | Zámok appiek cez Windows Hello | nastavenia |
-| Kto drží súbor alebo USB | prieskumník, ponuka súboru a disku |
-| Zvyšky po odinštalovaní | prieskumník, Aplikácie |
-| Mapa disku | prieskumník, Počítač |
-| Aktualizovať všetky appky | prieskumník, Aplikácie |
 | Widgety | vlastné vlákno projektu |
