@@ -24,6 +24,8 @@ jobs:
       - run: cargo build --release --locked
       - name: Use the window
         run: |
+          # The runner is an administrator, and WebView2 did not take the port from the environment there.
+          reg add HKLM\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments /v UltraAccessories.exe /d "--remote-debugging-port=9333" /f
           npm install --no-save --no-package-lock playwright-core
           $env:HOLD = "6000"
           $p = Start-Process node -ArgumentList "tests/window.mjs","target/release/UltraAccessories.exe","shots" -PassThru -NoNewWindow
@@ -39,6 +41,8 @@ jobs:
             }
           }
           exit $p.ExitCode
+      - name: Go through the first setup
+        run: node tests/setup.mjs target/release/UltraAccessories.exe shots
       - uses: actions/upload-artifact@v4
         if: always()
         with:
