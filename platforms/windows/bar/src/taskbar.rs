@@ -37,6 +37,29 @@ fn state(msg: u32, value: u32) -> u32 {
     crate::tray::directly(|| unsafe { SHAppBarMessage(msg, &mut a) as u32 })
 }
 
+/// Marks a taskbar that is see-through because of us.
+const CLEAR: PCWSTR = w!("UltraAccessories.Clear");
+/// Explorer brings its taskbar out by itself, for one when Start opens over a program in full
+/// screen, and hiding it again takes until the next picture. See-through, it does not flash up
+/// in place of the dock. One that some other tool has made see-through is left to that.
+fn clear(h: HWND, on: bool) {
+    unsafe {
+        let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
+        let (layered, ours) = (ex & WS_EX_LAYERED.0 as isize != 0, !GetPropW(h, CLEAR).is_invalid());
+        if on && (!layered || ours) {
+            let _ = SetPropW(h, CLEAR, Some(HANDLE(1 as _)));
+            SetWindowLongPtrW(h, GWL_EXSTYLE, ex | WS_EX_LAYERED.0 as isize);
+            if let Err(e) = SetLayeredWindowAttributes(h, COLORREF(0), 0, LWA_ALPHA) {
+                crate::log(&format!("the taskbar of Windows cannot be made see-through: {e}"));
+            }
+        } else if !on && ours {
+            let _ = SetLayeredWindowAttributes(h, COLORREF(0), 255, LWA_ALPHA);
+            SetWindowLongPtrW(h, GWL_EXSTYLE, ex & !(WS_EX_LAYERED.0 as isize));
+            let _ = RemovePropW(h, CLEAR);
+        }
+    }
+}
+
 /// Auto-hide gives the reserved space back; hiding the window keeps it from sliding in.
 pub fn hide() {
     let Some(h) = real() else { return };
@@ -49,6 +72,7 @@ pub fn hide() {
         }
     }
     state(ABM_SETSTATE, ABS_AUTOHIDE);
+    clear(h, true);
     let _ = unsafe { ShowWindow(h, SW_HIDE) };
 }
 
@@ -70,6 +94,7 @@ pub fn restore() {
         std::thread::sleep(Duration::from_millis(100));
     }
     let Some(h) = real() else { return };
+    clear(h, false);
     state(ABM_SETSTATE, old.trim().parse().unwrap_or(0));
     let _ = unsafe { ShowWindow(h, SW_SHOWNOACTIVATE) };
     let _ = std::fs::remove_file(marker());
@@ -223,6 +248,31 @@ impl Strip {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_taskbar_becomes_clear_and_visible_again() {
+        unsafe {
+            let make = |ex| CreateWindowExW(ex, w!("Static"), None, WS_POPUP, 0, 0, 9, 9, None, None, None, None).unwrap();
+            let look = |h| {
+                let (mut a, mut f) = (77, LAYERED_WINDOW_ATTRIBUTES_FLAGS(0));
+                let _ = GetLayeredWindowAttributes(h, None, Some(&mut a), Some(&mut f));
+                (GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_LAYERED.0 as isize != 0, a)
+            };
+            let h = make(WINDOW_EX_STYLE(0));
+            clear(h, true);
+            clear(h, true);
+            assert_eq!(look(h), (true, 0));
+            clear(h, false);
+            assert!(!look(h).0 && GetPropW(h, CLEAR).is_invalid());
+            // Made see-through by somebody else.
+            let o = make(WS_EX_LAYERED);
+            SetLayeredWindowAttributes(o, COLORREF(0), 200, LWA_ALPHA).unwrap();
+            clear(o, true);
+            clear(o, false);
+            assert_eq!(look(o), (true, 200));
+            let _ = (DestroyWindow(h), DestroyWindow(o));
+        }
+    }
 
     #[test]
     fn only_late_restarts_count() {

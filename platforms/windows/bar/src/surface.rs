@@ -68,6 +68,20 @@ impl Surface {
         if !same { self.build() } else { Ok(()) }
     }
 
+    /// Puts the window back where it belongs, without drawing. Returns where it was if that was
+    /// somewhere else: Windows moves and shrinks windows when a game changes the display mode.
+    #[allow(dead_code)] // the search shares this file
+    pub fn return_home(&self) -> Option<RECT> {
+        let (mut r, a) = (RECT::default(), self.area);
+        unsafe {
+            if width(a) <= 0 || GetWindowRect(self.hwnd, &mut r).is_err() || r == a {
+                return None;
+            }
+            let _ = SetWindowPos(self.hwnd, None, a.left, a.top, width(a), height(a), SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        Some(r)
+    }
+
     pub fn build(&mut self) -> Result<()> {
         // A window can hold only one composition target, and pictures belong to the old device.
         self.bitmaps.borrow_mut().clear();
@@ -226,6 +240,23 @@ fn brightness(bg: &[u8], w: usize, r: [usize; 4]) -> Option<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_window_moved_by_others_comes_back() {
+        unsafe {
+            let h = CreateWindowExW(WINDOW_EX_STYLE(0), w!("Static"), None, WS_POPUP, 0, 0, 1, 1, None, None, None, None).unwrap();
+            let mut s = Surface::new(h);
+            assert!(s.return_home().is_none());
+            s.area = RECT { left: 0, top: 900, right: 1900, bottom: 1080 };
+            s.return_home();
+            assert!(s.return_home().is_none());
+            // As after a game in a smaller mode.
+            SetWindowPos(h, None, -600, 500, 1280, 100, SWP_NOZORDER | SWP_NOACTIVATE).unwrap();
+            assert_eq!(s.return_home(), Some(RECT { left: -600, top: 500, right: 680, bottom: 600 }));
+            assert!(s.return_home().is_none());
+            let _ = DestroyWindow(h);
+        }
+    }
 
     #[test]
     fn only_changes_near_the_bubble_count() {
