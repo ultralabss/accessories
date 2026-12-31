@@ -118,8 +118,8 @@ const PAGES = ["network", "bluetooth", "display", "sound", "sys_look", "notify",
       await x.click();
       assert.equal(await log(p), "[]");
       await p.getByRole("button", { name: "Naozaj?" }).click();
-      await p.waitForTimeout(600);
-      assert.doesNotMatch(await text(p), /Slúchadlá/);
+      // The row leaves with an animation, slower while the other pages load.
+      await p.waitForFunction(() => !document.getElementById("page").innerText.includes("Slúchadlá"), null, { timeout: 5000 });
     },
     async () => {
       // The two lists, and a search through both.
