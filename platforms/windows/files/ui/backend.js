@@ -82,7 +82,7 @@ const backend = (() => {
       drives: [{ path: "C:\\", name: "", kind: "disk", ssd: true, system: "NTFS", total: 999e9, free: 212e9, ready: true, windows: true }, { path: "D:\\", name: "Hry", kind: "disk", ssd: false, system: "NTFS", total: 2e12, free: 140e9, ready: true, windows: false }, { path: "E:\\", name: "KINGSTON", kind: "usb", ssd: null, system: "exFAT", total: 64e9, free: 41e9, ready: true, windows: false }],
       others: [{ name: "iCloud Drive", path: U + "\\iCloudDrive", kind: "cloud" }, { name: "Ubuntu", path: "\\\\wsl.localhost\\Ubuntu", kind: "linux" }, { name: "", path: "::{F02C1A0D-BE21-4350-88B0-7367FC96EF3C}", kind: "network" }],
     }),
-    pc: () => ({ name: "FIUIPKO", windows: "Windows 11 Pro 25H2", cpu: "AMD Ryzen 7 7800X3D 8-Core Processor", gpu: "NVIDIA GeForce RTX 4070", memory: 34e9, memory_free: 15e9, up: 93600 }),
+    pc: () => ({ name: "SAMPLE-PC", windows: "Windows 11 Pro 25H2", cpu: "AMD Ryzen 7 7800X3D 8-Core Processor", gpu: "NVIDIA GeForce RTX 4070", memory: 34e9, memory_free: 15e9, up: 93600 }),
     list: async a => { await sleep(+q.get("slow") || 0); const l = tree[a.path] ?? tree[a.path + "\\"]; if (!l) throw a.path.includes("denied") ? "denied" : "gone"; return structuredClone(l); },
     recents: a => [...tree[U + "\\Downloads"], ...tree[U + "\\Documents"], ...tree[U + "\\Pictures"].slice(0, 12)].filter(i => !i.d).map((i, k) => ({ ...i, why: ["downloaded", "edited", "opened"][k % 3], when: i.m })).sort((x, y) => y.when - x.when).slice(0, a.n),
     kinds: a => Object.fromEntries(a.exts.map(e => [e, { ".pdf": "Dokument PDF", ".txt": "Textový dokument", ".exe": "Aplikácia", ".jpg": "Obrázok JPG" }[e] ?? "Súbor " + e.slice(1).toUpperCase()])),

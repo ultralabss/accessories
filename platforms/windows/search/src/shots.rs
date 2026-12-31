@@ -78,7 +78,7 @@ pub fn run(dir: &str) -> Result<()> {
     let sort = |s: &str| (Item { name: s.into(), detail: String::new(), pic: Pic::Line(""), act: Do::Sort }, 176.0);
     let pinned = || (0..14).map(|n| program(n, names[n % 12])).collect::<Vec<_>>();
     let below = |l: Layout, on: bool| {
-        let me = Item { name: "Fiuipko".into(), detail: String::new(), pic: Pic::Shell("user".into()), act: Do::Go(crate::Page::Home) };
+        let me = Item { name: "Sample".into(), detail: String::new(), pic: Pic::Shell("user".into()), act: Do::Go(crate::Page::Home) };
         let mut r = vec![page(icons::SETTINGS, "Nastavenia Windowsu")];
         if on {
             r.extend([power(icons::LOCK, "Zamknúť", Power::Lock), power(lucide::MOON, "Uspať", Power::Sleep), power(icons::RESTART, "Reštartovať", Power::Restart), power(icons::POWER, "Vypnúť", Power::Off), power(icons::LOG_OUT, "Odhlásiť sa", Power::Leave)]);
