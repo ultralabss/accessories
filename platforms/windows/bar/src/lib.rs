@@ -2118,7 +2118,9 @@ impl App {
         let list = a.windows.iter().take(4).map(|h| {
             let r = block::frame(HWND(*h as _));
             let minimized = unsafe { IsIconic(HWND(*h as _)) }.as_bool();
-            let k = if minimized || height(r) <= 0 { 1.6 } else { width(r) as f32 / height(r) as f32 };
+            // A minimized one has the shape of its last picture.
+            let last = self.tip.peeks.get(*h).and_then(|p| p.sharp.as_ref()).map_or(1.6, |p| p.0 as f32 / p.1.max(1) as f32);
+            let k = if minimized || height(r) <= 0 { last } else { width(r) as f32 / height(r) as f32 };
             (*h, apps::title(*h), k)
         });
         let c = Content::Preview(list.collect(), a.name.clone());

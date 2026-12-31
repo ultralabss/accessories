@@ -380,8 +380,18 @@ fn short(name: &str) -> &str {
 /// Pictures of a window in a preview and how far the sharp one has come in.
 pub type Still = (Option<windows::Win32::Graphics::Direct2D::ID2D1Bitmap1>, Option<windows::Win32::Graphics::Direct2D::ID2D1Bitmap1>, f32);
 
+/// Wide enough for a maximized window and for one across an ultrawide screen.
 fn thumb_width(aspect: f32) -> f32 {
-    (THUMB * aspect).clamp(84.0, 210.0)
+    (THUMB * aspect).clamp(84.0, 290.0)
+}
+/// The part of a window that fills a place of `w` by `h`, cut like `Ink::cover` cuts the picture
+/// under it: the two must lie exactly over each other.
+fn filling(size: SIZE, w: i32, h: i32) -> RECT {
+    let (cx, cy) = (size.cx.max(1) as f32, size.cy.max(1) as f32);
+    let k = (w as f32 / cx).max(h as f32 / cy).max(1e-6);
+    let (sw, sh) = (((w as f32 / k).round()).clamp(1.0, cx) as i32, ((h as f32 / k).round()).clamp(1.0, cy) as i32);
+    let (x, y) = ((size.cx.max(1) - sw) / 2, (size.cy.max(1) - sh) / 2);
+    RECT { left: x, top: y, right: x + sw, bottom: y + sh }
 }
 
 /// Live picture of another window, painted by Windows itself.
@@ -643,11 +653,7 @@ impl Pop {
             match make() {
                 Ok(t) => {
                     let size = unsafe { DwmQueryThumbnailSourceSize(t.id) }.unwrap_or(SIZE { cx: 16, cy: 9 });
-                    // The whole window, centred in its place.
-                    let k = (r[2] as f32 / size.cx.max(1) as f32).min(r[3] as f32 / size.cy.max(1) as f32);
-                    let (w, h) = ((size.cx as f32 * k) as i32, (size.cy as f32 * k) as i32);
-                    let (x, y) = ((r[2] - w) / 2, (r[3] - h) / 2);
-                    let p = DWM_THUMBNAIL_PROPERTIES { dwFlags: DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_OPACITY, rcDestination: RECT { left: x, top: y, right: x + w, bottom: y + h }, fVisible: true.into(), opacity: 0, ..Default::default() };
+                    let p = DWM_THUMBNAIL_PROPERTIES { dwFlags: DWM_TNP_RECTDESTINATION | DWM_TNP_RECTSOURCE | DWM_TNP_VISIBLE | DWM_TNP_OPACITY, rcDestination: RECT { left: 0, top: 0, right: r[2], bottom: r[3] }, rcSource: filling(size, r[2], r[3]), fVisible: true.into(), opacity: 0, ..Default::default() };
                     unsafe {
                         let _ = DwmUpdateThumbnailProperties(t.id, &p);
                         let _ = ShowWindow(t.host, SW_SHOWNOACTIVATE);
@@ -1188,6 +1194,17 @@ pub fn register_class(proc: WNDPROC) -> Result<()> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_live_picture_fills_its_place() {
+        let of = |cx, cy, w, h| { let r = filling(SIZE { cx, cy }, w, h); (r.left, r.top, r.right, r.bottom) };
+        // A maximized window above the dock is shown whole.
+        assert_eq!(thumb_width(1920.0 / 980.0).round(), 219.0);
+        assert_eq!(of(1920, 980, 219, 112), (2, 0, 1918, 980));
+        // Too tall or too wide: cut at both sides alike, never smaller than its place.
+        assert_eq!(of(400, 1000, 84, 112), (0, 233, 400, 766));
+        assert_eq!(of(4000, 1000, 290, 112), (705, 0, 3294, 1000));
+        assert_eq!(of(0, 0, 84, 112), (0, 0, 1, 1));
+    }
     #[test]
     fn small_submenus_open_beside() {
         let of = |n: usize, text: &str| Item { sub: (0..n).map(|i| Item::new(i as u32, text, false)).collect(), ..Item::new(0, "x", false) };
