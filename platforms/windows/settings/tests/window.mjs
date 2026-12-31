@@ -29,7 +29,13 @@ for (let i = 0; !browser; i++) {
   await sleep(500);
   browser = await chromium.connectOverCDP("http://127.0.0.1:9333").catch(e => { if (i > 60 || app.exitCode !== null) { why(); throw e; } });
 }
-const page = browser.contexts()[0].pages()[0];
+// The port answers before the page is there.
+let page;
+for (let i = 0; !page && i < 60; i++) {
+  page = browser.contexts()[0]?.pages()[0];
+  if (!page) await sleep(500);
+}
+if (!page) { why(); throw new Error("no page"); }
 const errors = [];
 page.on("pageerror", e => errors.push(e.message));
 page.on("console", m => m.type() === "error" && errors.push(m.text()));
