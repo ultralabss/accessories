@@ -20,6 +20,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: platforms/windows/settings
+          cache-on-failure: true
       - run: cargo test --release --locked
       - run: cargo build --release --locked
       - name: Use the window
@@ -47,3 +48,26 @@ jobs:
             platforms/windows/settings/target/release/UltraAccessories.exe
             platforms/windows/settings/shots
           retention-days: 7
+  update:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: platforms/windows/settings
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: platforms/windows/settings
+          cache-on-failure: true
+      - name: Build two versions
+        run: |
+          cargo build --locked
+          mkdir two | Out-Null
+          copy target/debug/UltraAccessories.exe two/older.exe
+          (Get-Content Cargo.toml -Raw) -replace '(?m)^version = "[^"]+"', 'version = "999.0.0"' | Set-Content Cargo.toml -NoNewline
+          cargo build
+          copy target/debug/UltraAccessories.exe two/newer.exe
+      - name: Install an update
+        run: node tests/install.mjs two/older.exe two/newer.exe

@@ -16,11 +16,12 @@ writeFileSync(file, "from_newer_version=1\r\nstyle=glass\r\n");
 
 const app = spawn(exe, ["--settings"], { env: { ...process.env, APPDATA, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9333" } });
 const exited = new Promise(r => app.on("exit", r));
+exited.then(code => console.log("the program ended with", code));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let browser;
 for (let i = 0; !browser; i++) {
   await sleep(500);
-  browser = await chromium.connectOverCDP("http://127.0.0.1:9333").catch(e => { if (i > 40) throw e; });
+  browser = await chromium.connectOverCDP("http://127.0.0.1:9333").catch(e => { if (i > 120 || app.exitCode !== null) throw e; });
 }
 const page = browser.contexts()[0].pages()[0];
 const errors = [];
@@ -48,10 +49,10 @@ await page.screenshot({ path: join(shots, "page.png") });
 
 // The other program changes the file and broadcasts the message.
 writeFileSync(file, cfg().replace("placement=attached", "placement=floating"));
-await page.evaluate(() => backend.call("set", { key: "hover", value: "0" }));
+await page.evaluate(() => backend.call("set", { values: [["hover", "0"]] }));
 await page.locator('[data-value="floating"][aria-checked=true]').waitFor({ timeout: 5000 });
 
-assert.rejects(page.evaluate(() => backend.call("set", { key: "style", value: "x\ny=1" })));
+await assert.rejects(page.evaluate(() => backend.call("set", { values: [["style", "x\ny=1"]] })));
 assert.equal(await page.evaluate(() => backend.call("hotkey_free", { keys: "Win+L" })), false);
 assert.equal(await page.evaluate(() => backend.call("hotkey_free", { keys: "Ctrl+Alt+Shift+F11" })), true);
 
