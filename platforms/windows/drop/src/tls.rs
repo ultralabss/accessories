@@ -48,11 +48,25 @@ pub fn base64(b: &[u8], url: bool) -> String {
     }
     s
 }
-/// A certificate as text.
-fn pem(cert: &[u8]) -> String {
-    let b = base64(cert, false);
-    let lines: Vec<&str> = (0..b.len()).step_by(64).map(|n| &b[n..b.len().min(n + 64)]).collect();
-    format!("-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n", lines.join("\n"))
+/// Either alphabet, with or without `=` at the end.
+pub fn unbase64(s: &str) -> Option<Vec<u8>> {
+    let (mut out, mut v, mut n) = (vec![], 0u32, 0);
+    for c in s.trim_end_matches('=').bytes() {
+        let c = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' | b'-' => 62,
+            b'/' | b'_' => 63,
+            _ => return None,
+        };
+        (v, n) = (v << 6 | c as u32, n + 6);
+        if n >= 8 {
+            n -= 8;
+            out.push((v >> n) as u8);
+        }
+    }
+    Some(out)
 }
 
 pub struct Me {
@@ -82,11 +96,11 @@ impl Me {
         me.server().map(|_| me)
     }
     /// Signs a server's challenge.
-    pub fn prove(&self, challenge: &str) -> Result<Proof, String> {
+    pub fn prove(&self, challenge: &[u8]) -> Result<Proof, String> {
         let rng = ring::rand::SystemRandom::new();
         let key = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, self.key.secret_der(), &rng).map_err(|e| e.to_string())?;
-        let s = key.sign(&rng, format!("{PROOF}{challenge}").as_bytes()).map_err(|e| e.to_string())?;
-        Ok(Proof { certificate: pem(&self.cert), signature: hex(s.as_ref()) })
+        let s = key.sign(&rng, &[PROOF.as_bytes(), challenge].concat()).map_err(|e| e.to_string())?;
+        Ok(Proof { certificate: base64(&self.cert, false), signature: hex(s.as_ref()) })
     }
     pub fn server(&self) -> Result<Arc<ServerConfig>, String> {
         let c = ServerConfig::builder_with_provider(self.provider.clone())
