@@ -12,7 +12,7 @@ const backend = (() => {
     };
   }
   const q = new URLSearchParams(location.search);
-  const s = { values: {}, setup: q.has("new"), version: "0.1.0", running: true, autostart: false, headset: { state: "unsupported", name: "Sample Wireless Headset", level: "", charging: "0" }, glass: q.has("glass"), windows_accent: "#0078d4", device: "Sample PC", account: null, viewer_types: ["jpg", "jpeg", "png", "webp", "gif", "heic", "bmp", "mp4", "mov", "mkv", "webm"].map((ext, i) => ({ ext, video: i > 6, ours: i < 3 })) };
+  const s = { values: {}, setup: q.has("new"), version: "0.1.0", running: true, autostart: false, headset: { state: "unsupported", name: "Sample Wireless Headset", level: "", charging: "0" }, glass: q.has("glass"), windows_accent: "#0078d4", device: "Sample PC", account: null, viewer_types: ["jpg", "jpeg", "png", "webp", "gif", "heic", "bmp", "mp4", "mov", "mkv", "webm"].map((ext, i) => ({ ext, video: i > 6, ours: i < 3 })), text_types: ["txt", "md", "json", "yaml", "yml", "toml", "xml", "ini", "log"].map((ext, i) => ({ ext, ours: i < 3 })) };
   // Pretends that everybody is let in.
   const paint = c => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect x="3" y="3" width="42" height="42" rx="11" fill="${c}"/><circle cx="24" cy="24" r="9" fill="#fff"/></svg>`)}`;
   const apps = [["Discord", "#5865f2", true], ["Spotify", "#1db954", true], ["1Password", "#0a6cff"], ["Fotky", "#e5679a"], ["Google Chrome", "#f2a600"], ["Obsidian", "#7c3aed"], ["Poznámkový blok", "#4aa8d8"], ["Signal", "#3a76f0"], ["WhatsApp", "#25d366"]].map(([name, c, open]) => ({ key: "exe:" + name, name, source: "", icon: paint(c), open: !!open }));
@@ -74,6 +74,7 @@ const backend = (() => {
     shot_slovak: () => !!s.letters || q.has("letters"),
     shot_add_slovak: () => { s.letters = true; return true; },
     viewer_ask: () => { s.viewer_types.forEach(t => { t.ours = true; }); },
+    text_ask: () => { s.text_types.forEach(t => { t.ours = true; }); },
     open_widgets() {},
     rename_device: a => { s.device = a.name.trim(); },
     look() {},

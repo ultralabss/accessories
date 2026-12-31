@@ -5,6 +5,8 @@
 mod calc;
 #[path = "../../viewer/src/types.rs"]
 mod viewer;
+#[path = "../../text/src/types.rs"]
+mod text;
 mod clips;
 #[path = "../../island/src/capture.rs"]
 mod capture;
@@ -1603,7 +1605,7 @@ fn open_file(p: PathBuf) {
     std::thread::spawn(move || {
         let _ = unsafe { AllowSetForegroundWindow(u32::MAX) };
         let p = p.to_string_lossy().to_string();
-        if !viewer::view(&p) {
+        if !viewer::view(&p) && !text::edit(&p) {
             run_shell("open", p, None);
         }
     });

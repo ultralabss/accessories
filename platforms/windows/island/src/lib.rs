@@ -2,6 +2,8 @@
 mod audio;
 #[path = "../../viewer/src/types.rs"]
 mod viewer;
+#[path = "../../text/src/types.rs"]
+mod text;
 mod capture;
 mod config;
 mod files;

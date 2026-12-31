@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Ultra Text</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="text.css">
+</head>
+<body>
+<svg id="lenses" width="0" height="0" aria-hidden="true"><defs></defs></svg>
+<div id="wall" aria-hidden="true"></div>
+<div id="lights">
+  <button id="redlight" type="button"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="m3.6 3.6 4.8 4.8M8.4 3.6 3.6 8.4"/></svg></button>
+  <button id="yellowlight" type="button"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 6h6"/></svg></button>
+  <button id="greenlight" type="button"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M4 6.8V8h1.2M8 5.2V4H6.8"/></svg></button>
+</div>
+<aside id="side" data-tauri-drag-region>
+  <nav id="nav"><i id="mark" class="off"></i></nav>
+  <i id="grip"></i>
+</aside>
+<main>
+  <header data-tauri-drag-region>
+    <button id="sides" class="round" type="button"></button>
+    <div id="title" data-tauri-drag-region><strong data-tauri-drag-region></strong><small data-tauri-drag-region></small></div>
+    <div id="views" class="pill" role="radiogroup"></div>
+    <button id="tidy" class="round" type="button"></button>
+    <button id="search" class="round" type="button"></button>
+    <button id="add" class="round" type="button"></button>
+    <button id="more" class="round" type="button"></button>
+  </header>
+  <div id="tabs" role="tablist"></div>
+  <div id="note" role="status"><div></div></div>
+  <div id="stage">
+    <div id="edit"></div>
+    <div id="shape" tabindex="-1"></div>
+  </div>
+  <footer id="foot"></footer>
+</main>
+<div id="work"></div>
+<div id="toast" role="status"></div>
+<i id="rim" aria-hidden="true"></i>
+<script src="words.js"></script>
+<script src="icons.js"></script>
+<script src="bridge.js"></script>
+<script src="glass.js"></script>
+<script src="editor.js"></script>
+<script src="views.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

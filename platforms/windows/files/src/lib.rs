@@ -6,6 +6,8 @@ mod apps;
 #[cfg(windows)]
 mod archives;
 #[cfg(windows)]
+pub mod defaults;
+#[cfg(windows)]
 mod holders;
 #[cfg(windows)]
 mod map;
@@ -20,6 +22,9 @@ mod updates;
 #[cfg(windows)]
 #[path = "../../viewer/src/types.rs"]
 mod viewer;
+#[cfg(windows)]
+#[path = "../../text/src/types.rs"]
+mod text;
 #[cfg(windows)]
 mod window;
 #[cfg(windows)]

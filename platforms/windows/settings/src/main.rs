@@ -10,6 +10,7 @@
 //! - `--switch`: Alt+Tab with one icon for each program
 //! - `--files [place or folder]`, `--files --select <path>`: file manager, only while a window of it is open
 //! - `--view <path>`: a picture or video, only while a window of it is open
+//! - `--text [files]`: text files in tabs, only while its window is open
 //! - `--helpers`: small fixes of how Windows behaves
 //! - `--archive`: opens or makes one archive for the file manager or the helpers, then ends; the job comes on its input
 //! - `--empty-bin`: asks and empties the Recycle Bin, then ends
@@ -84,6 +85,8 @@ fn main() {
         #[cfg(windows)]
         Some("--view") => ultra_viewer::main(|| os::webview().then(|| tauri::generate_context!("../viewer/tauri.conf.json")), &std::env::args().skip(2).collect::<Vec<_>>()),
         #[cfg(windows)]
+        Some("--text") => ultra_text::main(|| os::webview().then(|| tauri::generate_context!("../text/tauri.conf.json")), &std::env::args().skip(2).collect::<Vec<_>>()),
+        #[cfg(windows)]
         Some("--shot") => ultra_shots::main(|| os::webview().then(|| tauri::generate_context!("../shots/tauri.conf.json")), &std::env::args().skip(2).collect::<Vec<_>>()),
         #[cfg(windows)]
         Some("--empty-bin") => ultra_trash::main(&std::env::args().skip(2).collect::<Vec<_>>()),
@@ -115,8 +118,11 @@ fn main() {
                     }
                 });
             }
-            // Windows learns where this version is, for pictures and videos the user has given to us.
-            std::thread::spawn(|| os::viewer(ultra_viewer::on()));
+            // Windows learns where this version is, for pictures, videos and texts the user has given to us.
+            std::thread::spawn(|| {
+                os::viewer(ultra_viewer::on());
+                os::text(ultra_text::on());
+            });
             // Before the bar takes its strip and Windows moves icons out of it.
             ultra_desktop::remember();
             // First, so that locked programs that start with Windows are not open for long.
