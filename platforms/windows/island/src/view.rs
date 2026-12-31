@@ -19,6 +19,8 @@ const ORANGE: [f32; 3] = [1.0, 0.62, 0.10];
 const RED: [f32; 3] = [1.0, 0.30, 0.26];
 /// Poured into the glass while the screen is shared.
 pub const PURPLE: [f32; 3] = [0.50, 0.20, 0.95];
+/// The same while a restart is planned.
+pub const AMBER: [f32; 3] = [0.86, 0.36, 0.02];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Mode {
@@ -30,6 +32,8 @@ pub enum Mode {
     Headset,
     /// What was open before the restart can be opened again.
     Offer,
+    /// The planned restart, with buttons to put it off.
+    Leave,
     /// A picture of the screen has just been taken.
     Shot,
     /// What came of the text in it.
@@ -69,6 +73,9 @@ pub enum Action {
     /// The microphone, for the whole system.
     Mute,
     Reopen,
+    LeaveOpen,
+    LeaveLater,
+    LeaveCancel,
     Dismiss,
     /// The small picture, which can be dragged away, and what else to do with it.
     ShotPicture,
@@ -99,6 +106,8 @@ pub struct Model {
     pub headset: Option<(u8, bool)>,
     /// How many things were open before the restart.
     pub offer: usize,
+    /// Seconds until the computer restarts (1), shuts down (2) or sleeps (3), and which of them.
+    pub leave: Option<(f32, u8)>,
     pub shot: Option<Shot>,
     /// The text that was copied from the screen, or none; a title and a line when it has two lines.
     pub note: String,
@@ -229,20 +238,21 @@ pub fn size(m: Mode, d: &Model) -> (f32, f32, f32) {
         Mode::Compact => {
             let w = match (d.media.is_some(), d.timer.is_some() || d.stopwatch.is_some(), d.battery.is_some()) {
                 // Beside the note about sharing only the cover and what moves next to it.
-                (true, true, _) if d.sharing => 126.0,
-                (true, false, _) if d.sharing => 68.0,
+                (true, true, _) if tight(d) => 126.0,
+                (true, false, _) if tight(d) => 68.0,
                 (true, true, _) => 164.0,
                 (true, false, _) => 156.0,
                 (false, true, _) => 158.0,
                 (_, _, true) => 146.0,
                 _ => 92.0,
             };
-            (w + share_width(d), 32.0, 16.0)
+            (w + notes_width(d), 32.0, 16.0)
         }
         Mode::Track => (300.0, 56.0, 28.0),
         Mode::Volume => (264.0, 40.0, 20.0),
         Mode::Power => (250.0, 40.0, 20.0),
         Mode::Headset => (264.0, 40.0, 20.0),
+        Mode::Leave => (if d.sk { 352.0 } else { 366.0 }, 52.0, 26.0),
         Mode::Offer => (if d.sk { 304.0 } else { 312.0 }, 52.0, 26.0),
         Mode::Shot => (shot_buttons(d).last().map_or(300.0, |b| b.1[0] + b.1[2] + 12.0), 92.0, 26.0),
         Mode::Note => (264.0, 48.0, 24.0),
@@ -258,6 +268,35 @@ pub fn size(m: Mode, d: &Model) -> (f32, f32, f32) {
 /// Room for the note about the shared screen in the resting island.
 fn share_width(d: &Model) -> f32 {
     if !d.sharing { 0.0 } else if d.sk { 158.0 } else { 134.0 }
+}
+
+/// Room for the planned restart after it. Beside the shared screen its icon and the time are enough.
+fn leave_width(d: &Model) -> f32 {
+    let Some((left, kind)) = d.leave else { return 0.0 };
+    let hours = if left.ceil() >= 3600.0 { 17.0 } else { 0.0 };
+    hours + if d.sharing { 80.0 } else { 86.0 + if d.sk { [70.0, 74.0, 74.0] } else { [66.0, 82.0, 58.0] }[(kind.clamp(1, 3) - 1) as usize] }
+}
+fn notes_width(d: &Model) -> f32 {
+    share_width(d) + leave_width(d)
+}
+/// Notes leave less room for the music.
+fn tight(d: &Model) -> bool {
+    d.sharing || d.leave.is_some()
+}
+/// Whether the pointer is over the planned restart in the resting island.
+pub fn on_leave(m: Mode, d: &Model, x: f32) -> bool {
+    m == Mode::Compact && d.leave.is_some() && (share_width(d)..notes_width(d)).contains(&x)
+}
+fn leave_name(d: &Model) -> &str {
+    match d.leave {
+        Some((_, 2)) => d.t("Vypnutie za", "Shutdown in"),
+        Some((_, 3)) => d.t("Spánok za", "Sleep in"),
+        _ => d.t("Reštart za", "Restart in"),
+    }
+}
+/// Where the pages show it, beside the dots and the microphone.
+fn leave_mark(d: &Model) -> f32 {
+    if mic_on(d) { 70.0 } else { 46.0 }
 }
 
 /// Room for the charging mark beside the headphones.
@@ -309,7 +348,7 @@ fn picture_rect(s: &Shot) -> [f32; 4] {
 }
 /// Told in passing: it opens nothing under the pointer, and the small islands wait.
 fn aside(m: Mode) -> bool {
-    matches!(m, Mode::Offer | Mode::Shot | Mode::Note)
+    matches!(m, Mode::Offer | Mode::Leave | Mode::Shot | Mode::Note)
 }
 
 /// Whether the small island for VPNs is out on the left.
@@ -368,7 +407,7 @@ pub fn side(m: Mode, d: &Model) -> bool {
 pub fn art_rect(m: Mode, d: &Model) -> Option<[f32; 4]> {
     d.media.as_ref()?;
     match m {
-        Mode::Compact => Some([share_width(d) + 6.0, 6.0, 20.0, 6.0]),
+        Mode::Compact => Some([notes_width(d) + 6.0, 6.0, 20.0, 6.0]),
         Mode::Track => Some([9.0, 9.0, 38.0, 12.0]),
         Mode::Main => Some([18.0, 18.0 + DOTS, 62.0, 15.0]),
         _ => None,
@@ -402,6 +441,9 @@ pub fn buttons(m: Mode, d: &Model) -> Vec<(Action, [f32; 4])> {
         v.iter_mut().for_each(|b| b.1[1] += DOTS);
         for (i, p) in PAGES.iter().enumerate() {
             v.push((Action::Page(*p), [size(m, d).0 / 2.0 + 16.0 * (i as f32 - PAGES.len() as f32 / 2.0), 0.0, 16.0, 18.0]));
+        }
+        if d.leave.is_some() {
+            v.push((Action::LeaveOpen, [size(m, d).0 / 2.0 + leave_mark(d) - 10.0, 0.0, 76.0, 22.0]));
         }
         if mic_on(d) && m != Mode::Main {
             v.push((Action::Mute, [size(m, d).0 / 2.0 + 35.0, 0.0, 22.0, 22.0]));
@@ -441,6 +483,12 @@ fn inner_buttons(m: Mode, d: &Model) -> Vec<(Action, [f32; 4])> {
                 timer_buttons(&mut v, d, 104.0);
                 v.push((Action::Page(Mode::Clock), [326.0, 104.0, 32.0, 32.0]));
             }
+        }
+        Mode::Leave => {
+            let w = size(m, d).0;
+            v.push((Action::LeaveLater, [w - 190.0, 11.0, 68.0, 30.0]));
+            v.push((Action::LeaveCancel, [w - 116.0, 11.0, 72.0, 30.0]));
+            v.push((Action::Dismiss, [w - 40.0, 12.0, 28.0, 28.0]));
         }
         Mode::Offer => {
             let w = size(m, d).0;
@@ -615,6 +663,24 @@ impl Pen<'_> {
         self.fill([x - 0.7, y - 0.8, 1.4, 3.2], 0.5, self.ink(), 1.0);
     }
 
+    /// What the computer is going to do.
+    fn leaving(&self, (x, y): (f32, f32), kind: u8) {
+        match kind {
+            2 => {
+                self.arc((x, y + 0.6), 5.6, 0.12, 0.76, 1.6, self.ink(), 1.0);
+                self.fill([x - 0.8, y - 7.0, 1.6, 6.4], 0.8, self.ink(), 1.0);
+            }
+            3 => {
+                self.arc((x, y), 5.6, 0.20, 0.72, 1.6, self.ink(), 1.0);
+                self.arc((x + 3.4, y - 3.4), 4.6, 0.36, 0.53, 1.6, self.ink(), 1.0);
+            }
+            _ => {
+                self.arc((x, y), 5.6, 0.08, 0.8, 1.6, self.ink(), 1.0);
+                self.poly(&[(x - 3.0, y - 8.0), (x + 1.8, y - 5.7), (x - 2.3, y - 2.5)], 0.4, 1.0);
+            }
+        }
+    }
+
     /// The small island, `w` wide. `tip` runs to 1 as it opens into the list of programs.
     pub fn small(&self, w: f32, tip: f32, d: &Model) {
         let mic = mic_on(d);
@@ -664,6 +730,11 @@ impl Pen<'_> {
     pub fn marks(&self, main: f32, d: &Model) {
         if d.sharing {
             self.screen((-46.0, 11.0));
+        }
+        if let Some((left, kind)) = d.leave {
+            let x = leave_mark(d);
+            self.leaving((x, 11.0), kind);
+            self.text(&clock(left.ceil()), [x + 12.0, 1.0, 60.0, 20.0], 12.0, 600, -1, 1.0);
         }
         let this = Pen { a: self.a * (1.0 - main), ..*self };
         if mic_on(d) {
@@ -979,16 +1050,24 @@ impl Pen<'_> {
             // Drawn apart, as its parts move.
             Mode::Pick => {}
             Mode::Compact => {
-                let off = share_width(d);
+                let share = share_width(d);
                 if d.sharing {
                     self.screen((21.0, h / 2.0));
-                    self.text(d.t("Zdieľaš obrazovku", "Sharing screen"), [36.0, 0.0, off - 40.0, h], 13.0, 600, -1, 1.0);
+                    self.text(d.t("Zdieľaš obrazovku", "Sharing screen"), [36.0, 0.0, share - 40.0, h], 13.0, 600, -1, 1.0);
+                    self.fill([share, 9.0, 1.0, h - 18.0], 0.5, self.ink(), 0.25);
+                }
+                let off = notes_width(d);
+                if let Some((left, kind)) = d.leave {
+                    self.leaving((share + 20.0, h / 2.0), kind);
+                    let t = clock(left.ceil());
+                    let s = if d.sharing { t } else { format!("{} {t}", leave_name(d)) };
+                    self.text(&s, [share + 34.0, 0.0, off - share - 36.0, h], 13.0, 600, -1, 1.0);
                     self.fill([off, 9.0, 1.0, h - 18.0], 0.5, self.ink(), 0.25);
                 }
                 // The rest is laid out as if it were alone.
                 let w = w - off;
                 let this = Pen { x: self.x + off, ..*self };
-                let from = if d.sharing { 30.0 } else { 60.0 };
+                let from = if tight(d) { 30.0 } else { 60.0 };
                 match (&d.media, d.timer.map(|t| t.0).or(d.stopwatch.map(|t| t.0))) {
                     (None, None) => {
                         if let Some((p, c)) = d.battery {
@@ -1043,6 +1122,14 @@ impl Pen<'_> {
                 self.text(if c { d.t("Nabíja sa", "Charging") } else { d.t("Slabá batéria", "Low battery") }, [42.0, 0.0, 110.0, h], 13.0, 600, -1, 1.0);
                 self.text(&format!("{p} %"), [134.0, 0.0, w - 134.0 - 52.0, h], 13.0, 600, 1, 1.0);
                 self.battery(w - 43.0, h / 2.0, p, c);
+            }
+            Mode::Leave => {
+                self.leaving((27.0, h / 2.0), d.leave.map_or(1, |l| l.1));
+                self.text(leave_name(d), [48.0, 8.0, w - 240.0, 17.0], 12.0, 500, -1, 0.75);
+                self.text(&clock(d.leave.map_or(0.0, |l| l.0.ceil())), [48.0, 23.0, w - 240.0, 21.0], 16.0, 650, -1, 1.0);
+                self.text("+5 min", [w - 190.0, 11.0, 68.0, 30.0], 13.0, 600, 0, 1.0);
+                self.text(d.t("Zrušiť", "Cancel"), [w - 116.0, 11.0, 72.0, 30.0], 13.0, 600, 0, 1.0);
+                self.cross((w - 26.0, h / 2.0), 0.8);
             }
             Mode::Offer => {
                 // An arrow that goes back round a window.
@@ -1269,7 +1356,7 @@ mod tests {
 
     #[test]
     fn the_battery_is_told_once() {
-        let mut d = Model { sk: true, time: String::new(), date: String::new(), battery: None, headset: None, offer: 0, shot: None, note: String::new(), mic: vec![], mic_muted: false, voice: 0.0, tip: false, tip_w: 0.0, roll: 0.0, sharing: false, vpn: vec![], vpn_time: vec![], vpn_turn: 0.0, vpn_tip: false, vpn_tip_w: 0.0, devices: vec![], shelf: Shelf::default(), volume: 0.0, muted: false, media: None, art: None, bars: [0.0; 5], timer: None, glass: true, stopwatch: None, load: Default::default(), alarms: vec![], setting: (7, 0), ring: String::new() };
+        let mut d = Model { sk: true, time: String::new(), date: String::new(), battery: None, headset: None, offer: 0, leave: None, shot: None, note: String::new(), mic: vec![], mic_muted: false, voice: 0.0, tip: false, tip_w: 0.0, roll: 0.0, sharing: false, vpn: vec![], vpn_time: vec![], vpn_turn: 0.0, vpn_tip: false, vpn_tip_w: 0.0, devices: vec![], shelf: Shelf::default(), volume: 0.0, muted: false, media: None, art: None, bars: [0.0; 5], timer: None, glass: true, stopwatch: None, load: Default::default(), alarms: vec![], setting: (7, 0), ring: String::new() };
         (d.headset, d.mic) = (Some((85, true)), vec!["Discord".into()]);
         assert!(side(Mode::Compact, &d));
         assert!(!side(Mode::Headset, &d));
@@ -1277,9 +1364,29 @@ mod tests {
     }
 
     #[test]
+    fn a_planned_restart_fits_beside_the_shared_screen() {
+        let mut d = Model { sk: true, time: String::new(), date: String::new(), battery: None, headset: None, offer: 0, leave: None, shot: None, note: String::new(), mic: vec![], mic_muted: false, voice: 0.0, tip: false, tip_w: 0.0, roll: 0.0, sharing: false, vpn: vec![], vpn_time: vec![], vpn_turn: 0.0, vpn_tip: false, vpn_tip_w: 0.0, devices: vec![], shelf: Shelf::default(), volume: 0.0, muted: false, media: None, art: None, bars: [0.0; 5], timer: None, glass: true, stopwatch: None, load: Default::default(), alarms: vec![], setting: (7, 0), ring: String::new() };
+        assert!(!on_leave(Mode::Compact, &d, 10.0));
+        let bare = size(Mode::Compact, &d).0;
+        d.sharing = true;
+        let share = size(Mode::Compact, &d).0 - bare;
+        for (left, kind) in [(872.0, 1), (7200.0, 1), (30.0, 2), (3600.0, 3)] {
+            d.leave = Some((left, kind));
+            assert!(!on_leave(Mode::Compact, &d, share - 1.0) && on_leave(Mode::Compact, &d, share + 1.0));
+            assert!(!on_leave(Mode::Compact, &d, size(Mode::Compact, &d).0 - 20.0) && !on_leave(Mode::Main, &d, share + 1.0));
+        }
+        for sk in [true, false] {
+            d.sk = sk;
+            let b = buttons(Mode::Leave, &d);
+            assert_eq!(b.len(), 3);
+            assert!(b.windows(2).all(|p| p[0].1[0] + p[0].1[2] <= p[1].1[0]) && b[0].1[0] > 150.0);
+        }
+    }
+
+    #[test]
     fn buttons_of_a_screenshot_stay_apart() {
         for (sk, send) in [(true, true), (true, false), (false, true), (false, false)] {
-            let mut d = Model { sk, time: String::new(), date: String::new(), battery: None, headset: Some((50, false)), offer: 0, shot: None, note: String::new(), mic: vec![], mic_muted: false, voice: 0.0, tip: false, tip_w: 0.0, roll: 0.0, sharing: false, vpn: vec!["a".into()], vpn_time: vec![], vpn_turn: 0.0, vpn_tip: false, vpn_tip_w: 0.0, devices: vec![], shelf: Shelf::default(), volume: 0.0, muted: false, media: None, art: None, bars: [0.0; 5], timer: None, glass: true, stopwatch: None, load: Default::default(), alarms: vec![], setting: (7, 0), ring: String::new() };
+            let mut d = Model { sk, time: String::new(), date: String::new(), battery: None, headset: Some((50, false)), offer: 0, leave: None, shot: None, note: String::new(), mic: vec![], mic_muted: false, voice: 0.0, tip: false, tip_w: 0.0, roll: 0.0, sharing: false, vpn: vec!["a".into()], vpn_time: vec![], vpn_turn: 0.0, vpn_tip: false, vpn_tip_w: 0.0, devices: vec![], shelf: Shelf::default(), volume: 0.0, muted: false, media: None, art: None, bars: [0.0; 5], timer: None, glass: true, stopwatch: None, load: Default::default(), alarms: vec![], setting: (7, 0), ring: String::new() };
             d.shot = Some(Shot { path: "a".into(), size: String::new(), px: (400, 20, vec![]), bmp: None, send });
             let (w, h, _) = size(Mode::Shot, &d);
             let all = buttons(Mode::Shot, &d);
@@ -1296,7 +1403,7 @@ mod tests {
 
     #[test]
     fn parts_follow_the_pointer() {
-        let d = Model { sk: true, time: String::new(), date: String::new(), battery: None, headset: None, offer: 0, shot: None, note: String::new(), mic: vec![], mic_muted: false, voice: 0.0, tip: false, tip_w: 0.0, roll: 0.0, sharing: false, vpn: vec![], vpn_time: vec![], vpn_turn: 0.0, vpn_tip: false, vpn_tip_w: 0.0, devices: vec![], shelf: Shelf::default(), volume: 0.0, muted: false, media: None, art: None, bars: [0.0; 5], timer: None, glass: true, stopwatch: None, load: Default::default(), alarms: vec![], setting: (7, 0), ring: String::new() };
+        let d = Model { sk: true, time: String::new(), date: String::new(), battery: None, headset: None, offer: 0, leave: None, shot: None, note: String::new(), mic: vec![], mic_muted: false, voice: 0.0, tip: false, tip_w: 0.0, roll: 0.0, sharing: false, vpn: vec![], vpn_time: vec![], vpn_turn: 0.0, vpn_tip: false, vpn_tip_w: 0.0, devices: vec![], shelf: Shelf::default(), volume: 0.0, muted: false, media: None, art: None, bars: [0.0; 5], timer: None, glass: true, stopwatch: None, load: Default::default(), alarms: vec![], setting: (7, 0), ring: String::new() };
         let (w, h, _) = size(Mode::Pick, &d);
         let at = |x: f32, y: f32| part_at(&d, (x, y));
         assert_eq!([at(-200.0, 9.0), at(10.0, 9.0), at(w / 2.0, h), at(w + 300.0, 9.0)], [Some(0), Some(0), Some(1), Some(2)]);
