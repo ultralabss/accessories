@@ -19,7 +19,7 @@ pub fn run(dir: &str) -> Result<()> {
         let mut g = Gfx::new(Target::Offscreen, w, h)?;
         g.set_background(&px);
         let media = Media { title: "Midnight City Lights".into(), artist: "Aurora Lane".into(), playing: true, duration: 214.0, position: 83.0, stamp: crate::media::unix_like_now(), ..Default::default() };
-        let mut d = Model { sk: true, time: "20:51".into(), date: "pondelok, 28. december".into(), battery: Some((76, false)), headset: None, offer: 0, shot: None, note: String::new(), mic: vec![], mic_muted: false, voice: 0.0, tip: false, tip_w: 0.0, roll: 0.0, sharing: false, vpn: vec![], vpn_time: vec![], vpn_turn: 0.0, vpn_tip: false, vpn_tip_w: 0.0, devices: vec![], shelf: Shelf::default(), volume: 0.62, muted: false, media: None, art: None, bars: [0.5, 0.9, 0.65, 1.0, 0.4], timer: None, glass: true, stopwatch: None, load: crate::system::Load { cpu: 0.27, gpu: Some(0.82), cpu_temp: Some(54.0), gpu_temp: Some(78.0), ghz: Some(4.24), ram: 0.61, ram_used: 10_300_000_000, disk: 0.43, disk_free: 530_000_000_000, down: 3_400_000.0, up: 182_000.0 }, alarms: vec![], setting: (7, 0), ring: "Budík 07:00".into() };
+        let mut d = Model { sk: true, time: "20:51".into(), date: "pondelok, 28. december".into(), battery: Some((76, false)), headset: None, offer: 0, leave: None, shot: None, note: String::new(), mic: vec![], mic_muted: false, voice: 0.0, tip: false, tip_w: 0.0, roll: 0.0, sharing: false, vpn: vec![], vpn_time: vec![], vpn_turn: 0.0, vpn_tip: false, vpn_tip_w: 0.0, devices: vec![], shelf: Shelf::default(), volume: 0.62, muted: false, media: None, art: None, bars: [0.5, 0.9, 0.65, 1.0, 0.4], timer: None, glass: true, stopwatch: None, load: crate::system::Load { cpu: 0.27, gpu: Some(0.82), cpu_temp: Some(54.0), gpu_temp: Some(78.0), ghz: Some(4.24), ram: 0.61, ram_used: 10_300_000_000, disk: 0.43, disk_free: 530_000_000_000, down: 3_400_000.0, up: 182_000.0 }, alarms: vec![], setting: (7, 0), ring: "Budík 07:00".into() };
         let cases = [
             ("idle", Mode::Compact, false, false),
             ("music", Mode::Compact, true, false),
@@ -93,6 +93,16 @@ pub fn run(dir: &str) -> Result<()> {
             ("note", Mode::Note, true, false),
             ("note-none", Mode::Note, true, false),
             ("note-box", Mode::Note, true, false),
+            ("leave", Mode::Leave, true, false),
+            ("leave-idle", Mode::Compact, false, false),
+            ("leave-music", Mode::Compact, true, false),
+            ("leave-share", Mode::Compact, true, false),
+            ("leave-share-mic-hs-vpn", Mode::Compact, true, true),
+            ("leave-long-share", Mode::Compact, false, false),
+            ("leave-long-off", Mode::Compact, true, false),
+            ("leave-nap", Mode::Compact, false, false),
+            ("leave-long-main-mic", Mode::Main, true, false),
+            ("leave-share-system", Mode::System, true, false),
             ("share-timer", Mode::Compact, true, true),
             ("att-vpn-share-mic", Mode::Compact, true, false),
             ("vpn-share-mic-main", Mode::Main, true, false),
@@ -137,6 +147,7 @@ pub fn run(dir: &str) -> Result<()> {
                 _ => name.contains("hs").then_some((84, false)),
             };
             d.mic = if name.contains("mic") { vec!["Discord".into(), "Google Chrome".into(), "Medal".into()] } else { vec![] };
+            d.leave = name.starts_with("leave").then_some((if name.contains("long") { 5058.0 } else { 872.0 }, if name.contains("off") { 2 } else if name.contains("nap") { 3 } else { 1 }));
             d.offer = if name == "offer" { 5 } else { 1 };
             d.shot = name.starts_with("shot").then(|| {
                 let (w, h) = if name == "shot-tall" { (60, 200) } else { (320, 180) };
@@ -165,7 +176,7 @@ pub fn run(dir: &str) -> Result<()> {
                     Mode::Files => Some(Action::RemoveFile(1)),
                     _ => None,
                 };
-                draw_island(&g, &d, Look { scale, w: sw, h: sh, r, glass, light, tint, attach: name.starts_with("att") as u8 as f32, away: name.contains("peek") as u8 as f32, peek: name.contains("peek") as u8 as f32, press: 0.0, spread: match name { "pick-a" => 15.0, "pick-b" => 40.0, "pick-c" => 75.0, _ if mode == Mode::Pick => 100.0, _ => 0.0 }, lit: [0.0, 0.0, (mode == Mode::Pick) as u8 as f32], split: match name { "hs-a" => 25.0, "hs-b" => 50.0, "hs-c" => 75.0, _ if side(mode, &d) => 100.0, _ => 0.0 }, side: [side_size(&d).0, side_size(&d).1], tip: d.tip as u8 as f32, left_split: match name { "vpn-half" => 40.0, _ if left(mode, &d) => 100.0, _ => 0.0 }, left: [left_size(&d).0, left_size(&d).1], left_tip: d.vpn_tip as u8 as f32, pour: d.sharing as u8 as f32, art: [a[0] - sw / 2.0, a[1], a[2], a[3]], mode, prev: mode, fade: 1.0, hot }, true)?;
+                draw_island(&g, &d, Look { scale, w: sw, h: sh, r, glass, light, tint, attach: name.starts_with("att") as u8 as f32, away: name.contains("peek") as u8 as f32, peek: name.contains("peek") as u8 as f32, press: 0.0, spread: match name { "pick-a" => 15.0, "pick-b" => 40.0, "pick-c" => 75.0, _ if mode == Mode::Pick => 100.0, _ => 0.0 }, lit: [0.0, 0.0, (mode == Mode::Pick) as u8 as f32], split: match name { "hs-a" => 25.0, "hs-b" => 50.0, "hs-c" => 75.0, _ if side(mode, &d) => 100.0, _ => 0.0 }, side: [side_size(&d).0, side_size(&d).1], tip: d.tip as u8 as f32, left_split: match name { "vpn-half" => 40.0, _ if left(mode, &d) => 100.0, _ => 0.0 }, left: [left_size(&d).0, left_size(&d).1], left_tip: d.vpn_tip as u8 as f32, pour: (d.sharing || d.leave.is_some()) as u8 as f32, warm: !d.sharing as u8 as f32, art: [a[0] - sw / 2.0, a[1], a[2], a[3]], mode, prev: mode, fade: 1.0, hot }, true)?;
                 save(&g, &px, &format!("{dir}/out-{bg}-{style}-{name}.ppm"))?;
             }
         }
