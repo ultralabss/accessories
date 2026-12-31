@@ -148,3 +148,5 @@ Developed under Wine with an imitation taskbar. Glass, previews, reserved strips
 ## VPN
 
 `src/vpn.rs` is the VPN page of the control center on top of `../vpn`; its text boxes are `../ui/field.rs`. The popover takes the keyboard only while the form is open. With the feature `fakevpn` the tunnel only pretends; `ULTRA_VPN_SHOTS=1` limits `--shots` to this page.
+
+`src/film.rs` draws the animations of the main README, `--film <folder> <scene>` (feature `shots`); see [scripts/media](../../../scripts/media/README.md).

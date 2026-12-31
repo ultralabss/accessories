@@ -91,4 +91,9 @@ mod wall;
 pub use app::{data_dir, log, main};
 #[cfg(all(windows, feature = "shots"))]
 mod shots;
+#[cfg(all(windows, feature = "shots"))]
+mod film;
+#[cfg(all(windows, feature = "shots"))]
+#[path = "../../ui/film.rs"]
+mod film_kit;
 

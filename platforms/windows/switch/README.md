@@ -57,3 +57,5 @@ Letting go of Alt, Enter or a click goes to what is chosen. An Alt+Tab shorter t
 ## Not yet tried on real Windows
 
 Tried under Wine, with `ULTRA_TEST_TAP` set also by the hook: Alt+Tab long and short, Alt with the key above Tab, the arrows, Q, Esc, the mouse, and that nothing of it happens over a program in full screen. A real Windows has to show: the hook beside the switcher of Windows, icons, glass, pictures of windows, programs with administrator rights, several monitors, and games, Valorant above all.
+
+`src/film.rs` draws the animations of the main README, `--film <folder> <scene>` (feature `shots`); see [scripts/media](../../../scripts/media/README.md).

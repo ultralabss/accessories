@@ -31,6 +31,11 @@ mod peek;
 mod pointer;
 #[cfg(feature = "shots")]
 mod shots;
+#[cfg(feature = "shots")]
+mod film;
+#[cfg(feature = "shots")]
+#[path = "../../ui/film.rs"]
+mod film_kit;
 #[allow(dead_code)]
 #[path = "../../island/src/slide.rs"]
 mod slide;
@@ -779,6 +784,8 @@ pub fn main(args: &[String]) {
     match args.iter().map(|a| a.as_str()).collect::<Vec<_>>()[..] {
         #[cfg(feature = "shots")]
         ["--shots", dir] => return shots::run(dir).unwrap(),
+        #[cfg(feature = "shots")]
+        ["--film", dir, scene] => return film::run(dir, scene).unwrap(),
         _ => {}
     }
     let _ = std::fs::remove_file(data_dir().join("switch.log"));

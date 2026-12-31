@@ -1,0 +1,14 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+  body { margin: 0; height: 100vh; overflow: hidden; background: url(/wall.svg) center/cover }
+  iframe { position: absolute; border: 0; border-radius: 12px; box-shadow: 0 18px 50px #0009, 0 0 0 1px #ffffff1f; color-scheme: dark }
+  #arrow { position: fixed; left: 0; top: 0; z-index: 9; pointer-events: none; filter: drop-shadow(0 1px 1.500px #0008) }
+</style>
+<svg id="arrow" width="18" height="24" viewBox="-1.500 -1.500 15 21"><path d="M0 0V16.400L3.800 12.800 6.300 18.400 8.900 17.300 6.500 11.800 11.700 11.600z" fill="#fff" stroke="#000" stroke-width="1.100" stroke-linejoin="round"/></svg>
+<script>
+  const q = new URLSearchParams(location.search), f = document.createElement("iframe"), [x, y, w, h] = q.get("at").split(",");
+  f.style = `left:${x}px;top:${y}px;width:${w}px;height:${h}px`;
+  f.src = q.get("url");
+  document.body.prepend(f);
+</script>
