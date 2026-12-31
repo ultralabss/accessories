@@ -102,6 +102,8 @@ also works, for a stand-in.
 - Signing in: OpenID Connect discovery at the issuer, the system's browser, client `accessories` without a secret, PKCE
   S256, `state`, scopes `openid profile email offline_access devices:manage`. The browser comes back to
   `http://127.0.0.1:<free port>/accessories/callback`, which only this computer can reach, only during signing in.
+- The browser may still be signed in after signing out here, so the address has
+  `prompt=select_account`. If the server lists `prompt_values_supported` without it, then `login`, or nothing.
 - The refresh token changes with each use, so our processes take turns with `session.lock`. When the server refuses it, the
   computer is signed out and trusts nobody by the account any more. Without a connection nothing changes.
 - Devices, at `account_api` with the access token. Answers come as `{"s": "ok", "d": what is in the table, "t": time}`,
