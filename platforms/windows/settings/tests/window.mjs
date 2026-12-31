@@ -1,6 +1,6 @@
 // Drives the real program through WebView2's debugging port. Windows only:
 //   npm install --no-save playwright-core && node tests/window.mjs <UltraAccessories.exe> <screenshot folder>
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,13 +16,26 @@ writeFileSync(file, "from_newer_version=1\r\nstyle=glass\r\n");
 
 const app = spawn(exe, ["--settings"], { env: { ...process.env, APPDATA, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9333" } });
 const exited = new Promise(r => app.on("exit", r));
+exited.then(code => console.log("the program ended with", code));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+/** What is there when no page answers: a question on the screen, or a browser started otherwise than asked. */
+function why() {
+  const ps = c => execFileSync("powershell", ["-NoProfile", "-Command", c], { encoding: "utf8" });
+  console.log(ps("Get-Process | Where-Object MainWindowTitle | Format-Table Id, Name, MainWindowTitle -AutoSize | Out-String -Width 200"));
+  console.log(ps("Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe' or Name like 'UltraAcc%'\" | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId) $($_.CommandLine)\" }"));
+}
 let browser;
 for (let i = 0; !browser; i++) {
   await sleep(500);
-  browser = await chromium.connectOverCDP("http://127.0.0.1:9333").catch(e => { if (i > 40) throw e; });
+  browser = await chromium.connectOverCDP("http://127.0.0.1:9333").catch(e => { if (i > 60 || app.exitCode !== null) { why(); throw e; } });
 }
-const page = browser.contexts()[0].pages()[0];
+// The port answers before the page is there.
+let page;
+for (let i = 0; !page && i < 60; i++) {
+  page = browser.contexts()[0]?.pages()[0];
+  if (!page) await sleep(500);
+}
+if (!page) { why(); throw new Error("no page"); }
 const errors = [];
 page.on("pageerror", e => errors.push(e.message));
 page.on("console", m => m.type() === "error" && errors.push(m.text()));
@@ -48,10 +61,10 @@ await page.screenshot({ path: join(shots, "page.png") });
 
 // The other program changes the file and broadcasts the message.
 writeFileSync(file, cfg().replace("placement=attached", "placement=floating"));
-await page.evaluate(() => backend.call("set", { key: "hover", value: "0" }));
+await page.evaluate(() => backend.call("set", { values: [["hover", "0"]] }));
 await page.locator('[data-value="floating"][aria-checked=true]').waitFor({ timeout: 5000 });
 
-assert.rejects(page.evaluate(() => backend.call("set", { key: "style", value: "x\ny=1" })));
+await assert.rejects(page.evaluate(() => backend.call("set", { values: [["style", "x\ny=1"]] })));
 assert.equal(await page.evaluate(() => backend.call("hotkey_free", { keys: "Win+L" })), false);
 assert.equal(await page.evaluate(() => backend.call("hotkey_free", { keys: "Ctrl+Alt+Shift+F11" })), true);
 

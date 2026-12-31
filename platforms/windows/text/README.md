@@ -45,5 +45,5 @@ HTML, CSV, SVG and scripts open with their own program by a double click and wit
 
 - `cargo test` anywhere; `window.rs` and `defaults.rs` need Windows or Wine (`--target x86_64-pc-windows-gnu`)
 - `cargo build --example shape && node tests/page.js` runs the page in Chromium with the real answers of the program
-- Not tried on a real Windows yet: the window itself in WebView2, Windows' windows for choosing files, dragging files in,
-  the page of the default apps
+- `tests/window.mjs` drives the real window on Windows; the workflow of the settings runs it
+- Not tried on a real Windows yet: Windows' windows for choosing files, dragging files in, the page of the default apps
