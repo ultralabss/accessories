@@ -1,4 +1,6 @@
 /* The made-up desktop of the first setup, and the live examples on the pages of the settings (setup-stage.js, live.js). */
+/* How far a bubble beside the island is blurred. */
+@property --soft { syntax: "<length>"; inherits: true; initial-value: 0px; }
 @keyframes chip { from { opacity: 0; transform: translateY(12px) scale(.8); } }
 @keyframes bars { from { transform: scaleY(.35); } }
 @keyframes blink { 50% { opacity: 1; } 51%, 100% { opacity: 0; } }
@@ -15,7 +17,7 @@
 .ln { flex: none; width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
 .ln .f { fill: currentColor; stroke: none; }
 .isle, .tray, .appm, .dk, .cc > span, .cc.windows, .tl, .spot, .pop { background: var(--glass); backdrop-filter: blur(14px) saturate(1.6) brightness(1.08); box-shadow: var(--shine); }
-.solid :is(.isle, .tray, .appm, .dk, .cc > .sl, .cc.windows, .tl:not(.lit), .spot, .pop) { background: #17171a; backdrop-filter: none; box-shadow: inset 0 0 0 .7px rgba(255,255,255,.1), 0 8px 24px rgba(0,0,0,.3); }
+:scope.solid :is(.isle, .tray, .appm, .dk, .cc > .sl, .cc.windows, .tl:not(.lit), .spot, .pop) { background: #17171a; backdrop-filter: none; box-shadow: inset 0 0 0 .7px rgba(255,255,255,.1), 0 8px 24px rgba(0,0,0,.3); }
 
 /* Island */
 .isle { z-index: 6; left: 50%; top: 9px; translate: -50% 0; height: 34px; border-radius: 17px; overflow: hidden; }
@@ -49,15 +51,22 @@
 
 /* Bar */
 .tray { z-index: 5; right: 10px; top: 9px; display: flex; align-items: center; justify-content: flex-end; gap: 7px; height: 34px; padding: 0 10px; border-radius: 17px; white-space: nowrap; }
-.tray > i { width: 14px; height: 14px; border-radius: 4.5px; background: linear-gradient(rgba(255,255,255,.3), transparent) var(--c); }
+.tray i { width: 14px; height: 14px; border-radius: 4.5px; background: linear-gradient(rgba(255,255,255,.3), transparent) var(--c); }
 .sky { display: flex; align-items: center; gap: 3px; }
 .when { display: flex; gap: 6px; }
-.at-corner.tray .when > span, .at-corner.tray > i { display: none; }
+.at-corner.tray .when > span, .at-corner.tray i { display: none; }
 .tray.gone { transform: translateY(-60px); }
 .tray.at-island { right: 10px; }
 .appm { z-index: 5; left: 10px; top: 9px; display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px 0 11px; border-radius: 17px; font-weight: 480; overflow: hidden; white-space: nowrap; }
 .appm b { font-weight: 660; }
 .appm.gone { transform: translateY(-60px); }
+/* Beside a wide island the bubbles give way: their contents stay as they are and blur towards the island. */
+.clip { position: absolute; inset: 0; border-radius: inherit; overflow: hidden; transition: --soft .6s cubic-bezier(.45,0,.1,1); }
+.clip .in { position: absolute; top: 0; left: 0; display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px 0 11px; } .tray .in { left: auto; right: 0; gap: 5px; padding: 0 9px 0 8px; }
+.clip .in > * { flex: none; }
+.appm .clip { --to: left; } .tray .clip { --to: right; } .tight .clip { --soft: 38px; }
+.sharp { mask: linear-gradient(to var(--to), transparent calc(var(--soft) * .3), #000 var(--soft)); }
+.soft { filter: blur(3px); mask: linear-gradient(to var(--to), transparent, #000 calc(var(--soft) * .4) calc(var(--soft) * .6), transparent var(--soft)); }
 
 /* Dock */
 .dk { z-index: 4; display: flex; align-items: flex-end; gap: 7px; padding: 7px; border-radius: calc(var(--size) * .27 + 7px); }
@@ -111,7 +120,7 @@
 .tl.lit { background: color-mix(in srgb, var(--accent) 82%, transparent); color: var(--on); } .tl .ln { width: 18px; height: 18px; }
 .sl { display: grid; gap: 7px; padding: 10px 14px 12px; border-radius: 17px; } .sl b { font-weight: 640; } .sl > span { display: flex; align-items: center; gap: 10px; }
 .cc.windows { padding: 14px; border-radius: 12px; gap: 4px; } .cc.windows > span { background: none; backdrop-filter: none; box-shadow: none; }
-.solid .tl.lit { background: var(--accent); }
+:scope.solid .tl.lit { background: var(--accent); }
 .cc.windows .tl { height: 42px; justify-content: center; border-radius: 6px; backdrop-filter: none; } .cc.windows .sl { padding: 8px 2px; }
 
 /* Menus */
@@ -124,7 +133,7 @@
 :scope:is(.beside-left, .beside-right):has(.tray.at-dock) :is(.traym, .cc) { bottom: 54px; }
 .it { display: flex; align-items: center; justify-content: space-between; height: 28px; padding: 0 10px; border-radius: 9px; } .it .ln { width: 11px; height: 11px; opacity: .7; }
 .it.hot { background: var(--accent); color: var(--on); } .pop hr { margin: 5px 10px; border: 0; height: 1px; background: rgba(255,255,255,.2); }
-.pop.plain, .solid .pop.plain { background: #f2f2f2; color: #1b1b1b; border-radius: 3px; padding: 3px; backdrop-filter: none; box-shadow: 0 0 0 1px #c9c9c9, 3px 4px 8px rgba(0,0,0,.3); }
+.pop.plain, :scope.solid .pop.plain { background: #f2f2f2; color: #1b1b1b; border-radius: 3px; padding: 3px; backdrop-filter: none; box-shadow: 0 0 0 1px #c9c9c9, 3px 4px 8px rgba(0,0,0,.3); }
 .plain .it { height: 23px; border-radius: 0; } .plain .it.hot { background: #cfe5fa; color: inherit; } .plain hr { background: #d5d5d5; margin: 3px 6px; }
 
 /* Search */
@@ -146,7 +155,7 @@
 /* Live examples in the settings */
 .lv { transition: transform var(--bounce), opacity .35s, left .6s cubic-bezier(.6,0,.12,1), top .6s cubic-bezier(.6,0,.12,1), width .6s cubic-bezier(.6,0,.12,1), height .6s cubic-bezier(.6,0,.12,1); }
 .lglass { background: var(--glass); backdrop-filter: blur(14px) saturate(1.6) brightness(1.08); box-shadow: var(--shine); }
-.solid .lglass { background: #17171a; backdrop-filter: none; box-shadow: inset 0 0 0 .7px rgba(255,255,255,.1), 0 8px 24px rgba(0,0,0,.3); }
+:scope.solid .lglass { background: #17171a; backdrop-filter: none; box-shadow: inset 0 0 0 .7px rgba(255,255,255,.1), 0 8px 24px rgba(0,0,0,.3); }
 .isle .v-live { padding: 0 14px 0 11px; gap: 8px; }
 .isle .v-live b { margin-left: auto; }
 .isle .v-live .red { color: #ff6961; } .isle .v-live .blue { color: #64b5ff; }

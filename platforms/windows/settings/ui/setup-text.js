@@ -30,6 +30,8 @@ Object.assign(TEXT, {
   s_windowsText: ["Vzhľad okien ostatných appiek.", "How the windows of other apps look."],
   s_more: ["Čo ešte dostaneš", "What else you get"],
   s_moreText: ["Zapni, čo sa ti hodí. Zvyšok na teba počká v nastaveniach.", "Turn on what suits you. The rest waits for you in settings."],
+  s_made: ["Made by", "Made by"],
+  s_madeSite: ["Otvoriť stránku Ultra Labs", "Open the website of Ultra Labs"],
   s_updates: ["Aktualizácie", "Updates"],
   s_updatesText: ["Appka je zadarmo a funguje aj bez účtu.", "The app is free and works without an account."],
   s_done: ["Všetko je pripravené", "Everything is ready"],
@@ -63,6 +65,7 @@ Object.assign(TEXT, {
   s_inBar: ["V hornej lište", "In the top bar"],
 
   s_wantUpdates: ["Chcem dostávať aktualizácie", "I want to get updates"],
+  s_wantNow: ["Nové verzie sa stiahnu samy, nainštaluješ ich jedným klikom.", "New versions download by themselves, you install them with one click."],
   s_wantNote: ["Aktualizácie ešte pripravujeme. Voľbu si zapamätáme.", "Updates are still being prepared. We remember your choice."],
   s_account: ["Ultra Labs účet", "Ultra Labs account"],
   s_accountText: ["Účet prepojí tvoje zariadenia. Aktualizácie prídu aj bez neho. Prihlásenie ešte pripravujeme.", "The account links your devices. Updates come without it too. Signing in is still being prepared."],

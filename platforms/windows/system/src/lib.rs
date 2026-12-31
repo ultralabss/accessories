@@ -38,7 +38,8 @@ pub mod rules;
 type Res<T> = Result<T, String>;
 
 /// Pages of Windows that open from ours. Nothing else can be opened.
-pub const LINKS: [&str; 29] = [
+pub const LINKS: [&str; 30] = [
+    "https://ultra-labs.eu",
     "ms-settings:",
     "ms-settings:about",
     "ms-settings:apps-volume",

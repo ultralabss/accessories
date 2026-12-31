@@ -111,6 +111,33 @@ function dockStage() {
     ...[...APPS, ...more].map(([c, i], n) => el("i", { class: n >= APPS.length ? "last" : null, "data-id": i, style: `--c:${c}` }, line(i), n === 1 && val("dock_badges") === "1" ? el("em", {}, "3") : null)));
 }
 
+/** How wide the two bubbles beside the island are: whole, or as wide as the island leaves them. */
+const fit = {};
+const ISLE = { music: 156, big: 292, volume: 196, power: 186, idle: 84 };
+function makeRoom() {
+  const box = $("stage"), isle = box.querySelector(".isle");
+  const wide = isle.matches(".gone, .away") ? 0 : ISLE[isle.dataset.now] ?? 0;
+  for (const [name, find] of [["appm", ".appm"], ["tray", ".tray:not(.at-dock)"]]) {
+    const e = box.querySelector(find);
+    if (!e) { delete fit[name]; continue; }
+    // The contents never wrap or shrink, so they say how wide it would be.
+    const whole = Math.ceil(e.querySelector(".in").offsetWidth);
+    const room = wide ? (box.clientWidth - wide) / 2 - 10 - 7 : whole;
+    fit[name] = Math.min(whole, room);
+    e.style.width = fit[name] + "px";
+    e.classList.toggle("tight", room < whole);
+  }
+}
+/** A bubble that can give way. Its contents are there twice, sharp and blurred, and `tight` fades between them towards the
+    island. It starts as it was, so that a redraw changes nothing before `makeRoom`. */
+function fitted(name, e) {
+  if (e.matches(".at-dock")) return e;
+  const old = $("stage").querySelector("." + name), inside = span("in", ...e.childNodes);
+  e.append(span("clip sharp", inside), span("clip soft", inside.cloneNode(true)));
+  if (fit[name]) { e.style.width = fit[name] + "px"; e.classList.toggle("tight", !!old?.classList.contains("tight")); }
+  return e;
+}
+
 function drawStage() {
   const at = step().id, tray = val("bar") === "1";
   const cc = at === "bar" && tray && val("control_center") === "own";
@@ -118,13 +145,14 @@ function drawStage() {
   const spot = at === "search" && val("search") === "1";
   const view = el("div", { "data-id": "scene", class: `scene s-${at} ${val("style")}${val("dock_pos") === "bottom" || val("dock") !== "1" ? "" : " beside-" + val("dock_pos")}`, style: `--size:${Math.round(val("dock_size") * .84)}px` },
     windowStage(!cc && !pops && !spot),
-    shown("appm", tray && val("app_menu") === "1", line("windows"), el("b", {}, tr("s_files")), tr("s_edit")),
-    dockStage(), trayStage(), controlStage(cc),
+    fitted("appm", shown("appm", tray && val("app_menu") === "1", line("windows"), el("b", {}, tr("s_files")), tr("s_edit"))),
+    dockStage(), fitted("tray", trayStage()), controlStage(cc),
     menuStage("traym", pops && tray, val("tray_menus") === "1", [["Discord"], [tr("mic")], [tr("s_sound"), true], [null], [tr("close")]]),
     menuStage("deskm", pops && val("desktop") === "1", val("desktop_menu") === "1", [[tr("s_newFolder")], [tr("s_sortBy"), true], [tr("s_paste")], [null], [tr("s_wallpaper")]]),
     searchStage(spot), islandStage());
   const old = $("stage").firstElementChild;
   if (old) morph(old, view); else $("stage").replaceChildren(view);
+  makeRoom();
 }
 
 /** Icons grow around the pointer, as in the dock itself. `at` is a place on the screen, or null. */
