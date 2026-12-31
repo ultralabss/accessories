@@ -1641,6 +1641,10 @@ pub fn main(prefix: &[&str], args: &[String]) {
     if args.first().is_some_and(|a| a == "--shots") {
         return crate::shots::run(&args[1]).unwrap();
     }
+    #[cfg(feature = "shots")]
+    if args.first().is_some_and(|a| a == "--film") {
+        return crate::film::run(&args[1], &args[2]).unwrap();
+    }
     let gallery = args.first().is_some_and(|a| a == "--gallery");
     if !gallery {
         let _ = std::fs::rename(data_dir().join("widgets.log"), data_dir().join("widgets.old.log"));

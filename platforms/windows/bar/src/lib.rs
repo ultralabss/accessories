@@ -57,6 +57,11 @@ mod peek;
 mod pop;
 #[cfg(feature = "shots")]
 mod shots;
+#[cfg(feature = "shots")]
+mod film;
+#[cfg(feature = "shots")]
+#[path = "../../ui/film.rs"]
+mod film_kit;
 #[path = "../../island/src/slide.rs"]
 mod slide;
 #[path = "../../island/src/snap.rs"]
@@ -4344,6 +4349,8 @@ pub fn main(prefix: &[&str], args: &[String]) {
         ["--shots-menu", dir] => return appmenu::shots::run(dir).unwrap(),
         #[cfg(feature = "shots")]
         ["--shots", dir] => return shots::run(dir).unwrap(),
+        #[cfg(feature = "shots")]
+        ["--film", dir, scene] => return film::run(dir, scene).unwrap(),
         _ => {}
     }
     std::panic::set_hook(Box::new(|p| log(&format!("crash: {p}"))));

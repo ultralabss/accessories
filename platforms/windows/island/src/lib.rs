@@ -13,6 +13,11 @@ mod news;
 mod privacy;
 #[cfg(feature = "shots")]
 mod shots;
+#[cfg(feature = "shots")]
+mod film;
+#[cfg(feature = "shots")]
+#[path = "../../ui/film.rs"]
+mod film_kit;
 mod shelf;
 mod slide;
 mod under;
@@ -2121,6 +2126,9 @@ fn run() -> Result<()> {
         OleInitialize(None)?;
         #[cfg(feature = "shots")]
         if let Some(dir) = std::env::args().nth(1) {
+            if let Some(scene) = std::env::args().nth(2) {
+                return film::run(&dir, &scene);
+            }
             return shots::run(&dir);
         }
         // A newly started copy takes over from the running one, so an update needs no manual quit.

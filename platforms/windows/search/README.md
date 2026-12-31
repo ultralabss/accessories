@@ -83,3 +83,5 @@ The Windows key opens and closes it, Esc clears, goes to the first page and then
 ## Not yet tried on real Windows
 
 Tried under Wine: both looks, the Windows key, the search button of the bar, typing, selection, opening and closing, the pages, copying and pasting back. Start's list, icons, glass, starting programs, settings pages, `winget`, services, power and taking the keyboard from other programs need a real Windows 11, and so do games with an anti-cheat, the user's picture, previews of photos and the place above the dock.
+
+`src/film.rs` draws the animations of the main README, `--film <folder> <scene>` (feature `shots`); see [scripts/media](../../../scripts/media/README.md).

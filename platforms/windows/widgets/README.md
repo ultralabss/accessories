@@ -82,3 +82,5 @@ The glass is computed from the wallpaper file. Moving wallpapers of other progra
 
 Icons: Lucide (ISC). Weather: MET Norway (CC BY 4.0). Tall digits: League Gothic (OFL 1.1). Towns: GeoNames (CC BY 4.0), by
 the npm package all-the-cities (MIT).
+
+`src/film.rs` draws the animations of the main README, `--film <folder> <scene>` (feature `shots`); see [scripts/media](../../../scripts/media/README.md).
