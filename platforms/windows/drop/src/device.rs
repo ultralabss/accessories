@@ -37,7 +37,7 @@ pub struct Device {
 /// What a server needs to know that a request comes from this device.
 #[derive(Clone, Debug, Serialize)]
 pub struct Proof {
-    /// PEM. The device's `id` is the SHA-256 of its DER form.
+    /// DER in base64. The device's `id` is its SHA-256.
     pub certificate: String,
     /// ECDSA P-256 with SHA-256 over `PROOF` and the challenge, ASN.1, in hexadecimal.
     pub signature: String,
@@ -192,12 +192,11 @@ mod tests {
     #[test]
     fn a_server_can_check_it() {
         use ring::signature::{UnparsedPublicKey, ECDSA_P256_SHA256_ASN1};
-        use rustls::pki_types::{pem::PemObject, CertificateDer};
+        use rustls::pki_types::CertificateDer;
         let d = dir("proof");
         let (dev, me) = open(&d).unwrap();
-        let p = me.prove("abc").unwrap();
-        assert!(!p.certificate.contains("PRIVATE"));
-        let cert = CertificateDer::from_pem_slice(p.certificate.as_bytes()).unwrap();
+        let p = me.prove(b"abc").unwrap();
+        let cert = CertificateDer::from(crate::tls::unbase64(&p.certificate).unwrap());
         assert_eq!(crate::tls::fingerprint(&cert), dev.id);
         // An uncompressed point after the name of its curve is the public key.
         let curve = [6, 8, 0x2a, 0x86, 0x48, 0xce, 0x3d, 3, 1, 7, 3, 66, 0];

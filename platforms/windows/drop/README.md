@@ -95,8 +95,8 @@ the proven `id`, not the name.
 
 ### The server
 
-`src/account/link.rs`. The key `account_issuer` of `island.cfg` is the address of the server. **It is absent, as no server
-runs yet, so signing in is not offered anywhere.** To try one: `account_issuer=https://…`; plain `http://127.0.0.1:<port>`
+`src/account/link.rs`. Two keys of `island.cfg` say where the server is: `account_issuer` signs in, `account_api` has the
+devices. **They are absent, as no public server runs yet, so signing in is not offered anywhere.** Plain `http://127.0.0.1:<port>`
 also works, for a stand-in.
 
 - Signing in: OpenID Connect discovery at the issuer, the system's browser, client `accessories` without a secret, PKCE
@@ -104,18 +104,19 @@ also works, for a stand-in.
   `http://127.0.0.1:<free port>/accessories/callback`, which only this computer can reach, only during signing in.
 - The refresh token changes with each use, so our processes take turns with `session.lock`. When the server refuses it, the
   computer is signed out and trusts nobody by the account any more. Without a connection nothing changes.
-- Devices, at the origin of the token endpoint with the access token:
+- Devices, at `account_api` with the access token. Answers come as `{"s": "ok", "d": what is in the table, "t": time}`,
+  errors as `{"s": "error", "d": code}`:
 
 | | |
 | --- | --- |
-| `POST /me/devices/challenge` | `{"challenge"}`, random and for one use |
-| `POST /me/devices` | `{"certificate","signature","challenge","name","kind"}`; 201 new, 200 known, 409 when the account is full |
-| `GET /me/devices` | `{"name","picture","devices":[{"id","name","kind","lastSeenAt","current"}]}`, 304 by `If-None-Match` |
-| `PATCH /me/devices/<id>` | `{"name"}` |
-| `DELETE /me/devices/<id>` | also ends the sign-in of that computer |
+| `POST /me/computers/challenge` | `{"challenge"}`, 32 random bytes in base64url, for one use |
+| `POST /me/computers` | `{"certificate","signature","challenge","name","kind"}`; the certificate is DER in base64, `kind` is `laptop` or `desktop`; 201 new, 200 known, 409 `device_limit_reached` or `device_conflict` (it is in another account) |
+| `GET /me/computers` | `{"name","picture","devices":[{"id","name","kind","lastSeenAt","current"}]}`, 304 by `If-None-Match` |
+| `PATCH /me/computers/<id>` | `{"name"}` |
+| `DELETE /me/computers/<id>` | also ends the sign-in of that computer |
 
 The signature is ECDSA P-256 with SHA-256 (ASN.1, hexadecimal) over `Ultra Accessories device`, a line feed and the
-challenge, with the key in the certificate; `id` is the SHA-256 of the certificate (DER), hexadecimal in capitals.
+32 bytes of the challenge, with the key in the certificate; `id` is the SHA-256 of the certificate (DER), hexadecimal in capitals.
 
 uDrop asks for changes at its start, when its window opens, when this computer is renamed and every half an hour. Signing
 out without a connection leaves the computer in the account's list until it is removed on another one.

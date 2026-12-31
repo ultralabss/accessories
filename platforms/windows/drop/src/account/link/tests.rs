@@ -22,6 +22,7 @@ struct State {
     limit: usize,
     unchanged: u32,
     refreshed: u32,
+    foreign: bool,
     lie: bool,
     down: bool,
 }
@@ -90,34 +91,34 @@ fn answer(base: &str, s: &mut State, h: &crate::http::Head, body: &[u8]) -> (u16
     }
     let Some(who) = h.get("authorization").and_then(|a| a.strip_prefix("Bearer ")).and_then(|a| s.access.get(a)).cloned() else { return no(401, "invalid_token") };
     let v: Value = serde_json::from_slice(body).unwrap_or_default();
-    match (h.method.as_str(), h.path.strip_prefix("/me/devices").unwrap()) {
+    match (h.method.as_str(), h.path.strip_prefix("/me/computers").unwrap()) {
         ("POST", "/challenge") => {
-            s.n += 1;
-            s.challenges.push(format!("challenge{}", s.n));
-            ok(json!({ "challenge": s.challenges.last() }))
+            s.challenges.push(base64(&tls::random::<32>(), true));
+            ok(json!({ "d": { "challenge": s.challenges.last() }, "s": "ok", "t": "2026-12-31T03:00:00Z" }))
         }
         ("POST", "") => {
+            assert_eq!(v.as_object().unwrap().len(), 5);
             let c = v["challenge"].as_str().unwrap().to_string();
             assert!(s.challenges.contains(&c));
             s.challenges.retain(|x| *x != c);
-            let cert = rustls::pki_types::CertificateDer::from(unpem(v["certificate"].as_str().unwrap()));
+            let cert = rustls::pki_types::CertificateDer::from(tls::unbase64(v["certificate"].as_str().unwrap()).unwrap());
             let sig = tls::unhex(v["signature"].as_str().unwrap()).unwrap();
             let end = rustls::server::ParsedCertificate::try_from(&cert).unwrap();
             let key = end.subject_public_key_info();
             // An uncompressed point is the end of the key's description.
             let point = &key[key.len() - 65..];
-            ring::signature::UnparsedPublicKey::new(&ring::signature::ECDSA_P256_SHA256_ASN1, point).verify(format!("Ultra Accessories device\n{c}").as_bytes(), &sig).unwrap();
+            ring::signature::UnparsedPublicKey::new(&ring::signature::ECDSA_P256_SHA256_ASN1, point).verify(&[b"Ultra Accessories device\n", &tls::unbase64(&c).unwrap()[..]].concat(), &sig).unwrap();
             let id = tls::fingerprint(&cert);
             let known = s.pcs.iter().position(|p| p.id == id);
             if known.is_none() && s.pcs.len() >= s.limit {
-                return (409, String::new(), json!({ "error": "device_limit_reached", "limit": s.limit }));
+                return (409, String::new(), json!({ "s": "error", "d": if s.foreign { "device_conflict" } else { "device_limit_reached" }, "params": { "limit": s.limit } }));
             }
             if let Some(n) = known {
                 s.pcs.remove(n);
             }
             s.pcs.push(Pc { id, name: v["name"].as_str().unwrap().into(), refresh: who });
             s.version += 1;
-            (if known.is_some() { 200 } else { 201 }, String::new(), json!({}))
+            (if known.is_some() { 200 } else { 201 }, String::new(), json!({ "s": "ok", "d": { "created": known.is_none() } }))
         }
         ("GET", "") => {
             let tag = format!("\"v{}\"", s.version);
@@ -126,7 +127,7 @@ fn answer(base: &str, s: &mut State, h: &crate::http::Head, body: &[u8]) -> (u16
                 return (304, String::new(), Value::Null);
             }
             let all: Vec<_> = s.pcs.iter().map(|p| json!({ "id": p.id, "name": p.name, "kind": "laptop", "lastSeenAt": "2026-12-30T03:00:00Z", "current": p.refresh == who, "certificate": "x" })).collect();
-            (200, format!("ETag: {tag}\r\n"), json!({ "name": "Jana", "picture": null, "devices": all }))
+            (200, format!("ETag: {tag}\r\n"), json!({ "d": { "name": "Jana", "picture": null, "devices": all }, "s": "ok", "t": "2026-12-31T03:00:00Z" }))
         }
         (m, id) => {
             let Some(n) = s.pcs.iter().position(|p| p.id == id[1..]) else { return no(404, "not_found") };
@@ -139,24 +140,10 @@ fn answer(base: &str, s: &mut State, h: &crate::http::Head, body: &[u8]) -> (u16
             let p = s.pcs.remove(n);
             s.refresh.retain(|_, w| *w != p.refresh);
             s.access.retain(|_, w| *w != p.refresh);
-            (204, String::new(), Value::Null)
+            ok(json!({ "s": "ok", "d": { "removed": true } }))
         }
     }
 }
-fn unpem(s: &str) -> Vec<u8> {
-    let signs = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let (mut out, mut v, mut n) = (vec![], 0u32, 0);
-    for c in s.lines().filter(|l| !l.starts_with('-')).flat_map(str::bytes).filter(|c| *c != b'=') {
-        v = v << 6 | signs.iter().position(|s| *s == c).unwrap() as u32;
-        n += 6;
-        if n >= 8 {
-            n -= 8;
-            out.push((v >> n) as u8);
-        }
-    }
-    out
-}
-
 /// The user in a browser: agrees, and is sent back to `back` with this in the address.
 fn browser(s: &Shared, more: &'static str) -> impl Fn(&str) -> bool {
     let s = s.clone();
@@ -182,7 +169,7 @@ fn link(name: &str, issuer: &str) -> Link {
     let dir = std::env::temp_dir().join(format!("ultra-link-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
-    Link { dir, issuer: issuer.into() }
+    Link { dir, issuer: issuer.into(), api: issuer.into() }
 }
 /// These share the token in memory, so one at a time.
 static ONE: Mutex<()> = Mutex::new(());
@@ -254,6 +241,8 @@ fn what_goes_wrong() {
     assert_eq!(l.sign_in(&|_| false, &GO, true), Err(Fail::Server));
     s.lock().unwrap().limit = 0;
     assert_eq!(l.sign_in(&browser(&s, ""), &GO, true), Err(Fail::Full));
+    s.lock().unwrap().foreign = true;
+    assert_eq!(l.sign_in(&browser(&s, ""), &GO, true), Err(Fail::Taken));
     assert!(clean() && s.lock().unwrap().refresh.is_empty());
     s.lock().unwrap().lie = true;
     assert_eq!(l.sign_in(&|_| panic!("asked"), &GO, true), Err(Fail::Server));
@@ -270,5 +259,10 @@ fn addresses() {
         assert!(web::parse(bad).is_none(), "{bad}");
     }
     assert_eq!(web::origin("https://a.b/oauth2/token").unwrap(), "https://a.b:443");
+    // The example of the server's authors, also with `=`.
+    let c = "4OHi4-Tl5ufo6err7O3u7_Dx8vP09fb3-Pn6-_z9_v8";
+    let bytes: Vec<u8> = (0xe0..=0xff).collect();
+    assert_eq!((raw(c), raw(&format!("{c}=")), raw("abc")), (Some(bytes.clone()), Some(bytes), None));
+    assert_eq!((fit(" <b>PC</b>\u{202e} "), fit("<>")), ("bPC/b".into(), "PC".into()));
     assert_eq!((base64(b"\xfb\xff", true), base64(b"\xfb\xff", false)), ("-_8".into(), "+/8=".into()));
 }
