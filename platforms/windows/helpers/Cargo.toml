@@ -1,0 +1,44 @@
+[package]
+name = "ultra-helpers"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/ultralabss/accessories"
+publish = false
+description = "Small fixes of how Windows behaves: windows, sound, focus, keyboards, corners"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "UltraHelpers"
+path = "src/main.rs"
+required-features = ["standalone"]
+
+[features]
+default = ["standalone"]
+# Embeds the icon and manifest; off when another program contains this one.
+standalone = []
+# Asks all the time instead of waiting for events, for trying it under Wine.
+poll = []
+
+[target.'cfg(windows)'.dependencies]
+serde_json = "1"
+ultra-archive = { path = "../archive" }
+windows = { version = "0.62", features = [
+ "Win32_Devices_FunctionDiscovery","Win32_Foundation","Win32_Globalization","Win32_Graphics_Dwm","Win32_Graphics_Gdi","Win32_Media_Audio","Win32_Media_Audio_Endpoints","Win32_Security","Win32_Storage_EnhancedStorage","Win32_Storage_FileSystem","Win32_Storage_Packaging_Appx","Wdk_System_Threading",
+ "Win32_System_Com","Win32_System_Com_StructuredStorage","Win32_System_DataExchange","Win32_System_Diagnostics_ToolHelp","Win32_System_LibraryLoader","Win32_System_Ole","Win32_System_Registry","Win32_System_Shutdown","Win32_System_SystemInformation","Win32_System_Threading","Win32_System_Variant",
+ "Win32_UI_Accessibility","Win32_UI_HiDpi","Win32_UI_Input","Win32_UI_Input_KeyboardAndMouse","Win32_UI_Shell","Win32_UI_Shell_PropertiesSystem","Win32_UI_WindowsAndMessaging",
+] }
+windows-core = "0.62"
+windows-registry = "0.6"
+
+[build-dependencies]
+winresource = "0.1"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

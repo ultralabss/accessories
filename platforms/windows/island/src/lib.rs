@@ -1,5 +1,7 @@
 //! Ultra Island: a Dynamic Island for Windows 11 
 mod audio;
+#[path = "../../viewer/src/types.rs"]
+mod viewer;
 mod capture;
 mod config;
 mod files;
@@ -7,14 +9,19 @@ mod fullscreen;
 mod gfx;
 mod headset;
 mod media;
+mod news;
+mod privacy;
 #[cfg(feature = "shots")]
 mod shots;
 mod shelf;
 mod slide;
+mod under;
 mod snap;
 mod sound;
 mod system;
 mod view;
+mod micmute;
+mod vpn;
 
 use gfx::{Consts, Gfx, Target};
 use config::Config;
@@ -46,6 +53,8 @@ use windows::{
     },
 };
 
+/// After a full screen, until the glass looks at the desktop again.
+const CALM: Duration = Duration::from_millis(250);
 const WM_BACKGROUND: u32 = WM_APP + 1;
 const WM_MEDIA: u32 = WM_APP + 2;
 const WM_VOLUME: u32 = WM_APP + 3;
@@ -55,6 +64,8 @@ const WM_APPBAR: u32 = WM_APP + 6;
 const WM_THUMB: u32 = WM_APP + 7;
 const WM_HEADSET: u32 = WM_APP + 8;
 const WM_LOAD: u32 = WM_APP + 9;
+const WM_PRIVACY: u32 = WM_APP + 10;
+const WM_SHOT: u32 = WM_APP + 11;
 
 pub fn data_dir() -> PathBuf {
     let d = PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("Ultra Accessories");
@@ -88,7 +99,7 @@ fn push(e: Event) {
 extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     if h.0 as isize == INPUT.load(Ordering::Relaxed) {
         match m {
-            WM_MOUSEMOVE | WM_MOUSELEAVE | WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_RBUTTONUP | WM_MOUSEWHEEL | WM_CAPTURECHANGED | WM_DISPLAYCHANGE | WM_DPICHANGED | WM_POWERBROADCAST | WM_TIMECHANGE | WM_HOTKEY | WM_CLIPBOARDUPDATE | WM_BACKGROUND..=WM_LOAD => {
+            WM_MOUSEMOVE | WM_MOUSELEAVE | WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_RBUTTONUP | WM_MOUSEWHEEL | WM_CAPTURECHANGED | WM_DISPLAYCHANGE | WM_DPICHANGED | WM_POWERBROADCAST | WM_TIMECHANGE | WM_HOTKEY | WM_CLIPBOARDUPDATE | WM_BACKGROUND..=WM_SHOT => {
                 push(Event::Island(m, w, l));
                 return LRESULT((m == WM_POWERBROADCAST) as _);
             }
@@ -97,16 +108,29 @@ extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                     push(Event::Shot);
                 }
             }
+            WM_COPYDATA => return LRESULT(news::take(h, l)),
+            _ if m == snap::message() => push(Event::Shot),
+            WM_SETCURSOR if l.0 as u32 & 0xffff == HTCLIENT => {
+                point();
+                return LRESULT(1);
+            }
             WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as _),
             WM_CLOSE | WM_ENDSESSION => {
                 unsafe { PostQuitMessage(0) };
                 return LRESULT(0);
             }
-            _ if m == taskbar_created() || m == config::changed_message() => push(Event::Island(m, w, l)),
+            _ if m == taskbar_created() || m == reopen() || m == config::changed_message() => push(Event::Island(m, w, l)),
             _ => {}
         }
     }
     unsafe { DefWindowProcW(h, m, w, l) }
+}
+/// Whether a click where the pointer is does something.
+static HAND: AtomicBool = AtomicBool::new(false);
+fn point() {
+    unsafe {
+        let _ = SetCursor(LoadCursorW(None, if HAND.load(Ordering::Relaxed) { IDC_HAND } else { IDC_ARROW }).ok());
+    }
 }
 extern "system" fn on_capture(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
     CAPTURED.store(true, Ordering::Relaxed);
@@ -115,12 +139,43 @@ extern "system" fn on_capture(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32,
 fn drag_image() -> bool {
     unsafe { FindWindowW(w!("SysDragImage"), None).is_ok_and(|h| IsWindowVisible(h).as_bool()) }
 }
+/// Also true for a click that began and ended since the last question.
+fn clicked() -> bool {
+    unsafe { [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON].into_iter().fold(false, |b, k| GetAsyncKeyState(k.0 as i32) != 0 || b) }
+}
 fn button_down() -> bool {
     unsafe { [VK_LBUTTON, VK_RBUTTON].into_iter().any(|k| GetAsyncKeyState(k.0 as i32) < 0) }
+}
+/// The helpers count what was open before the restart; sent back to them it opens that again.
+const REOPEN: PCWSTR = w!("UltraAccessories.Reopen");
+/// How long it is offered; the settings have the same button for later.
+const OFFER: Duration = Duration::from_secs(20);
+/// How long a new picture of the screen waits for the pointer.
+const SHOWN_SHOT: Duration = Duration::from_millis(6500);
+fn reopen() -> u32 {
+    static ID: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *ID.get_or_init(|| unsafe { RegisterWindowMessageW(REOPEN) })
 }
 fn taskbar_created() -> u32 {
     static ID: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     *ID.get_or_init(|| unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) })
+}
+
+const MICROPHONE: PCWSTR = w!("UltraAccessories.Microphone");
+
+/// Sends a registered message to the top bar; false when there is none.
+fn tell_bar(name: PCWSTR, w: usize) -> bool {
+    tell(w!("UltraBarInput"), Some(w!("Ultra Bar input")), name, w)
+}
+fn tell(class: PCWSTR, title: Option<PCWSTR>, name: PCWSTR, w: usize) -> bool {
+    unsafe {
+        let Ok(h) = FindWindowW(class, title.unwrap_or(PCWSTR::null())) else { return false };
+        let mut pid = 0;
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        // It may open a menu, which has to come to the front.
+        let _ = AllowSetForegroundWindow(pid);
+        PostMessageW(Some(h), RegisterWindowMessageW(name), WPARAM(w), LPARAM(0)).is_ok()
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -183,6 +238,9 @@ struct App {
     gfx: Gfx,
     d: Model,
     audio: Option<audio::Audio>,
+    audio_try: Instant,
+    peak_at: Instant,
+    peak: f32,
     cfg: Config,
     clipboard: Option<Instant>,
     /// Running since, and seconds collected before that.
@@ -227,10 +285,40 @@ struct App {
     attach: Spring,
     /// 0 on screen .. 1 above it
     away: Spring,
+    /// 1 while a strip of it stays in sight when it is away
+    peek: Spring,
+    /// A window lies under it, and the place it takes at rest.
+    covered: bool,
+    span: (i32, i32),
+    looked: Instant,
+    doubt: under::Doubt,
+    /// The pointer that calls it from the edge, and until when it waits for it.
+    edge: under::Edge,
+    called: Option<Instant>,
     /// 1 while the mouse button holds the island down
     press: Spring,
     /// 0 the small island is inside the main one .. 100 beside it
     split: Spring,
+    /// Size of the small island, and 1 while it lists the programs that use the microphone.
+    side: [Spring; 2],
+    tip: Spring,
+    /// The same for the one on the left, which shows VPNs.
+    left_split: Spring,
+    left: [Spring; 2],
+    left_tip: Spring,
+    /// Moves the list beside the music.
+    roll: Spring,
+    /// How brightly the microphone is lit.
+    voice: Spring,
+    /// Their processes, and what the top bar was told about them.
+    pids: Vec<u32>,
+    /// Connected VPNs and since when.
+    vpn: Vec<(String, Option<u64>)>,
+    /// When they began to take turns.
+    turns: Option<Instant>,
+    told: isize,
+    /// 1 while the screen is shared
+    pour: Spring,
     /// 0 one island .. 100 a part for every page
     spread: Spring,
     /// How much each part is lit under the pointer.
@@ -238,6 +326,10 @@ struct App {
 
     expanded: Option<Mode>,
     transient: Option<(Mode, Instant)>,
+    /// Until when it offers to reopen what was open before the restart.
+    offer: Option<Instant>,
+    /// Until when the last picture of the screen is there.
+    shot: Option<Instant>,
     hover: bool,
     /// When the pointer entered or left; acted upon after a short delay.
     hover_since: Option<Instant>,
@@ -248,6 +340,9 @@ struct App {
     art_id: u32,
     /// Tells when something covers the whole screen and when the island is called back.
     watch: fullscreen::Watch,
+    follow: fullscreen::Follow,
+    /// When the glass looks at the desktop again after a full screen.
+    style_at: Option<Instant>,
     screen: State,
     checked: Instant,
     /// The picture is hidden, after the island has left the screen.
@@ -281,6 +376,7 @@ impl App {
         headset::ENABLED.store(cfg.headset, std::sync::atomic::Ordering::Relaxed);
         headset::start(input, WM_HEADSET);
         system::start(input, WM_LOAD);
+        privacy::start(input, WM_PRIVACY);
         let shelf = Shelf::new(input, WM_THUMB, cfg.hotkey.clone());
         let mut anim = BOOL(1);
         let _ = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut anim as *mut _ as _), Default::default()) };
@@ -288,7 +384,7 @@ impl App {
             render,
             input,
             gfx,
-            d: Model { sk: slovak(), time, date, battery: battery(), headset: None, devices: vec![], shelf, volume, muted, media: None, art: None, bars: [0.0; 5], timer: None, glass, stopwatch: None, load: Default::default(), alarms: cfg.alarms.clone(), setting: (7, 0), ring: String::new() },
+            d: Model { sk: slovak(), time, date, battery: battery(), headset: None, offer: 0, shot: None, note: String::new(), mic: vec![], mic_muted: false, voice: 0.0, tip: false, tip_w: 0.0, roll: 0.0, sharing: false, vpn: vec![], vpn_time: vec![], vpn_turn: 0.0, vpn_tip: false, vpn_tip_w: 0.0, devices: vec![], shelf, volume, muted, media: None, art: None, bars: [0.0; 5], timer: None, glass, stopwatch: None, load: Default::default(), alarms: cfg.alarms.clone(), setting: (7, 0), ring: String::new() },
             cfg,
             clipboard: None,
             stopwatch: None,
@@ -306,6 +402,9 @@ impl App {
                 (t.wHour as u8, t.wMinute as u8)
             },
             audio,
+            audio_try: Instant::now() + Duration::from_secs(5),
+            peak_at: Instant::now(),
+            peak: 0.0,
             headset: None,
             media_tx: media::start(input, WM_MEDIA, media_slot.clone()),
             media_slot,
@@ -323,12 +422,33 @@ impl App {
             tint: Spring::at(0.0),
             attach: Spring::at(cfg_attached),
             away: Spring::at(cfg_edge),
+            peek: Spring::at(0.0),
+            covered: false,
+            span: (0, 0),
+            looked: Instant::now(),
+            doubt: Default::default(),
+            edge: Default::default(),
+            called: None,
             press: Spring::at(0.0),
             split: Spring::at(0.0),
+            side: [Spring::at(71.3), Spring::at(view::SIDE_H)],
+            tip: Spring::at(0.0),
+            left_split: Spring::at(0.0),
+            left: [Spring::at(62.0), Spring::at(view::SIDE_H)],
+            left_tip: Spring::at(0.0),
+            roll: Spring::at(0.0),
+            voice: Spring::at(0.0),
+            pour: Spring::at(0.0),
+            pids: vec![],
+            vpn: vec![],
+            turns: None,
+            told: 0,
             spread: Spring::at(0.0),
             lit: [Spring::at(0.0); 3],
             expanded: None,
             transient: None,
+            offer: None,
+            shot: None,
             hover: false,
             hover_since: None,
             pointer: (-1.0, -1.0),
@@ -336,6 +456,8 @@ impl App {
             timer: None,
             art_id: 0,
             watch: Default::default(),
+            follow: Default::default(),
+            style_at: None,
             screen: State::Shown,
             checked: Instant::now(),
             off: false,
@@ -361,7 +483,7 @@ impl App {
 
     fn apply_style(&mut self) {
         self.glass.to = self.d.glass as u8 as f32;
-        self.exposed = None;
+        (self.exposed, self.style_at) = (None, None);
         capture::stop();
         // Reading the picture of a running game would slow both down, so over one the glass is plain.
         let read = self.d.glass && self.screen == State::Shown;
@@ -427,6 +549,9 @@ config::set("style", if glass { "glass" } else { "solid" });
         // The reader notices within a minute, the island at once.
         headset::ENABLED.store(new.headset, Ordering::Relaxed);
         self.d.headset = self.headset.filter(|_| new.headset);
+        if (new.mic, new.sharing, new.vpn) != (old.mic, old.sharing, old.vpn) {
+            self.take_privacy();
+        }
         if new.sounds != old.sounds {
             self.play(Sound::Charge);
         }
@@ -496,7 +621,13 @@ config::set("style", if glass { "glass" } else { "solid" });
             }
             self.raise(self.render);
         }
-        self.apply_style();
+        if new == State::Shown && self.d.glass {
+            // Graphics made just now would hold up the program that is still changing its size.
+            self.style_at = Some(Instant::now() + CALM);
+            self.dirty = true;
+        } else {
+            self.apply_style();
+        }
         self.retarget();
     }
 
@@ -532,7 +663,8 @@ config::set("style", if glass { "glass" } else { "solid" });
         }
         // It takes the mouse only while it is in its place, never on the way or while it is gone.
         let on = match self.screen {
-            State::Shown => true,
+            // While a window is under it, not even the edge may take a click from that.
+            State::Shown => !self.covered || self.shown(),
             State::Called => !self.slide.active() && !self.off || self.slide.here(),
             State::Hidden => false,
         };
@@ -552,7 +684,7 @@ config::set("style", if glass { "glass" } else { "solid" });
 
     /// Ends every animation at once.
     fn settle(&mut self) {
-        for s in self.size.iter_mut().chain(&mut self.art).chain([&mut self.glass, &mut self.light, &mut self.tint, &mut self.attach, &mut self.away, &mut self.press, &mut self.split, &mut self.spread]).chain(&mut self.lit) {
+        for s in self.size.iter_mut().chain(&mut self.art).chain([&mut self.glass, &mut self.light, &mut self.tint, &mut self.attach, &mut self.away, &mut self.peek, &mut self.press, &mut self.split, &mut self.spread, &mut self.tip, &mut self.voice, &mut self.pour, &mut self.left_split, &mut self.left_tip, &mut self.roll]).chain(&mut self.lit).chain(&mut self.side).chain(&mut self.left) {
             self.dirty |= s.x != s.to;
             *s = Spring::at(s.to);
         }
@@ -635,7 +767,7 @@ config::set("style", if glass { "glass" } else { "solid" });
         let mut p = POINT::default();
         let _ = unsafe { GetCursorPos(&mut p) };
         let a = self.area;
-        let near = p.x >= a.left && p.x < a.right && p.y >= a.top && p.y < a.top + (44.0 * self.scale) as i32;
+        let near = p.x >= a.left && p.x < a.right && p.y >= a.top && p.y < a.top + if self.waits() && !self.shown() { 2 } else { (44.0 * self.scale) as i32 };
         if near && self.drag == Some(true) && self.expanded != Some(Mode::Files) && !self.hidden() && drag_image() {
             self.open_files(1.0);
         }
@@ -649,6 +781,7 @@ config::set("style", if glass { "glass" } else { "solid" });
                 let _ = SetWindowDisplayAffinity(self.render, WDA_NONE);
                 let _ = SetWindowDisplayAffinity(self.input, WDA_NONE);
             }
+            self.style_at = None;
             self.exposed = Some(Instant::now() + Duration::from_secs_f32(snap::SECONDS));
         }
     }
@@ -720,10 +853,16 @@ config::set("style", if glass { "glass" } else { "solid" });
             let _ = unsafe { ShowWindow(self.render, SW_HIDE) };
         }
         self.d.art = None;
+        if let Some(s) = &mut self.d.shot {
+            s.bmp = None;
+        }
         self.d.shelf.forget_bitmaps();
         self.gfx.release();
         self.gfx = Gfx::new(Target::Window(self.render), (self.area.right - self.area.left) as u32, (self.area.bottom - self.area.top) as u32)?;
         self.load_art();
+        if let Some(s) = &mut self.d.shot {
+            s.bmp = self.gfx.bitmap(s.px.0, s.px.1, &s.px.2).ok();
+        }
         self.dirty = true;
         Ok(())
     }
@@ -744,7 +883,52 @@ config::set("style", if glass { "glass" } else { "solid" });
             State::Called => return true,
             State::Shown => {}
         }
-        !self.cfg.edge || self.expanded.is_some() || self.transient.is_some() || self.hover || self.hover_since.is_some()
+        !self.waits() || self.called.is_some() || self.expanded.is_some() || self.transient.is_some() || self.offer.is_some() || self.shot.is_some() || self.hover || self.hover_since.is_some()
+    }
+
+    /// Whether it is away until something happens.
+    fn waits(&self) -> bool {
+        self.cfg.edge || self.covered
+    }
+
+    /// Makes room for a window under it and comes back when it is called or the place is free.
+    fn check_under(&mut self, news: bool, now: Instant) {
+        if self.cfg.edge || self.screen != State::Shown {
+            (self.covered, self.doubt, self.called) = (false, Default::default(), None);
+            return;
+        }
+        if news || now - self.looked >= LOOK {
+            self.looked = now;
+            let deep = ((self.top() + view::SIDE_H) * self.scale) as i32;
+            let new = under::covered(RECT { left: self.span.0, top: self.area.top, right: self.span.1, bottom: self.area.top + deep });
+            // One look can meet a window that is only passing by, or not in its place yet.
+            if self.doubt.step(self.covered, new, news, new && !self.covered && under::landing(), now) {
+                self.covered = new;
+                self.called = None;
+                self.retarget();
+            }
+        }
+        let mut p = POINT::default();
+        if self.covered && !self.shown() {
+            let _ = unsafe { GetCursorPos(&mut p) };
+            let at = p.y <= self.area.top && p.x >= self.span.0 && p.x < self.span.1;
+            if self.edge.step(at, clicked(), now) {
+                self.edge = Default::default();
+                self.called = Some(now + Duration::from_millis(1500));
+                self.retarget();
+            }
+        } else if let Some(until) = self.called {
+            // Windows says nothing about a pointer that stood there before the window did.
+            if !self.hover && self.input_on && unsafe { GetCursorPos(&mut p).is_ok() && WindowFromPoint(p) == self.input } {
+                self.hover = true;
+                self.pointer = ((p.x - self.area.left) as f32 / self.scale - (CANVAS.0 - self.size[0].to) / 2.0, (p.y - self.area.top) as f32 / self.scale - self.top());
+                self.track();
+            }
+            if self.hover || now >= until {
+                self.called = None;
+                self.retarget();
+            }
+        }
     }
 
     fn wanted(&self) -> Mode {
@@ -753,6 +937,8 @@ config::set("style", if glass { "glass" } else { "solid" });
             (_, Some((Mode::Ring, _))) => Mode::Ring,
             (Some(m), _) => m,
             (_, Some((m, _))) => m,
+            _ if self.shot.is_some() => Mode::Shot,
+            _ if self.offer.is_some() => Mode::Offer,
             _ => Mode::Compact,
         }
     }
@@ -767,6 +953,7 @@ config::set("style", if glass { "glass" } else { "solid" });
             self.mode = m;
             self.fade = 0.0;
         }
+        self.roll.to = if view::expanded(m) { self.roll.to.min(view::roll_max(&self.d)) } else { 0.0 };
         let (w, h, r) = view::size(m, &self.d);
         for (s, to) in self.size.iter_mut().zip([w, h, r]) {
             s.to = to;
@@ -779,24 +966,114 @@ config::set("style", if glass { "glass" } else { "solid" });
             }
         }
         let side = view::side(m, &self.d);
-        self.split.to = if side { 100.0 } else { 0.0 };
+        let left = view::left(m, &self.d);
+        (self.d.tip, self.d.vpn_tip) = (self.on_side(), self.on_left());
+        let (left_w, left_h) = view::left_size(&self.d);
+        if left || self.left_split.x > 0.0 {
+            for (s, to) in self.left.iter_mut().zip([left_w, left_h]) {
+                if self.left_split.x < 1.0 { *s = Spring::at(to) } else { s.to = to }
+            }
+        }
+        self.left_tip.to = self.d.vpn_tip as u8 as f32;
+        // Only the island itself stays in sight over a window.
+        let tucked = self.covered && !self.shown();
+        self.left_split.to = if left && !tucked { 100.0 } else { 0.0 };
+        let (side_w, side_h) = view::side_size(&self.d);
+        if side || self.split.x > 0.0 {
+            for (s, to) in self.side.iter_mut().zip([side_w, side_h]) {
+                // It comes out in its right size.
+                if self.split.x < 1.0 { *s = Spring::at(to) } else { s.to = to }
+            }
+        }
+        self.tip.to = self.d.tip as u8 as f32;
+        self.pour.to = self.d.sharing as u8 as f32;
+        self.split.to = if side && !tucked { 100.0 } else { 0.0 };
         self.spread.to = if m == Mode::Pick { 100.0 } else { 0.0 };
         self.tint.to = view::expanded(m) as u8 as f32;
         self.attach.to = self.cfg.attached as u8 as f32;
+        self.peek.to = (self.covered && self.screen == State::Shown) as u8 as f32;
         self.away.to = (!self.shown() && !self.slide.active()) as u8 as f32;
         capture::set_active((self.shown() || self.away.x < 1.0) as u32);
         // The hit area reaches the top screen edge, so a fast flick upwards also lands on it.
         // While the island is away, only a thin strip of the edge listens for the pointer.
         let (s, cx) = (self.scale, (self.area.left + self.area.right) as f32 / 2.0);
         let hw = if self.cfg.edge && m == Mode::Compact { w.max(240.0) } else { w };
-        let hh = if self.shown() { ((self.top() + h) * s) as i32 } else { (1.5 * s).ceil() as i32 };
-        let right = if side { (w / 2.0 + side_gap(self.attach.to) + view::side_width(&self.d)).max(hw / 2.0) } else { hw / 2.0 };
+        let deep = h.max(self.side_top() + if side { side_h } else { 0.0 }.max(if left { left_h } else { 0.0 }));
+        let hh = if self.shown() { ((self.top() + deep) * s) as i32 } else { (1.5 * s).ceil() as i32 };
+        let right = if side { (w / 2.0 + side_gap(self.attach.to) + side_w).max(hw / 2.0) } else { hw / 2.0 };
+        let before = if left { (w / 2.0 + side_gap(self.attach.to) + left_w).max(hw / 2.0) } else { hw / 2.0 };
         unsafe {
-            let _ = SetWindowPos(self.input, Some(HWND_TOPMOST), (cx - hw / 2.0 * s) as i32, self.area.top, ((hw / 2.0 + right) * s) as i32, hh, SWP_NOACTIVATE);
+            let _ = SetWindowPos(self.input, Some(HWND_TOPMOST), (cx - before * s) as i32, self.area.top, ((before + right) * s) as i32, hh, SWP_NOACTIVATE);
         }
-        self.hit_x = (hw - w) / 2.0;
+        self.hit_x = before - w / 2.0;
+        if m == Mode::Compact {
+            self.span = ((cx - before * s) as i32, (cx + right * s) as i32);
+        }
         self.measure_light();
         self.dirty = true;
+    }
+
+    /// Whether the pointer is over the small island with the microphone.
+    fn on_side(&self) -> bool {
+        self.hover && view::mic_on(&self.d) && view::side(self.mode, &self.d) && self.pointer.0 > view::size(self.mode, &self.d).0 + 2.0
+    }
+
+    /// Whether the pointer is over the small island with the VPN.
+    fn on_left(&self) -> bool {
+        self.hover && view::left(self.mode, &self.d) && self.pointer.0 < -2.0
+    }
+
+    fn take_privacy(&mut self) {
+        let new = privacy::latest();
+        let sharing = self.cfg.sharing && !new.share.is_empty();
+        let started = sharing && !self.d.sharing;
+        self.d.sharing = sharing;
+        self.d.mic = if self.cfg.mic { new.mic } else { vec![] };
+        let muted = self.cfg.mic && new.muted;
+        let turned = std::mem::replace(&mut self.d.mic_muted, muted) != muted;
+        self.d.tip_w = view::tip_width(&self.gfx, &self.d);
+        self.vpn = if self.cfg.vpn { new.vpn } else { vec![] };
+        self.d.vpn = self.vpn.iter().map(|v| v.0.clone()).collect();
+        self.time_vpn();
+        self.pids = new.pids;
+        self.retarget();
+        if (started || turned) && self.waits() {
+            // One that waits behind the edge comes to say it.
+            self.flash(Mode::Compact, 3.0);
+        }
+    }
+
+    /// Writes how long the VPNs are connected; true when that changed.
+    fn time_vpn(&mut self) -> bool {
+        let now = vpn::now();
+        let new: Vec<String> = self.vpn.iter().map(|v| vpn::length(v.1, now)).collect();
+        let changed = new != self.d.vpn_time;
+        self.d.vpn_time = new;
+        self.d.vpn_tip_w = view::vpn_tip_width(&self.gfx, &self.d);
+        changed
+    }
+
+    /// Tells the top bar which of its icons the island shows instead: 1 the microphone of Windows,
+    /// 2 Discord.
+    fn tell(&mut self) {
+        let seen = !self.d.mic.is_empty() && !self.off && self.shown();
+        let v = if seen { 1 + 2 * self.d.mic.iter().any(|n| n.starts_with("Discord")) as isize } else { 0 };
+        if v != self.told {
+            self.told = v;
+            let _ = unsafe { SetPropW(self.input, MICROPHONE, Some(HANDLE(v as _))) };
+            tell_bar(MICROPHONE, 0);
+        }
+    }
+
+    /// Opens the menu that a program using the microphone has in the tray; the bar draws it.
+    fn mic_menu(&self) -> bool {
+        let row = view::tip_row(&self.d, self.pointer.1 - self.side_top()).or_else(|| self.d.mic.iter().position(|n| n.starts_with("Discord"))).unwrap_or(0);
+        self.pids.get(row).is_some_and(|p| tell_bar(w!("UltraAccessories.TrayMenu"), *p as usize))
+    }
+
+    /// Where the small island begins below the top of the main one.
+    fn side_top(&self) -> f32 {
+        (view::size(self.mode, &self.d).1 - view::SIDE_H).max(0.0) / 2.0 * (1.0 - self.attach.to)
     }
 
     /// Picks dark or light glass from the brightness of the desktop behind.
@@ -824,11 +1101,23 @@ config::set("style", if glass { "glass" } else { "solid" });
         view::buttons(self.mode, &self.d).into_iter().find(|(_, r)| self.pointer.0 >= r[0] && self.pointer.0 < r[0] + r[2] && self.pointer.1 >= r[1] && self.pointer.1 < r[1] + r[3]).map(|b| b.0)
     }
 
+    /// Shows the hand over what can be clicked.
+    fn show_hand(&self) {
+        // The resting island opens wherever it is clicked.
+        let hand = self.hover && (self.expanded.is_none() && !matches!(self.mode, Mode::Offer | Mode::Shot) || self.pick.is_some() || self.dots.is_some() || view::on_dots(self.mode, &self.d, self.pointer) || self.hot().is_some());
+        if HAND.swap(hand, Ordering::Relaxed) != hand && self.hover {
+            point();
+        }
+    }
+
     fn expand(&mut self) {
         self.transient = None;
         self.hover_since = None;
         self.expanded = Some(Mode::Main);
+        let from = view::size(self.mode, &self.d).0;
         self.retarget();
+        // The pointer keeps its place although the island is sized anew.
+        self.pointer.0 += (view::size(self.mode, &self.d).0 - from) / 2.0;
     }
 
     /// Splits the island into its pages, to let go of the mouse over one of them.
@@ -920,6 +1209,34 @@ config::set("style", if glass { "glass" } else { "solid" });
                 return self.sync_timer();
             }
             Action::File(_) | Action::AllFiles => return,
+            Action::Mute => return privacy::toggle_mute(),
+            Action::Dismiss if self.mode == Mode::Shot => {
+                self.shot = None;
+                self.hover_since = None;
+                return self.retarget();
+            }
+            Action::Reopen | Action::Dismiss => {
+                if a == Action::Reopen && !tell(w!("UltraHelpers"), None, REOPEN, 1) {
+                    log("reopen: nobody is there to do it");
+                }
+                self.offer = None;
+                self.hover_since = None;
+                return self.retarget();
+            }
+            Action::ShotPicture | Action::ShotEdit | Action::ShotText | Action::ShotPin | Action::ShotSend => {
+                if let Some(s) = &self.d.shot {
+                    let what: &[&str] = match a {
+                        Action::ShotText => &["--shot", "--read"],
+                        Action::ShotPin => &["--shot", "--pin"],
+                        Action::ShotSend => &["--drop"],
+                        _ => &["--shot", "--edit"],
+                    };
+                    news::start(what, &s.path);
+                }
+                self.shot = None;
+                self.hover_since = None;
+                return self.retarget();
+            }
             Action::RemoveFile(i) => {
                 self.d.shelf.remove(i);
                 self.dirty = true;
@@ -991,11 +1308,18 @@ config::set("style", if glass { "glass" } else { "solid" });
                     self.hover = true;
                     self.hover_since = Some(Instant::now());
                     self.track();
-                    if self.cfg.edge {
+                    if self.waits() {
                         self.retarget();
                     }
                 }
                 self.dirty |= before != self.hot();
+                if (self.on_side(), self.on_left()) != (self.d.tip, self.d.vpn_tip) {
+                    if !self.on_side() && !self.on_left() {
+                        // Back over the island itself, which opens as when the pointer has just come.
+                        self.hover_since = Some(Instant::now());
+                    }
+                    self.retarget();
+                }
                 if w.0 & 1 == 0 {
                     self.grip = None;
                 }
@@ -1006,6 +1330,16 @@ config::set("style", if glass { "glass" } else { "solid" });
                 }
                 if let Some((_, a)) = self.grip.filter(|g| (g.0 .0 - self.pointer.0).hypot(g.0 .1 - self.pointer.1) > 5.0) {
                     self.grip = None;
+                    if a == Action::ShotPicture {
+                        let list: Vec<_> = self.d.shot.iter().map(|s| s.path.clone()).collect();
+                        self.press = Spring::at(0.0);
+                        if let Err(e) = files::drag_out(self.input, &list) {
+                            log(&format!("drag: {e}"));
+                        }
+                        self.hover = false;
+                        self.shot = Some(Instant::now() + Duration::from_millis(1200));
+                        return Ok(());
+                    }
                     let all = &self.d.shelf.items;
                     let list: Vec<PathBuf> = match a {
                         Action::File(i) => all.get(i).map(|i| i.path.clone()).into_iter().collect(),
@@ -1027,6 +1361,9 @@ config::set("style", if glass { "glass" } else { "solid" });
                 self.press.to = 0.0;
                 self.hover_since = Some(Instant::now());
                 self.dirty = true;
+                if self.d.tip || self.d.vpn_tip {
+                    self.retarget();
+                }
             }
             // The second press of a quick pair arrives as a double click.
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
@@ -1036,7 +1373,7 @@ config::set("style", if glass { "glass" } else { "solid" });
                     self.dots = Some((self.pointer, Instant::now()));
                     unsafe { SetCapture(self.input) };
                 }
-                self.grip = self.hot().filter(|a| matches!(a, Action::File(_) | Action::AllFiles)).map(|a| (self.pointer, a));
+                self.grip = self.hot().filter(|a| matches!(a, Action::File(_) | Action::AllFiles | Action::ShotPicture)).map(|a| (self.pointer, a));
                 if let (WM_LBUTTONDBLCLK, Some(Action::File(i))) = (m, self.hot()) {
                     if let Some(i) = self.d.shelf.items.get(i) {
                         files::open(&i.path);
@@ -1055,8 +1392,15 @@ config::set("style", if glass { "glass" } else { "solid" });
                     let _ = unsafe { ReleaseCapture() };
                     self.track();
                 }
-                if self.expanded.is_none() {
-                    if self.mode == Mode::Ring {
+                if self.expanded.is_none() && self.on_side() {
+                    privacy::toggle_mute();
+                } else if self.expanded.is_none() {
+                    if matches!(self.mode, Mode::Offer | Mode::Shot) {
+                        // Only its buttons do something.
+                        if let Some(a) = self.hot() {
+                            self.act(a);
+                        }
+                    } else if self.mode == Mode::Ring {
                         self.silence();
                         self.transient = None;
                         self.retarget();
@@ -1076,10 +1420,14 @@ config::set("style", if glass { "glass" } else { "solid" });
                 } else if self.mode == Mode::Files && self.d.shelf.items.len() > shelf::SHOWN && self.pointer.1 > 40.0 {
                     self.d.shelf.scroll(-step);
                     self.dirty = true;
+                } else if view::on_list(self.mode, self.pointer) && view::roll_max(&self.d) > 0.0 {
+                    self.roll.to = (self.roll.to - step as f32).clamp(0.0, view::roll_max(&self.d));
+                    self.dirty = true;
                 } else if let Some(i) = view::PAGES.iter().position(|p| *p == self.mode) {
                     self.act(Action::Page(view::PAGES[(i as i32 - step).clamp(0, view::PAGES.len() as i32 - 1) as usize]));
                 }
             }
+            WM_RBUTTONUP if self.on_side() && self.mic_menu() => {}
             WM_RBUTTONUP => self.menu(),
             WM_TRAY if matches!(l.0 as u32 & 0xffff, WM_RBUTTONUP | WM_LBUTTONUP) => self.menu(),
             WM_BACKGROUND => {
@@ -1123,6 +1471,26 @@ config::set("style", if glass { "glass" } else { "solid" });
                 }
                 self.dirty = true;
             }
+            WM_SHOT => match news::next() {
+                Some(news::News::Picture(mut s)) => {
+                    s.bmp = self.gfx.bitmap(s.px.0, s.px.1, &s.px.2).ok();
+                    self.d.shot = Some(s);
+                    self.shot = Some(Instant::now() + SHOWN_SHOT);
+                    // What was told about the one before.
+                    self.transient = self.transient.filter(|t| t.0 != Mode::Note);
+                    self.retarget();
+                }
+                Some(news::News::Text(s)) => {
+                    self.d.note = s;
+                    self.flash(Mode::Note, 3.2);
+                }
+                None => {}
+            },
+            WM_PRIVACY if w.0 == 0 => self.take_privacy(),
+            WM_PRIVACY => {
+                self.voice.to = l.0 as f32 / 100.0;
+                self.dirty |= view::mic_on(&self.d);
+            }
             WM_HOTKEY => self.stash(),
             WM_CLIPBOARDUPDATE => self.clipboard = Some(Instant::now()),
             WM_VOLUME => {
@@ -1163,6 +1531,11 @@ config::set("style", if glass { "glass" } else { "solid" });
                 self.check_screen(true);
             }
             _ if m == config::changed_message() => self.reload()?,
+            _ if m == reopen() => {
+                self.d.offer = w.0.min(999);
+                self.offer = (w.0 > 0).then(|| Instant::now() + OFFER);
+                self.retarget();
+            }
             _ if m == taskbar_created() => {
                 self.tray(NIM_ADD);
                 self.appbar(ABM_NEW);
@@ -1263,6 +1636,7 @@ config::set("style", if glass { "glass" } else { "solid" });
 
     /// Advances everything and draws if needed. Returns how long the loop may sleep.
     fn tick(&mut self) -> Result<Duration> {
+        self.show_hand();
         let now = Instant::now();
         let dt = (now - self.last).as_secs_f32().min(0.05);
 
@@ -1275,6 +1649,9 @@ config::set("style", if glass { "glass" } else { "solid" });
         let minute = (t.wHour as u8, t.wMinute as u8);
         if minute != self.minute {
             self.minute = minute;
+            if self.time_vpn() {
+                self.retarget();
+            }
             if let Some(i) = self.d.alarms.iter().position(|a| *a == minute) {
                 self.d.alarms.remove(i);
                 self.save_alarms();
@@ -1292,13 +1669,29 @@ config::set("style", if glass { "glass" } else { "solid" });
             }
         }
         self.follow_drag();
-        if self.moved.is_some_and(|t| now >= t) {
+        // Sound may not be ready yet when Windows has just started.
+        if self.audio.is_none() && now >= self.audio_try {
+            self.audio_try = now + Duration::from_secs(10);
+            self.audio = audio::Audio::new(self.input, WM_VOLUME, WM_AUDIODEV).ok();
+            if let Some(v) = self.audio.as_ref().and_then(|a| a.volume()) {
+                (self.d.volume, self.d.muted) = v;
+            }
+        }
+        if self.moved.is_some_and(|t| now >= t) && self.hidden() {
+            // A game has a mode of its own; building everything anew for it would slow down both ways.
+            self.moved = Some(now + Duration::from_millis(500));
+        } else if self.moved.is_some_and(|t| now >= t) {
             self.moved = None;
             if place() != (self.area, self.scale) {
                 self.relocate()?;
             }
         }
-        self.check_screen(false);
+        let news = if self.cfg.fullscreen_hide { self.follow.look(now) } else { None };
+        self.check_screen(news == Some(true));
+        if self.style_at.is_some_and(|t| t <= now) {
+            self.apply_style();
+        }
+        self.check_under(news == Some(true), now);
         self.step_slide(now)?;
         if self.dots.is_some_and(|(_, t)| now - t >= HOLD) {
             self.split_pages();
@@ -1322,7 +1715,9 @@ config::set("style", if glass { "glass" } else { "solid" });
             let wait = if self.hover { 0.16 } else { 0.35 };
             if (now - since).as_secs_f32() >= wait {
                 self.hover_since = None;
-                if self.hover && self.expanded.is_none() && self.mode != Mode::Ring && self.cfg.hover && !self.cfg.edge {
+                if self.on_side() || self.on_left() {
+                    // Here it only says who listens or which VPN it is.
+                } else if self.hover && self.expanded.is_none() && !matches!(self.mode, Mode::Ring | Mode::Offer | Mode::Shot | Mode::Note) && self.cfg.hover && !self.waits() {
                     // An island that waits behind the edge only shows itself; a click opens it.
                     self.expand();
                 } else if !self.hover && self.hold.is_none() {
@@ -1330,6 +1725,15 @@ config::set("style", if glass { "glass" } else { "solid" });
                     self.retarget();
                 }
             }
+        }
+        if self.offer.is_some_and(|t| now >= t) {
+            // Not while the pointer is on its way to the button.
+            self.offer = (self.hover && self.mode == Mode::Offer).then(|| now + Duration::from_secs(2));
+            self.retarget();
+        }
+        if self.shot.is_some_and(|t| now >= t) {
+            self.shot = (self.hover && self.mode == Mode::Shot).then(|| now + Duration::from_secs(2));
+            self.retarget();
         }
         if self.transient.is_some_and(|(_, until)| now >= until) {
             self.transient = None;
@@ -1347,11 +1751,15 @@ config::set("style", if glass { "glass" } else { "solid" });
             // Loose enough to swing past its rest once or twice.
             moving |= self.press.step(dt, 620.0, 17.0);
             moving |= self.split.step(dt, 190.0, 19.0);
+            moving |= self.left_split.step(dt, 190.0, 19.0);
             moving |= self.spread.step(dt, 260.0, 23.0);
+            for s in self.side.iter_mut().chain(&mut self.left) {
+                moving |= s.step(dt, 330.0, 27.0);
+            }
             for s in &mut self.art {
                 moving |= s.step(dt, 330.0, 30.0);
             }
-            for s in [&mut self.glass, &mut self.light, &mut self.tint, &mut self.attach, &mut self.away].into_iter().chain(&mut self.lit) {
+            for s in [&mut self.glass, &mut self.light, &mut self.tint, &mut self.attach, &mut self.away, &mut self.peek, &mut self.tip, &mut self.left_tip, &mut self.roll, &mut self.voice, &mut self.pour].into_iter().chain(&mut self.lit) {
                 // Unit range, so settle on a finer threshold than sizes do.
                 let d = (s.to - s.x) * (1.0 - (-dt * 11.0).exp());
                 s.x += d;
@@ -1365,8 +1773,13 @@ config::set("style", if glass { "glass" } else { "solid" });
 
         let playing = self.d.media.as_ref().is_some_and(|m| m.playing);
         let mut bars = false;
-        if self.bars_visible() && !self.hidden() {
-            let peak = if playing { self.audio.as_ref().map_or(0.0, |a| a.peak()).powf(0.7) } else { 0.0 };
+        if self.bars_visible() && !self.hidden() && self.away.x < 1.0 {
+            // Every reading asks the sound service of Windows, so not with every frame.
+            if playing && now >= self.peak_at {
+                self.peak_at = now + Duration::from_millis(40);
+                self.peak = self.audio.as_ref().map_or(0.0, |a| a.peak()).powf(0.7);
+            }
+            let peak = if playing { self.peak } else { 0.0 };
             self.phase += dt;
             for (i, b) in self.d.bars.iter_mut().enumerate() {
                 let q = i as f32;
@@ -1379,17 +1792,36 @@ config::set("style", if glass { "glass" } else { "solid" });
             }
         }
 
+        (self.d.voice, self.d.roll) = (self.voice.x, self.roll.x);
         self.last = now;
+        // Several VPNs take turns on their line.
+        let mut turn_in = None;
+        if self.mode == Mode::Main && self.d.vpn.len() > 1 {
+            let since = self.turns.get_or_insert(now).elapsed().as_secs_f32();
+            let (n, left) = ((since / TURN).floor(), TURN - since % TURN);
+            let change = if left < TURNING && !self.reduced { 1.0 - left / TURNING } else { 0.0 };
+            let turn = n % self.d.vpn.len() as f32 + change * change * (3.0 - 2.0 * change);
+            self.dirty |= turn != self.d.vpn_turn;
+            self.d.vpn_turn = turn;
+            moving |= change > 0.0;
+            turn_in = Some(Duration::from_secs_f32((left - if self.reduced { 0.0 } else { TURNING }).max(0.004)));
+        } else if self.turns.take().is_some() || self.d.vpn_turn != 0.0 {
+            self.d.vpn_turn = 0.0;
+        }
         let away = self.away.x >= 1.0 && self.away.to >= 1.0;
         capture::set_active(!away as u32);
         if away && self.screen == State::Hidden && !self.off && !self.slide.active() {
             self.off = true;
             let _ = unsafe { ShowWindow(self.render, SW_HIDE) };
         }
-        let hidden = self.off || away;
+        news::HIDDEN.store(self.screen == State::Hidden, Ordering::Relaxed);
+        // Away it needs nothing more than a strip that does not change.
+        let (hidden, gone) = (self.off || away, self.off || away && self.peek.x <= 0.0);
+        self.tell();
+        privacy::watch(!hidden, self.screen != State::Hidden);
         // On its way it stays as it was drawn, so that nothing waits for a busy graphics card.
         let still = self.slide.active() && !self.slide.here();
-        let draw = !hidden && !still && (moving || bars || self.dirty);
+        let draw = !gone && !still && (moving || bars || self.dirty);
         if draw {
             self.dirty = false;
         }
@@ -1407,7 +1839,7 @@ config::set("style", if glass { "glass" } else { "solid" });
             self.apply_style();
         }
 
-        if moving && !hidden {
+        if moving && !gone {
             // Present waits for the display; this is only a floor for when it does not.
             return Ok(Duration::from_millis(4).saturating_sub(now.elapsed()));
         }
@@ -1424,11 +1856,25 @@ config::set("style", if glass { "glass" } else { "solid" });
             let left = end.saturating_duration_since(now);
             wait = wait.min(Duration::from_millis(left.subsec_millis() as u64 + 5));
         }
+        if let Some(t) = turn_in.filter(|_| !hidden) {
+            wait = wait.min(t);
+        }
         if self.drag.is_some() {
             wait = wait.min(Duration::from_millis(30));
         }
         if self.cfg.fullscreen_hide {
-            wait = wait.min(if self.screen == State::Shown { Duration::from_secs(1) } else { POLL });
+            wait = wait.min(if self.screen == State::Shown && news.is_none() { Duration::from_secs(1) } else { POLL });
+        }
+        if !self.cfg.edge && self.screen == State::Shown {
+            wait = wait.min(LOOK);
+            if self.covered && (hidden || self.called.is_some()) {
+                let mut p = POINT::default();
+                let _ = unsafe { GetCursorPos(&mut p) };
+                wait = wait.min(Duration::from_millis(if p.y < self.area.top + 150 { 40 } else { 150 }));
+            }
+        }
+        if let Some(t) = self.style_at {
+            wait = wait.min(t.saturating_duration_since(now));
         }
         if let Some(t) = self.moved {
             wait = wait.min(t.saturating_duration_since(now));
@@ -1448,6 +1894,9 @@ config::set("style", if glass { "glass" } else { "solid" });
         if let Some((secs, true)) = self.d.stopwatch.filter(|_| !hidden) {
             wait = wait.min(Duration::from_millis(if self.mode == Mode::Clock { 100 } else { ((1.0 - secs.fract()) * 1000.0) as u64 + 5 }));
         }
+        if let Some(t) = self.offer {
+            wait = wait.min(t.saturating_duration_since(now));
+        }
         if let Some((_, until)) = self.transient {
             wait = wait.min(until.saturating_duration_since(now));
         }
@@ -1463,7 +1912,7 @@ config::set("style", if glass { "glass" } else { "solid" });
         draw_island(
             &self.gfx,
             &self.d,
-            Look { scale: self.scale, w, h, r, glass: self.glass.x, light: self.light.x * self.glass.x, tint: self.tint.x, attach: self.attach.x, away: self.away.x, press: self.press.x, split: self.split.x, spread: self.spread.x, lit: self.lit.map(|s| s.x), art: self.art.map(|s| s.x), mode: self.mode, prev: self.prev, fade: self.fade, hot },
+            Look { scale: self.scale, w, h, r, glass: self.glass.x, light: self.light.x * self.glass.x, tint: self.tint.x, attach: self.attach.x, away: self.away.x, peek: self.peek.x, press: self.press.x, split: self.split.x, side: self.side.map(|s| s.x), tip: self.tip.x, left_split: self.left_split.x, left: self.left.map(|s| s.x), left_tip: self.left_tip.x, pour: self.pour.x, spread: self.spread.x, lit: self.lit.map(|s| s.x), art: self.art.map(|s| s.x), mode: self.mode, prev: self.prev, fade: self.fade, hot },
             true,
         )
     }
@@ -1471,14 +1920,28 @@ config::set("style", if glass { "glass" } else { "solid" });
 
 /// Holding the mouse this long on the dots splits the island; anything shorter is a click.
 const HOLD: Duration = Duration::from_millis(180);
+/// How often to look for windows under the island.
+const LOOK: Duration = Duration::from_millis(300);
+/// What stays in sight over them.
+const PEEK: f32 = 5.0;
+/// Seconds for which each of several VPNs is shown, and of them the change to the next.
+const TURN: f32 = 3.0;
+const TURNING: f32 = 0.35;
 
 pub struct Look {
     scale: f32,
     spread: f32,
     lit: [f32; 3],
     split: f32,
+    side: [f32; 2],
+    tip: f32,
+    left_split: f32,
+    left: [f32; 2],
+    left_tip: f32,
+    pour: f32,
     attach: f32,
     away: f32,
+    peek: f32,
     press: f32,
     w: f32,
     h: f32,
@@ -1500,7 +1963,8 @@ fn side_gap(attach: f32) -> f32 {
 
 pub fn draw_island(gfx: &Gfx, d: &Model, k: Look, sync: bool) -> Result<()> {
     let (s, cx) = (k.scale, CANVAS.0 / 2.0);
-    let y = TOP * (1.0 - k.attach) - k.away * (k.h + TOP + 26.0);
+    let top = TOP * (1.0 - k.attach);
+    let y = top - k.away * (k.h + TOP + 26.0 + (top - PEEK - TOP - 26.0) * k.peek);
     // An attached island continues above the screen, which leaves its upper corners out of sight.
     let up = k.attach * 40.0;
     // Pressed, it shrinks by about the same distance whatever its size: towards its
@@ -1508,28 +1972,45 @@ pub fn draw_island(gfx: &Gfx, d: &Model, k: Look, sync: bool) -> Result<()> {
     let zoom = 1.0 - k.press * (9.0 / k.w).min(0.06);
     let pivot = (y + k.h / 2.0) * (1.0 - k.attach);
     // The small island grows out of the right end of the main one.
-    let (split, side_w) = (k.split / 100.0, view::side_width(d));
+    let (split, [side_w, side_h]) = (k.split / 100.0, k.side);
+    // Writing on the coloured glass is always white.
+    let light = k.light * (1.0 - k.pour);
     let side_x = cx + k.w / 2.0 - side_w + (side_w + side_gap(k.attach)) * split;
     let side_y = y + (k.h - view::SIDE_H).max(0.0) / 2.0 * (1.0 - k.attach);
-    let grown = if split > 0.01 { 0.7 + 0.3 * split.min(1.0) } else { 0.0 };
+    let grow = |split: f32| if split > 0.01 { 0.7 + 0.3 * split.min(1.0) } else { 0.0 };
+    let neck = |split: f32| (6.0 + 12.0 * (1.0 - split).clamp(0.0, 1.0)) * (split * 4.0).clamp(0.0, 1.0) * s;
+    let grown = grow(split);
+    // Another one out of the left end.
+    let (lsplit, [left_w, left_h]) = (k.left_split / 100.0, k.left);
+    let left_x = cx - k.w / 2.0 - (left_w + side_gap(k.attach)) * lsplit;
+    let lgrown = grow(lsplit);
     // Split into pages, the middle part draws back and leaves its ends to the outer two.
     let apart = k.spread / 100.0;
     let part_w = (view::size(Mode::Pick, d).0 - 2.0 * side_gap(k.attach)) / 3.0;
     let part_x = k.w / 2.0 - part_w / 2.0;
     let mid_w = k.w + (part_w - k.w) * apart;
+    // The strip that stays over a window has a colour of its own, seen on dark and on light ones.
+    let low = (k.peek * k.away).clamp(0.0, 1.0);
+    let hue: [f32; 3] = std::array::from_fn(|i| [0.46, 0.47, 0.52][i] + (view::PURPLE[i] - [0.46, 0.47, 0.52][i]) * k.pour);
     let mut c = Consts {
-        c2: [(cx + (side_x + side_w / 2.0 - cx) * zoom) * s, (pivot + (side_y + (view::SIDE_H - up) / 2.0 - pivot) * zoom) * s],
-        h2: [side_w / 2.0 * s * zoom * grown, (view::SIDE_H + up) / 2.0 * s * zoom * grown],
+        c2: [(cx + (side_x + side_w / 2.0 - cx) * zoom) * s, (pivot + (side_y + (side_h - up) / 2.0 - pivot) * zoom) * s],
+        h2: [side_w / 2.0 * s * zoom * grown, (side_h + up) / 2.0 * s * zoom * grown],
         r2: view::SIDE_H / 2.0 * s * zoom * grown,
-        blend: (6.0 + 12.0 * (1.0 - split).clamp(0.0, 1.0)) * (split * 4.0).clamp(0.0, 1.0) * s,
+        blend: neck(split),
+        c3: [(cx + (left_x + left_w / 2.0 - cx) * zoom) * s, (pivot + (side_y + (left_h - up) / 2.0 - pivot) * zoom) * s],
+        h3: [left_w / 2.0 * s * zoom * lgrown, (left_h + up) / 2.0 * s * zoom * lgrown],
+        r3: view::SIDE_H / 2.0 * s * zoom * lgrown,
+        blend3: neck(lsplit),
         c: [cx * s, (pivot + (y + (k.h - up) / 2.0 - pivot) * zoom) * s],
         h: [mid_w / 2.0 * s * zoom, (k.h + up) / 2.0 * s * zoom],
         fillet: k.attach * (1.0 - k.away) * 9.0 * s,
         r: k.r.min(k.h / 2.0).min(k.w / 2.0) * s * zoom,
         s,
-        glass: k.glass,
-        light: k.light,
+        glass: k.glass * (1.0 - low),
+        low,
+        light,
         tint: k.tint,
+        pour: [hue[0], hue[1], hue[2], k.pour * (0.62 - 0.26 * k.tint) + (1.0 - k.pour) * 0.8 * low],
         ..Default::default()
     };
     if apart > 0.01 {
@@ -1543,7 +2024,7 @@ pub fn draw_island(gfx: &Gfx, d: &Model, k: Look, sync: bool) -> Result<()> {
         g.zoom(s, zoom, (cx, pivot));
         // The old content leaves quickly, the new one follows; the artwork glides between them.
         let (out, inn) = ((1.0 - k.fade * 3.0).max(0.0), ((k.fade - 0.25) / 0.75).max(0.0));
-        let pen = |m: Mode, a: f32| Pen { g, x: cx - view::size(m, d).0 / 2.0, y, a, light: k.light };
+        let pen = |m: Mode, a: f32| Pen { g, x: cx - view::size(m, d).0 / 2.0, y, a, light };
         if k.prev != k.mode {
             pen(k.prev, out).draw(k.prev, d, None);
         }
@@ -1554,7 +2035,7 @@ pub fn draw_island(gfx: &Gfx, d: &Model, k: Look, sync: bool) -> Result<()> {
             (true, _) => out,
             _ => 0.0,
         };
-        let row = |a: f32| Pen { g, x: cx, y, a, light: k.light };
+        let row = |a: f32| Pen { g, x: cx, y, a, light };
         let a = weight(&|m| m == Mode::Pick);
         if a > 0.0 {
             row(a).parts(part_x, part_w, d, k.lit);
@@ -1567,6 +2048,10 @@ pub fn draw_island(gfx: &Gfx, d: &Model, k: Look, sync: bool) -> Result<()> {
                 let on = |m: Mode| if m == Mode::Pick { k.lit[i] } else { (m == view::PAGES[i]) as u8 as f32 };
                 on(k.prev) + (on(k.mode) - on(k.prev)) * k.fade
             }));
+            row(a * (1.0 - apart * 4.0).max(0.0)).marks({
+                let on = |m: Mode| (m == Mode::Main) as u8 as f32;
+                on(k.prev) + (on(k.mode) - on(k.prev)) * k.fade
+            }, d);
         }
         let (from, to) = (view::art_rect(k.prev, d).is_some(), view::art_rect(k.mode, d).is_some());
         let a = match (from, to) {
@@ -1576,11 +2061,15 @@ pub fn draw_island(gfx: &Gfx, d: &Model, k: Look, sync: bool) -> Result<()> {
             _ => 0.0,
         };
         if a > 0.0 {
-            Pen { g, x: cx, y, a, light: k.light }.art(k.art, d);
+            Pen { g, x: cx, y, a, light }.art(k.art, d);
         }
         let a = ((split - 0.55) / 0.4).clamp(0.0, 1.0);
         if a > 0.0 {
-            Pen { g, x: side_x, y: side_y, a, light: k.light }.headset(side_w - 12.0, view::SIDE_H / 2.0, 12.0, d);
+            Pen { g, x: side_x, y: side_y, a, light }.small(side_w, k.tip, d);
+        }
+        let a = ((lsplit - 0.55) / 0.4).clamp(0.0, 1.0);
+        if a > 0.0 {
+            Pen { g, x: left_x, y: side_y, a, light }.small_left(left_w, k.left_tip, d);
         }
     })
 }

@@ -27,6 +27,11 @@ pub struct Config {
     pub power: bool,
     /// Battery of wireless headphones.
     pub headset: bool,
+    /// Who uses the microphone, and whether the screen is shared.
+    pub mic: bool,
+    pub sharing: bool,
+    /// Whether a VPN is connected.
+    pub vpn: bool,
     /// Opens on hover; otherwise only on click.
     pub hover: bool,
     pub fullscreen_hide: bool,
@@ -73,6 +78,9 @@ impl Config {
             volume: on("volume"),
             power: on("power"),
             headset: on("headset"),
+            mic: on("mic"),
+            sharing: on("sharing"),
+            vpn: on("vpn"),
             hover: on("hover"),
             fullscreen_hide: on("fullscreen_hide"),
             attached: get("placement") == Some("attached"),
@@ -91,6 +99,11 @@ fn with(old: &str, key: &str, value: &str) -> String {
 }
 
 /// Changes one key and tells the other programs.
+/// Whether a part of ours is turned on.
+pub fn on(key: &str) -> bool {
+    let s = String::from_utf8_lossy(&std::fs::read(path()).unwrap_or_default()).into_owned();
+    s.lines().filter_map(|l| l.split_once('=')).filter(|(k, _)| k.trim() == key).next_back().is_some_and(|(_, v)| v.trim() == "1")
+}
 pub fn set(key: &str, value: &str) {
     let write = || {
         let old = match std::fs::read_to_string(path()) {

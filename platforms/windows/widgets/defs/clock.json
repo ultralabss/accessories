@@ -1,0 +1,106 @@
+{
+ "format": 1,
+ "id": "clock",
+ "name": {
+  "en": "Clock",
+  "sk": "Hodiny"
+ },
+ "note": {
+  "en": "Time and date with hands",
+  "sk": "Čas a dátum s ručičkami"
+ },
+ "icon": "clock",
+ "click": "clock",
+ "switches": [
+  {
+   "key": "seconds",
+   "name": {
+    "en": "Second hand",
+    "sk": "Sekundová ručička"
+   },
+   "on": true
+  }
+ ],
+ "sizes": {
+  "small": {
+   "clock": true,
+   "seconds": "option.seconds",
+   "grow": 1
+  },
+  "medium": {
+   "row": [
+    {
+     "clock": true,
+     "seconds": "option.seconds",
+     "width": 124
+    },
+    {
+     "column": [
+      {
+       "digits": "{clock.now|time}",
+       "height": 46,
+       "align": "left"
+      },
+      {
+       "space": true,
+       "height": 10
+      },
+      {
+       "text": "{clock.now|date:dddd}",
+       "size": 14,
+       "weight": 700
+      },
+      {
+       "text": {
+        "en": "{clock.now|date:d MMMM yyyy}",
+        "sk": "{clock.now|date:d. MMMM yyyy}"
+       },
+       "size": 12.5,
+       "weight": 500,
+       "color": "secondary"
+      }
+     ],
+     "grow": 1,
+     "valign": "center"
+    }
+   ],
+   "gap": 22
+  },
+  "large": {
+   "column": [
+    {
+     "clock": true,
+     "seconds": "option.seconds",
+     "numbers": true,
+     "height": 240
+    },
+    {
+     "space": true
+    },
+    {
+     "row": [
+      {
+       "text": "{clock.now|date:dddd}",
+       "size": 15,
+       "weight": 700
+      },
+      {
+       "space": true
+      },
+      {
+       "text": {
+        "en": "{clock.now|date:d MMMM yyyy}",
+        "sk": "{clock.now|date:d. MMMM yyyy}"
+       },
+       "size": 13,
+       "weight": 500,
+       "color": "secondary"
+      }
+     ],
+     "height": 22
+    }
+   ],
+   "align": "center"
+  }
+ }
+}

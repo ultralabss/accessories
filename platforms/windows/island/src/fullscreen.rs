@@ -11,7 +11,7 @@ use windows::{core::{w, PWSTR, PCWSTR}, Win32::{
     Foundation::*,
     Graphics::{Dwm::*, Gdi::*},
     System::Threading::*,
-    UI::{Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
+    UI::{Accessibility::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
 }};
 
 /// How often to ask while the answer is not `Shown`; otherwise once a second is enough.
@@ -131,6 +131,77 @@ impl Watch {
     }
 }
 
+thread_local! {
+    /// Another window came to the front, or the one there began or ceased to cover its monitor.
+    static CHANGED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static COVERS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+/// Tells of the change at once: a video in a browser goes to full screen without another window
+/// coming to the front. Windows reports it from outside (out of context), nothing is loaded into
+/// the program, and only its one thread is listened to, as the whole system would report every
+/// movement of the mouse.
+#[allow(dead_code)]
+#[derive(Default)]
+pub struct Follow {
+    front: HWINEVENTHOOK,
+    moves: Option<(u32, HWINEVENTHOOK)>,
+    until: Option<Instant>,
+}
+#[allow(dead_code)]
+impl Follow {
+    /// To be asked in every round of the loop. `Some(true)` when something has just changed,
+    /// `Some(false)` shortly after, as some programs change their style after their size.
+    pub fn look(&mut self, now: Instant) -> Option<bool> {
+        unsafe {
+            if self.front.is_invalid() {
+                self.front = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, Some(changed), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+            }
+            let mut pid = 0;
+            let front = GetForegroundWindow();
+            let tid = GetWindowThreadProcessId(front, Some(&mut pid));
+            if tid != 0 && pid != GetCurrentProcessId() && self.moves.is_none_or(|m| m.0 != tid) {
+                if let Some((_, k)) = self.moves.take() {
+                    if !k.is_invalid() {
+                        let _ = UnhookWinEvent(k);
+                    }
+                }
+                // A program that does not say who it is, is left alone as well.
+                let hook = if path(front).is_none_or(|p| guarded(&p)) { Default::default() } else {
+                    // Wine knows no hooks for a single thread.
+                    [tid, 0].into_iter().map(|t| SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, None, Some(changed), pid, t, WINEVENT_OUTOFCONTEXT)).find(|k| !k.is_invalid()).unwrap_or_default()
+                };
+                self.moves = Some((tid, hook));
+            }
+        }
+        if CHANGED.take() {
+            self.until = Some(now + SETTLE);
+            return Some(true);
+        }
+        self.until = self.until.filter(|t| now < *t);
+        self.until.map(|_| false)
+    }
+    /// The change is so recent that it is worth asking again soon.
+    pub fn settling(&self) -> bool {
+        self.until.is_some()
+    }
+}
+const SETTLE: Duration = Duration::from_millis(400);
+
+extern "system" fn changed(_: HWINEVENTHOOK, e: u32, h: HWND, object: i32, child: i32, _: u32, _: u32) {
+    if object != OBJID_WINDOW.0 || child != 0 || e != EVENT_SYSTEM_FOREGROUND && h != unsafe { GetForegroundWindow() } {
+        return;
+    }
+    let (mut r, mut m) = (RECT::default(), MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() });
+    let ok = unsafe { GetWindowRect(h, &mut r).is_ok() && GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut m).as_bool() };
+    let covers = ok && covers(r, m.rcMonitor);
+    if COVERS.replace(covers) != covers || e == EVENT_SYSTEM_FOREGROUND {
+        CHANGED.set(true);
+    }
+}
+fn covers(r: RECT, m: RECT) -> bool {
+    r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom
+}
+
 /// Property of the bar's window with the program over which its picture did not reach the screen.
 const UNSEEN: PCWSTR = w!("UltraUnseenOver");
 const BAR: PCWSTR = w!("UltraBarInput");
@@ -171,7 +242,7 @@ fn fills(h: HWND, m: RECT) -> bool {
         if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() || GetWindowRect(h, &mut r).is_err() {
             return false;
         }
-        if r.left > m.left || r.top > m.top || r.right < m.right || r.bottom < m.bottom {
+        if !covers(r, m) {
             return false;
         }
         // Maximized with a title bar is an ordinary window, even where no strip is reserved.
@@ -187,28 +258,47 @@ fn fills(h: HWND, m: RECT) -> bool {
     }
 }
 
-/// Desktop, taskbar, Start, search, task view and the Alt+Tab list also fill the screen.
+/// Desktop, taskbar, Start, search, task view, the Alt+Tab list and our screenshots also fill the screen.
 fn shell(class: &str) -> bool {
-    matches!(class, "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "Windows.UI.Core.CoreWindow" | "XamlExplorerHostIslandWindow" | "MultitaskingViewFrame" | "TaskSwitcherWnd" | "ForegroundStaging")
+    matches!(class, "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "Windows.UI.Core.CoreWindow" | "XamlExplorerHostIslandWindow" | "MultitaskingViewFrame" | "TaskSwitcherWnd" | "ForegroundStaging" | "UltraShot")
 }
 
-/// Start, which in Windows 11 may hand the keyboard to search at once.
-fn start(h: HWND) -> bool {
+/// Start, which may hand the keyboard to search at once; that has another name in Windows 10.
+pub fn start(h: HWND) -> bool {
+    path(h).is_some_and(|p| ["\\startmenuexperiencehost.exe", "\\searchhost.exe", "\\searchapp.exe"].iter().any(|t| p.ends_with(t)))
+}
+/// The games of Riot come with an anticheat in the kernel; not even their windows are listened to.
+fn guarded(path: &str) -> bool {
+    ["\\riot games\\", "\\riot vanguard\\", "valorant"].iter().any(|t| path.contains(t))
+}
+/// The same for a window, also one that does not fill the screen.
+#[allow(dead_code)]
+pub fn guarded_window(h: HWND) -> bool {
+    path(h).is_some_and(|p| guarded(&p))
+}
+/// Program of a window, in lower case.
+fn path(h: HWND) -> Option<String> {
     unsafe {
         let mut b = [0u16; 512];
         let (mut pid, mut n) = (0, 512);
         GetWindowThreadProcessId(h, Some(&mut pid));
-        let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return false };
+        let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
         let ok = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(b.as_mut_ptr()), &mut n).is_ok();
         let _ = CloseHandle(p);
-        let path = String::from_utf16_lossy(&b[..n as usize]).to_lowercase();
-        ok && ["\\startmenuexperiencehost.exe", "\\searchhost.exe"].iter().any(|t| path.ends_with(t))
+        ok.then(|| String::from_utf16_lossy(&b[..n as usize]).to_lowercase())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{State::*, *};
+
+    #[test]
+    fn listens_to_all_but_guarded_games() {
+        assert!(guarded(r"c:\riot games\valorant\live\shootergame\binaries\win64\valorant-win64-shipping.exe") && !guarded(r"c:\program files\opera\opera.exe"));
+        let m = RECT { left: 0, top: 0, right: 3440, bottom: 1440 };
+        assert!(covers(m, m) && covers(RECT { left: -8, top: -8, right: 3448, bottom: 1448 }, m) && !covers(RECT { bottom: 1385, ..m }, m));
+    }
 
     #[test]
     fn makes_room_and_comes_back() {

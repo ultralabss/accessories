@@ -1,0 +1,40 @@
+[package]
+name = "ultra-frames"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/ultralabss/accessories"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "UltraFrames"
+path = "src/main.rs"
+required-features = ["standalone"]
+
+[features]
+default = ["standalone"]
+# Embeds the icon and manifest; off when another program contains this one.
+standalone = []
+# Asks all the time instead of waiting for events, for trying it under Wine.
+poll = []
+
+[dependencies]
+windows = { version = "0.62", features = [
+ "Win32_Foundation","Win32_Graphics_Dwm","Win32_Graphics_Gdi","Win32_Graphics_Imaging","Win32_Security","Win32_Storage_Xps",
+ "Win32_System_Com","Win32_System_LibraryLoader","Win32_System_Threading",
+ "Win32_UI_Accessibility","Win32_UI_Controls","Win32_UI_HiDpi","Win32_UI_Input","Win32_UI_Input_KeyboardAndMouse","Win32_UI_Shell","Win32_UI_WindowsAndMessaging",
+] }
+windows-version = "0.1"
+
+[build-dependencies]
+winresource = "0.1"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

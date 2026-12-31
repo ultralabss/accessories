@@ -1,0 +1,43 @@
+[package]
+name = "ultra-archive"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/ultralabss/accessories"
+publish = false
+description = "Opens and makes archives: ZIP, 7Z, RAR, TAR and their parts"
+
+[lib]
+path = "src/lib.rs"
+
+# The worker alone, for trying it by hand and on Linux.
+[[bin]]
+name = "UltraArchive"
+path = "src/main.rs"
+
+[dependencies]
+bzip2 = "0.6"
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+lzma-rust2 = "0.27"
+rars = { version = "0.13", default-features = false, features = ["encryption", "parallel", "cjk-names"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sevenz-rust2 = { version = "0.30", default-features = false, features = ["aes256", "bzip2", "compress", "deflate", "ppmd", "util", "zstd"] }
+tar = { version = "0.4", default-features = false }
+zip = { version = "9", default-features = false, features = ["aes-crypto", "bzip2", "deflate64", "deflate-flate2-zlib-rs", "lzma", "ppmd", "xz", "zstd-rs"] }
+# In Rust too, so no C compiler is needed; all users of the crate share this choice.
+zstd = { version = "0.14", default-features = false, features = ["rust-backend"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Storage_FileSystem", "Win32_System_SystemServices", "Win32_System_Time", "Win32_System_WindowsProgramming"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# Packing without it takes minutes in the tests.
+[profile.dev.package."*"]
+opt-level = 2

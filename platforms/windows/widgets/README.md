@@ -1,0 +1,84 @@
+# Ultra Widgets
+
+Widgets on the desktop: digital clock, clock, weather, calendar, events, reminders, screen time, batteries of devices, load of
+the computer, processor, graphics card, network and disks, each small, medium and large. They lie on the wallpaper, below all windows.
+
+- Drag moves one; it lines up with edges and with the others and never stays on top of another.
+- With `Sort By > Snap to Grid` of the desktop they lie in a grid instead: cells of 160 with gaps of 16 from the upper right
+  corner. A frame shows the cell while one is dragged. Choosing it moves all to the nearest cells; `None` leaves them there.
+- Right-click: size, switches of that widget, the gallery, remove.
+- The gallery (`Upraviť widgety` in the menu of the desktop, or in the settings) adds one with a click or by dragging it out. It can be
+  dragged anywhere by any place without a button, and opens there again until the program ends.
+- A click opens what belongs to it: the panel of the clock or weather in the bar, Task Manager, our file manager, the
+  list of reminders (type and Enter adds one, a click on the circle ticks it off).
+
+## Program
+
+The crate is a library: `ultra_widgets::main(prefix, args)`, where `prefix` holds the arguments with which the program
+that contains it gets here again.
+
+| Argument | Meaning |
+| --- | --- |
+| none | runs, takes over from a running copy; ends at once where `widgets=0` |
+| `--gallery` | opens the gallery, in the running copy if there is one |
+
+The window `UltraWidgets` stands for the program. `WM_CLOSE` on it quits: the widgets, the entry in the menu of the desktop
+and `widgets.areas.txt` are gone then. The desktop part removes the entry too, should this one have been killed.
+
+## Settings
+
+In `%APPDATA%\Ultra Accessories\island.cfg`. After a change, broadcast `UltraAccessories.SettingsChanged`.
+
+| Key | Values, default first |
+| --- | --- |
+| `widgets` | `1`, `0`: ends the program. After setting `1` start it |
+
+It also follows `style`, `accent`, `lang`, `weather_place`, `dock`, `dock_pos`, `dock_size`, `files`, `desktop` and `desktop_sort`.
+
+| File | |
+| --- | --- |
+| `widgets.json` | which widgets there are, their size, place and switches. Missing: a first set is put in the upper right corner |
+| `widgets.areas.txt` | where they lie in pixels of the screen, for the desktop icons (`../desktop`), which give way |
+| `reminders.json` | open reminders, a list of texts |
+| `screen.json` | time in front of the screen today, by hours and programs. Written only while there is a widget of screen time, deleted with the last one, never sent anywhere |
+| `devices.txt` | only read: batteries of devices, written by the island |
+| `widgets.log` | |
+
+## Consumption
+
+- A widget behind windows is neither fed nor drawn; while the display is off nothing happens at all.
+- Sources run on their own threads only while a visible widget reads them: load every 2 s, disks every 2 min, weather every
+  30 min, calendars once a minute from the file of the bar and once an hour from the network, `devices.txt` every 15 s.
+- Screen time looks every 5 s which program is in front, also while the widget is covered. After 5 minutes without a key or the
+  mouse nothing is counted, unless a film keeps the display on.
+- A picture is made only when it would look different. The glass of each widget is kept, the wallpaper is loaded only while
+  something moves and dropped after some seconds. All widgets of one scale share one renderer.
+- Only a visible second hand or the strokes of the digital clock wake the program every second. It can be switched off for each clock.
+
+## How it lies on the desktop
+
+Ordinary layered windows at the bottom of all others (`WM_WINDOWPOSCHANGING` keeps them there). `Show desktop` raises the
+desktop above them; a WinEvent hook out of context notices that and they go on top until another window comes to the front.
+Nothing is loaded into Explorer or any other program.
+
+The glass is computed from the wallpaper file. Moving wallpapers of other programs are not seen through it.
+
+## Files
+
+| | |
+| --- | --- |
+| `format.rs`, `data.rs` | reads and checks the format, see [FORMAT.md](FORMAT.md) |
+| `layout.rs`, `paint.rs` | from the format to drawing operations, and those to pixels |
+| `defs/` | the built-in widgets, in the same format |
+| `sources.rs`, `events.rs`, `forecast.rs` | the data |
+| `screen.rs`, `usage.rs`, `devices.rs`, `reminders.rs` | screen time, batteries, reminders |
+| `places.rs`, `places.bin` | name of the nearest town, without the network |
+| `digits.rs`, `art.rs` | outlines of the tall digits, filled weather icons |
+| `place.rs` | places, snapping, what is covered |
+| `app.rs`, `layer.rs`, `wall.rs`, `panel.rs` | windows, mouse, wallpaper, gallery and menu |
+
+`cargo test --lib` runs anywhere. `--features shots` and `--shots <folder>` draw every widget over `dark.png` and `light.png`
+(3700 x 1560) from that folder; that works in Wine.
+
+Icons: Lucide (ISC). Weather: MET Norway (CC BY 4.0). Tall digits: League Gothic (OFL 1.1). Towns: GeoNames (CC BY 4.0), by
+the npm package all-the-cities (MIT).

@@ -1,0 +1,41 @@
+[package]
+name = "ultra-desktop"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/ultralabss/accessories"
+publish = false
+description = "Free positions and sorting for the icons on the Windows desktop"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "UltraDesktop"
+path = "src/main.rs"
+required-features = ["standalone"]
+
+[features]
+default = ["standalone"]
+# Embeds the icon and manifest; off when another program contains this one.
+standalone = []
+# Icons in a file instead of on the desktop, to try the rest in Wine; see `src/fake.rs`.
+fake = []
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+ "Win32_Foundation","Win32_Graphics_Gdi","Win32_Security","Win32_Storage_EnhancedStorage","Win32_Storage_FileSystem",
+ "Win32_System_Com","Win32_System_Com_StructuredStorage","Win32_System_LibraryLoader","Win32_System_Ole","Win32_System_SystemServices","Win32_System_Threading","Win32_System_Variant",
+ "Win32_UI_HiDpi","Win32_UI_Input_KeyboardAndMouse","Win32_UI_Shell","Win32_UI_Shell_Common","Win32_UI_Shell_PropertiesSystem","Win32_UI_WindowsAndMessaging",
+] }
+windows-registry = "0.6"
+
+[build-dependencies]
+winresource = "0.1"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

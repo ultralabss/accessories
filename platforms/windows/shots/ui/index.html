@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Screenshot</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="edit.css">
+</head>
+<body>
+<svg id="lenses" width="0" height="0" aria-hidden="true"><defs></defs></svg>
+<div id="wall" aria-hidden="true"></div>
+<main>
+  <header data-tauri-drag-region>
+    <div id="lights">
+      <button id="redlight" type="button"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="m3.6 3.6 4.8 4.8M8.4 3.6 3.6 8.4"/></svg></button>
+      <button id="yellowlight" type="button"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 6h6"/></svg></button>
+      <button id="greenlight" type="button"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M4 6.8V8h1.2M8 5.2V4H6.8"/></svg></button>
+    </div>
+    <div id="history" class="pill">
+      <button id="undo" type="button"></button>
+      <button id="redo" type="button"></button>
+    </div>
+    <div id="name" data-tauri-drag-region><strong data-tauri-drag-region></strong><small data-tauri-drag-region></small></div>
+    <button id="read" class="round" type="button"></button>
+    <button id="pin" class="round" type="button"></button>
+    <button id="more" class="round" type="button"></button>
+    <button id="save" class="gbtn" type="button"></button>
+    <button id="copy" class="gbtn" type="button"></button>
+    <div id="winbuttons">
+      <button id="min" type="button"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5h10"/></svg></button>
+      <button id="max" type="button"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M.5.5h9v9h-9z"/></svg></button>
+      <button id="close" type="button"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="m0 0 10 10M10 0 0 10"/></svg></button>
+    </div>
+  </header>
+  <div id="room">
+    <div id="table" tabindex="-1">
+      <div id="under"></div>
+      <div id="sheet"><canvas></canvas></div>
+      <svg id="over" aria-hidden="true"></svg>
+    </div>
+    <aside id="text" inert>
+      <h2></h2>
+      <div id="found"></div>
+    </aside>
+  </div>
+  <div id="bar" class="glass" role="toolbar"></div>
+</main>
+<div id="work"></div>
+<div id="toast" role="status"></div>
+<script src="words.js"></script>
+<i id="rim" aria-hidden="true"></i>
+<script src="icons.js"></script>
+<script src="bridge.js"></script>
+<script src="glass.js"></script>
+<script src="marks.js"></script>
+<script src="edit.js"></script>
+</body>
+</html>

@@ -24,6 +24,8 @@ pub struct Load {
     /// Degrees Celsius; missing where Windows does not know them.
     pub cpu_temp: Option<f32>,
     pub gpu_temp: Option<f32>,
+    /// Clock of the processor right now, GHz.
+    pub ghz: Option<f32>,
     pub ram: f32,
     pub ram_used: u64,
     /// Used part of the system drive and free bytes.
@@ -37,6 +39,9 @@ pub struct Load {
 static LAST: Mutex<Option<Load>> = Mutex::new(None);
 static WANTED: Mutex<bool> = Mutex::new(false);
 static WAKE: Condvar = Condvar::new();
+/// Milliseconds between samples.
+#[allow(dead_code)] // the widgets look less often
+pub static PACE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1000);
 
 /// The newest sample.
 pub fn latest() -> Load {
@@ -71,7 +76,7 @@ pub fn start(hwnd: HWND, msg: u32) {
                 drop(on);
                 *LAST.lock().unwrap() = Some(s.sample(&mut zones));
                 let _ = unsafe { PostMessageW(Some(HWND(hwnd as _)), msg, WPARAM(0), LPARAM(0)) };
-                pause = Duration::from_secs(1);
+                pause = Duration::from_millis(PACE.load(std::sync::atomic::Ordering::Relaxed));
                 first = false;
             }
         }
@@ -97,39 +102,38 @@ impl Zones {
     }
 }
 
+/// Without the second flag a processor that runs above its rated clock would show only 100 %.
+const FORMAT: PDH_FMT = PDH_FMT(PDH_FMT_DOUBLE.0 | 0x8000);
+
+/// The clock of the whole processor, the number that Task Manager shows. The share needs two
+/// samples, so the first time it is the rated clock.
+fn ghz(clock: &[(String, f64)], speed: &[(String, f64)]) -> Option<f32> {
+    let total = |v: &[(String, f64)]| v.iter().find(|v| v.0.eq_ignore_ascii_case("_Total")).map(|v| v.1).filter(|v| *v > 0.0);
+    Some((total(clock)? * total(speed).unwrap_or(100.0) / 100_000.0) as f32)
+}
+
 /// Performance counters of Windows.
 struct Counters {
     query: PDH_HQUERY,
     gpu: PDH_HCOUNTER,
     zones: PDH_HCOUNTER,
+    /// Rated clock in MHz, and the share of it that is really reached.
+    clock: PDH_HCOUNTER,
+    speed: PDH_HCOUNTER,
 }
 impl Counters {
     fn new() -> Option<Counters> {
         unsafe {
-            let mut c = Counters { query: Default::default(), gpu: Default::default(), zones: Default::default() };
+            let mut c = Counters { query: Default::default(), gpu: Default::default(), zones: Default::default(), clock: Default::default(), speed: Default::default() };
             if PdhOpenQueryW(None, 0, &mut c.query) != 0 {
                 return None;
             }
             PdhAddEnglishCounterW(c.query, w!("\\GPU Engine(*)\\Utilization Percentage"), 0, &mut c.gpu);
             PdhAddEnglishCounterW(c.query, w!("\\Thermal Zone Information(*)\\High Precision Temperature"), 0, &mut c.zones);
+            PdhAddEnglishCounterW(c.query, w!("\\Processor Information(*)\\Processor Frequency"), 0, &mut c.clock);
+            PdhAddEnglishCounterW(c.query, w!("\\Processor Information(*)\\% Processor Performance"), 0, &mut c.speed);
             PdhCollectQueryData(c.query);
             Some(c)
-        }
-    }
-
-    fn values(&self, c: PDH_HCOUNTER) -> Vec<(String, f64)> {
-        unsafe {
-            let (mut size, mut n) = (0, 0);
-            if c.is_invalid() || PdhGetFormattedCounterArrayW(c, PDH_FMT_DOUBLE, &mut size, &mut n, None) != PDH_MORE_DATA {
-                return vec![];
-            }
-            // The names lie behind the array in the same buffer.
-            let mut buf = vec![0u64; size as usize / 8 + 1];
-            let items = buf.as_mut_ptr() as *mut PDH_FMT_COUNTERVALUE_ITEM_W;
-            if PdhGetFormattedCounterArrayW(c, PDH_FMT_DOUBLE, &mut size, &mut n, Some(items)) != 0 {
-                return vec![];
-            }
-            std::slice::from_raw_parts(items, n as usize).iter().filter(|i| i.FmtValue.CStatus <= PDH_CSTATUS_NEW_DATA).map(|i| (i.szName.to_string().unwrap_or_default(), i.FmtValue.Anonymous.doubleValue)).collect()
         }
     }
 }
@@ -137,6 +141,72 @@ impl Drop for Counters {
     fn drop(&mut self) {
         unsafe { PdhCloseQuery(self.query) };
     }
+}
+
+pub fn values(c: PDH_HCOUNTER) -> Vec<(String, f64)> {
+    unsafe {
+        let (mut size, mut n) = (0, 0);
+        if c.is_invalid() || PdhGetFormattedCounterArrayW(c, FORMAT, &mut size, &mut n, None) != PDH_MORE_DATA {
+            return vec![];
+        }
+        // The names lie behind the array in the same buffer.
+        let mut buf = vec![0u64; size as usize / 8 + 1];
+        let items = buf.as_mut_ptr() as *mut PDH_FMT_COUNTERVALUE_ITEM_W;
+        if PdhGetFormattedCounterArrayW(c, FORMAT, &mut size, &mut n, Some(items)) != 0 {
+            return vec![];
+        }
+        std::slice::from_raw_parts(items, n as usize).iter().filter(|i| i.FmtValue.CStatus <= PDH_CSTATUS_NEW_DATA).map(|i| (i.szName.to_string().unwrap_or_default(), i.FmtValue.Anonymous.doubleValue)).collect()
+    }
+}
+
+/// Tells which processes let the graphics card encode video.
+pub struct Encoders(PDH_HQUERY, PDH_HCOUNTER);
+impl Encoders {
+    pub fn new() -> Option<Encoders> {
+        let mut e = Encoders(Default::default(), Default::default());
+        unsafe {
+            if PdhOpenQueryW(None, 0, &mut e.0) != 0 {
+                return None;
+            }
+            PdhAddEnglishCounterW(e.0, w!("\\GPU Engine(*)\\Utilization Percentage"), 0, &mut e.1);
+            PdhCollectQueryData(e.0);
+        }
+        Some(e)
+    }
+    /// Those that did so since the last call.
+    pub fn busy(&self) -> Vec<u32> {
+        unsafe { PdhCollectQueryData(self.0) };
+        encoding(&values(self.1))
+    }
+    /// Percent of the busiest part of the graphics card for each process since the last call.
+    #[allow(dead_code)] // for the task manager, which shares this file
+    pub fn loads(&self) -> HashMap<u32, f32> {
+        unsafe { PdhCollectQueryData(self.0) };
+        per_process(&values(self.1))
+    }
+}
+impl Drop for Encoders {
+    fn drop(&mut self) {
+        unsafe { PdhCloseQuery(self.0) };
+    }
+}
+fn encoding(all: &[(String, f64)]) -> Vec<u32> {
+    all.iter().filter(|(n, v)| *v > 0.0 && n.to_lowercase().contains("encode")).filter_map(|(n, _)| n.split('_').nth(1)?.parse().ok()).collect()
+}
+
+fn per_process(all: &[(String, f64)]) -> HashMap<u32, f32> {
+    let mut parts: HashMap<&str, f64> = HashMap::new();
+    for (name, v) in all.iter().filter(|v| v.1 > 0.0) {
+        *parts.entry(name).or_default() += v;
+    }
+    let mut out: HashMap<u32, f32> = HashMap::new();
+    for (name, v) in parts {
+        if let Some(pid) = name.split('_').nth(1).and_then(|p| p.parse().ok()) {
+            let most = out.entry(pid).or_default();
+            *most = most.max(v.min(100.0) as f32);
+        }
+    }
+    out
 }
 
 /// Load of the busiest part of one graphics card, counted over all programs.
@@ -226,19 +296,21 @@ impl Sampler {
             let _ = GlobalMemoryStatusEx(&mut m);
             let _ = GetDiskFreeSpaceExW(&root, None, Some(&mut size), Some(&mut free));
         }
-        let (mut gpu, mut cpu_temp) = (None, None);
+        let (mut gpu, mut cpu_temp, mut clock) = (None, None, None);
         if let Some(c) = &self.counters {
             unsafe { PdhCollectQueryData(c.query) };
-            gpu = self.gpu.and_then(|g| gpu_load(&c.values(c.gpu), g));
+            gpu = self.gpu.and_then(|g| gpu_load(&values(c.gpu), g));
             // Tenths of a kelvin.
-            let now: Vec<_> = c.values(c.zones).into_iter().map(|(n, v)| (n, v / 10.0 - 273.15)).collect();
+            let now: Vec<_> = values(c.zones).into_iter().map(|(n, v)| (n, v / 10.0 - 273.15)).collect();
             cpu_temp = zones.update(&now);
+            clock = ghz(&values(c.clock), &values(c.speed));
         }
         let l = Load {
             cpu: (1.0 - idle as f32 / total as f32).clamp(0.0, 1.0),
             gpu,
             cpu_temp,
             gpu_temp: self.gpu.and_then(gpu_temp),
+            ghz: clock,
             ram: m.dwMemoryLoad as f32 / 100.0,
             ram_used: m.ullTotalPhys - m.ullAvailPhys,
             disk: 1.0 - free as f32 / size.max(1) as f32,
@@ -261,6 +333,28 @@ mod tests {
         let all = [v(4, "0000D1F2", "0_engtype_3D", 20.0), v(9, "0000D1F2", "0_engtype_3D", 15.0), v(9, "0000D1F2", "4_engtype_VideoDecode", 30.0), v(9, "0000AAAA", "0_engtype_3D", 99.0)];
         assert_eq!(gpu_load(&all, LUID { LowPart: 0xD1F2, HighPart: 0 }), Some(0.35));
         assert_eq!(gpu_load(&all, LUID { LowPart: 1, HighPart: 0 }), None);
+    }
+
+    #[test]
+    fn encoding_processes() {
+        let v = |n: &str, x: f64| (n.to_string(), x);
+        let all = [v("pid_26912_luid_0x00000000_0x0000D1F2_phys_0_eng_6_engtype_VideoEncode", 6.3), v("pid_4_luid_0x00000000_0x0000D1F2_phys_0_eng_6_engtype_VideoEncode", 0.0), v("pid_9_luid_0x00000000_0x0000D1F2_phys_0_eng_0_engtype_3D", 50.0)];
+        assert_eq!(encoding(&all), [26912]);
+    }
+
+    #[test]
+    fn busiest_part_of_each_process() {
+        let v = |n: &str, x: f64| (n.to_string(), x);
+        let m = per_process(&[v("pid_7_luid_0x0_0x1_phys_0_eng_0_engtype_3D", 20.0), v("pid_7_luid_0x0_0x1_phys_0_eng_4_engtype_Copy", 30.0), v("pid_9_luid_0x0_0x1_phys_0_eng_0_engtype_3D", 0.0)]);
+        assert_eq!(m, HashMap::from([(7, 30.0)]));
+    }
+
+    #[test]
+    fn clock_is_the_share_of_the_rated_one() {
+        let v = |x: f64| vec![("0,0".to_string(), 1.0), ("_Total".to_string(), x)];
+        assert_eq!(ghz(&v(3600.0), &v(125.0)), Some(4.5));
+        assert_eq!(ghz(&v(3600.0), &[]), Some(3.6));
+        assert_eq!(ghz(&[], &v(125.0)), None);
     }
 
     #[test]

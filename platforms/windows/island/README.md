@@ -19,10 +19,15 @@ From Linux: install `gcc-mingw-w64-x86-64`, then
 - `shelf.rs`, `files.rs` files kept in the island, drag and drop, Explorer selection, clipboard
 - `headset/` battery of wireless headphones: `models.rs` table of receivers and Logitech, `razer.rs` Barracuda family, `hid.rs` device access, `airpods.rs` broadcasts of AirPods and Beats, `mod.rs` Bluetooth and status files
 - `system.rs` load of processor, graphics, memory, disk and network, temperatures
-- `fullscreen.rs` hides the island while something fills the screen, brings it back for Alt with the pointer at its place, and leaves the full screen on the Windows key; shared with the bar. Nothing comes out over exclusive full screen. Over a full screen program the desktop is not captured and the glass is plain
+- `fullscreen.rs` hides the island while something fills the screen, brings it back for Alt with the pointer at its place, and leaves the full screen on the Windows key; shared with the bar. It hears of the change at once (`Follow`), except for programs with an anti-cheat, which are looked at once a second. Nothing comes out over exclusive full screen. Over a full screen program the desktop is not captured and the glass is plain
 - `slide.rs` lets Windows move the finished picture in and out over a full screen program; shared with the bar
 - `snap.rs` notices a coming screenshot, so that the glass island is in it; stands alone and can be included elsewhere
 - `config.rs` settings shared with the settings window
+- `privacy.rs` who uses the microphone (recording sessions of Windows and their level, nothing is recorded) and who shares the screen
+- `micmute.rs` mutes the microphone for the whole system: every active recording device is muted in Windows, which also holds the state, so nothing has to be told to the other parts. A click on the microphone in the island toggles it. Devices the user had muted before stay muted, and nothing is unmuted when the app ends. The file depends on nothing else here, so other parts include it by path
+- Reopening work after a restart: the helpers post the registered message `UltraAccessories.Reopen` to `UltraIslandInput` with the number of things in WPARAM; the island offers it for 20 s (longer while the pointer is on it) and posts the same message with WPARAM 1 to the window class `UltraHelpers` when it is accepted. Dismissing sends nothing
+- `under.rs` whether a framed window lies under the island or its bubbles (asked every 300 ms; it has to stay there for 600 ms, and not while the `UltraBarStill` of the dock covers windows that come back from the desktop), and the call from the edge: the pointer has to stay at the very top for half a second without a click. While the island is tucked away its input window is hidden, so every click goes to the program. News such as charging or a timer still slides out for a few seconds
+- `vpn.rs` connected VPNs, from the network adapters that are up. Ours counts once `HKCU\Software\Ultra Accessories\VPN` holds its name in `Connected`; one of the WireGuard program counts when it is switched on. The time is the age of the adapter's address (within 2 s of the tunnel's start on a real PC); if the address is set anew, it starts again
 - `shots.rs` renders all states to files: `cargo run --features shots -- <folder>` (needs `dark.png`, `light.png`, `photo.png`)
 
 ## Settings
@@ -34,10 +39,13 @@ After a change, broadcast the registered window message `UltraAccessories.Settin
 | --- | --- |
 | `style` | `glass`, `solid` |
 | `placement` | `floating`, `attached` to the top edge of the monitor |
-| `visibility` | `always`, `edge` (only when the pointer reaches the top edge) |
+| `visibility` | `always` (over a window that reaches under it only its lower edge stays in sight, 5 px high, see `under.rs`), `edge` (only when the pointer reaches the top edge) |
 | `lang` | `auto`, `sk`, `en` |
 | `music`, `volume`, `power` | `1`, `0` |
 | `headset` | `1`, `0` (battery of wireless headphones, in a small island beside the main one) |
+| `mic` | `1`, `0` (microphone in the small island while a program uses it) |
+| `sharing` | `1`, `0` (purple glass and a note while the screen is shared) |
+| `vpn` | `1`, `0` (small island on the left while a VPN is connected) |
 | `hover` | `1`, `0` (opens only on click); with `visibility=edge` it always opens only on click |
 | `fullscreen_hide` | `1`, `0` |
 | `shelf_hotkey` | `Win+Shift+Z`; empty turns it off |
@@ -69,6 +77,7 @@ Only the Barracuda X Chroma was checked on a real headset. Logitech levels read 
 The program sends only read commands and only to receivers it knows. It writes two files to `%APPDATA%\Ultra Accessories` when something changes:
 
 - `headset.txt`: `state` (`ok`, `off`, `error`, `unsupported`, `none`, `disabled`), `name`, `level`, `charging`, one `key=value` per line
+- `devices.txt`: batteries for the widgets, one device per line: kind, percent, charging (`1`/`0`) and name, separated by tabs; emptied at the start
 - `headset-report.txt`: USB sound devices and their HID interfaces, for a request to support another headset; no serial numbers or Bluetooth addresses
 
 A new headset with a simple question-and-answer protocol needs one entry in `MODELS`.
@@ -83,3 +92,9 @@ Played when headphones or the computer start or stop charging, a battery falls t
 
 Settings, the drawer list and the log are in `%APPDATA%\Ultra Accessories`.
 The island is visible to others in shared screens and recordings. Only where the magnifier does not work, which `island.log` says, the glass style hides it from every capture and shows it for a moment for a screenshot.
+
+## Microphone and shared screen
+
+Sharing is read from two places. Older builds of Windows note every capture in the ConsentStore part of the registry. Newer ones (seen on 26H2, build 26300) stopped, so there a known sharing program is recognised by its threads: one that began in `GraphicsCapture.dll` and is there for two looks in a row (2 to 4 s), or one named `Soundshare…`, which Discord has while it shares sound. Measured on a real PC: both were there through a whole Discord share without anything being encoded, and never in a call alone. Browsers also capture while a screen is being chosen, so they must encode video on the graphics card as well; a browser that encodes on the processor is not seen. Not tried: sharing a single window or a game in Discord. Recorders such as Medal or OBS never count; `island.log` names who was seen.
+
+For the top bar, the window of class `UltraIslandInput` has the property `UltraAccessories.Microphone`: 1 the island shows the microphone, plus 2 when Discord is one of the programs; 0 or missing otherwise. A registered message of the same name follows every change. A right click on the microphone posts `UltraAccessories.TrayMenu` with a process ID, and the bar opens the tray menu of that program.

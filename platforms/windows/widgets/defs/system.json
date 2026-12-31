@@ -1,0 +1,467 @@
+{
+ "format": 1,
+ "id": "system",
+ "name": {
+  "en": "System",
+  "sk": "Vyťaženie"
+ },
+ "note": {
+  "en": "Processor, memory, graphics and disk at a glance",
+  "sk": "Procesor, pamäť, grafika a disk na jeden pohľad"
+ },
+ "icon": "gauge",
+ "click": "tasks",
+ "sizes": {
+  "small": {
+   "column": [
+    {
+     "row": [
+      {
+       "column": [
+        {
+         "ring": "system.cpu",
+         "color": "blue",
+         "thick": 5.5,
+         "inside": {
+          "text": "{system.cpu|percent|or:–}",
+          "size": 13,
+          "weight": 700,
+          "align": "center"
+         },
+         "height": 43
+        },
+        {
+         "text": "CPU",
+         "size": 10,
+         "weight": 600,
+         "color": "secondary",
+         "align": "center"
+        }
+       ],
+       "grow": 1,
+       "align": "center",
+       "gap": 3
+      },
+      {
+       "column": [
+        {
+         "ring": "system.ram",
+         "color": "orange",
+         "thick": 5.5,
+         "inside": {
+          "text": "{system.ram|percent|or:–}",
+          "size": 13,
+          "weight": 700,
+          "align": "center"
+         },
+         "height": 43
+        },
+        {
+         "text": "RAM",
+         "size": 10,
+         "weight": 600,
+         "color": "secondary",
+         "align": "center"
+        }
+       ],
+       "grow": 1,
+       "align": "center",
+       "gap": 3
+      }
+     ]
+    },
+    {
+     "space": true
+    },
+    {
+     "row": [
+      {
+       "column": [
+        {
+         "ring": "system.gpu",
+         "color": "aqua",
+         "thick": 5.5,
+         "inside": {
+          "text": "{system.gpu|percent|or:–}",
+          "size": 13,
+          "weight": 700,
+          "align": "center"
+         },
+         "height": 43
+        },
+        {
+         "text": "GPU",
+         "size": 10,
+         "weight": 600,
+         "color": "secondary",
+         "align": "center"
+        }
+       ],
+       "grow": 1,
+       "align": "center",
+       "gap": 3
+      },
+      {
+       "column": [
+        {
+         "ring": "system.disk",
+         "color": "yellow",
+         "thick": 5.5,
+         "inside": {
+          "text": "{system.disk|percent|or:–}",
+          "size": 13,
+          "weight": 700,
+          "align": "center"
+         },
+         "height": 43
+        },
+        {
+         "text": "Disk",
+         "size": 10,
+         "weight": 600,
+         "color": "secondary",
+         "align": "center"
+        }
+       ],
+       "grow": 1,
+       "align": "center",
+       "gap": 3
+      }
+     ]
+    }
+   ]
+  },
+  "medium": {
+   "column": [
+    {
+     "row": [
+      {
+       "column": [
+        {
+         "ring": "system.cpu",
+         "color": "blue",
+         "thick": 6.5,
+         "inside": {
+          "text": "{system.cpu|percent|or:–}",
+          "size": 17,
+          "weight": 700,
+          "align": "center"
+         },
+         "height": 64
+        },
+        {
+         "text": "CPU",
+         "size": 12,
+         "weight": 600,
+         "color": "secondary",
+         "align": "center"
+        }
+       ],
+       "grow": 1,
+       "align": "center",
+       "gap": 7
+      },
+      {
+       "column": [
+        {
+         "ring": "system.ram",
+         "color": "orange",
+         "thick": 6.5,
+         "inside": {
+          "text": "{system.ram|percent|or:–}",
+          "size": 17,
+          "weight": 700,
+          "align": "center"
+         },
+         "height": 64
+        },
+        {
+         "text": "RAM",
+         "size": 12,
+         "weight": 600,
+         "color": "secondary",
+         "align": "center"
+        }
+       ],
+       "grow": 1,
+       "align": "center",
+       "gap": 7
+      },
+      {
+       "column": [
+        {
+         "ring": "system.gpu",
+         "color": "aqua",
+         "thick": 6.5,
+         "inside": {
+          "text": "{system.gpu|percent|or:–}",
+          "size": 17,
+          "weight": 700,
+          "align": "center"
+         },
+         "height": 64
+        },
+        {
+         "text": "GPU",
+         "size": 12,
+         "weight": 600,
+         "color": "secondary",
+         "align": "center"
+        }
+       ],
+       "grow": 1,
+       "align": "center",
+       "gap": 7
+      },
+      {
+       "column": [
+        {
+         "ring": "system.disk",
+         "color": "yellow",
+         "thick": 6.5,
+         "inside": {
+          "text": "{system.disk|percent|or:–}",
+          "size": 17,
+          "weight": 700,
+          "align": "center"
+         },
+         "height": 64
+        },
+        {
+         "text": "Disk",
+         "size": 12,
+         "weight": 600,
+         "color": "secondary",
+         "align": "center"
+        }
+       ],
+       "grow": 1,
+       "align": "center",
+       "gap": 7
+      }
+     ]
+    },
+    {
+     "space": true
+    },
+    {
+     "row": [
+      {
+       "icon": "arrow-down",
+       "size": 14,
+       "color": "blue"
+      },
+      {
+       "text": "{system.down|rate|or:–}",
+       "size": 12.5,
+       "weight": 600
+      },
+      {
+       "space": true
+      },
+      {
+       "icon": "arrow-up",
+       "size": 14,
+       "color": "orange"
+      },
+      {
+       "text": "{system.up|rate|or:–}",
+       "size": 12.5,
+       "weight": 600
+      }
+     ],
+     "gap": 6,
+     "height": 18
+    }
+   ]
+  },
+  "large": {
+   "column": [
+    {
+     "row": [
+      {
+       "column": [
+        {
+         "ring": "system.cpu",
+         "color": "blue",
+         "thick": 6.5,
+         "inside": {
+          "text": "{system.cpu|percent|or:–}",
+          "size": 17,
+          "weight": 700,
+          "align": "center"
+         },
+         "height": 64
+        },
+        {
+         "text": "CPU",
+         "size": 12,
+         "weight": 600,
+         "color": "secondary",
+         "align": "center"
+        }
+       ],
+       "grow": 1,
+       "align": "center",
+       "gap": 7
+      },
+      {
+       "column": [
+        {
+         "ring": "system.ram",
+         "color": "orange",
+         "thick": 6.5,
+         "inside": {
+          "text": "{system.ram|percent|or:–}",
+          "size": 17,
+          "weight": 700,
+          "align": "center"
+         },
+         "height": 64
+        },
+        {
+         "text": "RAM",
+         "size": 12,
+         "weight": 600,
+         "color": "secondary",
+         "align": "center"
+        }
+       ],
+       "grow": 1,
+       "align": "center",
+       "gap": 7
+      },
+      {
+       "column": [
+        {
+         "ring": "system.gpu",
+         "color": "aqua",
+         "thick": 6.5,
+         "inside": {
+          "text": "{system.gpu|percent|or:–}",
+          "size": 17,
+          "weight": 700,
+          "align": "center"
+         },
+         "height": 64
+        },
+        {
+         "text": "GPU",
+         "size": 12,
+         "weight": 600,
+         "color": "secondary",
+         "align": "center"
+        }
+       ],
+       "grow": 1,
+       "align": "center",
+       "gap": 7
+      },
+      {
+       "column": [
+        {
+         "ring": "system.disk",
+         "color": "yellow",
+         "thick": 6.5,
+         "inside": {
+          "text": "{system.disk|percent|or:–}",
+          "size": 17,
+          "weight": 700,
+          "align": "center"
+         },
+         "height": 64
+        },
+        {
+         "text": "Disk",
+         "size": 12,
+         "weight": 600,
+         "color": "secondary",
+         "align": "center"
+        }
+       ],
+       "grow": 1,
+       "align": "center",
+       "gap": 7
+      }
+     ]
+    },
+    {
+     "space": true,
+     "height": 12
+    },
+    {
+     "graph": [
+      {
+       "values": "system.history.cpu",
+       "color": "blue"
+      },
+      {
+       "values": "system.history.ram",
+       "color": "orange"
+      }
+     ],
+     "max": 1,
+     "scale": [
+      "100 %",
+      "50 %",
+      "0"
+     ],
+     "times": [
+      {
+       "at": 0,
+       "text": "2 min"
+      },
+      {
+       "at": 0.5,
+       "text": "1 min"
+      }
+     ],
+     "grow": 1
+    },
+    {
+     "space": true,
+     "height": 12
+    },
+    {
+     "fill": "shade-18",
+     "height": 1,
+     "space": true,
+     "edge": true
+    },
+    {
+     "space": true,
+     "height": 8
+    },
+    {
+     "row": [
+      {
+       "icon": "arrow-down",
+       "size": 14,
+       "color": "blue"
+      },
+      {
+       "text": "{system.down|rate|or:–}",
+       "size": 13,
+       "weight": 600
+      },
+      {
+       "space": true
+      },
+      {
+       "icon": "arrow-up",
+       "size": 14,
+       "color": "orange"
+      },
+      {
+       "text": "{system.up|rate|or:–}",
+       "size": 13,
+       "weight": 600
+      }
+     ],
+     "gap": 6,
+     "height": 22
+    }
+   ]
+  }
+ }
+}

@@ -1,0 +1,14 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Ultra Accessories",
+  "identifier": "com.ultralabs.accessories.shots",
+  "build": { "frontendDist": ["./ui", "../files/ui/style.css", "../files/ui/glass.js", "../files/ui/icons.js", "../settings/ui/font/InterVariable.woff2"] },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [],
+    "security": {
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src ipc: http://ipc.localhost"
+    }
+  },
+  "bundle": { "active": false, "icon": ["../settings/icons/icon.ico"] }
+}

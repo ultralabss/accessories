@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Ultra Accessories</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="nova.css">
+<link rel="stylesheet" href="stage.css">
+</head>
+<body>
+<div id="wall" aria-hidden="true"></div>
+<aside id="side" data-tauri-drag-region>
+  <i id="mark"></i>
+  <div id="lights">
+    <button id="redlight" type="button"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="m3.6 3.6 4.8 4.8M8.4 3.6 3.6 8.4"/></svg></button>
+    <button id="yellowlight" type="button"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 6h6"/></svg></button>
+    <i></i>
+  </div>
+  <div id="search">
+    <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.6"/><path d="M10.5 10.5 14 14"/></svg>
+    <input id="q" type="text" autocomplete="off" spellcheck="false">
+  </div>
+  <div id="sides"></div>
+  <div id="list">
+    <button id="account" type="button"></button>
+    <nav id="nav"></nav>
+  </div>
+</aside>
+<main>
+  <header data-tauri-drag-region>
+    <div id="history">
+      <button id="back" type="button"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3 5 8l5 5"/></svg></button>
+      <button id="forward" type="button"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg></button>
+    </div>
+    <h1 id="title" data-tauri-drag-region></h1>
+    <div id="winbuttons">
+      <button id="min" type="button"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5h10"/></svg></button>
+      <button id="close" type="button"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="m0 0 10 10M10 0 0 10"/></svg></button>
+    </div>
+  </header>
+  <div id="page" tabindex="-1"></div>
+</main>
+<div id="tip" role="tooltip"></div>
+<div id="toast" role="status"></div>
+<i id="rim" aria-hidden="true"></i>
+<script src="text.js"></script>
+<script src="setup-text.js"></script>
+<script src="backend.js"></script>
+<script src="logo.js"></script>
+<script src="kit.js"></script>
+<script src="nova.js"></script>
+<script src="blob.js"></script>
+<script src="setup-stage.js"></script>
+<script src="app.js"></script>
+<script src="account.js"></script>
+<script src="lock.js"></script>
+<script src="shots.js"></script>
+<script src="dictate.js"></script>
+<script src="behave.js"></script>
+<script src="optimize.js"></script>
+<script src="system.js"></script>
+<script src="live.js"></script>
+</body>
+</html>

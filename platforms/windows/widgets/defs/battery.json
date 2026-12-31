@@ -1,0 +1,713 @@
+{
+ "format": 1,
+ "id": "battery",
+ "name": {
+  "en": "Batteries",
+  "sk": "Batérie"
+ },
+ "note": {
+  "en": "Headphones, mouse, keyboard and this PC",
+  "sk": "Slúchadlá, myš, klávesnica a tento počítač"
+ },
+ "icon": "battery",
+ "click": "power",
+ "sizes": {
+  "small": {
+   "column": [
+    {
+     "row": [
+      {
+       "ring": "devices.list.0.level",
+       "color": "{devices.list.0.tone}",
+       "thick": 5.5,
+       "inside": {
+        "icon": "{devices.list.0.icon|or:info}",
+        "size": 20,
+        "when": "devices.list.0.icon",
+        "align": "center",
+        "valign": "center"
+       },
+       "grow": 1
+      },
+      {
+       "ring": "devices.list.1.level",
+       "color": "{devices.list.1.tone}",
+       "thick": 5.5,
+       "inside": {
+        "icon": "{devices.list.1.icon|or:info}",
+        "size": 20,
+        "when": "devices.list.1.icon",
+        "align": "center",
+        "valign": "center"
+       },
+       "grow": 1
+      }
+     ],
+     "gap": 12,
+     "grow": 1
+    },
+    {
+     "row": [
+      {
+       "ring": "devices.list.2.level",
+       "color": "{devices.list.2.tone}",
+       "thick": 5.5,
+       "inside": {
+        "icon": "{devices.list.2.icon|or:info}",
+        "size": 20,
+        "when": "devices.list.2.icon",
+        "align": "center",
+        "valign": "center"
+       },
+       "grow": 1
+      },
+      {
+       "ring": "devices.list.3.level",
+       "color": "{devices.list.3.tone}",
+       "thick": 5.5,
+       "inside": {
+        "icon": "{devices.list.3.icon|or:info}",
+        "size": 20,
+        "when": "devices.list.3.icon",
+        "align": "center",
+        "valign": "center"
+       },
+       "grow": 1
+      }
+     ],
+     "gap": 12,
+     "grow": 1
+    }
+   ],
+   "gap": 12
+  },
+  "medium": {
+   "row": [
+    {
+     "column": [
+      {
+       "ring": "devices.list.0.level",
+       "color": "{devices.list.0.tone}",
+       "thick": 6,
+       "inside": {
+        "icon": "{devices.list.0.icon|or:info}",
+        "size": 24,
+        "when": "devices.list.0.icon",
+        "align": "center",
+        "valign": "center"
+       },
+       "height": 64
+      },
+      {
+       "text": "{devices.list.0.level|percent|or:–}{devices.list.0.level|then: %}",
+       "size": 16,
+       "weight": 500,
+       "align": "center"
+      },
+      {
+       "text": "{devices.list.0.name}",
+       "size": 10.5,
+       "weight": 500,
+       "color": "secondary",
+       "align": "center"
+      }
+     ],
+     "grow": 1,
+     "gap": 5,
+     "align": "center"
+    },
+    {
+     "column": [
+      {
+       "ring": "devices.list.1.level",
+       "color": "{devices.list.1.tone}",
+       "thick": 6,
+       "inside": {
+        "icon": "{devices.list.1.icon|or:info}",
+        "size": 24,
+        "when": "devices.list.1.icon",
+        "align": "center",
+        "valign": "center"
+       },
+       "height": 64
+      },
+      {
+       "text": "{devices.list.1.level|percent|or:–}{devices.list.1.level|then: %}",
+       "size": 16,
+       "weight": 500,
+       "align": "center"
+      },
+      {
+       "text": "{devices.list.1.name}",
+       "size": 10.5,
+       "weight": 500,
+       "color": "secondary",
+       "align": "center"
+      }
+     ],
+     "grow": 1,
+     "gap": 5,
+     "align": "center"
+    },
+    {
+     "column": [
+      {
+       "ring": "devices.list.2.level",
+       "color": "{devices.list.2.tone}",
+       "thick": 6,
+       "inside": {
+        "icon": "{devices.list.2.icon|or:info}",
+        "size": 24,
+        "when": "devices.list.2.icon",
+        "align": "center",
+        "valign": "center"
+       },
+       "height": 64
+      },
+      {
+       "text": "{devices.list.2.level|percent|or:–}{devices.list.2.level|then: %}",
+       "size": 16,
+       "weight": 500,
+       "align": "center"
+      },
+      {
+       "text": "{devices.list.2.name}",
+       "size": 10.5,
+       "weight": 500,
+       "color": "secondary",
+       "align": "center"
+      }
+     ],
+     "grow": 1,
+     "gap": 5,
+     "align": "center"
+    },
+    {
+     "column": [
+      {
+       "ring": "devices.list.3.level",
+       "color": "{devices.list.3.tone}",
+       "thick": 6,
+       "inside": {
+        "icon": "{devices.list.3.icon|or:info}",
+        "size": 24,
+        "when": "devices.list.3.icon",
+        "align": "center",
+        "valign": "center"
+       },
+       "height": 64
+      },
+      {
+       "text": "{devices.list.3.level|percent|or:–}{devices.list.3.level|then: %}",
+       "size": 16,
+       "weight": 500,
+       "align": "center"
+      },
+      {
+       "text": "{devices.list.3.name}",
+       "size": 10.5,
+       "weight": 500,
+       "color": "secondary",
+       "align": "center"
+      }
+     ],
+     "grow": 1,
+     "gap": 5,
+     "align": "center"
+    }
+   ],
+   "gap": 8,
+   "valign": "center"
+  },
+  "large": {
+   "stack": [
+    {
+     "column": [
+      {
+       "column": [
+        {
+         "row": [
+          {
+           "icon": "{devices.list.0.icon|or:info}",
+           "size": 24,
+           "when": "devices.list.0.icon"
+          },
+          {
+           "text": "{devices.list.0.name}",
+           "size": 13,
+           "weight": 500,
+           "grow": 1
+          },
+          {
+           "text": "{devices.list.0.level|percent} %",
+           "size": 13,
+           "weight": 500,
+           "align": "right",
+           "width": 46
+          },
+          {
+           "stack": [
+            {
+             "icon": "battery",
+             "size": 28,
+             "color": "shade-70",
+             "align": "left"
+            },
+            {
+             "row": [
+              {
+               "space": true,
+               "height": 1,
+               "width": 4.7
+              },
+              {
+               "bar": "devices.list.0.level",
+               "color": "{devices.list.0.tone}",
+               "thick": 7.6,
+               "width": 14
+              }
+             ],
+             "valign": "center"
+            }
+           ],
+           "width": 26,
+           "height": 28
+          }
+         ],
+         "gap": 12,
+         "when": "devices.list.0.name",
+         "grow": 1
+        },
+        {
+         "space": true,
+         "when": "devices.list.0.name|not"
+        },
+        {
+         "row": [
+          {
+           "space": true,
+           "height": 1,
+           "width": 35
+          },
+          {
+           "fill": "shade-18",
+           "height": 1,
+           "space": true,
+           "grow": 1,
+           "edge": true
+          }
+         ],
+         "height": 1
+        }
+       ],
+       "grow": 1
+      },
+      {
+       "column": [
+        {
+         "row": [
+          {
+           "icon": "{devices.list.1.icon|or:info}",
+           "size": 24,
+           "when": "devices.list.1.icon"
+          },
+          {
+           "text": "{devices.list.1.name}",
+           "size": 13,
+           "weight": 500,
+           "grow": 1
+          },
+          {
+           "text": "{devices.list.1.level|percent} %",
+           "size": 13,
+           "weight": 500,
+           "align": "right",
+           "width": 46
+          },
+          {
+           "stack": [
+            {
+             "icon": "battery",
+             "size": 28,
+             "color": "shade-70",
+             "align": "left"
+            },
+            {
+             "row": [
+              {
+               "space": true,
+               "height": 1,
+               "width": 4.7
+              },
+              {
+               "bar": "devices.list.1.level",
+               "color": "{devices.list.1.tone}",
+               "thick": 7.6,
+               "width": 14
+              }
+             ],
+             "valign": "center"
+            }
+           ],
+           "width": 26,
+           "height": 28
+          }
+         ],
+         "gap": 12,
+         "when": "devices.list.1.name",
+         "grow": 1
+        },
+        {
+         "space": true,
+         "when": "devices.list.1.name|not"
+        },
+        {
+         "row": [
+          {
+           "space": true,
+           "height": 1,
+           "width": 35
+          },
+          {
+           "fill": "shade-18",
+           "height": 1,
+           "space": true,
+           "grow": 1,
+           "edge": true
+          }
+         ],
+         "height": 1
+        }
+       ],
+       "grow": 1
+      },
+      {
+       "column": [
+        {
+         "row": [
+          {
+           "icon": "{devices.list.2.icon|or:info}",
+           "size": 24,
+           "when": "devices.list.2.icon"
+          },
+          {
+           "text": "{devices.list.2.name}",
+           "size": 13,
+           "weight": 500,
+           "grow": 1
+          },
+          {
+           "text": "{devices.list.2.level|percent} %",
+           "size": 13,
+           "weight": 500,
+           "align": "right",
+           "width": 46
+          },
+          {
+           "stack": [
+            {
+             "icon": "battery",
+             "size": 28,
+             "color": "shade-70",
+             "align": "left"
+            },
+            {
+             "row": [
+              {
+               "space": true,
+               "height": 1,
+               "width": 4.7
+              },
+              {
+               "bar": "devices.list.2.level",
+               "color": "{devices.list.2.tone}",
+               "thick": 7.6,
+               "width": 14
+              }
+             ],
+             "valign": "center"
+            }
+           ],
+           "width": 26,
+           "height": 28
+          }
+         ],
+         "gap": 12,
+         "when": "devices.list.2.name",
+         "grow": 1
+        },
+        {
+         "space": true,
+         "when": "devices.list.2.name|not"
+        },
+        {
+         "row": [
+          {
+           "space": true,
+           "height": 1,
+           "width": 35
+          },
+          {
+           "fill": "shade-18",
+           "height": 1,
+           "space": true,
+           "grow": 1,
+           "edge": true
+          }
+         ],
+         "height": 1
+        }
+       ],
+       "grow": 1
+      },
+      {
+       "column": [
+        {
+         "row": [
+          {
+           "icon": "{devices.list.3.icon|or:info}",
+           "size": 24,
+           "when": "devices.list.3.icon"
+          },
+          {
+           "text": "{devices.list.3.name}",
+           "size": 13,
+           "weight": 500,
+           "grow": 1
+          },
+          {
+           "text": "{devices.list.3.level|percent} %",
+           "size": 13,
+           "weight": 500,
+           "align": "right",
+           "width": 46
+          },
+          {
+           "stack": [
+            {
+             "icon": "battery",
+             "size": 28,
+             "color": "shade-70",
+             "align": "left"
+            },
+            {
+             "row": [
+              {
+               "space": true,
+               "height": 1,
+               "width": 4.7
+              },
+              {
+               "bar": "devices.list.3.level",
+               "color": "{devices.list.3.tone}",
+               "thick": 7.6,
+               "width": 14
+              }
+             ],
+             "valign": "center"
+            }
+           ],
+           "width": 26,
+           "height": 28
+          }
+         ],
+         "gap": 12,
+         "when": "devices.list.3.name",
+         "grow": 1
+        },
+        {
+         "space": true,
+         "when": "devices.list.3.name|not"
+        },
+        {
+         "row": [
+          {
+           "space": true,
+           "height": 1,
+           "width": 35
+          },
+          {
+           "fill": "shade-18",
+           "height": 1,
+           "space": true,
+           "grow": 1,
+           "edge": true
+          }
+         ],
+         "height": 1
+        }
+       ],
+       "grow": 1
+      },
+      {
+       "column": [
+        {
+         "row": [
+          {
+           "icon": "{devices.list.4.icon|or:info}",
+           "size": 24,
+           "when": "devices.list.4.icon"
+          },
+          {
+           "text": "{devices.list.4.name}",
+           "size": 13,
+           "weight": 500,
+           "grow": 1
+          },
+          {
+           "text": "{devices.list.4.level|percent} %",
+           "size": 13,
+           "weight": 500,
+           "align": "right",
+           "width": 46
+          },
+          {
+           "stack": [
+            {
+             "icon": "battery",
+             "size": 28,
+             "color": "shade-70",
+             "align": "left"
+            },
+            {
+             "row": [
+              {
+               "space": true,
+               "height": 1,
+               "width": 4.7
+              },
+              {
+               "bar": "devices.list.4.level",
+               "color": "{devices.list.4.tone}",
+               "thick": 7.6,
+               "width": 14
+              }
+             ],
+             "valign": "center"
+            }
+           ],
+           "width": 26,
+           "height": 28
+          }
+         ],
+         "gap": 12,
+         "when": "devices.list.4.name",
+         "grow": 1
+        },
+        {
+         "space": true,
+         "when": "devices.list.4.name|not"
+        },
+        {
+         "row": [
+          {
+           "space": true,
+           "height": 1,
+           "width": 35
+          },
+          {
+           "fill": "shade-18",
+           "height": 1,
+           "space": true,
+           "grow": 1,
+           "edge": true
+          }
+         ],
+         "height": 1
+        }
+       ],
+       "grow": 1
+      },
+      {
+       "column": [
+        {
+         "row": [
+          {
+           "icon": "{devices.list.5.icon|or:info}",
+           "size": 24,
+           "when": "devices.list.5.icon"
+          },
+          {
+           "text": "{devices.list.5.name}",
+           "size": 13,
+           "weight": 500,
+           "grow": 1
+          },
+          {
+           "text": "{devices.list.5.level|percent} %",
+           "size": 13,
+           "weight": 500,
+           "align": "right",
+           "width": 46
+          },
+          {
+           "stack": [
+            {
+             "icon": "battery",
+             "size": 28,
+             "color": "shade-70",
+             "align": "left"
+            },
+            {
+             "row": [
+              {
+               "space": true,
+               "height": 1,
+               "width": 4.7
+              },
+              {
+               "bar": "devices.list.5.level",
+               "color": "{devices.list.5.tone}",
+               "thick": 7.6,
+               "width": 14
+              }
+             ],
+             "valign": "center"
+            }
+           ],
+           "width": 26,
+           "height": 28
+          }
+         ],
+         "gap": 12,
+         "when": "devices.list.5.name",
+         "grow": 1
+        },
+        {
+         "space": true,
+         "when": "devices.list.5.name|not"
+        },
+        {
+         "space": true,
+         "when": "devices.none"
+        }
+       ],
+       "grow": 1
+      }
+     ],
+     "pad": [
+      0,
+      0
+     ],
+     "when": "devices.note|not"
+    },
+    {
+     "column": [
+      {
+       "space": true
+      },
+      {
+       "text": "{devices.note}",
+       "size": 12.5,
+       "weight": 500,
+       "color": "secondary",
+       "lines": 3,
+       "when": "devices.note"
+      }
+     ],
+     "when": "devices.note"
+    }
+   ]
+  }
+ }
+}

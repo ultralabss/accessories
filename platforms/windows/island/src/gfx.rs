@@ -42,6 +42,41 @@ pub struct Consts {
     pub over: f32,
     /// 0 visible .. 1 gone
     pub fade: f32,
+    /// A colour poured into the first shape, and how much of it.
+    pub pour: [f32; 4],
+    /// Another small shape, on the other side of the first.
+    pub c3: [f32; 2],
+    pub h3: [f32; 2],
+    pub r3: f32,
+    pub blend3: f32,
+    /// 1 when only a strip of it is in sight, which needs hardly any shadow.
+    pub low: f32,
+    pub rest: f32,
+}
+
+/// Controls of glass, noted by `Gfx::piece` while the contents are drawn; the third buffer.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Pieces {
+    at: [[f32; 4]; 32],
+    look: [[f32; 4]; 32],
+    tone: [[f32; 4]; 32],
+    count: f32,
+    rest: [f32; 3],
+}
+/// Pieces of glass drawn by `frame_tiles`; the layout of the shader's second buffer.
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Default)]
+pub struct Tiles {
+    /// Centre and half size in px.
+    pub at: [[f32; 4]; 32],
+    /// Corner radius in px, share of the accent colour, visibility, brightness.
+    pub look: [[f32; 4]; 32],
+    pub accent: [f32; 3],
+    pub count: f32,
+    /// 0 loose pieces over a blur .. 1 one box of glass.
+    pub boxed: f32,
+    pub rest: [f32; 3],
 }
 
 struct Tex {
@@ -54,7 +89,8 @@ struct Tex {
 
 pub enum Target {
     Window(HWND),
-    #[cfg(feature = "shots")]
+    /// A picture in memory: the widgets, and pictures for review.
+    #[allow(dead_code)]
     Offscreen,
 }
 
@@ -67,6 +103,11 @@ pub struct Gfx {
     vs: ID3D11VertexShader,
     ps: ID3D11PixelShader,
     ps_blur: ID3D11PixelShader,
+    /// Only made where it is used.
+    tiles: std::cell::OnceCell<(ID3D11PixelShader, ID3D11Buffer)>,
+    /// Shader of a window with controls of glass, and their buffer.
+    rich: std::cell::OnceCell<(ID3D11PixelShader, ID3D11Buffer)>,
+    pieces: RefCell<Vec<[[f32; 4]; 3]>>,
     cb: ID3D11Buffer,
     smp: ID3D11SamplerState,
     bg: Tex,
@@ -79,7 +120,11 @@ pub struct Gfx {
     brush: ID2D1SolidColorBrush,
     dwrite: IDWriteFactory,
     family: HSTRING,
+    /// Fonts of our own; otherwise those of Windows.
+    fonts: Option<IDWriteFontCollection>,
     formats: RefCell<HashMap<(u32, i32, i32), IDWriteTextFormat>>,
+    /// How light the glass of this frame is.
+    light: std::cell::Cell<f32>,
     pub w: u32,
     pub h: u32,
     pub has_bg: bool,
@@ -104,13 +149,26 @@ fn bytes(b: &ID3DBlob) -> &[u8] {
 
 pub fn create_device(adapter: Option<&IDXGIAdapter>) -> Result<(ID3D11Device, ID3D11DeviceContext)> {
     let mut last = Error::from(E_FAIL);
-    let kinds: &[D3D_DRIVER_TYPE] = if adapter.is_some() { &[D3D_DRIVER_TYPE_UNKNOWN] } else { &[D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP] };
-    for kind in kinds {
+    // Graphics drivers start a crowd of helper threads for every device, meant for games. A few
+    // triangles do not need them. Drawing by the processor (WARP) does, or it would hold us up.
+    let few = D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS;
+    let any = D3D11_CREATE_DEVICE_FLAG(0);
+    let kinds: &[_] = if adapter.is_some() {
+        &[(D3D_DRIVER_TYPE_UNKNOWN, few), (D3D_DRIVER_TYPE_UNKNOWN, any)]
+    } else {
+        &[(D3D_DRIVER_TYPE_HARDWARE, few), (D3D_DRIVER_TYPE_HARDWARE, any), (D3D_DRIVER_TYPE_WARP, any)]
+    };
+    for (kind, threads) in kinds {
         let (mut d, mut c) = (None, None);
         match unsafe {
-            D3D11CreateDevice(adapter, *kind, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT, Some(&[D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0]), D3D11_SDK_VERSION, Some(&mut d), None, Some(&mut c))
+            D3D11CreateDevice(adapter, *kind, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT | *threads, Some(&[D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0]), D3D11_SDK_VERSION, Some(&mut d), None, Some(&mut c))
         } {
-            Ok(()) => return Ok((d.unwrap(), c.unwrap())),
+            Ok(()) => {
+                if *kind == D3D_DRIVER_TYPE_WARP {
+                    crate::log(&format!("no graphics card to draw with ({last}), the processor does it"));
+                }
+                return Ok((d.unwrap(), c.unwrap()));
+            }
             Err(e) => last = e,
         }
     }
@@ -137,6 +195,19 @@ fn texture(dev: &ID3D11Device, w: u32, h: u32) -> Result<Tex> {
         dev.CreateRenderTargetView(&tex, None, Some(&mut r))?;
         Ok(Tex { tex, srv: s.unwrap(), rtv: r.unwrap(), w, h })
     }
+}
+
+/// Lets Direct2D draw into a texture.
+fn draws_to(d2d: &ID2D1DeviceContext, t: &Tex) -> Result<ID2D1Bitmap1> {
+    let surf: IDXGISurface = t.tex.cast()?;
+    let look = D2D1_BITMAP_PROPERTIES1 {
+        pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+        dpiX: 96.0,
+        dpiY: 96.0,
+        bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+        ..Default::default()
+    };
+    unsafe { d2d.CreateBitmapFromDxgiSurface(&surf, Some(&look)) }
 }
 
 impl Gfx {
@@ -186,7 +257,6 @@ impl Gfx {
                         }
                     }
                 }
-                #[cfg(feature = "shots")]
                 Target::Offscreen => {
                     swap = None;
                     offscreen = Some(texture(&dev, w, h)?);
@@ -220,17 +290,7 @@ impl Gfx {
             let content = texture(&dev, w, h)?;
             let d2d_factory: ID2D1Factory1 = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
             let d2d = d2d_factory.CreateDevice(&dxgi)?.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
-            let surf: IDXGISurface = content.tex.cast()?;
-            let target = d2d.CreateBitmapFromDxgiSurface(
-                &surf,
-                Some(&D2D1_BITMAP_PROPERTIES1 {
-                    pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
-                    dpiX: 96.0,
-                    dpiY: 96.0,
-                    bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
-                    ..Default::default()
-                }),
-            )?;
+            let target = draws_to(&d2d, &content)?;
             d2d.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
             let brush = d2d.CreateSolidColorBrush(&D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }, None)?;
 
@@ -256,6 +316,9 @@ impl Gfx {
                 vs: vs.unwrap(),
                 ps: ps.unwrap(),
                 ps_blur: ps_blur.unwrap(),
+                tiles: Default::default(),
+                rich: Default::default(),
+                pieces: Default::default(),
                 cb: cb.unwrap(),
                 smp: smp.unwrap(),
                 dev,
@@ -269,12 +332,75 @@ impl Gfx {
                 brush,
                 dwrite,
                 family,
+
+                fonts: None,
                 formats: Default::default(),
+                light: Default::default(),
                 w,
                 h,
                 has_bg: false,
             })
         }
+    }
+
+    /// Writes with a font that comes with the app instead of one of Windows: a TTF, or a WOFF2 that Windows unpacks.
+    /// On trouble the font stays as it was.
+    #[allow(dead_code)]
+    pub fn use_font(&mut self, data: &[u8]) -> Result<()> {
+        unsafe {
+            let f: IDWriteFactory5 = self.dwrite.cast()?;
+            let mut raw = vec![];
+            if data.starts_with(b"wOF2") {
+                let s = f.UnpackFontFile(DWRITE_CONTAINER_TYPE_WOFF2, data.as_ptr() as _, data.len() as u32)?;
+                let size = s.GetFileSize()?;
+                let (mut p, mut held) = (std::ptr::null_mut(), std::ptr::null_mut());
+                s.ReadFileFragment(&mut p, 0, size, &mut held)?;
+                raw = std::slice::from_raw_parts(p as *const u8, size as usize).to_vec();
+                s.ReleaseFileFragment(held);
+            }
+            let data = if raw.is_empty() { data } else { &raw };
+            let loader = f.CreateInMemoryFontFileLoader()?;
+            f.RegisterFontFileLoader(&loader)?;
+            // Without an owner Windows makes a copy of the data.
+            let file = loader.CreateInMemoryFontFileReference(&f, data.as_ptr() as _, data.len() as u32, None)?;
+            let b = f.CreateFontSetBuilder()?;
+            b.AddFontFile(&file)?;
+            let all: IDWriteFontCollection = f.CreateFontCollectionFromFontSet(&b.CreateFontSet()?)?.cast()?;
+            let names = all.GetFontFamily(0)?.GetFamilyNames()?;
+            let mut n = vec![0u16; names.GetStringLength(0)? as usize + 1];
+            names.GetString(0, &mut n)?;
+            n.pop();
+            (self.family, self.fonts) = (HSTRING::from_wide(&n), Some(all));
+            self.formats.borrow_mut().clear();
+        }
+        Ok(())
+    }
+
+    /// A new size for a window that is being dragged larger, without making everything again.
+    #[allow(dead_code)] // only windows with a frame of their own
+    pub fn resize(&mut self, w: u32, h: u32) -> Result<()> {
+        if (w, h) == (self.w, self.h) {
+            return Ok(());
+        }
+        unsafe {
+            self.d2d.SetTarget(None);
+            self.ctx.ClearState();
+            self.ctx.Flush();
+            if let Some(s) = &self.swap {
+                s.ResizeBuffers(0, w, h, DXGI_FORMAT_UNKNOWN, DXGI_SWAP_CHAIN_FLAG(0))?;
+            }
+        }
+        #[cfg(feature = "shots")]
+        if self.offscreen.is_some() {
+            self.offscreen = Some(texture(&self.dev, w, h)?);
+        }
+        self.bg = texture(&self.dev, w, h)?;
+        self.half_a = texture(&self.dev, w.div_ceil(2), h.div_ceil(2))?;
+        self.half_b = texture(&self.dev, w.div_ceil(2), h.div_ceil(2))?;
+        self.content = texture(&self.dev, w, h)?;
+        self.target = draws_to(&self.d2d, &self.content)?;
+        (self.w, self.h, self.has_bg) = (w, h, false);
+        Ok(())
     }
 
     /// Whether Windows can move the finished picture itself, see `slide.rs`.
@@ -370,36 +496,138 @@ impl Gfx {
 
     /// Draws the content layer, composes the island and presents it.
     /// `sync` waits for the display; only one window per loop turn should.
-    pub fn frame(&self, mut c: Consts, sync: bool, draw: impl FnOnce(&Gfx)) -> Result<()> {
+    pub fn frame(&self, c: Consts, sync: bool, draw: impl FnOnce(&Gfx)) -> Result<()> {
+        self.compose(&self.ps, c, sync, draw)
+    }
+
+    /// The same with many small pieces of glass.
+    #[allow(dead_code)] // the island has none
+    pub fn frame_tiles(&self, c: Consts, t: &Tiles, sync: bool, draw: impl FnOnce(&Gfx)) -> Result<()> {
+        self.prepare_tiles()?;
+        let (ps, cb) = self.tiles.get().unwrap();
+        unsafe {
+            self.ctx.UpdateSubresource(cb, 0, None, t as *const _ as _, 0, 0);
+            self.ctx.PSSetConstantBuffers(1, Some(&[Some(cb.clone())]));
+        }
+        self.compose(ps, c, sync, draw)
+    }
+    /// Takes a moment, so it is better done before the first picture is needed.
+    #[allow(dead_code)]
+    pub fn prepare_tiles(&self) -> Result<()> {
+        if self.tiles.get().is_some() {
+            return Ok(());
+        }
+        static CODE: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+        let _ = self.tiles.set(self.extra(&CODE, s!("tiles"), size_of::<Tiles>())?);
+        self.rich()?;
+        Ok(())
+    }
+    fn rich(&self) -> Result<&(ID3D11PixelShader, ID3D11Buffer)> {
+        if self.rich.get().is_none() {
+            static CODE: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+            let _ = self.rich.set(self.extra(&CODE, s!("rich"), size_of::<Pieces>())?);
+        }
+        Ok(self.rich.get().unwrap())
+    }
+    /// A shader, compiled once for all windows, and a buffer for it.
+    fn extra(&self, code: &std::sync::OnceLock<Vec<u8>>, entry: PCSTR, size: usize) -> Result<(ID3D11PixelShader, ID3D11Buffer)> {
+        if code.get().is_none() {
+            let _ = code.set(bytes(&compile(entry, s!("ps_4_0"))?).to_vec());
+        }
+        let (mut ps, mut cb) = (None, None);
+        unsafe {
+            self.dev.CreatePixelShader(code.get().unwrap(), None, Some(&mut ps))?;
+            self.dev.CreateBuffer(&D3D11_BUFFER_DESC { ByteWidth: size as u32, Usage: D3D11_USAGE_DEFAULT, BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32, ..Default::default() }, None, Some(&mut cb))?;
+        }
+        Ok((ps.unwrap(), cb.unwrap()))
+    }
+
+    /// A control of glass, noted while the contents of a frame are drawn, in the same dips as
+    /// they are. It lies under everything written, whatever the order. `fill` is how much of
+    /// `rgb` is poured into the glass, `glow` how much it is lit up. 32 at most.
+    #[allow(dead_code)]
+    pub fn piece(&self, r: [f32; 4], rad: f32, rgb: [f32; 3], fill: f32, glow: f32, a: f32) {
+        self.note(r, rad, rgb, fill, glow.max(0.0), a);
+    }
+    /// A bubble of clear glass over the contents, which it magnifies.
+    #[allow(dead_code)]
+    pub fn bubble(&self, r: [f32; 4], rad: f32, a: f32) {
+        self.note(r, rad, [0.0; 3], 0.0, -1.0, a);
+    }
+    fn note(&self, [x, y, w, h]: [f32; 4], rad: f32, [r, g, b]: [f32; 3], fill: f32, glow: f32, a: f32) {
+        let mut list = self.pieces.borrow_mut();
+        if a <= 0.004 || list.len() >= 32 {
+            return;
+        }
+        let mut m = Matrix3x2::default();
+        unsafe { self.d2d.GetTransform(&mut m) };
+        let (k, w, h) = (m.M11, w / 2.0, h / 2.0);
+        list.push([[(x + w) * k + m.M31, (y + h) * k + m.M32, w * k, h * k], [rad.min(w).min(h) * k, fill.clamp(0.0, 1.0), a.min(1.0), glow], [r, g, b, 0.0]]);
+    }
+
+    fn compose(&self, ps: &ID3D11PixelShader, mut c: Consts, sync: bool, draw: impl FnOnce(&Gfx)) -> Result<()> {
+        self.light.set(c.light * c.glass);
         unsafe {
             self.ctx.PSSetShaderResources(0, Some(&[None, None, None]));
             self.d2d.SetTarget(&self.target);
             self.d2d.BeginDraw();
             self.d2d.Clear(Some(&D2D1_COLOR_F::default()));
             self.d2d.SetTransform(&Matrix3x2 { M11: c.s, M12: 0.0, M21: 0.0, M22: c.s, M31: 0.0, M32: 0.0 });
+            self.pieces.borrow_mut().clear();
             draw(self);
             let r = self.d2d.EndDraw(None, None);
             self.d2d.SetTarget(None);
             r?;
+            let list = self.pieces.borrow();
+            let tiled = self.tiles.get().is_some_and(|t| t.0 == *ps);
+            let ps = if list.is_empty() && !tiled {
+                ps
+            } else {
+                let (rich, cb) = self.rich()?;
+                let mut p = Pieces { at: [[0.0; 4]; 32], look: [[0.0; 4]; 32], tone: [[0.0; 4]; 32], count: list.len() as f32, rest: [0.0; 3] };
+                for (n, x) in list.iter().enumerate() {
+                    (p.at[n], p.look[n], p.tone[n]) = (x[0], x[1], x[2]);
+                }
+                self.ctx.UpdateSubresource(cb, 0, None, &p as *const _ as _, 0, 0);
+                self.ctx.PSSetConstantBuffers(2, Some(&[Some(cb.clone())]));
+                if tiled { ps } else { rich }
+            };
             c.res = [self.w as f32, self.h as f32];
             c.hasbg = self.has_bg as u32 as f32;
             let srvs = [Some(self.bg.srv.clone()), Some(self.half_b.srv.clone()), Some(self.content.srv.clone())];
             if let Some(o) = &self.offscreen {
-                self.pass(&o.rtv, self.w, self.h, &self.ps, &srvs, &c);
+                self.pass(&o.rtv, self.w, self.h, ps, &srvs, &c);
             } else if let Some(sc) = &self.swap {
                 let back: ID3D11Texture2D = sc.GetBuffer(0)?;
                 let mut rtv = None;
                 self.dev.CreateRenderTargetView(&back, None, Some(&mut rtv))?;
-                self.pass(&rtv.unwrap(), self.w, self.h, &self.ps, &srvs, &c);
+                self.pass(&rtv.unwrap(), self.w, self.h, ps, &srvs, &c);
                 sc.Present(sync as u32, DXGI_PRESENT(0)).ok()?;
             }
             Ok(())
         }
     }
 
-    #[cfg(feature = "shots")]
+    #[allow(dead_code)]
     pub fn read_back(&self) -> Result<Vec<u8>> {
         read_texture(&self.dev, &self.ctx, &self.offscreen.as_ref().unwrap().tex, self.w, self.h)
+    }
+    /// Only what `draw` draws, without any glass, as premultiplied BGRA pixels of the whole window.
+    #[allow(dead_code)]
+    pub fn layer(&self, s: f32, draw: impl FnOnce(&Gfx)) -> Result<Vec<u8>> {
+        unsafe {
+            self.ctx.PSSetShaderResources(0, Some(&[None, None, None]));
+            self.d2d.SetTarget(&self.target);
+            self.d2d.BeginDraw();
+            self.d2d.Clear(Some(&D2D1_COLOR_F::default()));
+            self.d2d.SetTransform(&Matrix3x2 { M11: s, M12: 0.0, M21: 0.0, M22: s, M31: 0.0, M32: 0.0 });
+            self.pieces.borrow_mut().clear();
+            draw(self);
+            let r = self.d2d.EndDraw(None, None);
+            self.d2d.SetTarget(None);
+            r?;
+        }
+        read_texture(&self.dev, &self.ctx, &self.content.tex, self.w, self.h)
     }
 
     // --- drawing helpers, all in dips
@@ -415,16 +643,31 @@ impl Gfx {
         &self.brush
     }
 
+    /// On light glass what is dark counts for more, so that also the fainter lines are nearly
+    /// black. Nothing changes for white, on dark glass and for what is not there at all.
+    pub fn firm(&self, rgb: [f32; 3], a: f32) -> f32 {
+        if !dark(rgb) {
+            return a;
+        }
+        let a = a.clamp(0.0, 1.0);
+        a + (1.0 - (1.0 - a).powi(3) - a) * self.light.get().clamp(0.0, 1.0)
+    }
+
     /// align: -1 left, 0 centre, 1 right. Vertically centred, one line, trimmed with an ellipsis.
     pub fn text(&self, s: &str, r: [f32; 4], size: f32, weight: i32, align: i32, rgb: [f32; 3], a: f32) {
         if a <= 0.004 || s.is_empty() {
             return;
         }
+        let a = self.firm(rgb, a);
+        // Dark letters look thinner than white ones. Not where they would then be cut off.
+        let bold = self.light.get() > 0.5 && dark(rgb) && weight < 700;
+        let sure = s.chars().count() as f32 * size * 0.8 < r[2];
+        let weight = if bold && (sure || self.text_width(s, size, weight + 100) <= r[2] || self.text_width(s, size, weight) > r[2]) { weight + 100 } else { weight };
         let key = ((size * 10.0) as u32, weight, align);
         let mut formats = self.formats.borrow_mut();
         if !formats.contains_key(&key) {
             let make = || unsafe {
-                let f = self.dwrite.CreateTextFormat(&self.family, None, DWRITE_FONT_WEIGHT(weight), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!("en-us"))?;
+                let f = self.dwrite.CreateTextFormat(&self.family, self.fonts.as_ref(), DWRITE_FONT_WEIGHT(weight), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!("en-us"))?;
                 f.SetTextAlignment(match align {
                     -1 => DWRITE_TEXT_ALIGNMENT_LEADING,
                     0 => DWRITE_TEXT_ALIGNMENT_CENTER,
@@ -452,7 +695,7 @@ impl Gfx {
     pub fn text_width(&self, s: &str, size: f32, weight: i32) -> f32 {
         let u: Vec<u16> = s.encode_utf16().collect();
         let measure = || unsafe {
-            let f = self.dwrite.CreateTextFormat(&self.family, None, DWRITE_FONT_WEIGHT(weight), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!("en-us"))?;
+            let f = self.dwrite.CreateTextFormat(&self.family, self.fonts.as_ref(), DWRITE_FONT_WEIGHT(weight), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!("en-us"))?;
             let l = self.dwrite.CreateTextLayout(&u, &f, 4000.0, 100.0)?;
             let mut m = DWRITE_TEXT_METRICS::default();
             l.GetMetrics(&mut m)?;
@@ -613,7 +856,7 @@ pub fn read_staging(ctx: &ID3D11DeviceContext, st: &ID3D11Texture2D, w: u32, h: 
     }
 }
 
-#[cfg(feature = "shots")]
+#[allow(dead_code)]
 fn read_texture(dev: &ID3D11Device, ctx: &ID3D11DeviceContext, t: &ID3D11Texture2D, w: u32, h: u32) -> Result<Vec<u8>> {
     let st = staging(dev, w, h)?;
     unsafe { ctx.CopyResource(&st, t) };
@@ -622,6 +865,9 @@ fn read_texture(dev: &ID3D11Device, ctx: &ID3D11DeviceContext, t: &ID3D11Texture
     Ok(v)
 }
 
+fn dark(rgb: [f32; 3]) -> bool {
+    rgb.iter().all(|c| *c < 0.35)
+}
 fn rect(r: [f32; 4]) -> D2D_RECT_F {
     D2D_RECT_F { left: r[0], top: r[1], right: r[0] + r[2], bottom: r[1] + r[3] }
 }

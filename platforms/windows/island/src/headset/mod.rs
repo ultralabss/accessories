@@ -120,6 +120,12 @@ fn read(listener: &mut Option<airpods::Listener>, link: &mut Option<Link>) -> Re
     let mut devices = bluetooth(listener);
     // Headphones first; the order is stable otherwise.
     devices.sort_by_key(|d| (d.kind != Kind::Audio) as u8);
+    if let Some(level) = r.level {
+        // One headset can be connected both ways at once; the receiver knows more about it.
+        if let Some(i) = devices.iter().position(|d| d.kind == Kind::Audio && same(&d.name, d.level, &r.name, level)) {
+            devices.remove(i);
+        }
+    }
     match (r.level, devices.first().filter(|d| d.kind == Kind::Audio)) {
         (Some(level), _) => devices.insert(0, Device { name: r.name.clone(), level, kind: Kind::Audio }),
         (None, Some(d)) => r = Reading { level: Some(d.level), state: "ok", name: d.name.clone(), note: "Bluetooth headset".into(), ..Default::default() },
@@ -127,6 +133,18 @@ fn read(listener: &mut Option<airpods::Listener>, link: &mut Option<Link>) -> Re
     }
     r.devices = devices;
     r
+}
+
+/// Whether two connections lead to one headset: the same model with about the same battery.
+/// Two headsets of one model stay apart as long as their batteries differ.
+fn same(a: &str, x: Level, b: &str, y: Level) -> bool {
+    let plain = |s: &str| {
+        let s = s.to_lowercase().replace("2.4ghz", " ").replace("2.4 ghz", " ").replace("2.4", " ");
+        let words = s.split(|c: char| !c.is_alphanumeric()).filter(|w| !matches!(*w, "" | "razer" | "steelseries" | "logitech" | "hyperx" | "corsair" | "bt" | "bluetooth" | "ble" | "le" | "wireless" | "headset" | "headphones" | "stereo" | "dongle" | "usb"));
+        words.collect::<Vec<_>>().join(" ")
+    };
+    // Bluetooth often tells the level only in steps of ten.
+    !plain(a).is_empty() && plain(a) == plain(b) && x.0.abs_diff(y.0) <= 20
 }
 
 /// A receiver that knows by itself whether its headset is there: its path and the last answer.
@@ -205,6 +223,15 @@ fn publish(r: &Reading) {
     }
 }
 
+/// For the widgets, which show the batteries of everything that is connected.
+fn tell(all: &[Device]) {
+    let line = |d: &Device| format!("{}\t{}\t{}\t{}\n", format!("{:?}", d.kind).to_lowercase(), d.level.0, d.level.1 as u8, d.name.replace(['\t', '\n', '\r'], " "));
+    let (path, tmp) = (crate::data_dir().join("devices.txt"), crate::data_dir().join("devices.txt.new"));
+    if let Err(e) = std::fs::write(&tmp, all.iter().map(line).collect::<String>()).and_then(|_| std::fs::rename(&tmp, path)) {
+        crate::log(&format!("devices.txt: {e}"));
+    }
+}
+
 /// Posts `msg` whenever the value changes; wparam is read by `unpack`.
 pub fn start(hwnd: HWND, msg: u32) {
     let hwnd = hwnd.0 as isize;
@@ -212,6 +239,8 @@ pub fn start(hwnd: HWND, msg: u32) {
         // For the Bluetooth listener.
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
         let mut last = Reading::default();
+        // What an earlier run left there is out of date.
+        tell(&[]);
         let (mut listener, mut link) = (None, None);
         loop {
             let new = if ENABLED.load(Ordering::Relaxed) { read(&mut listener, &mut link) } else { Reading { state: "disabled", note: "off".into(), ..Default::default() } };
@@ -219,6 +248,7 @@ pub fn start(hwnd: HWND, msg: u32) {
                 crate::log(&format!("headset: {}", new.note));
             }
             if new.level != last.level || new.devices != last.devices {
+                tell(&new.devices);
                 *DEVICES.lock().unwrap() = new.devices.clone();
                 let w = new.level.map_or(0, |(p, c)| 0x10000 | (c as usize) << 8 | p as usize);
                 let _ = unsafe { PostMessageW(Some(HWND(hwnd as _)), msg, WPARAM(w), LPARAM(0)) };
@@ -338,6 +368,16 @@ fn text(id: &str, key: &DEVPROPKEY) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_headset_connected_twice() {
+        let at = |l| (l, false);
+        assert!(same("Razer Barracuda X Chroma (BT)", at(95), "Barracuda X Chroma", at(95)));
+        assert!(same("Barracuda X Chroma", at(90), "Razer Barracuda X Chroma 2.4GHz", (97, true)));
+        assert!(!same("Barracuda X Chroma", at(40), "Barracuda X Chroma", at(95)), "two of them");
+        assert!(!same("Arctis Nova 7", at(50), "Arctis Nova 5", at(50)));
+        assert!(!same("Bluetooth", at(50), "USB headset", at(50)));
+    }
 
     #[test]
     fn paths() {
