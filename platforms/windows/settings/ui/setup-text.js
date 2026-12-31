@@ -30,6 +30,8 @@ Object.assign(TEXT, {
   s_windowsText: ["Vzhľad okien ostatných appiek.", "How the windows of other apps look."],
   s_more: ["Čo ešte dostaneš", "What else you get"],
   s_moreText: ["Zapni, čo sa ti hodí. Zvyšok na teba počká v nastaveniach.", "Turn on what suits you. The rest waits for you in settings."],
+  s_made: ["Made by", "Made by"],
+  s_madeSite: ["Otvoriť stránku Ultra Labs", "Open the website of Ultra Labs"],
   s_updates: ["Aktualizácie", "Updates"],
   s_updatesText: ["Appka je zadarmo a funguje aj bez účtu.", "The app is free and works without an account."],
   s_done: ["Všetko je pripravené", "Everything is ready"],

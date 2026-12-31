@@ -55,8 +55,11 @@ async function setIsland(on) {
   if (!state.setup) setTimeout(reload, 900);
 }
 
+const madeBy = () => el("button", { class: "made", "data-id": "made", title: tr("s_madeSite"), onclick: () => backend.call("system_open", { link: "https://ultra-labs.eu" }).catch(e => toast(String(e))) },
+  gem(), el("span", {}, tr("s_made"), " ", el("b", {}, "Ultra Labs")), svg(10, '<path d="M3 7 7 3M3.6 3H7v3.4"/>'));
+
 const STEPS = [
-  { id: "welcome", body: () => [card(either("lang", "lang", [["auto", tr("auto")], ["sk", "Slovenčina"], ["en", "English"]]))] },
+  { id: "welcome", body: () => [card(either("lang", "lang", [["auto", tr("auto")], ["sk", "Slovenčina"], ["en", "English"]])), madeBy()] },
   { id: "style", body: () => [card(big("looks", null, Object.keys(LOOKS).map(l => [l, el("span", { class: "pic whole " + l }, el("i"), el("b", {}, ...DOCK.map(c => el("u", { style: `background:${c}` })))), tr("look_" + l)]), look(), l => change("set", { values: Object.entries(LOOKS[l]) })))] },
   { id: "look", body: () => [
     card(big("s_material", "style", ["glass", "solid"].map(k => [k, span("pic", islandPicture(k)), tr(k)])), big("s_theme", "settings_theme", ["light", "dark", "auto"].map(t => [t, desktop(t), tr(t)]))),
