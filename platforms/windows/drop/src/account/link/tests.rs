@@ -25,6 +25,8 @@ struct State {
     foreign: bool,
     lie: bool,
     down: bool,
+    /// Only the server of the devices.
+    lost: bool,
 }
 type Shared = Arc<Mutex<State>>;
 
@@ -88,6 +90,9 @@ fn answer(base: &str, s: &mut State, h: &crate::http::Head, body: &[u8]) -> (u16
     if h.path == "/oauth2/revoke" {
         s.refresh.remove(&query(std::str::from_utf8(body).unwrap())["token"]);
         return ok(json!({}));
+    }
+    if s.lost {
+        return no(503, "down");
     }
     let Some(who) = h.get("authorization").and_then(|a| a.strip_prefix("Bearer ")).and_then(|a| s.access.get(a)).cloned() else { return no(401, "invalid_token") };
     let v: Value = serde_json::from_slice(body).unwrap_or_default();
@@ -222,6 +227,16 @@ fn whole_life() {
     assert_eq!(b.refresh(), Err(Fail::SignedOut));
     assert!(super::super::read(&b.dir).is_none() && b.session().is_none());
     assert_eq!(b.refresh().unwrap(), None);
+
+    // Without the list the sign-in ends all the same.
+    b.sign_in(&browser(&s, ""), &GO, true).unwrap();
+    let before = s.lock().unwrap().refresh.len();
+    s.lock().unwrap().lost = true;
+    b.sign_out().unwrap();
+    assert!(b.session().is_none());
+    assert_eq!(s.lock().unwrap().refresh.len(), before - 1);
+    s.lock().unwrap().lost = false;
+    a.remove(&id(&b)).unwrap();
 
     a.sign_out().unwrap();
     assert!(s.lock().unwrap().pcs.is_empty());

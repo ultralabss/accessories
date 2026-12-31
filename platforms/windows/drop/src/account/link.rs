@@ -263,15 +263,19 @@ impl Link {
         let r = self.register(&e, &mut s).and_then(|_| self.list(&e, &mut s));
         if r.is_err() {
             // Nobody would use this one again.
-            if let Some(u) = e.revocation_endpoint.as_ref().filter(|u| web::origin(u) == web::origin(&e.token_endpoint)) {
-                let _ = self.send("POST", u, vec!["Content-Type: application/x-www-form-urlencoded".into()], format!("token={}&token_type_hint=refresh_token&client_id={CLIENT}", encode(&s.refresh)).into_bytes());
-            }
+            self.revoke(&e, &s);
             match old {
                 Some(o) => self.keep(&o)?,
                 None => self.drop_all(),
             }
         }
         r?.ok_or(Fail::Server)
+    }
+    /// Ends a sign-in on the server, if it can be reached.
+    fn revoke(&self, e: &Endpoints, s: &Session) {
+        if let Some(u) = e.revocation_endpoint.as_ref().filter(|u| web::origin(u) == web::origin(&e.token_endpoint)) {
+            let _ = self.send("POST", u, vec!["Content-Type: application/x-www-form-urlencoded".into()], format!("token={}&token_type_hint=refresh_token&client_id={CLIENT}", encode(&s.refresh)).into_bytes());
+        }
     }
     fn register(&self, e: &Endpoints, s: &mut Session) -> Result<()> {
         let (d, me) = device::open(&self.dir).map_err(|e| odd("device", e))?;
@@ -303,7 +307,11 @@ impl Link {
             let path = format!("/{}", s.device);
             let r = self.endpoints().and_then(|e| self.devices(&e, &mut s, "DELETE", &path, vec![], None));
             if !matches!(&r, Ok(a) if matches!(a.status, 200 | 204 | 404)) && !matches!(r, Err(Fail::SignedOut)) {
-                crate::log("account: signed out only on this computer");
+                crate::log("account: this computer stays in the account's list");
+                // The sign-in itself can end even when the devices' server does not answer.
+                if let Ok(e) = self.endpoints() {
+                    self.revoke(&e, &s);
+                }
             }
         }
         self.drop_all();
