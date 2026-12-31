@@ -5,6 +5,8 @@
 const mascot = mood => span(`mascot m-${mood}`, nova(mood));
 
 let at = 0, device = null, autostart = null, busy = false;
+/** Whether this build looks for new versions; one without a signing key, or older than that, does not. */
+let updating = false;
 /** Signing in happens in the browser; meanwhile it can be called off or left behind. Without a server there is nothing to press. */
 let signing = false;
 async function signIn() {
@@ -113,7 +115,7 @@ const STEPS = [
       feature("optimize", "gauge", "s_optimize", "s_optimizeText", span("v", tr("s_later")))),
   ] },
   { id: "updates", mood: "wait", body: () => [
-    lead("updates", "s_wantUpdates", el("div", { class: "row note", "data-id": "wantNote" }, tr("s_wantNote"))),
+    lead("updates", "s_wantUpdates", el("div", { class: "row note", "data-id": "wantNote" }, tr(updating ? "s_wantNow" : "s_wantNote"))),
     accountCard(),
   ] },
   { id: "done", mood: "cheer", body: () => [
@@ -241,6 +243,7 @@ addEventListener("keydown", e => {
   if (e.key === "Enter" && !e.target.closest("button, input, select")) { e.preventDefault(); $("foot").querySelector(".next").click(); }
 });
 
+Promise.resolve().then(() => backend.call("update_state")).then(u => { updating = !!u?.possible; if (state) render(); }).catch(() => {});
 backend.call("state").then(s => {
   state = s;
   last = JSON.stringify(s);

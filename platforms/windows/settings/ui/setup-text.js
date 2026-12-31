@@ -63,6 +63,7 @@ Object.assign(TEXT, {
   s_inBar: ["V hornej lište", "In the top bar"],
 
   s_wantUpdates: ["Chcem dostávať aktualizácie", "I want to get updates"],
+  s_wantNow: ["Nové verzie sa stiahnu samy, nainštaluješ ich jedným klikom.", "New versions download by themselves, you install them with one click."],
   s_wantNote: ["Aktualizácie ešte pripravujeme. Voľbu si zapamätáme.", "Updates are still being prepared. We remember your choice."],
   s_account: ["Ultra Labs účet", "Ultra Labs account"],
   s_accountText: ["Účet prepojí tvoje zariadenia. Aktualizácie prídu aj bez neho. Prihlásenie ešte pripravujeme.", "The account links your devices. Updates come without it too. Signing in is still being prepared."],
