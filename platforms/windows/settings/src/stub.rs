@@ -51,6 +51,13 @@ pub fn viewer_types() -> Vec<serde_json::Value> {
 pub fn viewer_ask() -> Result<(), String> {
     Ok(())
 }
+pub fn text(_: bool) {}
+pub fn text_types() -> Vec<serde_json::Value> {
+    vec![]
+}
+pub fn text_ask() -> Result<(), String> {
+    Ok(())
+}
 pub fn backdrop(_: &WebviewWindow, _: bool) -> Result<(), String> {
     Ok(())
 }

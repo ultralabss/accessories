@@ -32,6 +32,7 @@ ultra-island = { path = "../island", default-features = false }
 ultra-lock = { path = "../lock", default-features = false }
 ultra-shots = { path = "../shots" }
 ultra-search = { path = "../search", default-features = false }
+ultra-text = { path = "../text" }
 ultra-tasks = { path = "../tasks", default-features = false }
 ultra-viewer = { path = "../viewer" }
 ultra-switch = { path = "../switch", default-features = false }

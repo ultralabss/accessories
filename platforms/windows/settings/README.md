@@ -14,6 +14,7 @@ libraries from the neighbouring folders. Each part runs as its own process of th
 | `--frames` | corners and buttons of other programs' windows; `--frames --restore` resets them by hand |
 | `--files [where]` | the file manager, only while a window of it is open, see `../files` |
 | `--view <path>` | a picture or video, only while a window of it is open, see `../viewer` |
+| `--text [paths]` | the text editor, one process and window for all files, see `../text` |
 | `--helpers` | small fixes of how Windows behaves; `--helpers --restore` gives back by hand what they changed, see `../helpers` |
 | `--archive` | opens or makes one archive for the file manager or the helpers; the job comes on its input, see `../archive` |
 | `--shot [area, window, screen or text]` | takes a picture of the screen; `--shot --edit <path>` marks one up, `--pin <path>` keeps it over other windows, see `../shots` |
@@ -129,6 +130,7 @@ message `UltraAccessories.SettingsChanged`; the others then reread the file.
 | `files` | `1`, `0`: the dock, bar and search open folders in our file manager (`--files <folder>`), or in Explorer |
 | `tasks` | `1`, `0`: the dock opens our Task Manager (`--tasks`), or the one of Windows |
 | `viewer` | `1`, `0`: pictures and videos open in our viewer (`--view <path>`) from the file manager, dock, search and island. Whoever changes it calls `ultra_viewer::defaults::enter` or `leave(false)`, as `set` does |
+| `text` | `1`, `0`: texts open in our editor (`--text <path>`) from the file manager, dock, search and island. Whoever changes it calls `ultra_text::defaults::enter` or `leave(false)`, as `set` does |
 | `shot` | `1`, `0`: our screenshots by the shortcut and the tile, or the tool of Windows |
 | `shot_hotkey` | `Win+Shift+A`, empty (none) or a shortcut as in `shelf_hotkey` |
 | `shot_print` | `0`, `1`: Print Screen starts it too; the helpers take it from Windows and give it back |

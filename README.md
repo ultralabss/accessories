@@ -32,6 +32,7 @@ The result is one file, `target/release/UltraAccessories.exe`. How to build it o
 | `platforms/windows/archive` | Ultra Archive, reads ZIP, 7Z, RAR and TAR with their parts, makes ZIP and 7Z (Rust) |
 | `platforms/windows/files` | Ultra Files, our own file manager (Rust, Tauri 2) |
 | `platforms/windows/viewer` | Ultra View, pictures and videos (Rust, Tauri 2) |
+| `platforms/windows/text` | Ultra Text, a text editor (Rust, Tauri 2) |
 | `platforms/windows/shots` | Ultra Shots, screenshots (Rust, Tauri 2) |
 | `platforms/windows/search` | Ultra Search, a search box in place of Start (Rust) |
 | `platforms/windows/tasks` | Ultra Tasks, a task manager (Rust) |
@@ -53,7 +54,7 @@ Not under this licence:
 
 - `platforms/windows/vpn/wireguard/wireguard.dll`, under the [Prebuilt Binaries License](platforms/windows/vpn/wireguard/LICENSE.txt)
 - the fonts in `settings/ui/font` and `optimize/font`, under the SIL Open Font License
-- what came from others: [optimize](platforms/windows/optimize/THIRD-PARTY.md), [dictate](platforms/windows/dictate/THIRD-PARTY.md), [icons](platforms/windows/bar/assets/LUCIDE.txt), [digits and towns](platforms/windows/widgets/README.md), [Rust crates](platforms/windows/settings/CRATES.md)
+- what came from others: [optimize](platforms/windows/optimize/THIRD-PARTY.md), [dictate](platforms/windows/dictate/THIRD-PARTY.md), [text](platforms/windows/text/THIRD-PARTY.md), [icons](platforms/windows/bar/assets/LUCIDE.txt), [digits and towns](platforms/windows/widgets/README.md), [Rust crates](platforms/windows/settings/CRATES.md)
 
 The licence gives no right to the names Ultra Labs and Ultra Accessories or to Nova, the mascot, as marks. Give a changed version its own name.
 

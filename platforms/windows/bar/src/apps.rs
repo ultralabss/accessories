@@ -2,6 +2,8 @@
 /// Which files our viewer opens. Here, because the switcher uses this file too.
 #[path = "../../viewer/src/types.rs"]
 mod viewer;
+#[path = "../../text/src/types.rs"]
+mod text;
 #[path = "../../ui/own.rs"]
 pub mod own;
 use std::{
@@ -419,7 +421,7 @@ pub fn open(what: &str) {
     if is_explorer(what) && OWN_FILES.load(Ordering::Relaxed) {
         return files("home");
     }
-    if viewer::view(what) {
+    if viewer::view(what) || text::edit(what) {
         return;
     }
     run(what);
