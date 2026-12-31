@@ -55,7 +55,7 @@ pub fn run(dir: &str) -> Result<()> {
             })?;
             d.put(&s)?;
             let rows = match open {
-                Spot::Logo => built::system("Fiuipko", 1, true),
+                Spot::Logo => built::system("Sample", 1, true),
                 Spot::Name => built::app(&f, true),
                 Spot::Title(t) => built::menu(titles[t].1, &f, true),
                 Spot::More => names.iter().enumerate().skip(line.hidden()).map(|(n, s)| Row::new(s, Do::Title(n))).collect(),

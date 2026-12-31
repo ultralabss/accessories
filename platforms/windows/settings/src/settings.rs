@@ -288,8 +288,9 @@ fn look(window: WebviewWindow, theme: String, dark: bool) -> Result<(), String> 
 /// Texts that must be shipped with the program.
 #[tauri::command]
 fn licenses() -> String {
-    let ours = concat!(include_str!("../../optimize/THIRD-PARTY.md"), "\n", include_str!("../../dictate/THIRD-PARTY.md"), "\n## Lucide\n\nhttps://lucide.dev\n\n", include_str!("../../bar/assets/LUCIDE.txt"), "\n## MET Norway\n\nWeather data from MET Norway, CC BY 4.0, https://api.met.no\n\n## Inter\n\nhttps://github.com/rsms/inter\n\n", include_str!("../ui/font/LICENSE.txt"));
-    format!("{ours}\n## WireGuardNT\n\nhttps://git.zx2c4.com/wireguard-nt/\n\n{}", ultra_vpn::LICENSE)
+    let ours = concat!(include_str!("../../optimize/THIRD-PARTY.md"), "\n", include_str!("../../dictate/THIRD-PARTY.md"), "\n## Lucide\n\nhttps://lucide.dev\n\n", include_str!("../../bar/assets/LUCIDE.txt"), "\n## MET Norway\n\nWeather data from MET Norway, CC BY 4.0, https://api.met.no\n\n## Inter\n\nhttps://github.com/rsms/inter\n\n", include_str!("../ui/font/LICENSE.txt"),
+        "\n## League Gothic\n\n", include_str!("../../widgets/assets/LEAGUE-GOTHIC.txt"), "\n## GeoNames\n\nNames and places of towns from GeoNames, https://www.geonames.org, CC BY 4.0, https://creativecommons.org/licenses/by/4.0/, shortened. Taken from all-the-cities by Zeke Sikelianos, MIT License.\n\n## systray-util\n\nThe way to the tray icons follows systray-util by glzr-io, https://github.com/glzr-io/zebar, MIT License.\n");
+    format!("{ours}\n## WireGuardNT\n\nhttps://git.zx2c4.com/wireguard-nt/\n\n{}\n{}", ultra_vpn::LICENSE, include_str!("../CRATES.md"))
 }
 
 // The optimization page. These wait for Windows and the user, so they run beside the window's thread.

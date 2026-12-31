@@ -2,6 +2,9 @@
 name = "ultra-desktop"
 version = "0.1.0"
 edition = "2021"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/ultralabss/accessories"
+publish = false
 description = "Free positions and sorting for the icons on the Windows desktop"
 
 [lib]
