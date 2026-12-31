@@ -593,6 +593,8 @@ struct App {
     pace: Pace,
     /// In charge of the bar and the dock while they are out over a program in full screen.
     slide: [slide::Slide; 2],
+    /// The last one of `note_large`.
+    large: (isize, RECT),
     row: HWND,
     row_down: bool,
     away: away::Away,
@@ -741,6 +743,7 @@ impl App {
             watched: Instant::now(),
             pace: Pace::default(),
             slide: Default::default(),
+            large: Default::default(),
             row: HWND::default(),
             row_down: false,
             away: Default::default(),
@@ -1240,6 +1243,7 @@ impl App {
 
     /// The Windows taskbar may go only while there is a dock to replace it.
     fn taskbar_mode(&mut self) {
+        taskbar::AWAY.store(self.cfg.dock && self.cfg.hide_taskbar, Ordering::Relaxed);
         if self.cfg.dock && self.cfg.hide_taskbar {
             aside::run(taskbar::hide);
         } else {
@@ -3331,6 +3335,22 @@ impl App {
         }
     }
 
+    /// Notes a window in front that is about as large as the screen, but does not count as full screen: when
+    /// the dock lies over a game, this says why.
+    fn note_large(&mut self) {
+        let (h, m, mut r) = (unsafe { GetForegroundWindow() }, self.screen.m, RECT::default());
+        if self.full() || unsafe { GetWindowRect(h, &mut r) }.is_err() || width(r) * 10 < width(m) * 9 || height(r) * 10 < height(m) * 9 {
+            return;
+        }
+        let style = unsafe { GetWindowLongW(h, GWL_STYLE) } as u32;
+        // Those with a title bar are ordinary ones.
+        if style & WS_CAPTION.0 == WS_CAPTION.0 || self.large == (h.0 as isize, r) {
+            return;
+        }
+        self.large = (h.0 as isize, r);
+        log(&format!("large, but not full screen: {} {}, {r:?}, style {style:x}", apps::program(h.0 as isize), class(h)));
+    }
+
     /// Looks once a second whether what should be on the desktop really is.
     fn keep_shown(&mut self) {
         let on = [self.bar_on(), self.dock_on()];
@@ -3532,6 +3552,7 @@ impl App {
             self.check_fullscreen();
             self.game = self.d.bright.is_some_and(|v| v < shade::LOW) && shade::game();
             self.keep_shown();
+            self.note_large();
             self.check_strips();
             self.mark();
             let front = unsafe { GetForegroundWindow() }.0 as isize;
@@ -4185,6 +4206,7 @@ fn run(prefix: &[&str]) -> Result<()> {
         let _ = std::fs::rename(data_dir().join("bar.log"), data_dir().join("bar.old.log"));
         log(concat!("Ultra Bar ", env!("CARGO_PKG_VERSION")));
         taskbar::start_guard(prefix);
+        taskbar::guard_hidden();
         appmenu::prepare(prefix);
         // Little work, but a game must not keep it waiting.
         let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
@@ -4316,6 +4338,7 @@ fn run(prefix: &[&str]) -> Result<()> {
         tray::stop();
         snapbar::restore(false);
         app.strips.iter_mut().for_each(|s| s.set(None));
+        taskbar::AWAY.store(false, Ordering::Relaxed);
         aside::run(taskbar::restore);
         if !aside::finish(Duration::from_secs(8)) {
             log("Explorer does not answer, the guard puts the taskbar back");
