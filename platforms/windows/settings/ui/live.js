@@ -99,6 +99,8 @@ Object.assign(TEXT, {
     switcher: [switcher, true],
     find: [() => box(val("search") === "1" ? 214 : 96, .9, searchStage(val("search") === "1"))],
     viewer: [() => box(212, .95, part("pv", "pv", val("viewer") === "1", span("shot"), mkeys(), span("strip3 lglass", ...[["#f79a63", "#6a62a8"], ["#5b8de8", "#4c9a6a"], ["#ff7ab0", "#7a3fc0"], ["#ffd27a", "#e8653a"]].map(([a, b]) => el("i", { style: `--a:${a};--b:${b}` })))))],
+    text: [() => box(212, .95, part("pv", "pv tx", val("text") === "1", mkeys(), span("tabs4", el("b", { class: "on" }, "plan.json"), el("b", {}, "todo.txt")),
+      el("div", { class: "code4" }, ...[[0, 26], [14, 44, "k", 74, "s"], [14, 62, "k", 30, "n"], [14, 36, "k", 96, "s"], [14, 52, "k", 40, "n"], [0, 12]].map(([pad, a, c, b, d]) => el("div", { style: `padding-left:${pad}px` }, el("i", { class: c, style: `width:${a}px` }), b && el("i", { class: d, style: `width:${b}px` }))))))],
     drop: [() => {
       const on = val("drop") === "1", dev = (id, i, name) => el("div", { class: `lv dev ${id}${on ? "" : " off2"}`, "data-id": id }, span("round2 lglass", line(i)), el("b", {}, name));
       return box(158, 1, dev("dev-a", "screen", state.device || "PC"), dev("dev-b", "phone", tr("lv_phone")), part("flyer", "flyer", on, line("photo")));

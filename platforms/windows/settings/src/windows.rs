@@ -217,3 +217,19 @@ pub fn viewer_ask() -> Result<(), String> {
     viewer(true);
     ultra_viewer::defaults::ask()
 }
+
+/// The same for text files.
+pub fn text(on: bool) {
+    if !on {
+        ultra_text::defaults::leave(false);
+    } else if let Err(e) = ultra_text::defaults::enter(ultra_text::slovak()) {
+        eprintln!("text: {e}");
+    }
+}
+pub fn text_types() -> Vec<serde_json::Value> {
+    ultra_text::defaults::state().into_iter().filter_map(|d| serde_json::to_value(d).ok()).collect()
+}
+pub fn text_ask() -> Result<(), String> {
+    text(true);
+    ultra_text::defaults::ask()
+}

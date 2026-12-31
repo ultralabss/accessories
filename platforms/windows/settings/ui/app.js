@@ -319,6 +319,20 @@ const PAGES = {
       )];
     },
   },
+  text: {
+    color: "#30b978",
+    icon: '<path d="M4.6 1.8h5l3.2 3.2v7.7c0 .9-.6 1.5-1.5 1.5H4.6c-.9 0-1.5-.6-1.5-1.5V3.3c0-.9.6-1.5 1.5-1.5z"/><path d="M5.7 6.5h2.6M5.7 9h4.6M5.7 11.5h3.400"/>',
+    finds: ["text_use", "text_ask"],
+    intro: true,
+    body: () => {
+      const types = state.text_types ?? [], ours = types.filter(t => t.ours).length;
+      return [card(
+        flag("text", "text_use", "text_useNote"),
+        val("text") === "1" ? row("text_ask", tr("text_ask"), tr("text_askNote"), types.length ? el("span", { class: "dim" }, ours === types.length ? tr("text_all") : tr("text_some").replace("%", ours).replace("%", types.length)) : null, el("button", { class: "btn", onclick: () => change("text_ask") }, tr("text_go"))) : null,
+        val("text") === "1" && types.length ? el("div", { class: "row chips", "data-id": "text_types" }, ...types.map(t => el("span", { class: t.ours ? "chip on" : "chip", "data-id": "type-" + t.ext, title: tr(t.ours ? "text_ours" : "text_other") }, t.ext.toUpperCase()))) : null,
+      )];
+    },
+  },
   drop: {
     color: "#30b0c7",
     icon: '<path d="M8 9.6V2.4M5.2 5 8 2.2 10.8 5"/><path d="M4.6 7.6H3.8c-.9 0-1.6.7-1.6 1.6v2.8c0 .9.7 1.6 1.6 1.6h8.4c.9 0 1.6-.7 1.6-1.6V9.2c0-.9-.7-1.6-1.6-1.6h-.8"/>',
