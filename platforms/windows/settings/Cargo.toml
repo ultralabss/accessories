@@ -15,6 +15,7 @@ serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 tauri = { version = "2", default-features = false, features = ["wry", "custom-protocol"] }
 tauri-plugin-single-instance = "2"
+ring = "0.17"
 ultra-dictate = { path = "../dictate", default-features = false }
 ultra-optimize = { path = "../optimize" }
 ultra-system = { path = "../system" }
@@ -37,7 +38,7 @@ ultra-viewer = { path = "../viewer" }
 ultra-switch = { path = "../switch", default-features = false }
 ultra-trash = { path = "../trash", default-features = false }
 ultra-widgets = { path = "../widgets", default-features = false }
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Globalization", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_LibraryLoader", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Globalization", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_LibraryLoader", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading", "Win32_System_DataExchange", "Win32_Security"] }
 windows-registry = "0.6"
 windows-version = "0.1"
 

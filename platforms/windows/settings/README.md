@@ -21,6 +21,8 @@ libraries from the neighbouring folders. Each part runs as its own process of th
 | `--dictate` | typing by voice; ends where it is off, see `../dictate` |
 | `--drop [files]` | sends files to devices nearby; `--drop --background` waits hidden for others and ends where it is off, see `../drop` |
 | `--lock` | keeps chosen programs locked, ends at once where none is; `--lock --ask confirm`, `pin` or `hello` asks one question for the settings, see `../lock` |
+| `--update --background`, `--now` or `--install` | looks for new versions once a day, once, or installs the one that is here, see "Updates" |
+| `--updated`, `--resume` | everything, started by an installation; opens About |
 | `--settings [page]` | the settings window, only while it is open; `page` is a page of `ui/app.js` or `ui/system.js` such as `sys_sound`, or an address of Windows such as `ms-settings:sound` |
 | `--setup` | the first setup, see below |
 | `--autostart` | everything, as Windows starts it at sign-in |
@@ -55,8 +57,30 @@ The page changes the same keys as the settings window, at once. `finish_setup` t
 with Windows and starts everything. A new part that is on by default belongs into its steps (`ui/setup.js`), and what both
 windows need into `ui/kit.js`.
 
-Updates and the account need a server that does not exist yet: until `account_ready` in the state
-is true the setup shows no signing in. Of updates it only stores `updates`.
+The account needs a server that does not exist yet: until `account_ready` in the state is true the setup shows no
+signing in. Of updates it only stores `updates`.
+
+## Updates
+
+`src/update.rs` asks and downloads, `src/install.rs` changes the program, `ui/update.js` shows both on the page About. How
+a version gets out is in `../../../docs/RELEASE.md`.
+
+- The newest release on GitHub has a file `update.txt`: a signature (Ed25519) and below it the version, address, size,
+  SHA-256 and what is new. A build trusts only the keys in `update.keys`; without any it does not ask at all. Older
+  versions are refused, also signed ones.
+- With `updates=1` a process waits in the background, asks two minutes after the start and then once a day, downloads, and
+  says it in the island. It installs nothing by itself. No account and nothing about the user or the computer is sent.
+- Installing checks the file again, then asks all parts to close, as Quit does. Nothing is ended by force: while Files or
+  uDrop still copy, or a window does not close, it gives up and everything comes back.
+- The new exe takes the place of the old one, so shortcuts and the start with Windows still fit. In a folder named after
+  the version (`v52`) it goes to the next one beside it (`v53`) and the old one stays.
+- If the new version crashes in its first twelve seconds, the old one returns and that version is not offered again.
+- Settings are in `%APPDATA%` and are not touched; with `setup=done` the first setup does not open.
+- What is downloaded and `state.json` lie in `%LOCALAPPDATA%\Ultra Accessories\update`.
+
+A debug build takes a public key from `ULTRA_UPDATE_KEY` and the files from the folder `ULTRA_UPDATE_FROM` instead of
+GitHub. So the change, the return after a crash and the folders were tried under Wine; the download from GitHub, WebView2
+and a real Windows were not.
 
 ## Nova, the mascot
 
@@ -172,7 +196,7 @@ message `UltraAccessories.SettingsChanged`; the others then reread the file.
 | `settings_theme` | `auto`, `light`, `dark`: this window only |
 | `accent` | `windows` (the Windows accent color), `blue`, `purple`, `pink`, `red`, `orange`, `yellow`, `green`, `gray`: what is switched on in all parts |
 | `island` | `1`, `0`: Dynamic Island starts with the others |
-| `updates` | `1`, `0`: the user wants updates. Nothing reads it yet |
+| `updates` | `1`, `0`: new versions are looked for and downloaded, see "Updates" |
 | `mascot` | `1`, `0`: Nova peeks into the settings window now and then |
 | `setup` | the step the first setup has reached, `done` when it is finished; see below |
 

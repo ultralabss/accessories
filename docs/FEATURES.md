@@ -79,6 +79,7 @@ Kto funkciu dokončí alebo zmení, upraví tu jej riadok. Číslo verzie dopĺ�
 | Funkcia | Jednou vetou | Kde | Stav | Overené | Nesľubovať |
 | --- | --- | --- | --- | --- | --- |
 | Úvodné nastavenie (First setup) | Appka ťa na začiatku prevedie nastavením a hneď ukáže, ako bude plocha vyzerať. | pri prvom spustení | v36 | nie | |
+| Aktualizácie (Updates) | Appka si sama stiahne novú verziu a jedným klikom ju nainštaluje, nastavenia ostanú. | O aplikácii | pripravuje sa | nie | nie bez kliknutia; prvú verziu, ktorá to vie, treba stiahnuť ručne |
 | Optimalizácia (Optimization) | Vypneš Copilot, reklamy a sledovanie, a všetko vieš vrátiť späť. | Optimalizácia | v2 | nie | bez čísel o zrýchlení |
 | Appky po štarte (Startup apps) | Vidíš, čo sa spúšťa s Windowsom a koľko to stojí. | Optimalizácia | v15 | nie | |
 | VPN (VPN) | WireGuard priamo v lište bez ďalšej appky. | horná lišta | v12 | nie | server si prinesieš |

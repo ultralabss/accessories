@@ -19,6 +19,11 @@ pub fn on(key: &str) -> bool {
     config::read(&cfg()).map_or(true, |t| config::parse(&t).get(key).is_none_or(|v| v != "0"))
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn value(key: &str) -> Option<String> {
+    config::parse(&config::read(&cfg()).ok()?).remove(key)
+}
+
 #[derive(serde::Serialize)]
 struct State {
     values: BTreeMap<String, String>,
@@ -74,7 +79,34 @@ fn set(values: Vec<(String, String)>) -> Result<(), String> {
     if let Some((_, v)) = values.iter().find(|(k, _)| k == "viewer") {
         os::viewer(v == "1");
     }
+    #[cfg(windows)]
+    if let Some((_, v)) = values.iter().find(|(k, _)| k == "updates") {
+        if v == "0" {
+            crate::install::stop();
+        } else if !setup_ahead() {
+            let _ = crate::start("--update --background");
+        }
+    }
     Ok(())
+}
+
+#[tauri::command(async)]
+fn update_state() -> crate::update::State {
+    #[cfg(windows)]
+    let working = crate::install::working();
+    #[cfg(not(windows))]
+    let working = false;
+    crate::update::state(working)
+}
+/// Asks for a newer version and downloads it, also while updates are off.
+#[tauri::command]
+fn update_look() -> Result<(), String> {
+    crate::start("--update --now").map_err(|e| e.to_string())
+}
+/// Closes everything, this window too, and starts the new version.
+#[tauri::command]
+fn update_install() -> Result<(), String> {
+    crate::start("--update --install").map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -391,7 +423,7 @@ fn run(context: tauri::Context) {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![state, set, set_running, finish_setup, open_setup, quit, set_autostart, hotkey_free, headset_report, open_data, open_files, system_read, system_set, system_open, empty_bin, visit, open_drop, reopen, open_widgets, open_dictate, dictate_state, dictate_remove, shot_take, shot_slovak, shot_add_slovak, viewer_ask, rename_device, look, licenses, optimize_state, optimize_set, optimize_basic, optimize_undo, optimize_remove_app, optimize_restore_app, optimize_index, optimize_rebuild_index, optimize_startup, optimize_set_startup, optimize_sleep, optimize_awake, optimize_onedrive, optimize_onedrive_back, optimize_onedrive_stop, account_sign_in, account_cancel, account_refresh, account_rename, account_remove, account_sign_out, lock_state, lock_programs, lock_add, lock_remove, lock_turn, lock_again, lock_hello, lock_pin])
+        .invoke_handler(tauri::generate_handler![state, set, update_state, update_look, update_install, set_running, finish_setup, open_setup, quit, set_autostart, hotkey_free, headset_report, open_data, open_files, system_read, system_set, system_open, empty_bin, visit, open_drop, reopen, open_widgets, open_dictate, dictate_state, dictate_remove, shot_take, shot_slovak, shot_add_slovak, viewer_ask, rename_device, look, licenses, optimize_state, optimize_set, optimize_basic, optimize_undo, optimize_remove_app, optimize_restore_app, optimize_index, optimize_rebuild_index, optimize_startup, optimize_set_startup, optimize_sleep, optimize_awake, optimize_onedrive, optimize_onedrive_back, optimize_onedrive_stop, account_sign_in, account_cancel, account_refresh, account_rename, account_remove, account_sign_out, lock_state, lock_programs, lock_add, lock_remove, lock_turn, lock_again, lock_hello, lock_pin])
         .run(context)
         .expect("the window could not start");
 }

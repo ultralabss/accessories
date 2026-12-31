@@ -1,0 +1,2 @@
+# Public keys that a new version may be signed with (Ed25519, 64 hex digits), one per line.
+# While there is none, the program does not look for updates. See ../../../docs/RELEASE.md.

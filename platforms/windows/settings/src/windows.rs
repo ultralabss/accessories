@@ -143,6 +143,15 @@ pub fn hotkey_free(m: u32, k: u32) -> bool {
     }
 }
 
+/// The language of our texts outside the pages.
+pub fn slovak() -> bool {
+    match crate::settings::value("lang").as_deref() {
+        Some("sk") => true,
+        Some("en") => false,
+        _ => (unsafe { GetUserDefaultUILanguage() }) & 0x3ff == 0x1b,
+    }
+}
+
 /// Off when transparency is off in Windows. The system backdrop needs Windows 11 22H2; the older blur makes moving the window slow.
 pub fn glass() -> bool {
     let on = CURRENT_USER.open(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize").and_then(|k| k.get_u32("EnableTransparency"));

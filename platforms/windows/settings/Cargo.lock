@@ -4240,6 +4240,7 @@ dependencies = [
 name = "ultra-accessories"
 version = "52.0.0"
 dependencies = [
+ "ring",
  "serde",
  "serde_json",
  "tauri",

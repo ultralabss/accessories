@@ -57,6 +57,19 @@ const backend = (() => {
     open_files() {},
     open_drop() {},
     reopen: a => { const n = s.closed ?? 5; if (a.open) s.closed = 0; return n; },
+    // `?update=net`, `ready`, `failed` or `none` show the row as it is then; without it a check finds a new version.
+    update_state: () => {
+      const how = q.get("update"), next = { version: "53.0.0", size: 22e6, sk: ["Appka sa vie sama aktualizovať.", "Nové widgety: digitálne hodiny, batérie všetkých zariadení a pripomienky."], en: ["The app updates itself.", "New widgets: a digital clock, batteries of all devices and reminders."] };
+      const u = s.update ??= { possible: how !== "none", working: false, next: how === "ready" ? next : null, done: 0, ready: how === "ready", note: { checked: Date.now() / 1000 - 7200, fault: ["net", "disk", "changed", "busy", "open"].includes(how) ? how : "", failed: how === "failed" ? "53.0.0" : "" } };
+      if (u.working) {
+        if (!u.next) u.next = next;
+        u.done = Math.min(next.size, u.done + 6e6);
+        if (u.done === next.size) { u.ready = true; u.working = false; }
+      }
+      return structuredClone(u);
+    },
+    update_look: () => { s.update.working = true; s.update.note.fault = ""; },
+    update_install: () => { s.update.working = true; },
     shot_take() {},
     dictate_state: () => {
       const d = s.dictate ??= { ready: false, done: 0, total: 688923705, fault: "" };

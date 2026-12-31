@@ -22,7 +22,8 @@
 //!   they are switched off
 //! - `--settings`: settings window
 //! - `--setup`: the first setup. It opens by itself before the first start, and until it is finished nothing else runs
-//! - `--autostart`: everything, as Windows starts it at sign-in
+//! - `--autostart`: everything, as Windows starts it at sign-in; `--updated` and `--resume` the same after an update
+//! - `--update --background`, `--now` or `--install`: new versions of this program, see `install.rs`
 #![windows_subsystem = "windows"]
 
 mod config;
@@ -35,6 +36,9 @@ mod os;
 #[path = "stub.rs"]
 mod os;
 mod settings;
+mod update;
+#[cfg(windows)]
+mod install;
 #[cfg(windows)]
 mod older;
 #[cfg(all(windows, target_env = "gnu"))]
@@ -98,6 +102,8 @@ fn main() {
         #[cfg(windows)]
         Some("--widgets") => ultra_widgets::main(&["--widgets"], &std::env::args().skip(2).collect::<Vec<_>>()),
         #[cfg(windows)]
+        Some("--update") => install::main(&std::env::args().skip(2).collect::<Vec<_>>()),
+        #[cfg(windows)]
         Some("--island") => island(),
         #[cfg(windows)]
         how => {
@@ -130,11 +136,16 @@ fn main() {
             let _ = start("--drop --background");
             let _ = start("--widgets");
             let _ = start("--dictate");
+            let _ = start("--update --background");
+            // The installation was asked for in the settings, so they come back and say what is new.
+            if matches!(how, Some("--updated" | "--resume")) {
+                let _ = start("--settings about");
+            }
             // Files left open by the version before give way to this one.
             let older = std::thread::spawn(|| older::replace(|| drop(start("--files home"))));
             if settings::on("island") {
                 island();
-            } else if how != Some("--autostart") && !settings::on("bar") && !settings::on("dock") {
+            } else if !matches!(how, Some("--autostart" | "--updated" | "--resume")) && !settings::on("bar") && !settings::on("dock") {
                 // Nothing of ours is on the screen, so this is the way back to the settings.
                 settings::main();
             } else {
