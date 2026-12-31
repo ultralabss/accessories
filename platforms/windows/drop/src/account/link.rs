@@ -80,6 +80,16 @@ struct Endpoints {
     token_endpoint: String,
     #[serde(default)]
     revocation_endpoint: Option<String>,
+    #[serde(default)]
+    prompt_values_supported: Option<Vec<String>>,
+}
+impl Endpoints {
+    /// The browser may still be signed in with another account, so the server is asked to let the user
+    /// choose. If it lists the words it knows, only by one of them; ours lists none and knows both.
+    fn choice(&self) -> Option<&'static str> {
+        let known = |w: &&str| self.prompt_values_supported.as_ref().is_none_or(|l| l.iter().any(|p| p == w));
+        ["select_account", "login"].into_iter().find(known)
+    }
 }
 #[derive(Deserialize)]
 struct Tokens {
@@ -235,7 +245,8 @@ impl Link {
         let back = format!("http://127.0.0.1:{port}{CALLBACK}");
         let (state, verifier) = (base64(&tls::random::<32>(), true), base64(&tls::random::<32>(), true));
         let challenge = base64(ring::digest::digest(&ring::digest::SHA256, verifier.as_bytes()).as_ref(), true);
-        let ask = [("response_type", "code"), ("client_id", CLIENT), ("redirect_uri", &back), ("scope", SCOPES), ("state", &state), ("code_challenge", &challenge), ("code_challenge_method", "S256")];
+        let mut ask = vec![("response_type", "code"), ("client_id", CLIENT), ("redirect_uri", &back), ("scope", SCOPES), ("state", &state), ("code_challenge", &challenge), ("code_challenge_method", "S256")];
+        ask.extend(e.choice().map(|p| ("prompt", p)));
         let ask = ask.iter().map(|(k, v)| format!("{k}={}", encode(v))).collect::<Vec<_>>().join("&");
         let join = if e.authorization_endpoint.contains('?') { '&' } else { '?' };
         if !open(&format!("{}{join}{ask}", e.authorization_endpoint)) {

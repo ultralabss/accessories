@@ -149,7 +149,7 @@ fn browser(s: &Shared, more: &'static str) -> impl Fn(&str) -> bool {
     let s = s.clone();
     move |url| {
         let q = query(url.split_once('?').unwrap().1);
-        assert_eq!((&*q["client_id"], &*q["code_challenge_method"], &*q["scope"]), ("accessories", "S256", SCOPES));
+        assert_eq!((&*q["client_id"], &*q["code_challenge_method"], &*q["scope"], &*q["prompt"]), ("accessories", "S256", SCOPES, "select_account"));
         s.lock().unwrap().codes.insert("good".into(), (q["code_challenge"].clone(), q["redirect_uri"].clone()));
         let (back, state) = (q["redirect_uri"].clone(), q["state"].clone());
         spawn(move || {
@@ -249,6 +249,17 @@ fn what_goes_wrong() {
     let gone = link("d", "http://127.0.0.1:1");
     assert_eq!(gone.sign_in(&|_| panic!("asked"), &GO, true), Err(Fail::Offline));
     assert!(clean());
+}
+#[test]
+fn asks_which_account() {
+    let of = |v: Value| {
+        let mut e = json!({ "issuer": "", "authorization_endpoint": "", "token_endpoint": "" });
+        if !v.is_null() {
+            e["prompt_values_supported"] = v;
+        }
+        serde_json::from_value::<Endpoints>(e).unwrap().choice()
+    };
+    assert_eq!((of(Value::Null), of(json!(["login", "consent"])), of(json!(["consent"]))), (Some("select_account"), Some("login"), None));
 }
 #[test]
 fn addresses() {
