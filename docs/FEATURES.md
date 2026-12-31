@@ -57,6 +57,7 @@ Kto funkciu dokončí alebo zmení, upraví tu jej riadok. Číslo verzie dopĺ�
 | --- | --- | --- | --- | --- | --- |
 | Hľadanie (Search) | Programy, súbory, nastavenia aj výpočty v jednom poli, bez reklám a webu. | kláves Windows | v9 | čiastočne | hľadá v názvoch, nie v obsahu |
 | História schránky (Clipboard history) | Všetko, čo skopíruješ, nájdeš aj po reštarte, zašifrované v tvojom počítači. | hľadanie | v11 | nie | |
+| Reštart naplánovaný na neskôr (Planned restart) | Reštartuješ o 5 minút až 2 hodiny a ostrov na vrchu odpočítava čas; predĺžiš ho alebo zrušíš jedným klikom. | hľadanie › tlačidlo napájania | v59 | nie | neuložená práca môže reštart zastaviť |
 | Textové skratky (Text shortcuts) | Do hľadania napíšeš krátky názov, napríklad iban, a Enter vloží celý uložený text tam, kde práve píšeš. | hľadanie | v37 | nie | len cez naše hľadanie, najviac 5000 znakov |
 | Vlastný prieskumník (File manager) | Súbory v skle s kartami, stĺpcami a rýchlym náhľadom. | Prieskumník | v23 | čiastočne | |
 | Archívy (Archives) | ZIP, 7Z, RAR aj TAR otvoríš priamo v Prieskumníku, rozbalíš celé alebo len vybrané súbory, aj z viacerých častí, a vlastný ZIP či 7Z zamkneš heslom alebo rozdelíš na časti. | Prieskumník, pravý klik › Rozbaliť, Skomprimovať | v50 | nie | RAR sa nedá vytvoriť, len rozbaliť; dvojklik mimo nášho Prieskumníka otvorí program z Windowsu |
