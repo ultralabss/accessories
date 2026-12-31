@@ -18,7 +18,7 @@ async function signIn() {
     if (device?.trim()) await backend.call("rename_device", { name: device.trim() });
     await backend.call("account_sign_in");
   } catch (e) {
-    if (e !== "cancelled") toast(tr(["offline", "denied", "time", "full"].includes(e) ? "s_sign_" + e : "s_sign_failed"));
+    if (e !== "cancelled") toast(tr(["offline", "denied", "time", "full", "taken"].includes(e) ? "s_sign_" + e : "s_sign_failed"));
   }
   signing = false;
   last = "";

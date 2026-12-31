@@ -30,6 +30,7 @@
     acc_leave: ["Odhlásiť", "Sign out"],
     acc_sure: ["Naozaj?", "Sure?"],
     acc_now: ["práve teraz", "just now"],
+    err_taken: ["Tento počítač už patrí k inému účtu. Najprv ho tam odober.", "This computer already belongs to another account. Remove it there first."],
     err_offline: ["Nedá sa pripojiť. Skontroluj internet a skús to znova.", "Cannot connect. Check your internet and try again."],
     err_denied: ["Prihlásenie bolo odmietnuté.", "The sign-in was refused."],
     err_time: ["Prihlásenie trvalo príliš dlho. Skús to znova.", "Signing in took too long. Try again."],
