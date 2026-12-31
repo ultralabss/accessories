@@ -71,3 +71,8 @@ jobs:
           copy target/debug/UltraAccessories.exe two/newer.exe
       - name: Install an update
         run: node tests/install.mjs two/older.exe two/newer.exe
+      - name: Use the window, debug build
+        if: always()
+        run: |
+          npm install --no-save --no-package-lock playwright-core
+          node tests/window.mjs two/older.exe shots

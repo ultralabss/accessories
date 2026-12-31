@@ -1,6 +1,6 @@
 // Drives the real program through WebView2's debugging port. Windows only:
 //   npm install --no-save playwright-core && node tests/window.mjs <UltraAccessories.exe> <screenshot folder>
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,10 +18,16 @@ const app = spawn(exe, ["--settings"], { env: { ...process.env, APPDATA, WEBVIEW
 const exited = new Promise(r => app.on("exit", r));
 exited.then(code => console.log("the program ended with", code));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+/** What is there when no page answers: a question on the screen, or a browser started otherwise than asked. */
+function why() {
+  const ps = c => execFileSync("powershell", ["-NoProfile", "-Command", c], { encoding: "utf8" });
+  console.log(ps("Get-Process | Where-Object MainWindowTitle | Format-Table Id, Name, MainWindowTitle -AutoSize | Out-String -Width 200"));
+  console.log(ps("Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe' or Name like 'UltraAcc%'\" | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId) $($_.CommandLine)\" }"));
+}
 let browser;
 for (let i = 0; !browser; i++) {
   await sleep(500);
-  browser = await chromium.connectOverCDP("http://127.0.0.1:9333").catch(e => { if (i > 120 || app.exitCode !== null) throw e; });
+  browser = await chromium.connectOverCDP("http://127.0.0.1:9333").catch(e => { if (i > 60 || app.exitCode !== null) { why(); throw e; } });
 }
 const page = browser.contexts()[0].pages()[0];
 const errors = [];
