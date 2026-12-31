@@ -26,8 +26,8 @@
     acc_drop: ["Odobrať", "Remove"],
     acc_dropNote: ["Odobraté zariadenie sa odhlási a ostatné mu prestanú veriť.", "A removed device is signed out and the others stop trusting it."],
     acc_out: ["Odhlásiť sa", "Sign out"],
-    acc_outNote: ["Tento počítač sa odoberie z účtu. Nastavenia a súbory ostanú.", "Takes this computer off the account. Settings and files stay."],
-    acc_leave: ["Odhlásiť", "Sign out"],
+    acc_outNote: ["Odhlásením sa tento počítač odoberie z účtu. Nastavenia a súbory ostanú.", "Signing out takes this computer off the account. Settings and files stay."],
+    acc_other: ["Zmeniť účet", "Change account"],
     acc_sure: ["Naozaj?", "Sure?"],
     acc_now: ["práve teraz", "just now"],
     err_taken: ["Tento počítač už patrí k inému účtu. Najprv ho tam odober.", "This computer already belongs to another account. Remove it there first."],
@@ -73,10 +73,13 @@
     render();
     await reload();
     if (failed) toast(why(failed));
+    return !failed;
   }
+  /** This computer belongs to one account at a time, so it leaves the present one first. */
+  const changeAccount = async () => { if (await ask("account_sign_out")) signIn(); };
   /** What cannot be taken back waits for a second click. */
   const twice = (id, label, name, f) => el("button", {
-    class: "btn", disabled: busy, "aria-label": `${tr(sure === id ? "acc_sure" : label)} ${name}`.trim(),
+    class: "btn", "data-id": "twice-" + id, disabled: busy, "aria-label": `${tr(sure === id ? "acc_sure" : label)} ${name}`.trim(),
     onblur: () => { if (sure === id) { sure = ""; render(); } },
     onclick: () => { if (sure === id) f(); else { sure = id; render(); } },
   }, tr(sure === id ? "acc_sure" : label));
@@ -142,14 +145,14 @@
       el("strong", {}, a?.name ?? tr(waiting ? "acc_wait" : "signedOut")), el("small", {}, a?.mail ?? "Ultra Account"),
       el("div", { class: "does" },
         a ? null : el("button", { class: "btn", "data-id": "acc_in", onclick: () => waiting ? backend.call("account_cancel") : state.account_ready ? signIn() : about() }, tr(waiting ? "acc_cancel" : "acc_in")),
+        ...(a && state.account_ready ? [twice("other", "acc_other", "", changeAccount), twice("out", "acc_out", "", () => ask("account_sign_out"))] : []),
         el("button", { class: "btn", "data-id": "acc_info", onclick: about }, tr("acc_info"))),
-      a ? null : el("p", {}, tr("acc_free")));
+      a && !state.account_ready ? null : el("p", {}, tr(a ? "acc_outNote" : "acc_free")));
     if (!a) return [card(who)];
     const all = [...(a.devices ?? [])].sort((x, y) => !!y.current - !!x.current);
     return [
       card(who),
       ...(all.length ? [head("acc_devices", "acc_dropNote"), card(...all.map(device))] : []),
-      ...(state.account_ready ? [card(row("acc_out", tr("acc_out"), tr("acc_outNote"), twice("out", "acc_leave", "", () => ask("account_sign_out"))))] : []),
     ];
   };
 
