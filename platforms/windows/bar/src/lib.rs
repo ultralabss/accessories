@@ -370,8 +370,6 @@ impl Screen {
     }
 }
 
-/// The longest wait for Windows to give the screen its own mode back after a game.
-const MODE: Duration = Duration::from_millis(1500);
 /// Space between the upper edge and a floating bubble; the island uses the same.
 const TOP: f32 = 8.0;
 /// Where the bar's window begins, right of the middle of the screen, unless it also has something
@@ -595,8 +593,6 @@ struct App {
     pace: Pace,
     /// In charge of the bar and the dock while they are out over a program in full screen.
     slide: [slide::Slide; 2],
-    /// Since when a game is gone whose display mode is still there.
-    mode_since: Option<Instant>,
     row: HWND,
     row_down: bool,
     away: away::Away,
@@ -745,7 +741,6 @@ impl App {
             watched: Instant::now(),
             pace: Pace::default(),
             slide: Default::default(),
-            mode_since: None,
             row: HWND::default(),
             row_down: false,
             away: Default::default(),
@@ -1026,18 +1021,7 @@ impl App {
         Ok(())
     }
 
-    /// Ours stay where they were put, whatever Windows has done with them meanwhile.
-    fn return_home(&self) {
-        for s in [&self.bar, &self.dock, &self.tip.surface, &self.panel.surface, &self.side.surface] {
-            if let Some(r) = s.return_home() {
-                log(&format!("a window of ours was moved to {r:?}, back to {:?}", s.area));
-            }
-        }
-    }
-
     fn show_windows(&mut self) {
-        // Before anything can be seen of them.
-        self.return_home();
         let on = [self.bar_on(), self.dock_on()];
         for (n, (h, input)) in [(self.bar.hwnd, self.bar_in), (self.dock.hwnd, self.dock_in)].into_iter().enumerate().rev() {
             unsafe {
@@ -3319,15 +3303,6 @@ impl App {
         if self.cfg.fullscreen_hide {
             self.watch[0].leave(m);
         }
-        // The game is gone, but not yet its display mode: what came out now would stand in the wrong place
-        // until Windows has changed it back.
-        if self.full() && !room.contains(&State::Hidden) && !room.contains(&State::Called) && Screen::read() != self.screen {
-            if self.mode_since.get_or_insert_with(Instant::now).elapsed() < MODE {
-                return;
-            }
-        } else {
-            self.mode_since = None;
-        }
         if room != self.room {
             let was = (self.hidden(), self.bar_on(), self.dock_on());
             let full = self.full();
@@ -3376,7 +3351,6 @@ impl App {
         let new = Screen::read();
         if new == self.screen {
             self.screen_at = None;
-            self.return_home();
             if !self.strips_hold() {
                 self.strips.iter_mut().for_each(|s| s.again());
             }
@@ -3556,9 +3530,6 @@ impl App {
                 taskbar::keep_hidden();
             }
             self.check_fullscreen();
-            if !self.full() && self.screen_at.is_none() {
-                self.return_home();
-            }
             self.game = self.d.bright.is_some_and(|v| v < shade::LOW) && shade::game();
             self.keep_shown();
             self.check_strips();
