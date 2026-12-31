@@ -74,7 +74,11 @@ float shape(float2 px) {
 
 float3 behind(float2 px, float sharp) {
   float2 uv = px / res;
-  return lerp(blurred.SampleLevel(smp, uv, 0).rgb, bg.SampleLevel(smp, uv, 0).rgb, sharp);
+  float3 soft = blurred.SampleLevel(smp, uv, 0).rgb;
+  // Colours and shapes come through; writing, which differs much from what is around it, only
+  // faintly, or it would mix with ours.
+  float3 fine = (bg.SampleLevel(smp, uv, 0).rgb - soft) * sharp;
+  return soft + fine / (1 + 9 * abs(fine));
 }
 
 // What a piece of glass looks like at a point `d` px from its edge (inside is negative) with the
