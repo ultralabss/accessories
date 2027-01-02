@@ -322,6 +322,7 @@ struct Widget {
     hwnd: HWND,
     /// The window of the desktop it is a part of, 0 before and without one.
     seat: isize,
+    old_hwnd: Option<HWND>,
     mon: usize,
     /// Left, top, width and height in dips of the monitor.
     at: [Spring; 4],
@@ -376,24 +377,41 @@ impl Widget {
         self.ops.iter().rposition(|o| matches!(o, Op::Press { act, r, .. } if !act.is_empty() && at.0 >= r[0] && at.1 >= r[1] && at.0 < r[0] + r[2] && at.1 < r[1] + r[3]))
     }
 }
-/// A window for a widget, not yet on the desktop.
-fn window(name: &str, more: WINDOW_EX_STYLE) -> Result<HWND> {
-    let ex = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | more;
-    unsafe { CreateWindowExW(ex, WIDGET, &HSTRING::from(name), WS_POPUP, 0, 0, 1, 1, None, None, Some(GetModuleHandleW(None)?.into()), None) }
+/// A window for a widget, a part of `host` if that takes it, and where it is then.
+fn window(name: &str, more: WINDOW_EX_STYLE, host: Option<HWND>) -> Result<(HWND, isize)> {
+    let make = |style, host| unsafe {
+        let ex = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOPARENTNOTIFY | more;
+        CreateWindowExW(ex, WIDGET, &HSTRING::from(name), style, 0, 0, 1, 1, host, None, Some(GetModuleHandleW(None)?.into()), None)
+    };
+    if let Some(d) = host {
+        match make(WS_CHILD, host) {
+            Ok(h) => return Ok((h, d.0 as isize)),
+            Err(e) => {
+                log(&format!("the desktop refuses a widget: {:?}", e.code()));
+                desk::refused(d);
+            }
+        }
+    }
+    Ok((make(WS_POPUP, None)?, 0))
 }
 impl Widget {
-    /// Becomes a part of the desktop, or lies below everything where there is none.
+    /// Becomes a part of `host`, or an ordinary window below the others without one. That takes a new
+    /// window: once a picture was pushed into one, Windows shows nothing of it in another place.
     fn sit(&mut self, host: Option<HWND>) {
-        self.seat = host.filter(|h| desk::sit(self.hwnd, *h)).map_or(0, |h| h.0 as isize);
-        if self.seat == 0 {
-            let _ = unsafe { SetWindowPos(self.hwnd, Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
+        let Ok((h, seat)) = window(&self.def.name, Default::default(), host) else { return };
+        let old = std::mem::replace(&mut self.hwnd, h);
+        // The old one stays until the new one is drawn.
+        if let Some(o) = self.old_hwnd.replace(old) {
+            let _ = unsafe { DestroyWindow(o) };
         }
-        self.dirty = true;
+        (self.seat, self.dirty) = (seat, true);
     }
 }
 impl Drop for Widget {
     fn drop(&mut self) {
-        let _ = unsafe { DestroyWindow(self.hwnd) };
+        for h in self.old_hwnd.take().into_iter().chain([self.hwnd]) {
+            let _ = unsafe { DestroyWindow(h) };
+        }
     }
 }
 
@@ -494,7 +512,7 @@ impl App {
         };
         for i in items {
             match self.defs.iter().find(|d| d.id == i.widget && d.node(i.size).is_some()).cloned() {
-                Some(d) => self.add(i, d),
+                Some(d) => self.add(i, d, false),
                 None => self.strange.push(i),
             }
         }
@@ -527,15 +545,16 @@ impl App {
         let all: Vec<_> = self.widgets.iter().filter(|w| !w.leaving).map(|w| w.item.clone()).chain(self.strange.iter().cloned()).collect();
         write("widgets.json", &place::save(&all));
     }
-    fn add(&mut self, item: Item, def: Rc<Def>) {
-        let hwnd = match window(&def.name, Default::default()) {
+    /// `hand` is for one that is pulled over the desktop first.
+    fn add(&mut self, item: Item, def: Rc<Def>, hand: bool) {
+        let (hwnd, seat) = match window(&def.name, Default::default(), desk::host().filter(|_| !hand)) {
             Ok(h) => h,
             Err(e) => return log(&format!("window: {:?}", e.code())),
         };
         let mut show = Spring::at(0.0);
         show.to = 1.0;
         self.widgets.push(Widget {
-            item, def, hwnd, seat: 0, mon: 0, at: [Spring::at(0.0); 4], show, press: Spring::at(0.0), old: None, blend: 1.0, ops: vec![],
+            item, def, hwnd, seat, old_hwnd: None, mon: 0, at: [Spring::at(0.0); 4], show, press: Spring::at(0.0), old: None, blend: 1.0, ops: vec![],
             plate: Plate::default(), made: None, back: paint::DARK, dirty: true, hidden: false, leaving: false, hot: None, ticks: false,
         });
     }
@@ -744,9 +763,6 @@ impl App {
             }
         }
         let (t, w) = (&self.studios[t], &mut self.widgets[n]);
-        if w.seat == 0 && self.hold.as_ref().is_none_or(|h| !h.fresh || h.id != w.item.id) {
-            w.sit(desk::host());
-        }
         // The old look goes before the new one comes.
         let (ops, size, a) = match &w.old {
             Some((o, z)) if w.blend < 0.4 => (o, *z, 1.0 - w.blend / 0.4),
@@ -770,6 +786,9 @@ impl App {
         w.dirty = false;
         if !unsafe { IsWindowVisible(w.hwnd) }.as_bool() {
             let _ = unsafe { SetWindowPos(w.hwnd, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW) };
+        }
+        if let Some(h) = w.old_hwnd.take() {
+            let _ = unsafe { DestroyWindow(h) };
         }
         true
     }
@@ -892,21 +911,20 @@ impl App {
                 g.leave();
             }
         }
-        let host = desk::host();
+        let (host, mut moved) = (desk::host(), false);
         let hand = self.hold.as_ref().filter(|h| h.fresh).map(|h| h.id);
         for w in self.widgets.iter_mut().filter(|w| Some(w.item.id) != hand) {
-            if !unsafe { IsWindow(Some(w.hwnd)) }.as_bool() {
-                // It went with the old Explorer.
-                let Ok(h) = window(&w.def.name, Default::default()) else { continue };
-                (w.hwnd, w.seat, w.dirty) = (h, 0, true);
-            } else if w.seat != host.map_or(0, |h| h.0 as isize) {
+            // With an old Explorer our windows ended too.
+            let gone = !unsafe { IsWindow(Some(w.hwnd)) }.as_bool();
+            if gone || w.seat != host.map_or(0, |h| h.0 as isize) {
                 w.sit(host);
+                moved = true;
             }
         }
         if let Some(h) = host {
             desk::above_icons(h, &self.widgets.iter().filter(|w| w.seat != 0).map(|w| w.hwnd).collect::<Vec<_>>());
         }
-        let by = covers(host.unwrap_or_default());
+        let by = covers(host.map(|h| unsafe { GetAncestor(h, GA_ROOT) }).unwrap_or_default());
         let mut shown = false;
         for w in &mut self.widgets {
             let (m, r) = (&self.monitors[w.mon], w.target());
@@ -916,7 +934,7 @@ impl App {
             shown |= w.hidden && !hidden;
             w.hidden = hidden;
         }
-        if shown || self.widgets.iter().any(|w| w.seat == 0 && w.dirty) {
+        if shown || moved {
             self.refresh(|_| true);
         }
     }
@@ -974,10 +992,7 @@ impl App {
     }
     /// Right below the widget in the hand.
     fn new_mark(&self, below: HWND) -> Option<layer::Mark> {
-        let h = window("", WS_EX_TRANSPARENT).ok()?;
-        if let Some(d) = desk::host() {
-            desk::sit(h, d);
-        }
+        let (h, _) = window("", WS_EX_TRANSPARENT, desk::host()).ok()?;
         let at = if layer::inside(h) && layer::inside(below) { below } else { HWND_TOP };
         let _ = unsafe { SetWindowPos(h, Some(at), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW) };
         Some(layer::Mark::new(h))
@@ -1362,7 +1377,7 @@ impl App {
         let m = &self.monitors[mon];
         let r = place::free(size.dips(), m.area, &self.others(mon, i.id), &self.icons(mon), self.cfg.grid);
         i.set(r, m.width());
-        self.add(i, d);
+        self.add(i, d, false);
         self.settle(mon, r);
         self.save();
         self.tell();
@@ -1382,7 +1397,7 @@ impl App {
         let id = i.id;
         let (m, (w, h)) = (&self.monitors[mon], size.dips());
         let r = [(p.x - m.rect.left) as f32 / m.s - grip.0, (p.y - m.rect.top) as f32 / m.s - grip.1, w, h];
-        self.add(i, d);
+        self.add(i, d, true);
         let before = self.widgets.len();
         self.settle(mon, r);
         if let Some(w) = self.widgets.get_mut(before - 1) {

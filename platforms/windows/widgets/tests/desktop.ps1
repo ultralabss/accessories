@@ -32,7 +32,7 @@ public class U {
   public static int Inside() {
     IntPtr h = FindWindow("Progman", null);
     if (FindWindowEx(h, IntPtr.Zero, "SHELLDLL_DefView", null) == IntPtr.Zero) { h = IntPtr.Zero; while ((h = FindWindowEx(IntPtr.Zero, h, "WorkerW", null)) != IntPtr.Zero && FindWindowEx(h, IntPtr.Zero, "SHELLDLL_DefView", null) == IntPtr.Zero) {} }
-    return h == IntPtr.Zero ? 0 : Count(h, false);
+    h = h == IntPtr.Zero ? h : FindWindowEx(h, IntPtr.Zero, "SHELLDLL_DefView", null); return h == IntPtr.Zero ? 0 : Count(h, false);
   }
   public static int Loose() { return Count(IntPtr.Zero, true); }
   public struct R { public int L, T, Ri, B; }
@@ -79,6 +79,18 @@ foreach ($k in "discord", "valorant", "steam", "music", "unread") {
 # A notice of the runner itself.
 if ($env:CI) { Stop-Process -Name SystemPropertiesPerformance -ErrorAction SilentlyContinue }
 (New-Object -ComObject Shell.Application).MinimizeAll()
+# Attached is not yet seen: the place of a widget must look different from the bare desktop.
+function Look($x, $y) {
+  $i = New-Object System.Drawing.Bitmap 40, 40; $g = [System.Drawing.Graphics]::FromImage($i); $g.CopyFromScreen($x, $y, 0, 0, $i.Size); $g.Dispose()
+  $s = 0; for ($k = 0; $k -lt 1600; $k += 7) { $c = $i.GetPixel($k % 40, [math]::Floor($k / 40)); $s += $c.R + $c.G + $c.B }; $i.Dispose(); $s / 229 / 3
+}
+$spots = @(@(230, 150), @(560, 150), @(920, 150), @(230, 320), @(560, 320)); Start-Sleep 2
+$bare = $spots | ForEach-Object { Look $_[0] $_[1] }
+function Seen($when) {
+  $now = $spots | ForEach-Object { Look $_[0] $_[1] }
+  "$when, brightness: $(($now | ForEach-Object { [int]$_ }) -join ' '), bare: $(($bare | ForEach-Object { [int]$_ }) -join ' ')"
+  for ($k = 0; $k -lt 5; $k++) { if ([math]::Abs($now[$k] - $bare[$k]) -lt 8) { Grab "failed"; throw "$when widget $($k + 1) cannot be seen" } }
+}
 $run = @()
 try {
   $run += Start-Process $Exe "--island" -PassThru
@@ -95,6 +107,7 @@ try {
   Grab "1-desktop"
   "on the desktop: $([U]::Inside()), loose: $([U]::Loose())"
   if ([U]::Inside() -ne 5 -or [U]::Loose()) { throw "the widgets are not a part of the desktop" }
+  Seen "at the start"
   Start-Process $Exe "--widgets --gallery"
   Film "2-open" 60
   Start-Sleep 1; Grab "3-gallery"
@@ -159,12 +172,13 @@ try {
   foreach ($f in 0, 2) { foreach ($k in 0x5B, 0x44) { [U]::keybd_event($k, 0, $f, [UIntPtr]::Zero) } }
   Start-Sleep 3; Grab "93-win-d"
   if ([U]::ClassAt(120, 140) -ne "UltraWidget") { throw "no widget after Win+D but $([U]::ClassAt(120, 140))" }
+  Seen "after Win+D"
   # Explorer ends and comes again.
   if ($env:CI) {
     Stop-Process -Name explorer -Force; Start-Sleep 5
     if (!(Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer }
     Wait-For "the widgets after Explorer's restart" { [U]::Inside() -eq 6 -and ![U]::Loose() } 40
-    Start-Sleep 3; Grab "94-explorer"
+    Start-Sleep 3; Grab "94-explorer"; Seen "after Explorer's restart"
   }
   foreach ($p in $run) { if ($p.HasExited) { throw "a part has ended: $($p.ExitCode)" } }
   # Nothing stays on the desktop, even when the program is ended by force.
