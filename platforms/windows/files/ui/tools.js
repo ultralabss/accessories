@@ -35,7 +35,7 @@ async function holders(paths, { found, asked } = {}) {
       el("span", { class: "about", title: h.files.join("\n") }, el("strong", {}, h.kind === "explorer" ? tr("explorerWindow") : h.name), el("small", {}, h.kind === "system" ? tr("partOfWindows") : force ? tr("unsaved") : h.files[0] ? base(h.files[0]) : "")),
       h.kind !== "system" && b);
   })), !list.isConnected);
-  const q = ask({ picture: el("span", { class: "sign big" }, icon(drive_(paths[0]) ? "usb" : "lock")), title: tr("heldQ", heldName(paths)), body: list, wide: true, buttons: asked ? [{ key: null, text: tr("close"), main: true }] : [{ key: null, text: tr("cancel") }, { key: "again", text: tr("tryAgain"), main: true }] });
+  const q = ask({ picture: el("span", { class: "sign big" }, icon(drive_(paths[0]) ? "usb" : "lock")), title: tr(paths.length > 1 ? paths.length < 5 ? "heldFew" : "heldMany" : "heldQ", heldName(paths)), body: list, wide: true, buttons: asked ? [{ key: null, text: tr("close"), main: true }] : [{ key: null, text: tr("cancel") }, { key: "again", text: tr("tryAgain"), main: true }] });
   draw();
   const k = await q;
   gone = true;

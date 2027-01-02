@@ -234,6 +234,15 @@ const tests = {
     await p.keyboard.press("Delete"); await p.locator(".ask .line button").nth(1).click(); await p.locator(".ask .line button", { hasText: "Zavrieť" }).click(); await p.locator(".ask .line button", { hasText: "Ukončiť" }).click();
     await p.waitForFunction(() => !view.items.some(i => i.n.startsWith("Zmluva")));
   },
+  async "pressed three times it is asked once"(p) {
+    await p.goto(p.url() + "&held=1"); await p.waitForFunction(() => typeof view !== "undefined" && view?.drawn); await p.waitForTimeout(400);
+    await cell(p, "Zmluva").click(); await cell(p, "poznámky").click({ modifiers: ["Control"] });
+    await p.evaluate(() => { const l = chosen(); trash(l); trash(l); trash(l.slice(0, 1)); }); await p.keyboard.press("Delete"); await p.keyboard.press("Delete");
+    await p.locator(".ask .line", { hasText: "Word" }).waitFor(); await p.waitForTimeout(400);
+    assert.equal(await p.locator(".ask").count(), 1); assert.equal((await calls(p, "work")).length, 1); assert.equal(await p.locator(".ask strong").first().textContent(), "2 položky sa práve používajú");
+    // Once it is answered the same can be done again.
+    await p.keyboard.press("Escape"); await p.locator(".ask").waitFor({ state: "detached" }); await p.keyboard.press("Delete"); await p.locator(".ask .line", { hasText: "Word" }).waitFor(); assert.equal((await calls(p, "work")).length, 2);
+  },
   async "what a removed program left goes to the bin"(p) {
     await p.evaluate(() => go("apps")); await cell(p, "Discord").click({ button: "right" }); await p.locator(".menu button", { hasText: "Odinštalovať" }).click(); await p.locator(".ask .red").click();
     const rows = p.locator(".ask .line"); await rows.first().waitFor(); assert.equal(await rows.count(), 2); const sum = await p.locator(".sum").textContent();

@@ -317,7 +317,9 @@ function drawSide() {
   newsBadge();
   markSide(true);
 }
-async function eject(path) {
+const whoHolds = paths => single(["?" + paths.join("|")], () => holders(paths, { asked: true }));
+const eject = path => single([path], () => letGo(path));
+async function letGo(path) {
   const at = isMap(tab().at) ? mapped(tab().at) : tab().at;
   if (at.includes("\\") && under(at, path)) await go("pc", 0);
   // Asked before Windows would only say that the drive is in use.
@@ -453,6 +455,14 @@ const running = new Map();
 backend.on("step", s => running.get(s.id)?.move(s.total ? s.done / s.total : 0));
 const base = p => p.split("\\").filter(Boolean).pop() ?? p;
 const naming = l => l.length === 1 ? base(l[0]) : count(l.length);
+/** What is on its way out of its place or being asked about. The same key pressed again does not start it a second time. */
+const outgoing = new Set();
+async function single(paths, f) {
+  const keys = paths.map(p => p.toLowerCase()), fresh = paths.filter((_, i) => !outgoing.has(keys[i])), mine = fresh.map(p => p.toLowerCase());
+  if (!fresh.length) return;
+  mine.forEach(k => outgoing.add(k));
+  try { return await f(fresh); } finally { mine.forEach(k => outgoing.delete(k)); }
+}
 async function work(kind, paths, to = "", clash = "") {
   const id = Date.now() % 1e9 * 2 + (jobs++ % 2);
   const b = island(tr({ copy: "copying", move: "moving", trash: "trashing", delete: "deleting" }[kind], naming(paths)), () => backend.call("stop", { id }));
@@ -476,7 +486,8 @@ async function work(kind, paths, to = "", clash = "") {
 }
 const undo = async () => { try { toast(tr(await backend.call("undo") ? "undone" : "nothingUndo")); } catch (e) { fail(e); } refresh(); };
 /** Copies or moves into a folder, and asks when something of the same name is there. */
-async function bring(kind, paths, to, placed) {
+const bring = (kind, paths, to, placed) => kind === "move" ? single(paths, l => carryOver(kind, l, to, placed)) : carryOver(kind, paths, to, placed);
+async function carryOver(kind, paths, to, placed) {
   const own = paths.filter(p => same(parentOf(p), to));
   if (kind === "move") paths = paths.filter(p => !own.includes(p) && !same(p, to));
   if (!paths.length) return;
@@ -495,9 +506,8 @@ async function bring(kind, paths, to, placed) {
   if (same(tab().at, to)) selectPaths(done);
   if (kind === "move") toast(tr("moved", naming(paths)), clash === "replace" ? null : [tr("undo"), undo]);
 }
-async function trash(items, forGood) {
-  const paths = items.map(i => i.p);
-  if (!paths.length) return;
+const trash = (items, forGood) => single(items.map(i => i.p), paths => throwOut(items.filter(i => paths.includes(i.p)), paths, forGood));
+async function throwOut(items, paths, forGood) {
   if (forGood || !(await backend.call("has_bin", { path: paths[0] }))) {
     const ok = await ask({ picture: el("span", { class: "pic" }, thing(items[0], 64)), title: tr("deleteQ"), text: tr("deleteText", naming(paths)), buttons: [{ key: null, text: tr("cancel") }, { key: "yes", text: tr("del"), red: true, main: true }] });
     if (!ok) return;
@@ -649,7 +659,7 @@ function fileMenu(l) {
     dirs && { icon: "pin", text: tr(one && isPinned(i.p) ? "unpin" : "pin"), act: () => one && isPinned(i.p) ? unpin(prefs.pins.find(p => same(p, pinId(i.p)))) : pin(l.map(x => x.p)) },
     { icon: "archive", text: tr("pack") + "…", act: () => pack(l) },
     null,
-    { icon: "lock", text: tr("whoHolds"), act: () => holders(l.map(x => x.p), { asked: true }) },
+    { icon: "lock", text: tr("whoHolds"), act: () => whoHolds(l.map(x => x.p)) },
     one && i.d && { icon: "map", text: tr("mapOf"), act: () => go("map:" + i.p) },
     one && { icon: "info", text: tr("properties"), note: "Alt+Enter", act: () => backend.call("properties", { path: i.p }).catch(fail) },
     { icon: "more", text: tr("windowsMenu"), act: () => inWindows(l.map(x => x.p)) },
@@ -704,7 +714,7 @@ function sideMenu(r) {
     { icon: "window", text: tr("openWindow"), act: () => backend.call("new_window", { at }).catch(fail) },
     isPath(at) && !at.startsWith("::") && { icon: "info", text: tr("properties"), act: () => backend.call("properties", { path: at }).catch(fail) },
     drive?.ready && { icon: "map", text: tr("map"), act: () => go("map:" + drive.path) },
-    drive?.kind === "usb" && { icon: "lock", text: tr("whoHolds"), act: () => holders([drive.path], { asked: true }) },
+    drive?.kind === "usb" && { icon: "lock", text: tr("whoHolds"), act: () => whoHolds([drive.path]) },
     drive?.kind === "usb" && { icon: "eject", text: tr("eject"), act: () => eject(drive.path) },
     !id && isPath(at) && !at.startsWith("::") && !isPinned(at) && { icon: "pin", text: tr("pin"), act: () => pin([at]) },
     id && null,
