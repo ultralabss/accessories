@@ -43,12 +43,14 @@ function Wait-For($what, $test, $secs = 25) {
 }
 $dir = "$env:APPDATA\Ultra Accessories"
 New-Item -ItemType Directory -Force $dir | Out-Null
-"lang=sk`nisland=1`nbar=1`ndock=1`nwidgets=1" | Set-Content -Encoding ascii "$dir\island.cfg"
+"lang=sk`nisland=1`nbar=1`ndock=1`nwidgets=1`nweather=0" | Set-Content -Encoding ascii "$dir\island.cfg"
 $w = @(); $id = 1
 foreach ($k in "discord", "valorant", "steam", "music", "unread") {
   $w += @{ id = $id; widget = $k; size = "medium"; monitor = "\\.\DISPLAY1"; from = "left"; x = 10 + 352 * (($id - 1) % 3); y = 60 + 176 * [math]::Floor(($id - 1) / 3); options = @{} }; $id++
 }
 @{ version = 1; widgets = $w } | ConvertTo-Json -Depth 5 | Set-Content -Encoding ascii "$dir\widgets.json"
+# A notice of the runner itself.
+if ($env:CI) { Stop-Process -Name SystemPropertiesPerformance -ErrorAction SilentlyContinue }
 (New-Object -ComObject Shell.Application).MinimizeAll()
 $run = @()
 try {
@@ -86,17 +88,17 @@ try {
   foreach ($p in $run) { if (!$p.HasExited) { $p.Kill() } }
   Copy-Item "$dir\*.log", "$dir\*.txt", "$dir\widgets.json" $Out -ErrorAction SilentlyContinue
   # Small copies go into the log, where they can be seen without the artifact.
-  function Show($files, $wide, $high, $across, $name) {
+  function Show($files, $wide, $high, $across, $name, $part = @(0, 0, $b.Width, $b.Height)) {
     if (!$files) { return }
     $rows = [math]::Ceiling($files.Count / $across)
     $i = New-Object System.Drawing.Bitmap ($wide * $across), ($high * $rows); $g = [System.Drawing.Graphics]::FromImage($i); $g.InterpolationMode = "HighQualityBicubic"
-    for ($k = 0; $k -lt $files.Count; $k++) { $f = [System.Drawing.Image]::FromFile($files[$k].FullName); $g.DrawImage($f, ($k % $across) * $wide, [math]::Floor($k / $across) * $high, $wide, $high); $f.Dispose() }
+    for ($k = 0; $k -lt $files.Count; $k++) { $f = [System.Drawing.Image]::FromFile($files[$k].FullName); $g.DrawImage($f, (New-Object System.Drawing.Rectangle (($k % $across) * $wide), ([int][math]::Floor($k / $across) * $high), $wide, $high), (New-Object System.Drawing.Rectangle $part), [System.Drawing.GraphicsUnit]::Pixel); $f.Dispose() }
     $m = New-Object System.IO.MemoryStream; $i.Save($m, [System.Drawing.Imaging.ImageFormat]::Jpeg)
     "PICTURE $name"; [Convert]::ToBase64String($m.ToArray()) -split "(.{4000})" | Where-Object { $_ }; "END"
   }
   Show @(Get-ChildItem "$Out\*.png" | Sort-Object Name) 960 540 2 "still"
-  Show @(Get-ChildItem "$Out\2-open*.jpg" | Sort-Object Name | Select-Object -First 16) 480 270 4 "open"
-  Show @(Get-ChildItem "$Out\6-close*.jpg" | Sort-Object Name | Select-Object -First 16) 480 270 4 "close"
+  Show @(Get-ChildItem "$Out\2-open*.jpg" | Sort-Object Name | Select-Object -Skip 12 -First 20) 480 270 4 "open" @(460, 500, 1000, 562)
+  Show @(Get-ChildItem "$Out\6-close*.jpg" | Sort-Object Name | Select-Object -First 20) 480 270 4 "close" @(460, 500, 1000, 562)
   Get-ChildItem "$Out\*.jpg" | ForEach-Object Name | Join-String -Separator " "
   Get-ChildItem "$dir\*.log" | ForEach-Object { "--- $($_.Name)"; Get-Content $_ -Tail 40 }
 }

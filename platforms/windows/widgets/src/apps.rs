@@ -196,36 +196,29 @@ pub fn region(country: &str) -> &'static str {
 pub fn status(b: &[u8], sk: bool) -> Option<Value> {
     let v: Value = serde_json::from_slice(b).ok()?;
     let (plans, troubles) = (v["maintenances"].as_array()?, v["incidents"].as_array()?);
+    // Riot writes neither Slovak nor Czech.
     let title = |e: &Value| {
         let all = e["titles"].as_array()?;
-        // Riot does not write Slovak; Czech is understood.
-        let of = |l: &str| all.iter().find(|t| t["locale"] == l).and_then(|t| t["content"].as_str());
-        let s = if sk { of("cs_CZ") } else { None }.or_else(|| of("en_US")).or_else(|| of("en_GB")).or_else(|| all.first()?["content"].as_str())?;
-        Some(s.trim().to_string())
+        let t = all.iter().find(|t| t["locale"] == "en_US").or(all.first())?;
+        Some(t["content"].as_str()?.trim().to_string())
     };
     // Consoles have messages of their own.
     let ours = |e: &&Value| e["platforms"].as_array().is_none_or(|p| p.is_empty() || p.iter().any(|p| p == "windows"));
     let t = |a: &'static str, b: &'static str| if sk { a } else { b };
-    let mut list = vec![];
-    let mut worst = 0;
-    for e in troubles.iter().filter(ours) {
-        let bad = if e["incident_severity"] == "critical" { 3 } else { 2 };
-        worst = worst.max(bad);
-        list.extend(title(e).map(|s| json!({"title": s, "icon": "triangle-alert", "tone": if bad == 3 { "red" } else { "yellow" }})));
-    }
-    for e in plans.iter().filter(ours) {
-        let now = e["maintenance_status"] == "in_progress";
-        worst = worst.max(if now { 3 } else { 1 });
-        list.extend(title(e).map(|s| json!({"title": s, "icon": "clock", "tone": if now { "red" } else { "blue" }})));
-    }
-    let maintained = plans.iter().filter(ours).any(|e| e["maintenance_status"] == "in_progress");
-    let (text, tone) = match worst {
+    // How much each matters: a note stays on the page for months, and even "critical" may be about
+    // payments only, so what it is about is left to its title.
+    let trouble = |e: &Value| match e["incident_severity"].as_str() { Some("critical") => 3, Some("info" | "informational") => 0, _ => 2 };
+    let plan = |e: &Value| match e["maintenance_status"].as_str() { Some("in_progress") => 4, Some("complete" | "completed") => 0, _ => 1 };
+    let mut all: Vec<(i32, String)> = troubles.iter().filter(ours).map(|e| (trouble(e), e)).chain(plans.iter().filter(ours).map(|e| (plan(e), e))).filter_map(|(n, e)| Some((n, title(e)?))).filter(|e| e.0 > 0).collect();
+    all.sort_by_key(|e| -e.0);
+    let (text, tone) = match all.first().map_or(0, |e| e.0) {
         0 => (t("Servery bežia", "Servers are up"), "green"),
         1 => (t("Plánovaná údržba", "Maintenance planned"), "blue"),
-        _ if maintained => (t("Prebieha údržba", "Under maintenance"), "red"),
-        2 => (t("Hlásený problém", "Issue reported"), "yellow"),
-        _ => (t("Výpadok", "Outage"), "red"),
+        4 => (t("Prebieha údržba", "Under maintenance"), "red"),
+        _ => (t("Riot hlási problém", "Issue reported"), "yellow"),
     };
+    let look = |n: i32| match n { 1 => ("clock", "blue"), 2 => ("triangle-alert", "yellow"), _ => ("triangle-alert", "red") };
+    let list: Vec<_> = all.iter().map(|(n, s)| json!({"title": s, "icon": look(*n).0, "tone": look(*n).1})).collect();
     Some(json!({"text": text, "tone": tone, "list": list}))
 }
 
@@ -289,13 +282,14 @@ mod tests {
     }
     #[test]
     fn servers() {
-        let e = |k: &str, v: &str, l: &str| json!({"titles": [{"locale": "en_US", "content": "Down"}, {"locale": "cs_CZ", "content": "Nejde"}], k: v, "platforms": [l]});
+        let e = |k: &str, v: &str, l: &str| json!({"titles": [{"locale": "en_US", "content": "Down"}, {"locale": "fr_FR", "content": "Panne"}], k: v, "platforms": [l]});
         let s = |m: Vec<Value>, i: Vec<Value>, sk| status(json!({"id": "eu", "maintenances": m, "incidents": i}).to_string().as_bytes(), sk).unwrap();
         assert_eq!(s(vec![], vec![], true)["tone"], "green");
         let v = s(vec![], vec![e("incident_severity", "warning", "windows")], true);
-        assert_eq!((v["text"].as_str(), v["list"][0]["title"].as_str()), (Some("Hlásený problém"), Some("Nejde")));
+        assert_eq!((v["text"].as_str(), v["list"][0]["title"].as_str()), (Some("Riot hlási problém"), Some("Down")));
         assert_eq!(s(vec![e("maintenance_status", "scheduled", "windows")], vec![], false)["text"], "Maintenance planned");
         assert_eq!(s(vec![e("maintenance_status", "in_progress", "windows")], vec![e("incident_severity", "critical", "ps5")], false)["text"], "Under maintenance");
+        assert_eq!(s(vec![], vec![e("incident_severity", "info", "windows")], false), s(vec![], vec![], false));
         assert!(status(b"<html>", true).is_none() && status(b"{}", true).is_none());
         assert_eq!((region("SK"), region("US"), region("JP")), ("eu", "na", "ap"));
     }
