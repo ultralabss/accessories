@@ -38,7 +38,11 @@ async function run(name, next, version, check) {
   const call = (...args) => new Promise(r => spawn(exe, args, { env }).on("exit", r));
 
   spawn(exe, ["--autostart"], { env, detached: true, stdio: "ignore" }).unref();
-  await sleep(8000);
+  // A new file may be looked at by Defender for long. An update before the parts are there would meet them as they come.
+  const up = () => ["--autostart", "--widgets"].every(p => parts(exe).includes(p));
+  for (let i = 0; i < 60 && !up(); i++) await sleep(1000);
+  assert(up(), "the parts did not start");
+  await sleep(5000);
   console.log(name, "before:", parts(exe));
   await call("--update", "--now");
   const note = () => JSON.parse(readFileSync(join(state, "state.json"), "utf8"));
