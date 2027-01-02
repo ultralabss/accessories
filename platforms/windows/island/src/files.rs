@@ -198,6 +198,12 @@ pub fn open(p: &Path) {
     unsafe { ShellExecuteW(None, w!("open"), &wide(p), None, None, SW_SHOWNORMAL) };
 }
 
+/// Shows a file in its folder.
+pub fn reveal(p: &Path) {
+    let args = HSTRING::from(format!("/select,\"{}\"", p.display()));
+    unsafe { ShellExecuteW(None, None, w!("explorer.exe"), &args, None, SW_SHOWNORMAL) };
+}
+
 /// Moves a file this program created to the Recycle Bin.
 pub fn recycle(p: &Path) {
     let mut from: Vec<u16> = p.as_os_str().encode_wide().collect();

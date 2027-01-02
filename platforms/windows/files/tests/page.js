@@ -228,11 +228,43 @@ const tests = {
     assert.deepEqual((await calls(p, "close_program")).map(c => c.force), [false, false, true]);
     await cell(p, "Fonty").click({ button: "right" }); await p.locator(".menu button", { hasText: "Kto to používa?" }).click(); await p.locator("#toast.on", { hasText: "Fonty nikto nepoužíva" }).waitFor();
   },
+  async "the bin: overview, files, back and away"(p) {
+    const q = (s, o) => p.locator(s, o), kpi = i => q(".kpi").nth(i).locator("strong").textContent(), bin = () => p.evaluate(() => view.all.length), press = t => q(".binbar button", { hasText: t }).click();
+    await q("#nav .row", { hasText: "Kôš" }).click(); await q(".binhead").waitFor(); await p.waitForTimeout(400);
+    assert.deepEqual([await kpi(0), await kpi(1), await kpi(3)], ["8,5 GB", "15", "3,2 GB"]); assert.match(await q(".kpi small").first().textContent(), /^0,9 % z disku C:$/);
+    assert.deepEqual((await names(p)).slice(0, 2), ["7.Days.to.Die.v1.1.torrent", "13. maturitná téma.docx"]);
+    // A part of the chart shows only its files.
+    await q(".keys button", { hasText: "Archívy" }).click(); assert.deepEqual(await p.evaluate(() => view.items.map(i => i.n)), ["500hunters.zip", "zaloha.7z"]); await q(".keys button", { hasText: "Archívy" }).click(); assert.equal(await p.evaluate(() => view.items.length), 15);
+    await p.locator("#q").fill("IMG"); await p.waitForFunction(() => view.items.length === 2); await p.locator("#q").fill(""); await p.waitForFunction(() => view.items.length === 15);
+    // Nothing in the bin is opened, cut, renamed or dragged from it.
+    await cell(p, "ACLib").dblclick(); await q(".veil.look").waitFor(); await p.keyboard.press("Escape"); await p.keyboard.press("Control+x"); await p.keyboard.press("F2"); assert.equal(await q(".cell input").count(), 0);
+    await drag(p, await mid(cell(p, "ACLib").locator(".name")), { x: 100, y: 300 }); assert.equal(await p.evaluate(() => !!carry), false); await p.mouse.up();
+    assert.equal(await at(p), "bin"); for (const n of ["open", "clip_set", "drag", "work"]) assert.equal((await calls(p, n)).length, 0, n);
+    await cell(p, "500hunters").click(); await press("Obnoviť (1)"); await q("#toast.on", { hasText: "Obnovené: 500hunters.zip" }).waitFor(); await p.waitForFunction(() => view.all.length === 14);
+    await q("#toast button").click(); await p.waitForFunction(() => chosen()[0]?.n === "500hunters.zip" && tab().at.endsWith("Downloads")); await p.click("#back"); await p.waitForFunction(() => view.at === "bin");
+    await cell(p, "13. maturitná").click(); await p.keyboard.press("Delete"); await q(".ask", { hasText: "nebude dať vrátiť" }).waitFor(); await p.keyboard.press("Escape"); await p.waitForTimeout(250); assert.equal(await bin(), 14);
+    await p.keyboard.press("Delete"); await q(".veil:not([inert]) .red").click(); await p.waitForFunction(() => view.all.length === 13); assert.equal((await calls(p, "bin_delete")).length, 1);
+    await p.evaluate(() => none()); await press("Obnoviť všetko"); await q(".veil:not([inert]) .ask", { hasText: "Obnoviť všetko z koša" }).waitFor(); await p.keyboard.press("Escape"); await p.waitForTimeout(250); await press("Vysypať"); await q(".bin .empty").waitFor(); assert.equal(await kpi(1), "0"); assert.equal(await q(".charts").isVisible(), false);
+  },
+  async "files dropped on the bin in the sidebar go there"(p) {
+    const row = p.locator("#nav .row", { hasText: "Kôš" }); await row.scrollIntoViewIfNeeded();
+    await drag(p, await mid(cell(p, "poznámky").locator(".name")), await mid(row)); assert.equal(await p.locator(".row.into").count(), 1); await p.waitForTimeout(1300); assert.notEqual(await at(p), "bin"); await p.mouse.up();
+    await p.waitForFunction(() => !view.items.some(i => i.n === "poznámky.txt")); assert.deepEqual((await calls(p, "work")).map(w => w.job.kind), ["trash"]);
+  },
   async "a held file goes when it is free"(p) {
     await p.goto(p.url() + "&held=1"); await p.waitForFunction(() => typeof view !== "undefined" && view?.drawn); await p.waitForTimeout(400);
     await cell(p, "Zmluva").click(); await p.keyboard.press("Delete"); await p.locator(".ask .line", { hasText: "Word" }).waitFor(); await p.keyboard.press("Escape"); await p.waitForTimeout(300); assert.equal(await cell(p, "Zmluva").count(), 1);
     await p.keyboard.press("Delete"); await p.locator(".ask .line button").nth(1).click(); await p.locator(".ask .line button", { hasText: "Zavrieť" }).click(); await p.locator(".ask .line button", { hasText: "Ukončiť" }).click();
     await p.waitForFunction(() => !view.items.some(i => i.n.startsWith("Zmluva")));
+  },
+  async "pressed three times it is asked once"(p) {
+    await p.goto(p.url() + "&held=1"); await p.waitForFunction(() => typeof view !== "undefined" && view?.drawn); await p.waitForTimeout(400);
+    await cell(p, "Zmluva").click(); await cell(p, "poznámky").click({ modifiers: ["Control"] });
+    await p.evaluate(() => { const l = chosen(); trash(l); trash(l); trash(l.slice(0, 1)); }); await p.keyboard.press("Delete"); await p.keyboard.press("Delete");
+    await p.locator(".ask .line", { hasText: "Word" }).waitFor(); await p.waitForTimeout(400);
+    assert.equal(await p.locator(".ask").count(), 1); assert.equal((await calls(p, "work")).length, 1); assert.equal(await p.locator(".ask strong").first().textContent(), "2 položky sa práve používajú");
+    // Once it is answered the same can be done again.
+    await p.keyboard.press("Escape"); await p.locator(".ask").waitFor({ state: "detached" }); await p.keyboard.press("Delete"); await p.locator(".ask .line", { hasText: "Word" }).waitFor(); assert.equal((await calls(p, "work")).length, 2);
   },
   async "what a removed program left goes to the bin"(p) {
     await p.evaluate(() => go("apps")); await cell(p, "Discord").click({ button: "right" }); await p.locator(".menu button", { hasText: "Odinštalovať" }).click(); await p.locator(".ask .red").click();

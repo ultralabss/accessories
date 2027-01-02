@@ -16,11 +16,27 @@ public class U {
   [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint a, uint b, IntPtr c, uint f);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
   [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr p, IntPtr after, string c, string t);
+  // How many windows of the bar have a size; that of the dock for the mouse has none while it is lent.
+  public static int Sized() { int n = 0; R r; for (IntPtr h = IntPtr.Zero; (h = FindWindowEx(IntPtr.Zero, h, "UltraBar", null)) != IntPtr.Zero;) { GetWindowRect(h, out r); if (r.Ri - r.L > 100) n++; } return n; }
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   public struct P { public int X, Y; }
   [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(P p);
   [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint f);
   public static IntPtr At(int x, int y) { P p; p.X = x; p.Y = y; return GetAncestor(WindowFromPoint(p), 2); }
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, System.Text.StringBuilder b, int n);
+  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int w, int t, uint f);
+  static string Name(IntPtr h) { var b = new System.Text.StringBuilder(64); GetClassName(h, b, 64); return b.ToString(); }
+  public static string ClassAt(int x, int y) { P p; p.X = x; p.Y = y; return Name(WindowFromPoint(p)); }
+  static int Count(IntPtr p, bool all) { int n = 0; IntPtr c = IntPtr.Zero; while ((c = FindWindowEx(p, c, "UltraWidget", null)) != IntPtr.Zero) if (all || IsWindowVisible(c)) n++; return n; }
+  // Widgets in the window that holds the icons, and those that are windows of their own.
+  public static int Inside() {
+    IntPtr h = FindWindow("Progman", null);
+    if (FindWindowEx(h, IntPtr.Zero, "SHELLDLL_DefView", null) == IntPtr.Zero) { h = IntPtr.Zero; while ((h = FindWindowEx(IntPtr.Zero, h, "WorkerW", null)) != IntPtr.Zero && FindWindowEx(h, IntPtr.Zero, "SHELLDLL_DefView", null) == IntPtr.Zero) {} }
+    h = h == IntPtr.Zero ? h : FindWindowEx(h, IntPtr.Zero, "SHELLDLL_DefView", null); return h == IntPtr.Zero ? 0 : Count(h, false);
+  }
+  public static int Loose() { return Count(IntPtr.Zero, true); }
   public struct R { public int L, T, Ri, B; }
 }
 "@
@@ -65,6 +81,18 @@ foreach ($k in "discord", "valorant", "steam", "music", "unread") {
 # A notice of the runner itself.
 if ($env:CI) { Stop-Process -Name SystemPropertiesPerformance -ErrorAction SilentlyContinue }
 (New-Object -ComObject Shell.Application).MinimizeAll()
+# Attached is not yet seen: the place of a widget must look different from the bare desktop.
+function Look($x, $y) {
+  $i = New-Object System.Drawing.Bitmap 40, 40; $g = [System.Drawing.Graphics]::FromImage($i); $g.CopyFromScreen($x, $y, 0, 0, $i.Size); $g.Dispose()
+  $s = 0; for ($k = 0; $k -lt 1600; $k += 7) { $c = $i.GetPixel($k % 40, [math]::Floor($k / 40)); $s += $c.R + $c.G + $c.B }; $i.Dispose(); $s / 229 / 3
+}
+$spots = @(@(230, 150), @(560, 150), @(920, 150), @(230, 320), @(560, 320)); Start-Sleep 2
+$bare = $spots | ForEach-Object { Look $_[0] $_[1] }
+function Seen($when) {
+  $now = $spots | ForEach-Object { Look $_[0] $_[1] }
+  "$when, brightness: $(($now | ForEach-Object { [int]$_ }) -join ' '), bare: $(($bare | ForEach-Object { [int]$_ }) -join ' ')"
+  for ($k = 0; $k -lt 5; $k++) { if ([math]::Abs($now[$k] - $bare[$k]) -lt 8) { Grab "failed"; throw "$when widget $($k + 1) cannot be seen" } }
+}
 $run = @()
 try {
   $run += Start-Process $Exe "--island" -PassThru
@@ -79,6 +107,9 @@ try {
   $r = [U]::SendMessage($bar, $ask, [IntPtr]0, [IntPtr]0).ToInt64()
   "dock: {0} {1} {2} {3}" -f ($r -band 0xffff), (($r -shr 16) -band 0xffff), (($r -shr 32) -band 0xffff), (($r -shr 48) -band 0xffff)
   Grab "1-desktop"
+  "on the desktop: $([U]::Inside()), loose: $([U]::Loose())"
+  if ([U]::Inside() -ne 5 -or [U]::Loose()) { throw "the widgets are not a part of the desktop" }
+  Seen "at the start"
   Start-Process $Exe "--widgets --gallery"
   Film "2-open" 60
   Start-Sleep 1; Grab "3-gallery"
@@ -100,6 +131,8 @@ try {
   function Panel { [U]::FindWindow("UltraWidgetPanel", [NullString]::Value) -ne [IntPtr]::Zero }
   function Click($x, $y) { [U]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 200; [U]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60; [U]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero) }
   $note = Start-Process charmap -PassThru; $run += $note; Start-Sleep 4
+  # It lies where the widgets are.
+  $n = [U]::FindWindow([NullString]::Value, "Character Map"); [U]::SetWindowPos($n, [IntPtr]::Zero, 20, 80, 0, 0, 0x15) | Out-Null
   (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 2
   Start-Process $Exe "--widgets --gallery"; Start-Sleep 3
   if (!(Panel)) { throw "no gallery beside a program" }
@@ -117,15 +150,55 @@ try {
   if (![U]::IsIconic($n)) { throw "the click did not clear the desktop" }
   Start-Process $Exe "--widgets --gallery"; Start-Sleep 3
   if (!(Panel)) { throw "no gallery on the cleared desktop" }
+  # First the gallery turns into the dock, then the windows fly.
   Click 1600 250
-  Wait-For "the gallery to go after a click" { !(Panel) } 5
+  $t = [Diagnostics.Stopwatch]::StartNew(); $dock = 0; $gone = 0; $fly = 0; $there = 0; $sized = [U]::Sized()
+  while ($t.ElapsedMilliseconds -lt 5000 -and !($gone -and $there)) {
+    if (!$dock -and [U]::Sized() -gt $sized) { $dock = $t.ElapsedMilliseconds }
+    if (!$gone -and !(Panel)) { $gone = $t.ElapsedMilliseconds }
+    if (!$fly -and [U]::IsWindowVisible([U]::FindWindow("UltraBarThumb", [NullString]::Value))) { $fly = $t.ElapsedMilliseconds }
+    if (!$there -and ![U]::IsIconic($n)) { $there = $t.ElapsedMilliseconds }
+    Start-Sleep -Milliseconds 5
+  }
+  "after the click: dock takes its place $dock ms, gallery gone $gone ms, windows fly $fly ms, program back $there ms"
+  if (!$gone) { Grab "failed"; throw "the gallery did not go after a click" }
+  if (!$dock -or !$there -or $there -lt $dock) { throw "the program was back before the dock" }
   Start-Sleep 1; Grab "92-back"
   if ([U]::IsIconic($n)) { throw "the click did not bring the program back" }
   # And the widgets are behind it again.
   $q = New-Object U+R; [U]::GetWindowRect($n, [ref]$q) | Out-Null
   if ([U]::At(($q.L + 100), ($q.T + 60)) -ne $n) { throw "something lies over the program" }
   if ([U]::GetForegroundWindow() -ne $n) { throw "the program came back but is not the active one" }
+  if ([U]::Inside() -ne 6 -or [U]::Loose()) { throw "not all widgets are a part of the desktop: $([U]::Inside()), loose $([U]::Loose())" }
+  # A click on a widget is none on the empty desktop.
+  $x = 392; $y = 376
+  [U]::SetWindowPos($n, [IntPtr]::Zero, 20, 420, 0, 0, 0x15) | Out-Null; Start-Sleep 1
+  "under the click: $([U]::ClassAt($x, $y))"
+  if ([U]::ClassAt($x, $y) -ne "UltraWidget") { throw "a widget cannot be clicked" }
+  Click $x $y; Start-Sleep 2
+  if ([U]::IsIconic($n)) { throw "a click on a widget sent the program away" }
+  [U]::SetWindowPos($n, [IntPtr]::Zero, 20, 80, 0, 0, 0x15) | Out-Null
+  # Back without becoming the active window, as some programs do.
+  [U]::ShowWindow($n, 6) | Out-Null; Start-Sleep 1; [U]::ShowWindow($n, 4) | Out-Null; Start-Sleep 2
+  if ([U]::At(120, 140) -ne $n) { throw "something lies over the program that came back quietly" }
+  # Windows' own "show desktop" keeps them in sight.
+  foreach ($f in 0, 2) { foreach ($k in 0x5B, 0x44) { [U]::keybd_event($k, 0, $f, [UIntPtr]::Zero) } }
+  Start-Sleep 3; Grab "93-win-d"
+  if ([U]::ClassAt(120, 140) -ne "UltraWidget") { throw "no widget after Win+D but $([U]::ClassAt(120, 140))" }
+  Seen "after Win+D"
+  # Explorer ends and comes again.
+  if ($env:CI) {
+    Stop-Process -Name explorer -Force; Start-Sleep 5
+    if (!(Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer }
+    Wait-For "the widgets after Explorer's restart" { [U]::Inside() -eq 6 -and ![U]::Loose() } 40
+    Start-Sleep 3; Grab "94-explorer"; Seen "after Explorer's restart"
+  }
   foreach ($p in $run) { if ($p.HasExited) { throw "a part has ended: $($p.ExitCode)" } }
+  # Nothing stays on the desktop, even when the program is ended by force.
+  $run | Where-Object { !$_.HasExited } | ForEach-Object { $_.Kill() }
+  Wait-For "the desktop to be empty" { ![U]::Inside() -and ![U]::Loose() } 5
+  Start-Sleep 1; Grab "95-ended"
+  if (!(Get-Process explorer -ErrorAction SilentlyContinue)) { throw "Explorer has ended" }
 } finally {
   foreach ($p in $run) { if (!$p.HasExited) { $p.Kill() } }
   Copy-Item "$dir\*.log", "$dir\*.txt", "$dir\widgets.json" $Out -ErrorAction SilentlyContinue

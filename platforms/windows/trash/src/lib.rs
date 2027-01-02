@@ -381,6 +381,12 @@ fn tell_windows() {
     unsafe { SHUpdateRecycleBinIcon() };
 }
 fn show_bin() {
+    // Our own file manager has a page for it, unless it is off or this program is alone.
+    let cfg = std::fs::read_to_string(data_dir().join("island.cfg")).unwrap_or_default();
+    let off = cfg.trim_start_matches('\u{feff}').lines().filter_map(|l| l.split_once('=')).any(|(n, v)| n.trim() == "files" && v.trim() == "0");
+    if !off && !cfg!(feature = "standalone") && std::env::current_exe().and_then(|e| std::process::Command::new(e).args(["--files", "bin"]).spawn()).is_ok() {
+        return;
+    }
     let r = unsafe { ShellExecuteW(None, w!("open"), w!("shell:RecycleBinFolder"), None, None, SW_SHOWNORMAL) };
     if r.0 as isize <= 32 {
         log(&format!("open the bin: {}", r.0 as isize));

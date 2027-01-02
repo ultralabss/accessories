@@ -199,7 +199,7 @@ fn full() -> bool {
         }
         let mut b = [0u16; 64];
         let n = GetClassNameW(h, &mut b).max(0) as usize;
-        !matches!(String::from_utf16_lossy(&b[..n]).as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Windows.UI.Core.CoreWindow" | "XamlExplorerHostIslandWindow" | "ForegroundStaging")
+        !matches!(String::from_utf16_lossy(&b[..n]).as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Windows.UI.Core.CoreWindow" | "XamlExplorerHostIslandWindow" | "ForegroundStaging" | "UltraSwitch")
     }
 }
 /// The user has locked Windows, or it asks for a password.
@@ -267,7 +267,8 @@ struct Show {
     leaving: bool,
     fade: f32,
     checked: Instant,
-    others: bool,
+    /// The colours the other screens were last drawn in.
+    others: Option<(Rgb, Rgb)>,
     every: u32,
 }
 
@@ -304,7 +305,7 @@ impl Show {
         }
         let scene = Scene::new(c);
         let first = *first;
-        let s = Show { windows, scene, asked, sample, began: Instant::now(), audio: Audio::new(input, VOLUME, DEVICE).ok(), song: Default::default(), paused: None, front, got_front: false, input: 0, at: cursor(), moved: None, leaving: false, fade: 0.0, checked: Instant::now(), others: true, every };
+        let s = Show { windows, scene, asked, sample, began: Instant::now(), audio: Audio::new(input, VOLUME, DEVICE).ok(), song: Default::default(), paused: None, front, got_front: false, input: 0, at: cursor(), moved: None, leaving: false, fade: 0.0, checked: Instant::now(), others: None, every };
         unsafe {
             for (h, _) in &s.windows {
                 let _ = ShowWindow(*h, SW_SHOWNOACTIVATE);
@@ -431,7 +432,6 @@ impl Show {
             let cover = m.art.as_ref().map_or(Cover::None, |a| Cover::File(a));
             let song = Song::new(self.main(), &now, cover, words.as_ref().map(|w| w.as_slice()));
             self.scene.play(song);
-            self.others = true;
         }
         now
     }
@@ -461,14 +461,18 @@ impl Show {
         let (main, rest) = self.windows.split_first().unwrap();
         self.scene.step(&main.1, dt, now, if self.scene_plays() { level } else { 0.0 }, self.moved.is_some() && !self.leaving);
         let (a, b) = self.scene.colours();
+        // The other screens are drawn only while the colours blend from one song to the next.
+        let close = |x: Rgb, y: Rgb| (0..3).all(|i| (x[i] - y[i]).abs() < 0.004);
+        let fresh = self.others.is_none_or(|(x, y)| !close(x, a) || !close(y, b));
+        if fresh {
+            self.others = Some((a, b));
+        }
         for (_, c) in rest {
             c.opacity(crate::words::soft(self.fade));
-            if self.others {
+            if fresh {
                 c.frame(0, |c| scene::backdrop(c, a, b, None, 0.0), |_| {})?;
             }
         }
-        // The colours have to come to rest first.
-        self.others &= self.began.elapsed() < Duration::from_secs(4);
         main.1.opacity(crate::words::soft(self.fade));
         main.1.frame(self.every, |c| self.scene.back(c), |c| self.scene.front(c))?;
         Ok(true)

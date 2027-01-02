@@ -1,10 +1,11 @@
 //! The widgets on the desktop: their windows, the mouse, and when they are drawn.
 //!
-//! They lie at the very bottom, just above the desktop. Nothing is gathered or drawn for a widget
+//! They are a part of the desktop itself, see `desk.rs`. Nothing is gathered or drawn for a widget
 //! that is hidden behind windows, and nothing at all while the display is off.
 use crate::{
     config::{Config, Edge},
     defs,
+    desk,
     draw::{self, Spring},
     format::{Def, Size, CELL, GAP},
     home,
@@ -116,16 +117,11 @@ enum Event {
     Quit(bool),
 }
 thread_local!(static QUEUE: RefCell<Vec<Event>> = const { RefCell::new(vec![]) });
-/// The desktop is shown and we lie above it, so nobody may push us down.
-static RAISED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-fn raised() -> bool {
-    RAISED.load(std::sync::atomic::Ordering::Relaxed)
-}
 /// Pictures that arrived: which monitor, and the picture.
 static WALLS: Mutex<Vec<(usize, u32, Option<wall::Picture>)>> = Mutex::new(vec![]);
 
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-    thread_local!(static IDS: [u32; 2] = [OPEN, SETTINGS].map(message));
+    thread_local!(static IDS: [u32; 3] = [OPEN, SETTINGS, w!("TaskbarCreated")].map(message));
     let e = match m {
         WM_TIMER => Event::Timer(w.0),
         DATA => Event::Data,
@@ -158,6 +154,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         _ => match IDS.with(|i| i.iter().position(|i| *i == m)) {
             Some(0) => Event::Gallery,
             Some(1) => Event::Settings,
+            // Explorer has started anew, and with the old one our windows went.
+            Some(2) => Event::Front,
             _ => return unsafe { DefWindowProcW(h, m, w, l) },
         },
     };
@@ -189,10 +187,18 @@ unsafe extern "system" fn face(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             QUEUE.with_borrow_mut(|q| q.push(Event::Away(h.0 as isize)));
             return LRESULT(0);
         }
-        WM_WINDOWPOSCHANGING if !raised() && class(h) == "UltraWidget" => {
+        // Without a desktop to belong to, at least below everything.
+        WM_WINDOWPOSCHANGING if class(h) == "UltraWidget" && !layer::inside(h) => {
             let p = unsafe { &mut *(l.0 as *mut WINDOWPOS) };
             if !p.flags.contains(SWP_NOZORDER) && p.hwndInsertAfter != HWND_TOPMOST {
                 p.hwndInsertAfter = HWND_BOTTOM;
+            }
+            return LRESULT(0);
+        }
+        // The windows are about to come back: the dock first (`../bar/src/lend.rs`).
+        _ if m == crate::home::message() => {
+            if w.0 == 6 {
+                QUEUE.with_borrow_mut(|q| q.push(Event::Restored));
             }
             return LRESULT(0);
         }
@@ -247,20 +253,16 @@ fn cover(h: HWND) -> Option<[i32; 4]> {
         known.then_some([r.left, r.top, r.right, r.bottom])
     }
 }
-fn covers() -> Vec<[i32; 4]> {
+/// Those above the desktop `host`; while the desktop is shown the others lie below it.
+fn covers(host: HWND) -> Vec<[i32; 4]> {
     extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
-        let out = unsafe { &mut *(l.0 as *mut Vec<[i32; 4]>) };
-        out.extend(cover(h));
-        true.into()
+        let out = unsafe { &mut *(l.0 as *mut (HWND, Vec<[i32; 4]>)) };
+        out.1.extend(cover(h));
+        (h != out.0).into()
     }
-    let mut out = vec![];
+    let mut out = (host, vec![]);
     let _ = unsafe { EnumWindows(Some(each), LPARAM(&mut out as *mut _ as _)) };
-    out
-}
-/// The window of a program somebody works with, not a small helper or one that always stays on top.
-fn program(h: HWND) -> bool {
-    let top = unsafe { GetWindowLongW(h, GWL_EXSTYLE) } as u32 & WS_EX_TOPMOST.0 != 0;
-    !top && !own(h) && cover(h).is_some_and(|r| r[2] - r[0] > 120 && r[3] - r[1] > 60)
+    out.1
 }
 
 struct Monitor {
@@ -325,6 +327,9 @@ struct Widget {
     item: Item,
     def: Rc<Def>,
     hwnd: HWND,
+    /// The window of the desktop it is a part of, 0 before and without one.
+    seat: isize,
+    old_hwnd: Option<HWND>,
     mon: usize,
     /// Left, top, width and height in dips of the monitor.
     at: [Spring; 4],
@@ -379,9 +384,41 @@ impl Widget {
         self.ops.iter().rposition(|o| matches!(o, Op::Press { act, r, .. } if !act.is_empty() && at.0 >= r[0] && at.1 >= r[1] && at.0 < r[0] + r[2] && at.1 < r[1] + r[3]))
     }
 }
+/// A window for a widget, a part of `host` if that takes it, and where it is then.
+fn window(name: &str, more: WINDOW_EX_STYLE, host: Option<HWND>) -> Result<(HWND, isize)> {
+    let make = |style, host| unsafe {
+        let ex = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOPARENTNOTIFY | more;
+        CreateWindowExW(ex, WIDGET, &HSTRING::from(name), style, 0, 0, 1, 1, host, None, Some(GetModuleHandleW(None)?.into()), None)
+    };
+    if let Some(d) = host {
+        match make(WS_CHILD, host) {
+            Ok(h) => return Ok((h, d.0 as isize)),
+            Err(e) => {
+                log(&format!("the desktop refuses a widget: {:?}", e.code()));
+                desk::refused(d);
+            }
+        }
+    }
+    Ok((make(WS_POPUP, None)?, 0))
+}
+impl Widget {
+    /// Becomes a part of `host`, or an ordinary window below the others without one. That takes a new
+    /// window: once a picture was pushed into one, Windows shows nothing of it in another place.
+    fn sit(&mut self, host: Option<HWND>) {
+        let Ok((h, seat)) = window(&self.def.name, Default::default(), host) else { return };
+        let old = std::mem::replace(&mut self.hwnd, h);
+        // The old one stays until the new one is drawn.
+        if let Some(o) = self.old_hwnd.replace(old) {
+            let _ = unsafe { DestroyWindow(o) };
+        }
+        (self.seat, self.dirty) = (seat, true);
+    }
+}
 impl Drop for Widget {
     fn drop(&mut self) {
-        let _ = unsafe { DestroyWindow(self.hwnd) };
+        for h in self.old_hwnd.take().into_iter().chain([self.hwnd]) {
+            let _ = unsafe { DestroyWindow(h) };
+        }
     }
 }
 
@@ -482,7 +519,7 @@ impl App {
         };
         for i in items {
             match self.defs.iter().find(|d| d.id == i.widget && d.node(i.size).is_some()).cloned() {
-                Some(d) => self.add(i, d),
+                Some(d) => self.add(i, d, false),
                 None => self.strange.push(i),
             }
         }
@@ -515,17 +552,16 @@ impl App {
         let all: Vec<_> = self.widgets.iter().filter(|w| !w.leaving).map(|w| w.item.clone()).chain(self.strange.iter().cloned()).collect();
         write("widgets.json", &place::save(&all));
     }
-    fn add(&mut self, item: Item, def: Rc<Def>) {
-        let ex = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
-        let made = unsafe { GetModuleHandleW(None).and_then(|i| CreateWindowExW(ex, WIDGET, &HSTRING::from(&def.name), WS_POPUP, 0, 0, 1, 1, None, None, Some(i.into()), None)) };
-        let hwnd = match made {
+    /// `hand` is for one that is pulled over the desktop first.
+    fn add(&mut self, item: Item, def: Rc<Def>, hand: bool) {
+        let (hwnd, seat) = match window(&def.name, Default::default(), desk::host().filter(|_| !hand)) {
             Ok(h) => h,
             Err(e) => return log(&format!("window: {:?}", e.code())),
         };
         let mut show = Spring::at(0.0);
         show.to = 1.0;
         self.widgets.push(Widget {
-            item, def, hwnd, mon: 0, at: [Spring::at(0.0); 4], show, press: Spring::at(0.0), old: None, blend: 1.0, ops: vec![],
+            item, def, hwnd, seat, old_hwnd: None, mon: 0, at: [Spring::at(0.0); 4], show, press: Spring::at(0.0), old: None, blend: 1.0, ops: vec![],
             plate: Plate::default(), made: None, back: paint::DARK, dirty: true, hidden: false, leaving: false, hot: None, ticks: false,
         });
     }
@@ -756,9 +792,10 @@ impl App {
         }
         w.dirty = false;
         if !unsafe { IsWindowVisible(w.hwnd) }.as_bool() {
-            unsafe {
-                let _ = SetWindowPos(w.hwnd, Some(if raised() { HWND_TOPMOST } else { HWND_BOTTOM }), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
-            }
+            let _ = unsafe { SetWindowPos(w.hwnd, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW) };
+        }
+        if let Some(h) = w.old_hwnd.take() {
+            let _ = unsafe { DestroyWindow(h) };
         }
         true
     }
@@ -869,7 +906,7 @@ impl App {
         self.drop_walls();
         self.refresh(|_| true);
     }
-    /// Which widgets are in sight, and whether the desktop has been brought to the front.
+    /// Which widgets are in sight, and whether all are still a part of the desktop.
     fn check(&mut self) {
         let f = unsafe { GetForegroundWindow() };
         // A click on the desktop takes the focus from the gallery, so the program that comes after
@@ -881,28 +918,20 @@ impl App {
                 g.leave();
             }
         }
-        if is_desktop(f) {
-            // From the top: do we come before the desktop, and does a program? One that came back may
-            // not be allowed to the front by Windows. Then the desktop stays the active window, and the
-            // program comes up where it lay while minimized, at the very bottom, below us.
-            let mut h = unsafe { GetTopWindow(None) }.ok();
-            let (mut above, mut busy, mut under) = (false, false, false);
-            while let Some(x) = h.filter(|x| *x != f) {
-                above |= self.widgets.iter().any(|w| w.hwnd == x);
-                let p = program(x);
-                busy |= p;
-                under |= p && above;
-                h = unsafe { GetWindow(x, GW_HWNDNEXT) }.ok();
+        let (host, mut moved) = (desk::host(), false);
+        let hand = self.hold.as_ref().filter(|h| h.fresh).map(|h| h.id);
+        for w in self.widgets.iter_mut().filter(|w| Some(w.item.id) != hand) {
+            // With an old Explorer our windows ended too.
+            let gone = !unsafe { IsWindow(Some(w.hwnd)) }.as_bool();
+            if gone || w.seat != host.map_or(0, |h| h.0 as isize) {
+                w.sit(host);
+                moved = true;
             }
-            if busy && (raised() || under) {
-                self.raise(false);
-            } else if !above && !busy && !raised() && h.is_some() {
-                self.raise(true);
-            }
-        } else if raised() && !f.is_invalid() && !own(f) {
-            self.raise(false);
         }
-        let by = if raised() { vec![] } else { covers() };
+        if let Some(h) = host {
+            desk::above_icons(h, &self.widgets.iter().filter(|w| w.seat != 0).map(|w| w.hwnd).collect::<Vec<_>>());
+        }
+        let by = covers(host.map(|h| unsafe { GetAncestor(h, GA_ROOT) }).unwrap_or_default());
         let mut shown = false;
         for w in &mut self.widgets {
             let (m, r) = (&self.monitors[w.mon], w.target());
@@ -912,14 +941,8 @@ impl App {
             shown |= w.hidden && !hidden;
             w.hidden = hidden;
         }
-        if shown {
+        if shown || moved {
             self.refresh(|_| true);
-        }
-    }
-    fn raise(&mut self, on: bool) {
-        RAISED.store(on, std::sync::atomic::Ordering::Relaxed);
-        for w in &self.widgets {
-            let _ = unsafe { SetWindowPos(w.hwnd, Some(if on { HWND_TOPMOST } else { HWND_BOTTOM }), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
         }
     }
 
@@ -939,9 +962,10 @@ impl App {
         let (id, grip) = (h.id, h.grip);
         let Some(n) = self.find(id) else { return };
         if first {
-            // The others go below it.
-            for w in self.widgets.iter().filter(|w| w.item.id != id && !raised()) {
-                let _ = unsafe { SetWindowPos(w.hwnd, Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
+            // The others lie below it.
+            let w = &self.widgets[n];
+            if w.seat != 0 {
+                let _ = unsafe { SetWindowPos(w.hwnd, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
             }
         }
         let (w, h) = self.widgets[n].item.size.dips();
@@ -975,16 +999,10 @@ impl App {
     }
     /// Right below the widget in the hand.
     fn new_mark(&self, below: HWND) -> Option<layer::Mark> {
-        unsafe {
-            let ex = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT;
-            let h = CreateWindowExW(ex, WIDGET, None, WS_POPUP, 0, 0, 1, 1, None, None, Some(GetModuleHandleW(None).ok()?.into()), None).ok()?;
-            let on = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
-            let _ = SetWindowPos(h, Some(if raised() { HWND_TOPMOST } else { HWND_BOTTOM }), 0, 0, 0, 0, on | SWP_SHOWWINDOW);
-            if raised() {
-                let _ = SetWindowPos(below, Some(HWND_TOPMOST), 0, 0, 0, 0, on);
-            }
-            Some(layer::Mark::new(h))
-        }
+        let (h, _) = window("", WS_EX_TRANSPARENT, desk::host()).ok()?;
+        let at = if layer::inside(h) && layer::inside(below) { below } else { HWND_TOP };
+        let _ = unsafe { SetWindowPos(h, Some(at), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW) };
+        Some(layer::Mark::new(h))
     }
     fn drop(&mut self) {
         if let Some(m) = &mut self.mark {
@@ -1005,9 +1023,9 @@ impl App {
         w.go(r);
         w.item.set(r, m.width());
         w.item.monitor = m.name.clone();
-        if h.fresh && !raised() {
-            // It was above the gallery on its way.
-            let _ = unsafe { SetWindowPos(w.hwnd, Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
+        if h.fresh {
+            // It was above everything on its way.
+            w.sit(desk::host());
         }
         self.save();
         self.tell();
@@ -1366,7 +1384,7 @@ impl App {
         let m = &self.monitors[mon];
         let r = place::free(size.dips(), m.area, &self.others(mon, i.id), &self.icons(mon), self.cfg.grid);
         i.set(r, m.width());
-        self.add(i, d);
+        self.add(i, d, false);
         self.settle(mon, r);
         self.save();
         self.tell();
@@ -1386,7 +1404,7 @@ impl App {
         let id = i.id;
         let (m, (w, h)) = (&self.monitors[mon], size.dips());
         let r = [(p.x - m.rect.left) as f32 / m.s - grip.0, (p.y - m.rect.top) as f32 / m.s - grip.1, w, h];
-        self.add(i, d);
+        self.add(i, d, true);
         let before = self.widgets.len();
         self.settle(mon, r);
         if let Some(w) = self.widgets.get_mut(before - 1) {

@@ -44,6 +44,19 @@ impl Prefs {
     }
 }
 
+/// A note of the Recycle Bin: size, when it was deleted (milliseconds since 1970) and the path before. The first number is the
+/// version: before Windows 10 the path had a fixed length, since then its length comes first.
+pub fn bin_note(b: &[u8]) -> Option<(u64, i64, String)> {
+    let num = |at: usize| Some(u64::from_le_bytes(b.get(at..at + 8)?.try_into().ok()?));
+    let from = match num(0)? {
+        1 => 24,
+        2 => 28,
+        _ => return None,
+    };
+    let path: Vec<u16> = b.get(from..)?.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|c| *c != 0).collect();
+    Some((num(8)?.min(i64::MAX as u64 / 1024), (num(16)? / 10_000) as i64 - 11_644_473_600_000, String::from_utf16_lossy(&path)))
+}
+
 /// `places.json`: where icons lie, by folder and name. Column and row, so another size of icons keeps the picture.
 pub type Spots = HashMap<String, [f64; 2]>;
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -357,6 +370,17 @@ mod tests {
         Entry { name: name.into(), dir: dir.into(), ..Default::default() }
     }
 
+    #[test]
+    fn notes_of_the_bin() {
+        let text = |p: &str| p.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect::<Vec<_>>();
+        // 2027-01-02 13:00 UTC
+        let at = (1_798_894_800_000u64 + 11_644_473_600_000) * 10_000;
+        let new = [[2u64, 77, at].map(u64::to_le_bytes).concat(), 15u32.to_le_bytes().to_vec(), text(r"C:\x\čaj.txt")].concat();
+        assert_eq!(bin_note(&new), Some((77, 1_798_894_800_000, r"C:\x\čaj.txt".into())));
+        let old = [[1u64, 5, at].map(u64::to_le_bytes).concat(), text(r"D:\a"), vec![0; 40]].concat();
+        assert_eq!(bin_note(&old).unwrap().2, r"D:\a");
+        assert!(bin_note(&[2, 0, 0]).is_none() && bin_note(&[9; 60]).is_none());
+    }
     #[test]
     fn commands_are_split() {
         let no = |_: &str| false;

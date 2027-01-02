@@ -123,6 +123,8 @@ function headsetRows() {
 
 const intro = p => el("div", { class: "card intro", "data-id": "intro" }, pageIcon(p), el("strong", {}, tr(p)), el("span", {}, tr(p + "Intro")));
 const pageIcon = p => el("span", { class: "ico", style: `--c:${PAGES[p].color}` }, svg(16, PAGES[p].icon));
+/** Alt+Tab in small: icons, windows, or windows around a cylinder. */
+const switchPicture = look => el("span", { class: "pic swp " + look }, el("b", {}, ...(look === "wheel" ? [0, 1, 2, 3, 4, 5, 6, 7] : [0, 1, 2, 3]).map(n => el("u", { class: n === 1 && look !== "wheel" ? "on" : null, style: `--c:${DOCK[n % DOCK.length]};--n:${n}` }))), look === "wheel" ? el("i") : null);
 /** Label on the left, small pictures on the right. */
 const pictures = (id, key, options, ...how) => el("div", { class: "row top", "data-id": id }, el("div", { class: "l" }, el("span", {}, tr(id)), TEXT[id + "Note"] ? info(tr(id), tr(id + "Note")) : null), choice("tiles", "tile", tr(id), key, options, ...how));
 
@@ -208,13 +210,13 @@ const PAGES = {
     parent: "desk",
     color: "#34c759",
     icon: '<rect x="2" y="5.4" width="12" height="5.2" rx="2.4"/><path d="M5 8h.1M8 8h.1M11 8h.1"/>',
-    finds: ["dock", "dock_pos", "dock_size", "dock_zoom", "dock_preview", "dock_desktop", "dock_look", "dock_badges", "dock_bin", "dock_downloads"],
+    finds: ["dock", "dock_pos", "dock_size", "dock_zoom", "dock_curve", "dock_preview", "dock_desktop", "dock_look", "dock_badges", "dock_bin", "dock_downloads"],
     body: () => [
       card(screen(), flag("dock", "dock"), ...(val("dock") === "1" ? under(
         row("dock_look", tr("dock_look"), null, segments("dock_look", tr("dock_look"), [["floating", tr("floatingDock")], ["full", tr("fullDock")]])),
         row("dock_pos", tr("dock_pos"), null, menu("dock_pos", tr("dock_pos"), [["bottom", tr("bottom")], ["left", tr("left")], ["right", tr("right")]])),
         row("dock_size", tr("dock_size"), null, slider("dock_size", tr("dock_size"), 28, 80)),
-        flag("dock_zoom", "dock_zoom"), flag("dock_preview", "dock_preview", "dock_previewNote"), flag("dock_desktop", "dock_desktop", "dock_desktopNote"),
+        flag("dock_zoom", "dock_zoom"), ...(val("dock_zoom") === "1" ? under(flag("dock_curve", "dock_curve", "dock_curveNote")) : []), flag("dock_preview", "dock_preview", "dock_previewNote"), flag("dock_desktop", "dock_desktop", "dock_desktopNote"),
         flag("dock_badges", "dock_badges", "dock_badgesNote"), flag("dock_bin", "dock_bin"), flag("dock_downloads", "dock_downloads", "dock_downloadsNote")) : [])),
     ],
   },
@@ -285,7 +287,7 @@ const PAGES = {
     body: () => [
       card(flag("switch", "switch_on", "switch_onNote"),
         ...(val("switch") === "1" ? under(
-          row("switch_look", tr("switch_look"), tr("switch_lookNote"), segments("switch_look", tr("switch_look"), [["icons", tr("switchIcons")], ["previews", tr("switchPreviews")]])),
+          pictures("switch_look", "switch_look", [["icons", "switchIcons"], ["previews", "switchPreviews"], ["wheel", "switchWheel"]].map(([k, name]) => [k, switchPicture(k), tr(name)])),
           flag("switch_windows", "switch_windows", "switch_windowsNote")) : [])),
     ],
   },

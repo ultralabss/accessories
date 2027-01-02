@@ -189,6 +189,43 @@ fn poster(ink: &[Ink], vw: f32, vh: f32) -> Option<(Vec<Place>, (f32, f32))> {
     Some((out, all))
 }
 
+/// From where a line comes: 1, 0 is from the right, 0, -1 from above.
+pub type Way = (f32, f32);
+/// Where the lines lie on one large sheet, over which the view travels. Each turn is another way than the
+/// last one, mostly, and never straight back, so a line never comes to lie on one that is still to be seen.
+/// `middle` is where the lines stand on the screen, `floor` where the player ends, both as parts of `vh`.
+pub fn route(sizes: &[(f32, f32)], seed: u64, vw: f32, vh: f32, middle: f32, floor: f32) -> Vec<((f32, f32), Way)> {
+    const WAYS: [Way; 4] = [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)];
+    let mut out: Vec<((f32, f32), Way)> = vec![];
+    for (i, &(w, h)) in sizes.iter().enumerate() {
+        let Some(&((x, y), last)) = out.last() else {
+            out.push(((0.0, 0.0), WAYS[0]));
+            continue;
+        };
+        let (lw, lh) = sizes[i - 1];
+        let r = mix(seed.wrapping_add(i as u64 * 31));
+        // The lower one of two lines is out of the player's way while the upper one is sung.
+        let put = |d: Way| {
+            let below = vh * (floor - middle) + if d.1 > 0.0 { h } else { lh } / 2.0;
+            let up = ((h + lh) / 2.0 + vh * 0.10).max(below);
+            let aside = (((r >> 20) % 100) as f32 / 100.0 - 0.5) * vw * 0.16;
+            if d.1 == 0.0 { (x + d.0 * ((w + lw) / 2.0 + vw * 0.13), y) } else { (x + aside, y + d.1 * up) }
+        };
+        let free = |p: (f32, f32)| (i.saturating_sub(4)..i - 1).all(|n| {
+            let (o, (ow, oh)) = (out[n].0, sizes[n]);
+            (p.0 - o.0).abs() > (w + ow) / 2.0 + vw * 0.03 || (p.1 - o.1).abs() > (h + oh) / 2.0 + vh * 0.03
+        });
+        let straight = r % 5 == 0;
+        let fits = |d: &Way, straight: bool| (d.0 * last.0 + d.1 * last.1 >= 0.0) && (straight || *d != last) && free(put(*d));
+        // The side nothing has come from for the longest time, so that all four take turns.
+        let mut turned: Vec<Way> = (0..4).map(|k| WAYS[(k + (r >> 8) as usize % 4) % 4]).collect();
+        turned.sort_by_key(|d| out.iter().skip(1).rposition(|o| o.1 == *d).map_or(0, |n| n + 1));
+        let way = Some(last).filter(|d| straight && fits(d, true)).or_else(|| turned.iter().copied().find(|d| fits(d, false))).unwrap_or(last);
+        out.push((put(way), way));
+    }
+    out
+}
+
 /// From one line to the next: slow at first, then fast, a hair too far and back.
 pub fn glide(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
@@ -201,7 +238,22 @@ pub fn soft(t: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// A light and a second colour of a picture given as BGRA, each 0..1. Grey ones get the violet of the night.
+/// How light a colour is to the eye, 0..1.
+pub fn light(c: [f32; 3]) -> f32 {
+    let l = c.map(|v| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) });
+    0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2]
+}
+/// The colour with as much white as it needs to be at least so light.
+pub fn at_least(c: [f32; 3], least: f32) -> [f32; 3] {
+    (0..=20).map(|i| c.map(|v| v + (1.0 - v) * i as f32 / 20.0)).find(|c| light(*c) >= least).unwrap_or([1.0; 3])
+}
+/// How strong a glow in this colour may be: as blue as you like, but yellow would swallow the words.
+pub fn dim(c: [f32; 3]) -> f32 {
+    (0.34 / light(c).max(0.01)).sqrt().min(1.0)
+}
+
+/// A light and a second colour of a picture given as BGRA, each 0..1. Grey ones keep their faint tone,
+/// no picture at all gets the violet of the night.
 pub fn colours(px: &[u8]) -> ([f32; 3], [f32; 3]) {
     const PLAIN: ([f32; 3], [f32; 3]) = ([0.64, 0.64, 0.92], [0.42, 0.44, 0.72]);
     // Twelve kinds of colour around the wheel: how much there is, and its sum.
@@ -227,7 +279,14 @@ pub fn colours(px: &[u8]) -> ([f32; 3], [f32; 3]) {
     };
     let first = (0..12).max_by(|a, b| bins[*a].0.total_cmp(&bins[*b].0)).unwrap();
     if bins[first].0 <= px.len() as f32 / 4.0 * 0.012 {
-        return PLAIN;
+        let n = (px.len() / 4) as f32;
+        if n < 1.0 {
+            return PLAIN;
+        }
+        let c = px.chunks_exact(4).fold([0f32; 3], |a, p| [a[0] + p[2] as f32, a[1] + p[1] as f32, a[2] + p[0] as f32]).map(|v| v / n);
+        let hi = c[0].max(c[1]).max(c[2]).max(1.0);
+        let c = c.map(|v| (1.0 - (1.0 - v / hi) * 2.5).max(0.55) * 0.86);
+        return (c, c.map(|v| v * 0.7));
     }
     let a = even(bins[first]);
     let other = (0..12).filter(|i| { let d = (*i as i32 - first as i32).rem_euclid(12); (2..=10).contains(&d) }).max_by(|a, b| bins[*a].0.total_cmp(&bins[*b].0)).unwrap();
@@ -305,12 +364,48 @@ mod tests {
         assert!(all[0] == 0.0 && (all[100] - 1.0).abs() < 1e-3 && most > 1.003 && most < 1.025 && all[10] < 0.1, "{most}");
     }
     #[test]
+    fn lines_come_from_all_sides_and_never_on_each_other() {
+        let mut all = [0; 4];
+        for seed in 0..60u64 {
+            for (vw, vh) in [(1920.0, 1080.0), (1080.0, 1920.0)] {
+                let sizes: Vec<_> = (0..40).map(|i| { let r = mix(seed * 100 + i); (vw * (0.3 + (r % 50) as f32 / 100.0), vh * (0.1 + (r / 50 % 58) as f32 / 100.0)) }).collect();
+                let at = route(&sizes, seed, vw, vh, 0.435, 0.97);
+                for (k, side) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)].into_iter().enumerate() {
+                    let n = at.iter().skip(1).filter(|a| a.1 == side).count();
+                    all[k] += n;
+                    assert!(n >= 2, "{seed} {side:?}");
+                }
+                for i in 1..at.len() {
+                    for n in i.saturating_sub(4)..i {
+                        let (a, b) = (at[i].0, at[n].0);
+                        assert!((a.0 - b.0).abs() >= (sizes[i].0 + sizes[n].0) / 2.0 || (a.1 - b.1).abs() >= (sizes[i].1 + sizes[n].1) / 2.0, "{seed} {i} {n}");
+                    }
+                    assert!(at[i].1 != (-at[i - 1].1 .0, -at[i - 1].1 .1) || i == 1);
+                }
+            }
+        }
+        println!("right, left, down, up: {all:?}");
+    }
+    #[test]
+    fn words_stand_out_of_every_colour() {
+        for h in 0..36 {
+            let c = [0.0, 4.0, 2.0].map(|o| (((h as f32 / 6.0 + o) % 6.0 - 3.0).abs() - 1.0).clamp(0.30, 0.92));
+            let behind = light(c.map(|v| 0.05 + (v - 0.05) * 0.46 * dim(c)));
+            let ratio = |least| (light(at_least(c, least)) + 0.05) / (behind + 0.05);
+            assert!(ratio(0.74) > 4.5, "{c:?} {}", ratio(0.74));
+        }
+    }
+    #[test]
     fn colours_of_a_cover() {
         let red = [20u8, 30, 200, 255].repeat(50);
         let (a, _) = colours(&red);
         assert!(a[0] > 0.9 && a[1] < 0.4);
         let grey = [90u8, 90, 90, 255].repeat(50);
-        assert_eq!(colours(&grey), colours(&[]));
+        let (g, _) = colours(&grey);
+        assert!(g[0] == g[1] && g[1] == g[2] && g[0] > 0.8);
+        let (sepia, _) = colours(&[96u8, 104, 112, 255].repeat(50));
+        assert!(sepia[0] > sepia[1] && sepia[1] > sepia[2]);
+        assert!(colours(&[]).0[2] > 0.9);
         let two = [red, [200u8, 60, 20, 255].repeat(20)].concat();
         let (a, b) = colours(&two);
         assert!(a[0] > a[2] && b[2] > b[0]);

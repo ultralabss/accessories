@@ -1,0 +1,37 @@
+name: Windows recording
+on:
+  pull_request:
+    paths: ["platforms/windows/shots/**", ".github/workflows/windows-record.yml"]
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  # Windows makes the pictures, the sound and the file, so only a real one tells whether it works.
+  record:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: platforms/windows/shots
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: platforms/windows/shots
+          cache-on-failure: true
+      - run: cargo build --locked --features shots
+      - name: Media Foundation
+        run: |
+          if (!(Test-Path C:\Windows\System32\mfreadwrite.dll)) { Install-WindowsFeature Server-Media-Foundation }
+          pip install imageio-ffmpeg
+      - name: Record
+        run: ./tests/record.ps1 (Resolve-Path target/debug/shots.exe) "$PWD/out"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: recordings
+          path: platforms/windows/shots/out
+          retention-days: 7

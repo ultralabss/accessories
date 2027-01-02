@@ -59,9 +59,15 @@ It also follows `style`, `accent`, `lang`, `weather_place`, `dock`, `dock_pos`, 
 
 ## How it lies on the desktop
 
-Ordinary layered windows at the bottom of all others (`WM_WINDOWPOSCHANGING` keeps them there). `Show desktop` raises the
-desktop above them; a WinEvent hook out of context notices that and they go on top until another window comes to the front.
-Nothing is loaded into Explorer or any other program.
+Each widget is a layered child of Explorer's window for the icons (`SHELLDLL_DefView`, `desk.rs`), right above them. A child can never
+come before a program, and `Show desktop` shows it with the desktop. Naming that window as the parent is all it takes: nothing is loaded into Explorer or
+any other program. Explorer and we share the input there, so our thread must never wait for long.
+
+- That window changes when a program for moving wallpapers starts, and ends with Explorer. `check()` finds both, makes the windows of
+  the widgets anew.
+- A widget pulled out of the gallery is an ordinary window on top until it is dropped.
+- Without such a window (no Explorer, Wine) they are ordinary windows at the bottom of all others.
+- To others the root window under the pointer is the desktop. `../bar/src/deskclick.rs` leaves the class `UltraWidget` out.
 
 The glass is computed from the wallpaper file. Moving wallpapers of other programs are not seen through it.
 

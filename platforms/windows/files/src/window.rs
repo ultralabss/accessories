@@ -1,6 +1,6 @@
 //! The windows and what their page may ask for. One process holds all windows and ends with the last.
 use crate::{
-    apps, archives, holders, map, model,
+    apps, archives, bin, holders, map, model,
     model::{Places, Prefs, Spots, Trace},
     ops,
     places::{self, Item, Pin},
@@ -288,6 +288,29 @@ fn clip_clear() -> Res<()> {
     shell::sta(shell::clip_clear)
 }
 
+// The bin
+
+#[tauri::command(async)]
+fn bin_list() -> Res<bin::Bin> {
+    bin::all()
+}
+#[tauri::command(async)]
+fn bin_restore(window: WebviewWindow, id: u32, paths: Vec<String>) -> Res<Vec<String>> {
+    let tell = steps(window, id);
+    bin::restore(id, paths, move |done, total, _| tell(done, total))
+}
+#[tauri::command(async)]
+fn bin_delete(window: WebviewWindow, id: u32, paths: Vec<String>) -> Res<()> {
+    let tell = steps(window, id);
+    bin::delete(id, paths, move |done, total, _| tell(done, total))
+}
+/// A panel of its own asks first and then empties it quickly.
+#[tauri::command]
+fn bin_empty() -> Res<()> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    std::process::Command::new(exe).arg("--empty-bin").spawn().map(|c| drop(unsafe { AllowSetForegroundWindow(c.id()) })).map_err(|e| e.to_string())
+}
+
 // Opening
 
 #[tauri::command(async)]
@@ -538,11 +561,12 @@ fn decode(s: &str) -> String {
 fn place(args: &[String]) -> String {
     match args {
         [a, path, ..] if a == "--select" => format!("select:{path}"),
+        [a, ..] if a.eq_ignore_ascii_case("shell:RecycleBinFolder") => "bin".into(),
         [a, ..] => a.clone(),
         [] => String::new(),
     }
 }
-/// `args`: a place (`home`, `recents`, `apps`, `pc`), a folder, or `--select` and a path. Opens the first or one more window.
+/// `args`: a place (`home`, `recents`, `apps`, `pc`, `bin`), a folder, or `--select` and a path. Opens the first or one more window.
 pub fn main(context: tauri::Context, args: &[String]) {
     let first = place(args);
     tauri::Builder::default()
@@ -573,7 +597,7 @@ pub fn main(context: tauri::Context, args: &[String]) {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![state, set_prefs, look, side, pc, list, places, set_places, recents, kinds, what, read_text, search, watch, work, stop, clashes, rename, make, undo, has_bin, clip_set, clip_get, clip_clear, open, explorer, properties, menu, drag, drop_moves, eject, new_window, send, programs, remove_program, trace, leftovers, new_versions, update_program, held_by, close_program, map_start, map_level, map_forget, archive_list, archive_set, archive_unpack, archive_make])
+        .invoke_handler(tauri::generate_handler![state, set_prefs, look, side, pc, list, places, set_places, recents, kinds, what, read_text, search, watch, work, stop, clashes, rename, make, undo, has_bin, clip_set, clip_get, clip_clear, open, explorer, properties, menu, drag, drop_moves, eject, new_window, send, programs, remove_program, trace, leftovers, new_versions, update_program, held_by, close_program, map_start, map_level, map_forget, archive_list, archive_set, archive_unpack, archive_make, bin_list, bin_restore, bin_delete, bin_empty])
         .run(context)
         .expect("the window of files could not start");
 }
