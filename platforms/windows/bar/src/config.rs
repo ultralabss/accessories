@@ -40,6 +40,8 @@ pub struct Config {
     pub edge: Edge,
     pub size: f32,
     pub zoom: bool,
+    /// The edge of the dock curves around the enlarged icon.
+    pub curve: bool,
     /// A click beside the dock shows the desktop.
     pub desktop: bool,
     pub preview: bool,
@@ -126,6 +128,7 @@ impl Config {
             },
             size: get("dock_size").and_then(|v| v.parse().ok()).filter(|v: &f32| v.is_finite()).unwrap_or(48.0).clamp(SIZES.0, SIZES.1),
             zoom: on("dock_zoom"),
+            curve: get("dock_curve") == Some("1"),
             desktop: on("dock_desktop"),
             preview: on("dock_preview"),
             hide_taskbar: get("taskbar") != Some("keep"),

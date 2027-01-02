@@ -68,6 +68,20 @@ impl Surface {
         if !same { self.build() } else { Ok(()) }
     }
 
+    /// The same, but only what depends on the size is made anew. Pictures stay.
+    #[allow(dead_code)] // only the switcher changes its size often
+    pub fn fit(&mut self, area: RECT, s: f32) -> Result<()> {
+        let Some(i) = &mut self.ink else { return self.place(area, s) };
+        unsafe { SetWindowPos(self.hwnd, Some(HWND_TOPMOST), area.left, area.top, width(area), height(area), SWP_NOACTIVATE)? };
+        (self.area, self.s, self.dirty) = (area, s, true);
+        i.s = s;
+        if let Err(e) = i.g.resize(width(area) as u32, height(area) as u32) {
+            crate::log(&format!("another size: {e}"));
+            return self.build();
+        }
+        Ok(())
+    }
+
     pub fn build(&mut self) -> Result<()> {
         // A window can hold only one composition target, and pictures belong to the old device.
         self.bitmaps.borrow_mut().clear();
@@ -161,6 +175,20 @@ impl Surface {
         let Some(ink) = &self.ink else { return Ok(()) };
         let light = self.light.x * glass;
         ink.g.frame(consts(p, self.s, glass, light), sync, |_| draw(ink, light))
+    }
+
+    /// Like `frame`, with another piece that melts into the shape: rectangle, corners and how far
+    /// the two flow into each other.
+    #[allow(dead_code)]
+    pub fn frame_with(&self, p: Shape, more: Option<([f32; 4], f32, f32)>, glass: f32, sync: bool, draw: impl FnOnce(&Ink, f32)) -> Result<()> {
+        let Some(ink) = &self.ink else { return Ok(()) };
+        let (light, s) = (self.light.x * glass, self.s);
+        let mut c = consts(p, s, glass, light);
+        if let Some(([x, y, w, h], r, blend)) = more {
+            (c.c2, c.h2) = ([(x + w / 2.0) * s, (y + h / 2.0) * s], [w / 2.0 * s, h / 2.0 * s]);
+            (c.r2, c.blend) = (r.min(w / 2.0).min(h / 2.0) * s, blend * s);
+        }
+        ink.g.frame(c, sync, |_| draw(ink, light))
     }
 
     /// Loose pieces of glass over a blur; with `boxed` 1 the box `p` like in `frame`.

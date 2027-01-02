@@ -43,8 +43,10 @@ mod snap;
 #[allow(dead_code)]
 #[path = "../../bar/src/surface.rs"]
 mod surface;
+mod stage;
 mod tap;
 mod view;
+mod wheel;
 
 /// What `peek.rs` needs of the bar's file of this name.
 mod block {
@@ -62,7 +64,7 @@ mod block {
 }
 
 use apps::Apps;
-use config::Config;
+use config::{Config, Kind};
 use draw::{Spring, View};
 use keys::{Key, Keys};
 use order::{Entry, Order, Pick};
@@ -84,7 +86,7 @@ use windows::{
     Win32::{
         Foundation::*,
         Globalization::GetUserDefaultLocaleName,
-        Graphics::Gdi::*,
+        Graphics::{Direct2D::ID2D1Bitmap1, Gdi::*},
         System::{Com::*, LibraryLoader::GetModuleHandleW},
         UI::{HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
     },
@@ -95,6 +97,7 @@ pub const CLASS: PCWSTR = w!("UltraSwitch");
 const WM_BACKGROUND: u32 = WM_APP + 1;
 const WM_ICON: u32 = WM_APP + 2;
 const WM_PEEK: u32 = WM_APP + 3;
+const WM_BACK: u32 = WM_APP + 4;
 /// A short Alt+Tab only changes the window, without the box flashing up.
 const PATIENCE: Duration = Duration::from_millis(110);
 /// How often to look whether Alt is still held, should its release not be told.
@@ -131,7 +134,7 @@ extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     let push = || EVENTS.with_borrow_mut(|q| q.push_back((m, w, l)));
     match m {
         // The keys stop here: Windows would open the menu of the window for a lone Alt.
-        WM_KEYDOWN | WM_SYSKEYDOWN | WM_KEYUP | WM_SYSKEYUP | WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MOUSEWHEEL | WM_HOTKEY | WM_DISPLAYCHANGE | WM_BACKGROUND | WM_ICON | WM_PEEK => {
+        WM_KEYDOWN | WM_SYSKEYDOWN | WM_KEYUP | WM_SYSKEYUP | WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MOUSEWHEEL | WM_HOTKEY | WM_DISPLAYCHANGE | WM_BACKGROUND | WM_ICON | WM_PEEK | WM_BACK => {
             push();
             LRESULT(0)
         }
@@ -188,6 +191,19 @@ struct Switch {
     mark: [Spring; 3],
     mark2: [Spring; 2],
     scroll: Spring,
+    /// Of the cylinder, in pictures; grows without end as it turns on.
+    turn: Spring,
+    drag: Option<Drag>,
+    /// Finished pictures for it, and what each was made of.
+    faces: RefCell<HashMap<isize, (Made, ID2D1Bitmap1)>>,
+    /// Frame and shade, with the scale and colour they were made for.
+    plates: RefCell<Option<((u32, [u32; 3]), [Option<ID2D1Bitmap1>; 2])>>,
+    /// What is behind it, with a number for each new one.
+    back: Option<(u32, apps::Pixels)>,
+    back_slot: stage::Slot,
+    /// The light behind it, on its way to the colour of the chosen program, and those of all.
+    tone: [f32; 3],
+    tones: HashMap<String, [f32; 3]>,
     icons: Sender<String>,
     icon_slot: apps::IconSlot,
     pics: HashMap<String, apps::Pixels>,
@@ -195,6 +211,18 @@ struct Switch {
     peeks: peek::Peeks,
     peek_slot: peek::Slot,
     peek: Sender<(Vec<isize>, i32)>,
+}
+
+/// Which window picture, whether it is sharp, whether the icon was there, and the scale.
+type Made = (u32, bool, bool, u32);
+/// The cylinder under a held mouse button.
+struct Drag {
+    from: i32,
+    turn: f32,
+    /// Moved far enough not to be a click.
+    moved: bool,
+    last: (i32, Instant),
+    speed: f32,
 }
 
 /// Windows from the one on top to the one at the bottom.
@@ -286,10 +314,14 @@ impl Switch {
         self.wanted.retain(|k| used.contains(k.as_str()));
         self.surf.keep(|k| k.strip_prefix("icon:").is_some_and(|k| used.contains(k)));
         self.surf.plain();
+        self.faces.borrow_mut().retain(|h, _| self.list.iter().any(|e| e.windows.contains(h)));
         self.cards.clear();
         self.ask(None);
         (self.show, self.shown, self.scroll) = (Spring::at(0.0), Spring::at(0.0), Spring::at(0.0));
+        self.drag = None;
         self.aim(true);
+        // The cylinder starts at the program in front and turns once it is seen.
+        (self.turn.x, self.turn.v) = (0.0, 0.0);
         self.draw(false)?;
         self.keys.open(self.hwnd, true);
         unsafe {
@@ -308,8 +340,14 @@ impl Switch {
     }
     /// The window over the middle of the monitor.
     fn arrange(&mut self, m: RECT, s: f32) -> Result<()> {
-        let (w, h) = view::area((width(m) as f32 / s, height(m) as f32 / s), self.cfg.previews);
-        self.plan = Plan::new(self.list.len(), (w, h), self.cfg.previews);
+        if self.cfg.kind == Kind::Wheel {
+            stage::start(self.hwnd, WM_BACK, m, self.back_slot.clone());
+            self.plan = Plan::new(self.list.len(), (width(m) as f32 / s, height(m) as f32 / s), self.cfg.kind);
+            self.list.truncate(self.plan.count());
+            return self.surf.fit(m, s);
+        }
+        let (w, h) = view::area((width(m) as f32 / s, height(m) as f32 / s), self.cfg.kind);
+        self.plan = Plan::new(self.list.len(), (w, h), self.cfg.kind);
         self.list.truncate(self.plan.count());
         let (w, h) = ((w * s) as i32, (h * s) as i32);
         let top = m.top + height(m) / 2 - (self.plan.centre().1 * s) as i32;
@@ -317,6 +355,10 @@ impl Switch {
         self.surf.place(RECT { left: x, top: y, right: x + w, bottom: y + h }, s)
     }
     fn watch_background(&mut self) {
+        // The cylinder has the wallpaper behind it and no glass.
+        if self.cfg.kind == Kind::Wheel {
+            return;
+        }
         let hidden = self.cfg.glass && (unsafe { SetWindowDisplayAffinity(self.hwnd, capture::affinity(true)) }.is_ok() || !capture::hides());
         if hidden && self.open {
             capture::start(self.hwnd, WM_BACKGROUND, vec![(self.surf.area, self.surf.slot.clone())]);
@@ -353,6 +395,9 @@ impl Switch {
         (self.open, self.waiting) = (false, None);
         self.show.to = 0.0;
         self.keys.open(self.hwnd, false);
+        if self.drag.take().is_some() {
+            let _ = unsafe { ReleaseCapture() };
+        }
         capture::stop();
         capture::set_active(0);
         self.look_around();
@@ -360,6 +405,10 @@ impl Switch {
 
     /// Everything goes to the place of what is chosen now.
     fn aim(&mut self, jump: bool) {
+        if let Some(w) = self.plan.wheel.filter(|_| self.drag.is_none()) {
+            let to = w.turn_to(self.pick.app, if jump { 0.0 } else { self.turn.to.round() });
+            self.turn.aim(to, if jump { 0.0 } else { 1.0 });
+        }
         if self.pick.window.is_some() && (self.cards.is_empty() || self.of != self.pick.app) {
             self.lay();
         }
@@ -400,7 +449,7 @@ impl Switch {
     /// Asks for pictures: of all windows of one program, and with previews of the last one of each.
     fn ask(&mut self, whole: Option<usize>) {
         let mut wanted = vec![];
-        let last = self.list.iter().filter(|_| self.cfg.previews).map(|e| (e, &e.windows[..e.windows.len().min(1)]));
+        let last = self.list.iter().filter(|_| self.cfg.kind != Kind::Icons).map(|e| (e, &e.windows[..e.windows.len().min(1)]));
         for (e, windows) in whole.and_then(|n| self.list.get(n)).map(|e| (e, &e.windows[..])).into_iter().chain(last) {
             for h in windows {
                 // A picture from before the app lock closed the window goes too.
@@ -413,13 +462,35 @@ impl Switch {
             }
         }
         if !wanted.is_empty() {
-            let _ = self.peek.send((wanted, (view::PICTURE * self.surf.s * 1.5) as i32));
+            let _ = self.peek.send((wanted, self.plan.wheel.map_or((view::PICTURE * 1.5 * self.surf.s) as i32, |w| wheel::sharp(w.scale() * self.surf.s))));
         }
+    }
+
+    /// A picture as large as the screen and those of the windows are much to keep for the next time.
+    fn rest(&mut self) -> Result<()> {
+        if self.cfg.kind != Kind::Wheel {
+            return Ok(());
+        }
+        self.forget();
+        self.surf.keep(|k| k.starts_with("icon:") || k == "back");
+        // Those used last are there at once the next time.
+        let few: Vec<isize> = self.list.iter().take(8).filter_map(|e| e.windows.first().copied()).collect();
+        self.peeks.retain(|h| few.contains(&h));
+        self.surf.fit(RECT { right: self.surf.area.left + 16, bottom: self.surf.area.top + 16, ..self.surf.area }, self.surf.s)
+    }
+    /// What was drawn for the cylinder.
+    fn forget(&self) {
+        self.faces.borrow_mut().clear();
+        *self.plates.borrow_mut() = None;
     }
 
     /// Windows that were closed meanwhile disappear.
     fn prune(&mut self) {
         self.looked = Instant::now();
+        if self.plan.wheel.is_some() {
+            // The dock and the bar may have come to the top meanwhile.
+            let _ = unsafe { SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
+        }
         let gone = |h: isize| !apps::is_app(HWND(h as _));
         if !self.list.iter().any(|e| e.windows.iter().any(|h| gone(*h))) {
             return;
@@ -428,7 +499,9 @@ impl Switch {
         if self.list.is_empty() {
             return self.cancel();
         }
-        self.plan = Plan::new(self.list.len(), (width(self.surf.area) as f32 / self.surf.s, height(self.surf.area) as f32 / self.surf.s), self.cfg.previews);
+        self.plan = Plan::new(self.list.len(), (width(self.surf.area) as f32 / self.surf.s, height(self.surf.area) as f32 / self.surf.s), self.cfg.kind);
+        // The places have moved; the chosen one stays in front.
+        self.turn = Spring::at(self.pick.app as f32);
         self.cards.clear();
         self.aim(false);
     }
@@ -483,7 +556,7 @@ impl Switch {
     fn hit(&self, l: LPARAM) -> (Option<Hit>, (f32, f32)) {
         let p = (l.0 as i16 as f32 / self.surf.s, (l.0 >> 16) as i16 as f32 / self.surf.s);
         let ats: Vec<[f32; 2]> = self.cards.iter().map(|c| c.at).collect();
-        (self.plan.at(p, self.pick.window.map(|_| (&ats[..], self.scroll.x))), p)
+        (self.plan.at(p, self.turn.x, self.pick.window.map(|_| (&ats[..], self.scroll.x))), p)
     }
     fn select(&mut self, h: Hit) {
         let pick = match h {
@@ -494,6 +567,47 @@ impl Switch {
         };
         if pick != self.pick {
             self.pick = pick;
+            self.aim(false);
+        }
+    }
+
+    /// The cylinder follows the pointer.
+    fn pull(&mut self, x: i32) {
+        let (Some(w), Some(d)) = (self.plan.wheel, &mut self.drag) else { return };
+        let step = w.step() * self.surf.s;
+        d.moved |= (x - d.from).abs() as f32 > 5.0 * self.surf.s;
+        if !d.moved {
+            return;
+        }
+        let secs = d.last.1.elapsed().as_secs_f32();
+        if secs > 0.004 {
+            d.speed = d.speed * 0.4 - (x - d.last.0) as f32 / step / secs * 0.6;
+            d.last = (x, Instant::now());
+        }
+        self.turn = Spring::at(d.turn - (x - d.from) as f32 / step);
+        self.surf.dirty = true;
+        self.front_is_chosen();
+    }
+    /// Runs on as fast as it was thrown and stops with a picture in front. False for a click.
+    fn let_go(&mut self, d: Drag) -> bool {
+        if !d.moved {
+            return false;
+        }
+        // Held still before letting go is no throw.
+        let speed = if d.last.1.elapsed() < Duration::from_millis(80) { d.speed.clamp(-30.0, 30.0) } else { 0.0 };
+        self.turn.v = speed;
+        self.turn.to = (self.turn.x + speed * 0.16).round();
+        if let Some(w) = self.plan.wheel {
+            self.pick = Pick { app: w.chosen(self.turn.to), window: None };
+        }
+        self.aim(false);
+        true
+    }
+    fn front_is_chosen(&mut self) {
+        let Some(w) = self.plan.wheel else { return };
+        let n = w.chosen(self.turn.x);
+        if n != self.pick.app {
+            self.pick = Pick { app: n, window: None };
             self.aim(false);
         }
     }
@@ -526,6 +640,12 @@ impl Switch {
                 self.pics.extend(self.icon_slot.lock().unwrap().drain(..));
                 self.surf.dirty = true;
             }
+            WM_BACK => {
+                if let Some(px) = self.back_slot.lock().unwrap().take() {
+                    self.back = Some((self.back.as_ref().map_or(0, |b| b.0 + 1), px));
+                    self.surf.dirty = true;
+                }
+            }
             WM_PEEK => {
                 for (h, sharp, dim) in self.peek_slot.lock().unwrap().drain(..) {
                     self.peeks.put(h, Some(sharp), dim);
@@ -547,6 +667,9 @@ impl Switch {
             WM_MOUSEMOVE => {
                 let mut p = POINT::default();
                 let _ = unsafe { GetCursorPos(&mut p) };
+                if self.drag.is_some() {
+                    return Ok(self.pull(p.x));
+                }
                 if self.rest == Some(p) || self.waiting.is_some() {
                     return Ok(());
                 }
@@ -554,12 +677,27 @@ impl Switch {
                 let (hit, at) = self.hit(l);
                 let name = self.plan.on_name(at) && self.list.get(self.pick.app).is_some_and(|e| e.windows.len() > 1);
                 pointer::shape(if hit.is_some() || name { IDC_HAND } else { IDC_ARROW });
-                if let Some(h) = hit {
+                // The cylinder would run away from the pointer.
+                if let Some(h) = hit.filter(|h| self.plan.wheel.is_none() || matches!(h, Hit::Window(_))) {
                     self.select(h);
                 }
             }
-            WM_LBUTTONDOWN => self.pressed = self.hit(l).0,
+            WM_LBUTTONDOWN => {
+                let (hit, at) = self.hit(l);
+                self.pressed = hit;
+                if self.plan.wheel.is_some() && !matches!(hit, Some(Hit::Window(_))) && self.plan.on_icons(at) {
+                    let mut p = POINT::default();
+                    let _ = unsafe { GetCursorPos(&mut p) };
+                    self.drag = Some(Drag { from: p.x, turn: self.turn.x, moved: false, last: (p.x, Instant::now()), speed: 0.0 });
+                    unsafe { SetCapture(self.hwnd) };
+                }
+            }
             WM_LBUTTONUP => {
+                let _ = unsafe { ReleaseCapture() };
+                if self.drag.take().is_some_and(|d| self.let_go(d)) {
+                    self.pressed = None;
+                    return Ok(());
+                }
                 let (hit, at) = self.hit(l);
                 let s = self.plan.shape(1.0, self.wide.x, self.shown.x, 1.0).rect;
                 if let Some(h) = hit.filter(|h| self.pressed == Some(*h)) {
@@ -567,6 +705,11 @@ impl Switch {
                     self.choose();
                 } else if self.plan.on_name(at) {
                     self.key(if self.pick.window.is_some() { VK_UP } else { VK_DOWN });
+                } else if self.plan.wheel.is_some() {
+                    // Beside everything; between the small pictures of the windows a miss is likely.
+                    if self.pick.window.is_none() || self.plan.on_icons(at) {
+                        self.cancel();
+                    }
                 } else if at.0 < s[0] || at.0 > s[0] + s[2] || at.1 < s[1] || at.1 > s[1] + s[3] {
                     self.cancel();
                 }
@@ -588,7 +731,8 @@ impl Switch {
             self.show.aim(1.0, 0.0);
         }
         if self.still {
-            for m in [&mut self.show, &mut self.wide, &mut self.shown, &mut self.scroll].into_iter().chain(&mut self.mark).chain(&mut self.mark2) {
+            for m in [&mut self.show, &mut self.wide, &mut self.shown, &mut self.scroll].into_iter()
+                .chain(&mut self.mark).chain(&mut self.mark2).chain([&mut self.turn]) {
                 self.surf.dirty |= m.x != m.to;
                 *m = Spring::at(m.to);
             }
@@ -603,12 +747,25 @@ impl Switch {
             busy |= m.step(dt, 700.0, 46.0, 0.2);
         }
         busy |= self.scroll.step(dt, 320.0, 36.0, 0.2);
+        self.plan.out = self.shown.x;
+        if self.plan.wheel.is_some() {
+            let to = self.list.get(self.pick.app).and_then(|e| self.pics.get(&e.icon).map(|p| *self.tones.entry(e.icon.clone()).or_insert_with(|| stage::tone(p)))).unwrap_or(draw::active());
+            let k = if self.waiting.is_some() || self.still { 1.0 } else { 1.0 - (-7.0 * dt).exp() };
+            if self.tone.iter().zip(to).any(|(a, b)| (a - b).abs() > 0.004) {
+                self.tone = std::array::from_fn(|n| self.tone[n] + (to[n] - self.tone[n]) * k);
+                busy = true;
+            }
+        }
+        // Not before it is seen.
+        if self.waiting.is_none() && self.plan.wheel.is_some() {
+            busy |= self.turn.step(dt, 150.0, 21.0, 0.001);
+        }
         busy | self.surf.light.step(dt, 120.0, 22.0, 0.01)
     }
 
     fn draw(&mut self, sync: bool) -> Result<()> {
         self.surf.dirty = false;
-        let (k, a) = view::pose(self.show.x, self.open);
+        let (k, a) = if self.plan.wheel.is_some() { view::pose_full(self.show.x, self.open) } else { view::pose(self.show.x, self.open) };
         let shown = self.shown.x.max(0.0);
         let apps: Vec<_> = self.list.iter().map(|e| (e.icon.clone(), e.name.clone(), e.windows.len(), e.windows.first().copied().unwrap_or_default())).collect();
         let look = Look {
@@ -621,14 +778,45 @@ impl Switch {
             scroll: self.scroll.x,
             shown,
             width: self.wide.x,
+            turn: self.turn.x,
             sk: slovak(),
         };
         let s = &self.surf;
         let pic = |p: &str| self.pics.get(p).and_then(|px| s.bitmap(&format!("icon:{p}"), 0, px));
         let peek = |h: isize| self.peeks.get(h).and_then(|p| Some((s.bitmap(&format!("peek:{h}"), p.rev, p.sharp.as_ref().unwrap_or(&p.dim))?, p.sharp.is_some())));
+        let scale = self.plan.wheel.map_or(1.0, |w| w.scale() * s.s);
+        let face = |n: usize| {
+            let e = self.list.get(n)?;
+            let h = *e.windows.first()?;
+            let (p, icon) = (self.peeks.get(h)?, pic(&e.icon));
+            let made = (p.rev, p.sharp.is_some(), icon.is_some(), (scale * 100.0) as u32);
+            let mut all = self.faces.borrow_mut();
+            if all.get(&h).is_none_or(|f| f.0 != made) {
+                let i = s.ink.as_ref()?;
+                let px = p.sharp.as_ref().unwrap_or(&p.dim);
+                let b = i.g.bitmap(px.0, px.1, &px.2).and_then(|b| wheel::face(i, scale, &b, p.sharp.is_some(), icon.as_ref())).ok()?;
+                all.insert(h, (made, b));
+            }
+            Some(all[&h].1.clone())
+        };
+        let plates = || {
+            let c = draw::active();
+            let made = ((scale * 100.0) as u32, c.map(|v| (v * 255.0) as u32));
+            let mut all = self.plates.borrow_mut();
+            if all.as_ref().is_none_or(|p| p.0 != made) {
+                let i = s.ink.as_ref()?;
+                *all = Some((made, [wheel::frame(i, scale, c).ok(), wheel::shade(i, scale).ok()]));
+            }
+            all.as_ref().map(|p| p.1.clone())
+        };
         s.frame(self.plan.shape(k, self.wide.x, shown, a), if self.cfg.glass { 1.0 } else { 0.0 }, sync, |i, light| {
             i.view(View::around(k, self.plan.centre()));
-            view::draw(i, &look, light, &pic, &peek);
+            let faces = self.plan.wheel.map(|_| {
+                let [frame, shade] = plates().unwrap_or_default();
+                let back = self.back.as_ref().and_then(|(rev, px)| s.bitmap("back", *rev, px));
+                view::Faces { back, tone: self.tone, zoom: k, face: &face, frame, shade }
+            });
+            view::draw(i, &look, light, &pic, &peek, faces);
         })
     }
 }
@@ -693,6 +881,14 @@ fn run() -> Result<()> {
             mark: [zero; 3],
             mark2: [zero; 2],
             scroll: zero,
+            turn: zero,
+            drag: None,
+            faces: Default::default(),
+            plates: Default::default(),
+            back: None,
+            back_slot: Default::default(),
+            tone: draw::active(),
+            tones: HashMap::new(),
             icons: apps::icon_loader(hwnd, WM_ICON, icon_slot.clone()),
             icon_slot,
             pics: HashMap::new(),
@@ -709,6 +905,7 @@ fn run() -> Result<()> {
         if a.cfg.on {
             // The renderer is made ahead, so that the first opening is as quick as the others.
             a.arrange(RECT { left: 0, top: 0, right: GetSystemMetrics(SM_CXSCREEN), bottom: GetSystemMetrics(SM_CYSCREEN) }, GetDpiForSystem() as f32 / 96.0)?;
+            a.rest()?;
         }
         a.look_around();
 
@@ -758,6 +955,7 @@ fn run() -> Result<()> {
                             return Err(e);
                         }
                         std::thread::sleep(Duration::from_millis(200));
+                        a.forget();
                         a.surf.build()?;
                         a.watch_background();
                     }
@@ -765,6 +963,7 @@ fn run() -> Result<()> {
             }
             if visible && !now {
                 let _ = ShowWindow(hwnd, SW_HIDE);
+                a.rest()?;
             }
             visible = now;
             if !(now && busy) && EVENTS.with_borrow(|q| q.is_empty()) {
