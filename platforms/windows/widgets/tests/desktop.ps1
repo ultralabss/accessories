@@ -16,6 +16,10 @@ public class U {
   [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint a, uint b, IntPtr c, uint f);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
   [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+  public struct P { public int X, Y; }
+  [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(P p);
+  [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint f);
+  public static IntPtr At(int x, int y) { P p; p.X = x; p.Y = y; return GetAncestor(WindowFromPoint(p), 2); }
   public struct R { public int L, T, Ri, B; }
 }
 "@
@@ -116,6 +120,9 @@ try {
   Wait-For "the gallery to go after a click" { !(Panel) } 5
   Start-Sleep 1; Grab "92-back"
   if ([U]::IsIconic($n)) { throw "the click did not bring the program back" }
+  # And the widgets are behind it again.
+  $q = New-Object U+R; [U]::GetWindowRect($n, [ref]$q) | Out-Null
+  if ([U]::At(($q.L + 100), ($q.T + 60)) -ne $n) { throw "something lies over the program" }
   foreach ($p in $run) { if ($p.HasExited) { throw "a part has ended: $($p.ExitCode)" } }
 } finally {
   foreach ($p in $run) { if (!$p.HasExited) { $p.Kill() } }
