@@ -182,6 +182,57 @@ mod tests {
         fs::remove_dir_all(d).unwrap();
     }
 
+    /// The bin of Windows itself, so only on a machine of GitHub that belongs to nobody, and only asked for by name.
+    /// It leaves two things in the bin for the panel that empties it (.github/workflows/windows-files.yml).
+    #[test]
+    #[ignore = "works with the real Recycle Bin"]
+    fn the_real_bin() {
+        if std::env::var("GITHUB_ACTIONS").as_deref() != Ok("true") || std::env::var("RUNNER_ENVIRONMENT").as_deref() != Ok("github-hosted") {
+            panic!("the real bin of a person is never touched by a test");
+        }
+        let d = dir("real-bin");
+        let stays = d.join("zostáva.txt");
+        fs::write(&stays, "outside").unwrap();
+        fs::create_dir_all(d.join("projekt").join("vnútri")).unwrap();
+        fs::write(d.join("projekt").join("vnútri").join("x.txt"), "12345").unwrap();
+        for n in ["späť.txt", "preč.txt", "ostane v koši.txt"] {
+            fs::write(d.join(n), n).unwrap();
+        }
+        let gone = |n: &str| s(d.join(n));
+        let names = ["projekt", "späť.txt", "preč.txt", "ostane v koši.txt", "a"];
+        ops::start(1, ops::Kind::Trash, names.iter().map(|n| gone(n)).collect(), String::new(), String::new(), |_, _, _| {}).unwrap();
+        let mine = || bin::all().unwrap().items.into_iter().filter(|t| t.from.eq_ignore_ascii_case(&s(d.clone()))).collect::<Vec<_>>();
+        let find = |n: &str| mine().into_iter().find(|t| t.n == n);
+        // Read as Windows wrote it
+        let l = mine();
+        println!("in the bin: {l:?}");
+        assert!(l.len() == 5 && names.iter().all(|n| !d.join(n).exists() && l.iter().any(|t| t.n == *n)));
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+        assert!(l.iter().all(|t| (now - t.t).abs() < 120_000));
+        let (f, t) = (find("projekt").unwrap(), find("späť.txt").unwrap());
+        assert!(f.d && f.s == 5 && !t.d && t.s == "späť.txt".len() as u64);
+        // Back, a folder with what is in it; where the name is taken again both stay
+        fs::write(d.join("späť.txt"), "new").unwrap();
+        let back = bin::restore(2, vec![f.p.clone(), t.p.clone()], |_, _, _| {}).unwrap();
+        println!("back: {back:?}");
+        assert!(back.len() == 2 && back.iter().all(|p| std::path::Path::new(p).exists()));
+        assert_eq!(fs::read_to_string(d.join("projekt").join("vnútri").join("x.txt")).unwrap(), "12345");
+        assert_eq!(fs::read_to_string(d.join("späť.txt")).unwrap(), "new");
+        assert!(back.iter().any(|p| fs::read_to_string(p).is_ok_and(|x| x == "späť.txt")));
+        assert!(find("projekt").is_none() && find("späť.txt").is_none() && !std::path::Path::new(&f.p).exists());
+        // For good, only that one
+        let t = find("preč.txt").unwrap();
+        bin::delete(3, vec![t.p.clone()], |_, _, _| {}).unwrap();
+        let note = t.p.replace("\\$R", "\\$I");
+        assert!(note != t.p && !std::path::Path::new(&t.p).exists() && !std::path::Path::new(&note).exists() && !d.join("preč.txt").exists());
+        // Nothing outside the bin
+        assert!(bin::delete(4, vec![s(stays.clone())], |_, _, _| {}).is_err() && bin::restore(5, vec![s(stays.clone())], |_, _, _| {}).is_err());
+        assert_eq!(fs::read_to_string(&stays).unwrap(), "outside");
+        let mut left: Vec<_> = mine().into_iter().map(|t| t.n).collect();
+        left.sort();
+        assert_eq!(left, ["a", "ostane v koši.txt"]);
+    }
+
     #[test]
     fn who_holds_it() {
         let d = dir("held");
