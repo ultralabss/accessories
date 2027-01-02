@@ -45,13 +45,14 @@ public class Q {
     return UpdateLayeredWindow(h, IntPtr.Zero, ref at, ref s, dc, ref z, 0, ref f, 2) ? "ok" : "error " + Marshal.GetLastWin32Error();
   }
   static string Pixel(int x, int y) { return GetPixel(GetDC(IntPtr.Zero), x, y).ToString("x6"); }
+  [DllImport("user32")] static extern IntPtr WindowFromPoint(P p);
   public static void Run() {
     SetProcessDPIAware();
     var c = new WC { proc = Marshal.GetFunctionPointerForDelegate(keep), br = CreateSolidBrush(0xff00ff), name = "ProbeW" }; RegisterClassW(ref c);
     var shell = GetShellWindow(); var host = shell; var def = FindWindowExW(shell, IntPtr.Zero, "SHELLDLL_DefView", null);
     if (def == IntPtr.Zero) { host = IntPtr.Zero; while ((host = FindWindowExW(IntPtr.Zero, host, "WorkerW", null)) != IntPtr.Zero && (def = FindWindowExW(host, IntPtr.Zero, "SHELLDLL_DefView", null)) == IntPtr.Zero) {} }
     var list = FindWindowExW(def, IntPtr.Zero, "SysListView32", null);
-    Tree(host, 0);
+    Tree(host, 0); P q; q.X = 500; q.Y = 350; Console.WriteLine("there: " + Cls(WindowFromPoint(q)) + " " + Pixel(500, 350));
     const uint L = 0x80000, N = 0x08000080;
     int x = 400, y = 300;
     foreach (var v in new[] { "top", "popup>child", "created child", "toggled layer", "SLWA child", "plain child", "in DefView", "in list", "ULW before", "toggled, SWP frame" }) {
@@ -65,13 +66,14 @@ public class Q {
       if (v == "SLWA child") r = SetLayeredWindowAttributes(h, 0, 255, 2) ? "ok" : "error"; else if (v != "plain child") r += " " + Ulw(h, x, y);
       SetWindowPos(h, IntPtr.Zero, x, y, 200, 100, 0x50);
       if (v != "SLWA child" && v != "plain child") r += " " + Ulw(h, x, y);
-      Pump(700); var one = Pixel(x + 100, y + 50);
+      Pump(700); var one = Pixel(x + 100, y + 50) + " " + Cls(WindowFromPoint(q));
       Console.WriteLine("{0,-20} {1,-16} pixel {2} ex {3:x} style {4:x} visible {5}", v, r, one, GetWindowLongW(h, -20), GetWindowLongW(h, -16), IsWindowVisible(h));
       DestroyWindow(h); Pump(400);
     }
   }
 }
 "@
+Stop-Process -Name SystemPropertiesPerformance -ErrorAction SilentlyContinue
 (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 3
 [Environment]::OSVersion.Version.ToString()
 [Q]::Run()
