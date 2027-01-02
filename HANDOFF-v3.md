@@ -36,3 +36,4 @@ en sk cs de fr es it pt nl pl hu ro bg hr sl sr el sv da fi nb et lv lt uk ru ga
 - Hotové a overené (68 kľúčov): cs de fr es it pt nl pl. pt je európska portugalčina (formálne "você"), fr "vous". Ostatné 3 dávky ešte bežali pri odovzdaní; skontrolovať, ktoré súbory v web/content/i18n/ existujú.
 - Hotové a overené aj: hu ro bg hr sl sr(cyrilika) el sv.
 - Hotové a overené aj: da fi nb et lv lt uk ru (uk/ru/lt wlSend v zdvorilom imperatíve; rodovo neutrálne tvary).
+- Hotové a overené aj: ga mt is ca sq mk bs. VŠETKÝCH 33 slovníkov je hotových (68 kľúčov každý); ostáva len kód (html.mjs, stage.js, main.js, nginx, wishlist, legal).
