@@ -19,7 +19,7 @@ use std::{
 };
 use windows::{
     core::*,
-    Win32::{Foundation::*, System::{Com::*, LibraryLoader::*}, UI::WindowsAndMessaging::*},
+    Win32::{Foundation::*, System::Com::*, UI::WindowsAndMessaging::*},
 };
 use windows_registry::CURRENT_USER;
 
@@ -69,15 +69,6 @@ impl Bell {
         unsafe { self.0.get_UserSelectedProfile(&mut p) }.ok()?;
         Ok(taken(p))
     }
-    /// Windows does it a little later, and a second order within that time can get lost.
-    fn choose(&self, id: &str) -> Result<()> {
-        unsafe { self.0.put_UserSelectedProfile(PCWSTR(HSTRING::from(id).as_ptr())) }.ok()?;
-        let (want, t) = ((id != OPEN) as u32, Instant::now());
-        while level().is_some_and(|l| (l != 0) as u32 != want) && t.elapsed() < Duration::from_secs(2) {
-            std::thread::sleep(Duration::from_millis(40));
-        }
-        Ok(())
-    }
     fn priority(&self) -> Result<IProfile> {
         let mut p = std::ptr::null_mut();
         unsafe { self.0.GetProfile(PCWSTR(HSTRING::from(PRIORITY).as_ptr()), &mut p) }.ok()?;
@@ -94,27 +85,68 @@ fn allowed(p: &IProfile) -> Result<BTreeSet<String>> {
     unsafe { CoTaskMemFree(Some(list as _)) };
     Ok(v)
 }
+/// The server of Windows is quick to fall over when one order follows another (seen on a real Windows: a new list, then the
+/// profile at once). It comes back with the next connection, so every try has its own and a little more time.
+fn tries<T>(mut f: impl FnMut() -> Result<T>) -> Result<T> {
+    let mut r = f();
+    for n in 1..4 {
+        if r.is_ok() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(250 * n));
+        r = f();
+    }
+    r
+}
+/// Lets it get over the order before.
+fn rest() {
+    std::thread::sleep(Duration::from_millis(250));
+}
+fn choose(id: &str) -> Result<()> {
+    tries(|| {
+        if Bell::open()?.profile()? != id {
+            unsafe { Bell::open()?.0.put_UserSelectedProfile(PCWSTR(HSTRING::from(id).as_ptr())) }.ok()?;
+            rest();
+            if Bell::open()?.profile()? != id {
+                return Err(E_FAIL.into());
+            }
+        }
+        Ok(())
+    })
+}
 /// Changes only what differs. One program Windows does not take must not stop the others.
-fn allow(p: &IProfile, want: &BTreeSet<String>) -> Result<()> {
-    let now = allowed(p)?;
+fn allow(want: &BTreeSet<String>) -> Result<()> {
     let same = |a: &str, all: &BTreeSet<String>| all.iter().any(|b| a.eq_ignore_ascii_case(b));
-    let mut bad = 0;
-    for a in now.iter().filter(|a| !same(a, want)) {
-        bad += unsafe { p.RemoveAllowedApp(PCWSTR(HSTRING::from(a).as_ptr())) }.is_err() as u32;
+    let differ = |now: &BTreeSet<String>| (now.iter().filter(|a| !same(a, want)).cloned().collect::<Vec<_>>(), want.iter().filter(|a| !same(a, now)).cloned().collect::<Vec<_>>());
+    let mut left = 0;
+    for _ in 0..3 {
+        let p = tries(|| Bell::open()?.priority())?;
+        let (out, new) = differ(&allowed(&p)?);
+        left = out.len() + new.len();
+        if left == 0 {
+            return Ok(());
+        }
+        for a in &out {
+            let _ = unsafe { p.RemoveAllowedApp(PCWSTR(HSTRING::from(a).as_ptr())) };
+        }
+        for a in &new {
+            let _ = unsafe { p.AddAllowedApp(PCWSTR(HSTRING::from(a).as_ptr())) };
+        }
+        rest();
     }
-    for a in want.iter().filter(|a| !same(a, &now)) {
-        bad += unsafe { p.AddAllowedApp(PCWSTR(HSTRING::from(a).as_ptr())) }.is_err() as u32;
-    }
-    if bad > 0 {
-        crate::log(&format!("modes: {bad} programs were not taken into the list"));
+    let (out, new) = differ(&tries(|| allowed(&Bell::open()?.priority()?))?);
+    if out.len() + new.len() > 0 {
+        crate::log(&format!("modes: {} of {left} programs were not taken into the list", out.len() + new.len()));
     }
     Ok(())
 }
+#[cfg(test)]
 /// How strict Windows is now: 0 lets everything through. Only read, and `None` where it cannot be.
 fn level() -> Option<u32> {
     type F = unsafe extern "system" fn(*const u64, *const c_void, *const c_void, *mut u32, *mut c_void, *mut u32) -> NTSTATUS;
     /// `WNF_SHEL_QUIETHOURS_ACTIVE_PROFILE_CHANGED`
     const NAME: u64 = 0x0d83063ea3bf1c75;
+    use windows::Win32::System::LibraryLoader::*;
     unsafe {
         let f: F = std::mem::transmute(GetProcAddress(GetModuleHandleW(w!("ntdll.dll")).ok()?, s!("NtQueryWnfStateData"))?);
         let (mut stamp, mut v, mut n) = (0u32, 0u32, 4u32);
@@ -165,29 +197,27 @@ fn bring(want: &Option<Who>) -> Result<()> {
     match want {
         None => {
             let Some(b) = note else { return Ok(()) };
-            let bell = Bell::open()?;
             // First quiet ends, so that changing the list lets nothing through too early or too late.
-            if bell.profile()? == PRIORITY && b.profile != PRIORITY {
-                bell.choose(&b.profile)?;
+            if tries(|| Bell::open()?.profile())? == PRIORITY && b.profile != PRIORITY {
+                choose(&b.profile)?;
             }
             if let Some(a) = &b.apps {
-                allow(&bell.priority()?, a)?;
+                allow(a)?;
             }
             file::remove(NOTE);
         }
         Some(who) => {
-            let bell = Bell::open()?;
-            let now = bell.profile()?;
-            let list = bell.priority().and_then(|p| Ok((allowed(&p)?, p)));
-            let before = note.unwrap_or_else(|| Before { profile: now.clone(), apps: list.as_ref().ok().map(|l| l.0.clone()) });
+            let now = tries(|| Bell::open()?.profile())?;
+            let list = tries(|| allowed(&Bell::open()?.priority()?));
+            let before = note.unwrap_or_else(|| Before { profile: now.clone(), apps: list.as_ref().ok().cloned() });
             file::write(NOTE, &serde_json::to_string(&before).unwrap_or_default()).map_err(|_| Error::from(E_ACCESSDENIED))?;
             match &list {
-                Ok((_, p)) if before.apps.is_some() => allow(p, &who.list())?,
+                Ok(_) if before.apps.is_some() => allow(&who.list())?,
                 Ok(_) => {}
                 Err(e) => crate::log(&format!("modes: list of programs: {e}")),
             }
             if now != PRIORITY {
-                bell.choose(PRIORITY)?;
+                choose(PRIORITY)?;
             }
         }
     }
@@ -288,43 +318,23 @@ mod tests {
     #[ignore]
     fn there_and_back() {
         let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-        let bell = Bell::open().unwrap();
-        let before = (bell.profile().unwrap(), level(), allowed(&bell.priority().unwrap()).unwrap());
-        println!("before: {before:?}");
+        let now = || tries(|| { let b = Bell::open()?; Ok((b.profile()?, allowed(&b.priority()?)?)) }).unwrap();
         let app = "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App".to_string();
-        bring(&Some(Who::Only(vec![app.clone()]))).unwrap();
-        println!("on: {:?} {:?} {:?}", bell.profile(), level(), allowed(&bell.priority().unwrap()));
-        assert_eq!(bell.profile().unwrap(), PRIORITY);
-        assert_eq!(allowed(&bell.priority().unwrap()).unwrap(), BTreeSet::from([app]));
-        bring(&Some(Who::Except(vec![]))).unwrap();
-        println!("all but none: {:?}", allowed(&bell.priority().unwrap()));
-        bring(&None).unwrap();
-        assert_eq!((bell.profile().unwrap(), level(), allowed(&bell.priority().unwrap()).unwrap()), before);
-    }
-
-    /// Which order Windows takes, each with a new connection as a failed one may end the server.
-    #[test]
-    #[ignore]
-    fn there_and_back_by_steps() {
-        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-        let show = |what: &str| {
-            std::thread::sleep(Duration::from_millis(500));
-            let b = Bell::open();
-            println!("{what}: {:?} {:?} {:?}", b.as_ref().map(|b| b.profile()), level(), b.as_ref().map(|b| b.priority().and_then(|p| allowed(&p))));
-        };
-        show("start");
-        let app = HSTRING::from("Microsoft.WindowsCalculator_8wekyb3d8bbwe!App");
-        let list = || Bell::open().unwrap().priority().unwrap();
-        let mut can = BOOL(0);
-        println!("customizable {:?} {can:?}", unsafe { list().get_IsCustomizable(&mut can) });
-        println!("add {:?}", unsafe { list().AddAllowedApp(PCWSTR(app.as_ptr())) });
-        show("added");
-        println!("remove {:?}", unsafe { list().RemoveAllowedApp(PCWSTR(app.as_ptr())) });
-        show("removed");
-        for id in [PRIORITY, OPEN] {
-            let b = Bell::open().unwrap();
-            println!("put {id} {:?}", unsafe { b.0.put_UserSelectedProfile(PCWSTR(HSTRING::from(id).as_ptr())) });
-            show("put");
+        // Something to bring back.
+        allow(&BTreeSet::from(["Microsoft.WindowsAlarms_8wekyb3d8bbwe!App".to_string()])).unwrap();
+        let before = now();
+        println!("before: {before:?} {:?}", level());
+        // A few times, as it does not fail every time.
+        for _ in 0..4 {
+            bring(&Some(Who::Only(vec![app.clone()]))).unwrap();
+            println!("on: {:?} {:?}", now(), level());
+            assert_eq!(now(), (PRIORITY.to_string(), BTreeSet::from([app.clone()])));
+            assert_ne!(level(), Some(0));
+            bring(&Some(Who::Except(vec![]))).unwrap();
+            println!("all but none: {:?}", now());
+            bring(&None).unwrap();
+            println!("off: {:?} {:?}", now(), level());
+            assert_eq!(now(), before);
         }
     }
 }
