@@ -22,7 +22,7 @@ jobs:
         with:
           workspaces: platforms/windows/shots
           cache-on-failure: true
-      - run: cargo build --locked
+      - run: cargo build --locked --features shots
       - name: Media Foundation
         run: |
           if (!(Test-Path C:\Windows\System32\mfreadwrite.dll)) { Install-WindowsFeature Server-Media-Foundation }
