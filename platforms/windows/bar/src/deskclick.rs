@@ -38,7 +38,7 @@ fn here() -> POINT {
 fn desktop_at(p: POINT) -> Option<HWND> {
     unsafe {
         let h = WindowFromPoint(p);
-        (!h.is_invalid() && is_desktop(&crate::class(GetAncestor(h, GA_ROOT)))).then_some(h)
+        (!h.is_invalid() && (is_desktop(&crate::class(GetAncestor(h, GA_ROOT))) || crate::fly::clear_at(h, p))).then_some(h)
     }
 }
 /// Whether the click was meant for an icon: one is chosen, or lies under the pointer.
@@ -85,7 +85,7 @@ fn look(owner: HWND, msg: u32) {
             let far = |a: i32, b: i32, k| (a - b).abs() > unsafe { GetSystemMetrics(k) }.max(4);
             let with = [VK_CONTROL, VK_SHIFT, VK_MENU, VK_RBUTTON].iter().any(|k| key(*k) < 0);
             // The second half of a double click is none of its own.
-            let again = last.is_some_and(|t| t.elapsed() < Duration::from_millis(350));
+            let again = last.is_some_and(|t| t.elapsed() < Duration::from_millis(250));
             if with || again || far(p.x, from.x, SM_CXDRAG) || far(p.y, from.y, SM_CYDRAG) {
                 continue;
             }

@@ -9,14 +9,19 @@
 //! painted it again. So each window is photographed before it leaves, and comes back as that
 //! picture (`Kept`), over the live one. Once they have landed, a still of the screen covers the
 //! windows until they have something to show and stand where they belong, and then fades.
+//!
+//! One thread does all of it for as long as the pictures live (`work`). Called again meanwhile, it
+//! turns them around where they are. The windows are only touched when they have to be: what
+//! costs is programs painting themselves anew, so somebody who sends them off and back quickly
+//! sees only the pictures move.
 use crate::{
     apps,
     still::{self, Still},
 };
 use std::{
     sync::{
-        atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering},
-        mpsc, Arc, Mutex,
+        atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicUsize, Ordering},
+        mpsc, Arc, Condvar, Mutex,
     },
     time::{Duration, Instant},
 };
@@ -30,8 +35,12 @@ const OUT: f32 = 0.42;
 const BACK: f32 = 0.50;
 /// The last one starts this much later than the first.
 const SPREAD: f32 = 0.09;
-/// Longest time until the windows are back in their places after a flight.
-pub const HOME: Duration = Duration::from_millis(((BACK + SPREAD) * 1000.0) as u64 + 260);
+/// Sent off and back within this time, somebody may do it again: the windows stay away a little
+/// longer behind their pictures.
+const AGAIN: Duration = Duration::from_millis(1200);
+const HOLD: Duration = Duration::from_millis(350);
+/// The longest until the windows themselves are back, should the thread have ended.
+pub const LOST: Duration = Duration::from_secs(4);
 /// From the windows being in their order until the still over them is gone, with some to spare.
 pub const CLEAR: Duration = Duration::from_millis(1800);
 /// The still comes over what looks the same, then waits for the programs and goes.
@@ -55,30 +64,47 @@ struct Bird {
     way: (f32, f32),
     late: f32,
 }
+/// What is asked of the thread. `turn` counts the requests, so that it notices a new one.
+struct Order {
+    turn: u32,
+    out: bool,
+    /// The one before came just now.
+    quick: bool,
+    at: Instant,
+    /// The windows that take part, the front one first, and how each comes back.
+    all: Vec<(isize, SHOW_WINDOW_CMD)>,
+    /// What is in front of the pictures, or 0 for the lowest of our own.
+    under: isize,
+}
 struct Flight {
     birds: Vec<Bird>,
-    /// 0 in its place, 1 outside; also what a new flight starts from if this one is cut short.
-    at: Mutex<Vec<f32>>,
+    order: Mutex<Order>,
+    call: Condvar,
+    /// The same as in `order`, to look at in between.
+    turn: AtomicU32,
+    /// The request whose windows are all back.
+    restored: AtomicU32,
+    /// The windows are back in their order.
+    placed: AtomicBool,
+    /// 0 in its place, 1 outside, and how fast it changes.
+    at: Mutex<Vec<(f32, f32)>>,
     /// The live picture of each on the host, and the kept one over it or 0.
     ids: Mutex<Vec<[isize; 2]>>,
+    /// Whether the kept ones are to be seen.
+    kept: AtomicBool,
     /// How much there was to see in each before it left; none without a kept picture.
     detail: Mutex<Vec<Option<f32>>>,
-    /// The thread that owns the windows with the kept pictures, and whether they are to go.
+    /// The thread that owns the windows with the kept pictures, and whether all is to end.
     keeper: AtomicU32,
     over: AtomicBool,
 }
 pub struct Fly {
     host: HWND,
     flight: Arc<Flight>,
-    /// Ends the thread under way.
-    stop: Arc<AtomicBool>,
-    /// The windows are back in their order.
-    placed: Arc<AtomicBool>,
-    monitor: RECT,
 }
 impl Drop for Fly {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
+        let _ = HOST.compare_exchange(self.host.0 as isize, 0, Ordering::SeqCst, Ordering::SeqCst);
         // All at once, not one after the other.
         let _ = unsafe { ShowWindow(self.host, SW_HIDE) };
         {
@@ -87,6 +113,9 @@ impl Drop for Fly {
             self.flight.over.store(true, Ordering::SeqCst);
             ids.drain(..).for_each(forget);
         }
+        // Under the lock, so that it is not between looking and waiting.
+        drop(self.flight.order.lock().unwrap());
+        self.flight.call.notify_all();
         unsafe {
             let _ = DestroyWindow(self.host);
             match self.flight.keeper.load(Ordering::SeqCst) {
@@ -95,6 +124,17 @@ impl Drop for Fly {
             }
         }
     }
+}
+
+/// The clear window with the pictures, whether they are moving, and where they stand.
+static HOST: AtomicIsize = AtomicIsize::new(0);
+static MOVING: AtomicBool = AtomicBool::new(false);
+static PLACES: Mutex<Vec<RECT>> = Mutex::new(vec![]);
+/// Whether a click there is one on the desktop: it landed on the clear window, beside the
+/// pictures or while they move.
+pub fn clear_at(h: HWND, p: POINT) -> bool {
+    h.0 as isize == HOST.load(Ordering::SeqCst)
+        && (MOVING.load(Ordering::Relaxed) || !PLACES.lock().unwrap().iter().any(|r| p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom))
 }
 
 /// The curve of CSS: slow at first, then faster, and gently to its end.
@@ -111,21 +151,33 @@ fn bezier(t: f32, [x1, y1, x2, y2]: [f32; 4]) -> f32 {
     on(y1, y2, (lo + hi) / 2.0)
 }
 
+/// On from `x` at speed `v` to rest at `goal` within `time`, without a jump in the speed.
+fn turned(x: f32, v: f32, goal: f32, t: f32, time: f32) -> f32 {
+    let s = (t / time).clamp(0.0, 1.0);
+    let (s2, s3) = (s * s, s * s * s);
+    // Never further in than its place.
+    ((2.0 * s3 - 3.0 * s2 + 1.0) * x + (s3 - 2.0 * s2 + s) * time * v + (3.0 * s2 - 2.0 * s3) * goal).max(0.0)
+}
+
 /// How far `r` has to go until nothing of it is on the monitor: away from the middle, by chance if
-/// it lies there, more to the sides than up or down. `by` is chance, twice 0 to 1.
+/// it lies there, to the sides or down but never up. `by` is chance, twice 0 to 1.
 fn way(r: RECT, m: RECT, by: (f32, f32)) -> (f32, f32) {
     let mid = |r: RECT| ((r.left + r.right) as f32 / 2.0, (r.top + r.bottom) as f32 / 2.0);
     let (w, h) = ((m.right - m.left) as f32, (m.bottom - m.top) as f32);
     let (a, b) = (mid(r), mid(m));
     let (x, y) = ((a.0 - b.0) / w, (a.1 - b.1) / h);
     let turn = if x.hypot(y) < 0.06 { by.0 * std::f32::consts::TAU } else { y.atan2(x) + (by.0 - 0.5) * 1.3 };
-    let (mut dx, dy) = (turn.cos(), turn.sin() * 0.7);
+    let (mut dx, mut dy) = (turn.cos(), turn.sin() * 0.7);
     if dx.abs() < 0.25 {
         dx = if by.1 < 0.5 { -0.25 } else { 0.25 };
     }
+    if dy < 0.0 {
+        // Those that would go up leave by the side, a little downwards.
+        dy = dx.abs() * 0.25 * by.1;
+    }
     // The first edge it has passed as a whole is enough.
     let tx = if dx > 0.0 { m.right - r.left } else { r.right - m.left } as f32 / dx.abs();
-    let ty = if dy > 0.0 { m.bottom - r.top } else { r.bottom - m.top } as f32 / dy.abs().max(1e-3);
+    let ty = (m.bottom - r.top) as f32 / dy.max(1e-3);
     let far = tx.min(ty) + 24.0;
     (dx * far, dy * far)
 }
@@ -283,7 +335,7 @@ impl Drop for Picture {
 }
 
 /// A still of what the pictures show now, above them and visible.
-fn cover(m: RECT, birds: Vec<RECT>, stop: &AtomicBool) -> Result<Still> {
+fn cover(m: RECT, birds: Vec<RECT>, stop: &dyn Fn() -> bool) -> Result<Still> {
     let m = RECT { bottom: m.bottom - 1, ..m };
     let mut px = still::grab(m)?;
     still::cut(&mut px, (m.right - m.left) as usize, &birds);
@@ -292,9 +344,9 @@ fn cover(m: RECT, birds: Vec<RECT>, stop: &AtomicBool) -> Result<Still> {
     fade(&mut s, true, COVER, stop);
     Ok(s)
 }
-fn fade(s: &mut Still, on: bool, time: f32, stop: &AtomicBool) {
+fn fade(s: &mut Still, on: bool, time: f32, stop: &dyn Fn() -> bool) {
     let start = Instant::now();
-    while !stop.load(Ordering::Relaxed) {
+    while !stop() {
         let t = (start.elapsed().as_secs_f32() / time).min(1.0);
         s.strength(if on { t } else { 1.0 - t * t * (3.0 - 2.0 * t) });
         still::pump();
@@ -336,7 +388,7 @@ fn moved(r: RECT, m: RECT) -> RECT {
     RECT { left: r.left + m.left, top: r.top + m.top, right: r.right + m.left, bottom: r.bottom + m.top }
 }
 /// A picture of each window as it is now, as far as there is one within `PHOTO`.
-fn photos(birds: &[Bird], m: RECT, host: isize) -> Vec<Option<Vec<u8>>> {
+fn shoot(birds: &[Bird], m: RECT, host: isize) -> Vec<Option<Vec<u8>>> {
     let start = Instant::now();
     let rects: Vec<RECT> = birds.iter().map(|b| b.rect).collect();
     let sight = in_sight(&rects, &above(m, host), m);
@@ -370,7 +422,7 @@ fn photos(birds: &[Bird], m: RECT, host: isize) -> Vec<Option<Vec<u8>>> {
 }
 
 /// Counts down for each window that has something to show and has stopped moving.
-fn watch(h: isize, rect: RECT, before: f32, left: Arc<AtomicUsize>, stop: Arc<AtomicBool>) {
+fn watch(h: isize, rect: RECT, before: f32, left: Arc<AtomicUsize>, f: Arc<Flight>, turn: u32) {
     let place = || {
         let mut r = RECT::default();
         let _ = unsafe { GetWindowRect(HWND(h as _), &mut r) };
@@ -378,15 +430,18 @@ fn watch(h: isize, rect: RECT, before: f32, left: Arc<AtomicUsize>, stop: Arc<At
     };
     let start = Instant::now();
     let (mut last, mut since, mut painted) = (place(), Instant::now(), false);
-    while !stop.load(Ordering::Relaxed) && start.elapsed() < PAINT {
+    // Being asked for a picture is work for the program, so less and less often.
+    let (mut ask, mut pause) = (start, Duration::from_millis(40));
+    while !f.called(turn) && start.elapsed() < PAINT {
         let now = place();
         if now != last {
             (last, since) = (now, Instant::now());
         }
-        if !painted {
+        if !painted && ask.elapsed() >= pause {
             // Its own size if it has another place meanwhile.
             let seen = if holds(&now, &rect) { rect } else { now };
             painted = still::window(HWND(h as _), seen).is_some_and(|px| still::detail(&px, (seen.right - seen.left) as usize) >= before * 0.4);
+            (ask, pause) = (Instant::now(), (pause * 2).min(Duration::from_millis(240)));
         }
         if painted && since.elapsed() >= CALM {
             break;
@@ -399,7 +454,7 @@ fn watch(h: isize, rect: RECT, before: f32, left: Arc<AtomicUsize>, stop: Arc<At
 impl Flight {
     /// Holds the pictures as windows beside all monitors, as only windows can be shown on the host,
     /// until the flight is over. They belong to this thread.
-    fn keep(&self, host: isize, mut photos: Vec<Option<Vec<u8>>>, stop: &AtomicBool) {
+    fn keep(&self, host: isize, mut photos: Vec<Option<Vec<u8>>>) {
         let mut m = MSG::default();
         // Makes the queue, so that the end of it cannot be missed.
         let _ = unsafe { PeekMessageW(&mut m, None, 0, 0, PM_NOREMOVE) };
@@ -408,7 +463,7 @@ impl Flight {
         let mut stills: Vec<Option<Still>> = (0..photos.len()).map(|_| None).collect();
         let mut room = ROOM;
         for i in (0..photos.len()).rev() {
-            if self.over.load(Ordering::SeqCst) || stop.load(Ordering::Relaxed) {
+            if self.over.load(Ordering::SeqCst) {
                 return;
             }
             let Some(mut px) = photos[i].take() else { continue };
@@ -430,8 +485,7 @@ impl Flight {
         }
         {
             let mut ids = self.ids.lock().unwrap();
-            // Called back meanwhile: the live ones are on their way already.
-            if self.over.load(Ordering::SeqCst) || stop.load(Ordering::Relaxed) {
+            if self.over.load(Ordering::SeqCst) {
                 return;
             }
             let at = self.at.lock().unwrap().clone();
@@ -439,8 +493,9 @@ impl Flight {
             let host = HWND(host as _);
             let live = |h: HWND| if h.is_invalid() { 0 } else { unsafe { DwmRegisterThumbnail(host, h) }.unwrap_or(0) };
             let new: Vec<[isize; 2]> = self.birds.iter().zip(&stills).map(|(b, s)| [HWND(b.h as _), s.as_ref().map_or(HWND::default(), |s| s.h)].map(live)).collect();
+            let there = self.there();
             for (i, n) in new.into_iter().enumerate() {
-                put(&self.birds[i], n, at[i], 1.0);
+                self.put(i, n, at[i].0, there[i]);
                 forget(std::mem::replace(&mut ids[i], n));
             }
         }
@@ -448,35 +503,224 @@ impl Flight {
             unsafe { DispatchMessageW(&m) };
         }
     }
-    /// False if it was cut short.
-    fn go(&self, out: bool, there: &[bool], stop: &AtomicBool) -> bool {
+    /// Whether something else is wanted than request `turn`.
+    fn called(&self, turn: u32) -> bool {
+        self.over.load(Ordering::Relaxed) || self.turn.load(Ordering::SeqCst) != turn
+    }
+    /// Which of them take part. One that somebody has opened again meanwhile is there itself.
+    fn there(&self) -> Vec<bool> {
+        let o = self.order.lock().unwrap();
+        self.birds.iter().map(|b| o.all.iter().any(|a| a.0 == b.h)).collect()
+    }
+    fn put(&self, i: usize, ids: [isize; 2], k: f32, there: bool) {
+        let on = there as u8 as f32;
+        put(&self.birds[i], [ids[0], 0], k, on);
+        put(&self.birds[i], [0, ids[1]], k, if self.kept.load(Ordering::Relaxed) { on } else { 0.0 });
+    }
+    /// Moves the pictures, from wherever they are. False if it was cut short.
+    fn go(&self, out: bool, turn: u32) -> bool {
+        let there = self.there();
         let from = self.at.lock().unwrap().clone();
         let (goal, time) = if out { (1.0, OUT) } else { (0.0, BACK) };
         let curve = if out { [0.5, 0.0, 0.55, 1.0] } else { [0.16, 0.9, 0.24, 1.0] };
+        let rest = from.iter().all(|a| *a == (1.0 - goal, 0.0));
+        // Where they are already: shown once, nothing to wait for.
+        let still = from.iter().all(|a| *a == (goal, 0.0));
+        // A shorter way takes less time.
+        let most = from.iter().map(|a| (a.0 - goal).abs()).fold(0.0, f32::max);
+        let all = if still { 0.0 } else if rest { time + SPREAD } else { time * (0.55 + 0.45 * most.min(1.0)) };
         let start = Instant::now();
-        loop {
-            if stop.load(Ordering::Relaxed) {
-                return false;
+        MOVING.store(!still, Ordering::Relaxed);
+        let mut before = 0.0;
+        let done = loop {
+            if self.called(turn) {
+                break false;
             }
             let t = start.elapsed().as_secs_f32();
             {
                 let ids = self.ids.lock().unwrap();
                 if ids.is_empty() {
-                    return false;
+                    break false;
                 }
                 let mut at = self.at.lock().unwrap();
                 for (i, b) in self.birds.iter().enumerate() {
-                    at[i] = from[i] + (goal - from[i]) * bezier((t - b.late * SPREAD) / time, curve);
-                    if there[i] {
-                        put(b, ids[i], at[i], 1.0);
-                    }
+                    let (x, v) = from[i];
+                    let now = if t >= all { goal } else if rest { x + (goal - x) * bezier((t - b.late * SPREAD) / time, curve) } else { turned(x, v, goal, t, all) };
+                    let speed = if t >= all { 0.0 } else if t > before { (now - at[i].0) / (t - before) } else { v };
+                    at[i] = (now, speed);
+                    self.put(i, ids[i], now, there[i]);
                 }
             }
-            if t >= time + SPREAD {
-                return true;
+            if t >= all {
+                break true;
             }
+            before = t;
             frame();
+        };
+        MOVING.store(false, Ordering::Relaxed);
+        done
+    }
+    /// Shows the host right below that window, or hides it. It belongs to the main thread, which
+    /// never waits for this one.
+    fn show(&self, host: HWND, under: Option<HWND>) {
+        // `Fly` may be gone meanwhile and its window with it.
+        let _ = match under {
+            Some(u) => unsafe { SetWindowPos(host, Some(u), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW) },
+            None => unsafe { SetWindowPos(host, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_HIDEWINDOW) },
+        };
+    }
+
+    /// Does what is asked until all is over.
+    fn work(self: &Arc<Flight>, host: isize, m: RECT) {
+        let h = HWND(host as _);
+        // Whether the windows themselves are on the screen, and what covers them then.
+        let (mut here, mut cover) = (true, None);
+        let mut photos = None;
+        let mut asked = 0;
+        loop {
+            let (turn, out, quick, all, under) = {
+                let mut o = self.order.lock().unwrap();
+                while o.turn == asked && !self.over.load(Ordering::SeqCst) {
+                    o = self.call.wait(o).unwrap();
+                }
+                (o.turn, o.out, o.quick, o.all.clone(), o.under)
+            };
+            if self.over.load(Ordering::SeqCst) {
+                return;
+            }
+            asked = turn;
+            // While they are there the live picture is the newer one.
+            self.kept.store(!here, Ordering::Relaxed);
+            {
+                let (ids, at, there) = (self.ids.lock().unwrap(), self.at.lock().unwrap(), self.there());
+                ids.iter().enumerate().for_each(|(i, id)| self.put(i, *id, at[i].0, there[i]));
+            }
+            self.show(h, Some(if under == 0 { lowest() } else { HWND(under as _) }));
+            if out {
+                if here {
+                    // The pictures have to be on the screen first.
+                    frame();
+                    frame();
+                    cover = None;
+                    if photos.is_none() && self.keeper.load(Ordering::SeqCst) == 0 {
+                        photos = Some(shoot(&self.birds, m, host));
+                    }
+                    if self.called(turn) {
+                        continue;
+                    }
+                    here = false;
+                    for (h, _) in all.iter().rev() {
+                        quiet(*h, true);
+                        apps::show(HWND(*h as _), SW_SHOWMINNOACTIVE);
+                    }
+                    // The way begins slowly, so one that lingers behind its picture is hardly seen.
+                    let start = Instant::now();
+                    while !all.iter().all(|a| iconic(a.0)) && start.elapsed() < Duration::from_millis(70) && !self.over.load(Ordering::Relaxed) {
+                        frame();
+                    }
+                    all.iter().for_each(|a| quiet(a.0, false));
+                }
+                if !self.go(true, turn) {
+                    continue;
+                }
+                self.show(h, None);
+                if let Some(mut p) = photos.take() {
+                    for ((p, b), d) in p.iter_mut().zip(&self.birds).zip(self.detail.lock().unwrap().iter_mut()) {
+                        *d = p.as_ref().map(|p| still::detail(p, (b.rect.right - b.rect.left) as usize));
+                        // Programs that cannot paint themselves leave it empty; the live one is no worse.
+                        if d.is_some_and(|d| d < 0.5) {
+                            (*p, *d) = (None, None);
+                        }
+                    }
+                    let f = self.clone();
+                    std::thread::spawn(move || {
+                        f.keep(host, p);
+                        // Its number may soon be that of another thread.
+                        f.keeper.store(0, Ordering::SeqCst);
+                    });
+                }
+                continue;
+            }
+            if !self.go(false, turn) {
+                continue;
+            }
+            let stop = || self.called(turn);
+            if !here {
+                let start = Instant::now();
+                while quick && start.elapsed() < HOLD && !stop() {
+                    frame();
+                }
+                if stop() {
+                    continue;
+                }
+                // Their last places have to be on the screen before it is copied.
+                frame();
+                frame();
+                let there = self.there();
+                match self::cover(m, self.birds.iter().zip(&there).filter(|b| *b.1).map(|b| b.0.rect).collect(), &stop) {
+                    Ok(s) => cover = Some(s),
+                    Err(e) => crate::log(&format!("no still over the windows that come back: {e}")),
+                }
+                if stop() {
+                    cover = None;
+                    continue;
+                }
+                if cover.is_some() {
+                    self.show(h, None);
+                }
+                here = true;
+                for (h, how) in all.iter().rev() {
+                    quiet(*h, true);
+                    apps::show(HWND(*h as _), *how);
+                }
+                let start = Instant::now();
+                while all.iter().any(|a| iconic(a.0)) && start.elapsed() < Duration::from_millis(400) && !self.over.load(Ordering::Relaxed) {
+                    still::pump();
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                all.iter().for_each(|a| quiet(a.0, false));
+            }
+            self.restored.store(turn, Ordering::SeqCst);
+            if let Some(s) = &mut cover {
+                self.settle(s, turn, m);
+                if stop() {
+                    continue;
+                }
+                cover = None;
+            }
+            self.show(h, None);
         }
+    }
+    /// Keeps the still over the windows until they are in their order, but not forever, then until
+    /// they are painted. A click means that somebody is at work already.
+    fn settle(self: &Arc<Flight>, s: &mut Still, turn: u32, m: RECT) {
+        let start = Instant::now();
+        let click = || unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } < 0;
+        let stop = || self.called(turn);
+        while !stop() && !self.placed.load(Ordering::Relaxed) && start.elapsed() < Duration::from_millis(1500) {
+            still::pump();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let (left, there) = (Arc::new(AtomicUsize::new(0)), self.there());
+        let detail = self.detail.lock().unwrap().clone();
+        for (i, b) in self.birds.iter().enumerate().filter(|b| there[b.0]) {
+            // Nobody sees those behind another one.
+            if self.birds[i + 1..].iter().zip(&there[i + 1..]).any(|o| *o.1 && holds(&o.0.rect, &b.rect)) {
+                continue;
+            }
+            left.fetch_add(1, Ordering::Relaxed);
+            let (h, r, d, left, f) = (b.h, moved(b.rect, m), detail[i].unwrap_or(0.0), left.clone(), self.clone());
+            std::thread::spawn(move || watch(h, r, d, left, f, turn));
+        }
+        let since = Instant::now();
+        while !stop() && !click() && since.elapsed() < PAINT && (since.elapsed() < SETTLE || left.load(Ordering::Relaxed) > 0) {
+            still::pump();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        if since.elapsed() >= PAINT {
+            crate::log(&format!("{} windows were not ready in time after flying back", left.load(Ordering::Relaxed)));
+        }
+        fade(s, false, FADE, &stop);
     }
 }
 
@@ -498,129 +742,62 @@ impl Fly {
                 let _ = DestroyWindow(host);
                 return Err(E_NOTIMPL.into());
             }
-            let at = Mutex::new(vec![0.0; birds.len()]);
             birds.iter().zip(&ids).for_each(|(b, i)| put(b, *i, 0.0, 1.0));
-            let detail = Mutex::new(vec![None; birds.len()]);
-            Ok(Fly { host, flight: Arc::new(Flight { birds, at, ids: Mutex::new(ids), detail, keeper: Default::default(), over: Default::default() }), stop: Default::default(), placed: Default::default(), monitor: m })
+            HOST.store(host.0 as isize, Ordering::SeqCst);
+            *PLACES.lock().unwrap() = birds.iter().map(|b| moved(b.rect, m)).collect();
+            let n = birds.len();
+            let flight = Arc::new(Flight {
+                birds,
+                order: Mutex::new(Order { turn: 0, out: true, quick: false, at: Instant::now(), all: vec![], under: 0 }),
+                call: Condvar::new(),
+                turn: Default::default(),
+                restored: Default::default(),
+                placed: Default::default(),
+                at: Mutex::new(vec![(0.0, 0.0); n]),
+                ids: Mutex::new(ids),
+                kept: Default::default(),
+                detail: Mutex::new(vec![None; n]),
+                keeper: Default::default(),
+                over: Default::default(),
+            });
+            let (f, h) = (flight.clone(), host.0 as isize);
+            std::thread::spawn(move || f.work(h, m));
+            Ok(Fly { host, flight })
         }
     }
-    /// Shows the pictures right below that window.
-    fn show(&self, under: HWND) {
-        let _ = unsafe { SetWindowPos(self.host, Some(under), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW) };
-    }
-    fn run(&mut self, job: impl FnOnce(&Flight, &Arc<AtomicBool>) + Send + 'static) {
-        self.stop.store(true, Ordering::Relaxed);
-        self.stop = Default::default();
-        let (f, stop) = (self.flight.clone(), self.stop.clone());
-        std::thread::spawn(move || job(&f, &stop));
+    fn ask(&self, out: bool, all: Vec<(isize, SHOW_WINDOW_CMD)>, under: isize) {
+        self.flight.placed.store(false, Ordering::Relaxed);
+        let mut o = self.flight.order.lock().unwrap();
+        let quick = o.turn > 0 && o.at.elapsed() < AGAIN;
+        *o = Order { turn: o.turn + 1, out, quick, at: Instant::now(), all, under };
+        self.flight.turn.store(o.turn, Ordering::SeqCst);
+        self.flight.call.notify_all();
     }
     /// Minimizes the windows behind their pictures and sends those off.
-    pub fn out(&mut self, all: Vec<isize>) {
-        let (host, m) = (self.host.0 as isize, self.monitor);
-        self.show(lowest());
-        self.run(move |f, stop| {
-            // The pictures have to be on the screen first.
-            frame();
-            frame();
-            let mut photos = photos(&f.birds, m, host);
-            for h in all.iter().rev() {
-                quiet(*h, true);
-                apps::show(HWND(*h as _), SW_SHOWMINNOACTIVE);
-            }
-            let start = Instant::now();
-            while !all.iter().all(|h| iconic(*h)) && start.elapsed() < Duration::from_millis(160) {
-                frame();
-            }
-            let done = f.go(true, &vec![true; f.birds.len()], stop);
-            all.iter().for_each(|h| quiet(*h, false));
-            if done {
-                let _ = unsafe { ShowWindowAsync(HWND(host as _), SW_HIDE) };
-                for ((p, b), d) in photos.iter_mut().zip(&f.birds).zip(f.detail.lock().unwrap().iter_mut()) {
-                    *d = p.as_ref().map(|p| still::detail(p, (b.rect.right - b.rect.left) as usize));
-                    // Programs that cannot paint themselves leave it empty; the live one is no worse.
-                    if d.is_some_and(|d| d < 0.5) {
-                        (*p, *d) = (None, None);
-                    }
-                }
-                f.keep(host, photos, stop);
-                // Its number may soon be that of another thread.
-                f.keeper.store(0, Ordering::SeqCst);
-            }
-        });
+    pub fn out(&self, all: Vec<isize>) {
+        self.ask(true, all.into_iter().map(|h| (h, SW_SHOWNOACTIVATE)).collect(), 0);
     }
     /// Lets the pictures come back, then the windows behind them. They stay until this is dropped.
     /// `under`: the window that is in front already.
-    pub fn back(&mut self, all: Vec<(isize, SHOW_WINDOW_CMD)>, under: Option<isize>) {
-        // A window somebody has opened again meanwhile is there itself.
-        self.stop.store(true, Ordering::Relaxed);
-        let ids = self.flight.ids.lock().unwrap().clone();
-        for id in self.flight.birds.iter().zip(ids).filter(|b| !all.iter().any(|a| a.0 == b.0.h)).flat_map(|b| b.1).filter(|i| *i != 0) {
-            let p = DWM_THUMBNAIL_PROPERTIES { dwFlags: DWM_TNP_VISIBLE, fVisible: false.into(), ..Default::default() };
-            let _ = unsafe { DwmUpdateThumbnailProperties(id, &p) };
-        }
-        let there: Vec<bool> = self.flight.birds.iter().map(|b| all.iter().any(|a| a.0 == b.h)).collect();
-        self.show(under.map_or_else(lowest, |u| HWND(u as _)));
-        self.placed = Default::default();
-        let (placed, m, host) = (self.placed.clone(), self.monitor, self.host.0 as isize);
-        self.run(move |f, stop| {
-            let mut still = None;
-            if f.go(false, &there, stop) {
-                // Their last places have to be on the screen before it is copied.
-                frame();
-                frame();
-                match cover(m, f.birds.iter().zip(&there).filter(|b| *b.1).map(|b| b.0.rect).collect(), stop) {
-                    Ok(s) => still = Some(s),
-                    Err(e) => crate::log(&format!("no still over the windows that come back: {e}")),
-                }
-                if still.is_some() && !stop.load(Ordering::Relaxed) {
-                    let _ = unsafe { ShowWindowAsync(HWND(host as _), SW_HIDE) };
-                }
-            }
-            // Also when it was cut short: no window may stay behind.
-            for (h, how) in all.iter().rev() {
-                quiet(*h, true);
-                apps::show(HWND(*h as _), *how);
-            }
-            let start = Instant::now();
-            while all.iter().any(|a| iconic(a.0)) && start.elapsed() < Duration::from_millis(400) {
-                still::pump();
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            all.iter().for_each(|a| quiet(a.0, false));
-            let Some(mut s) = still else { return };
-            // Until they are in their order, but not forever, then until they are painted. A click
-            // means that somebody is at work already.
-            let start = Instant::now();
-            let click = || unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } < 0;
-            while !stop.load(Ordering::Relaxed) && !placed.load(Ordering::Relaxed) && start.elapsed() < Duration::from_millis(1500) {
-                still::pump();
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            let left = Arc::new(AtomicUsize::new(0));
-            let detail = f.detail.lock().unwrap().clone();
-            for (i, b) in f.birds.iter().enumerate().filter(|b| there[b.0]) {
-                // Nobody sees those behind another one.
-                if f.birds[i + 1..].iter().zip(&there[i + 1..]).any(|o| *o.1 && holds(&o.0.rect, &b.rect)) {
-                    continue;
-                }
-                left.fetch_add(1, Ordering::Relaxed);
-                let (h, r, d, left, stop) = (b.h, moved(b.rect, m), detail[i].unwrap_or(0.0), left.clone(), stop.clone());
-                std::thread::spawn(move || watch(h, r, d, left, stop));
-            }
-            let since = Instant::now();
-            while !stop.load(Ordering::Relaxed) && !click() && since.elapsed() < PAINT && (since.elapsed() < SETTLE || left.load(Ordering::Relaxed) > 0) {
-                still::pump();
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            if since.elapsed() >= PAINT {
-                crate::log(&format!("{} windows were not ready in time after flying back", left.load(Ordering::Relaxed)));
-            }
-            fade(&mut s, false, FADE, stop);
-        });
+    pub fn back(&self, all: Vec<(isize, SHOW_WINDOW_CMD)>, under: Option<isize>) {
+        self.ask(false, all, under.unwrap_or(0));
+    }
+    /// Whether the windows themselves have come back after `back`.
+    pub fn restored(&self) -> bool {
+        self.flight.restored.load(Ordering::SeqCst) == self.flight.turn.load(Ordering::SeqCst)
+    }
+    /// Whether these are the windows in the pictures, in that order, the front one first.
+    pub fn shows(&self, all: &[(isize, RECT)], m: RECT) -> bool {
+        let b = &self.flight.birds;
+        b.len() == all.len() && b.iter().rev().zip(all).all(|(b, (h, r))| {
+            let p = moved(b.rect, m);
+            // The pictures may leave out the unseen border.
+            b.h == *h && [p.left - r.left, p.top - r.top, p.right - r.right, p.bottom - r.bottom].iter().all(|d| d.abs() < 24)
+        })
     }
     /// The windows are where they belong, so what covers them may go.
     pub fn placed(&self) {
-        self.placed.store(true, Ordering::Relaxed);
+        self.flight.placed.store(true, Ordering::Relaxed);
     }
 }
 
@@ -628,7 +805,7 @@ impl Fly {
 impl Fly {
     /// How far out the pictures are together.
     pub fn far(&self) -> f32 {
-        self.flight.at.lock().unwrap().iter().sum()
+        self.flight.at.lock().unwrap().iter().map(|a| a.0).sum()
     }
 }
 #[cfg(test)]
@@ -651,6 +828,17 @@ pub mod tests {
     }
 
     #[test]
+    fn turning_around_has_no_jump() {
+        // On its way out, called back: first a little further, then home.
+        let at = |t: f32| turned(0.5, 3.0, 0.0, t, 0.4);
+        assert_eq!((at(0.0), at(0.4), at(1.0)), (0.5, 0.0, 0.0));
+        assert!((at(0.001) - 0.503).abs() < 1e-3 && (at(0.399)) < 1e-3);
+        assert!((0..400).all(|i| (at(i as f32 / 1000.0) - at((i + 1) as f32 / 1000.0)).abs() < 0.006));
+        // And never beyond its place.
+        assert!((0..40).all(|i| turned(0.1, -6.0, 1.0, i as f32 / 100.0, 0.4) >= 0.0));
+    }
+
+    #[test]
     fn only_windows_with_nothing_over_them_are_copied() {
         let r = |a, b, c, d| RECT { left: a, top: b, right: c, bottom: d };
         let m = r(100, 0, 1100, 801);
@@ -669,10 +857,11 @@ pub mod tests {
                 let (x, y) = way(r, m, (dice(&mut seed), dice(&mut seed)));
                 let (x, y) = (x as i32, y as i32);
                 assert!(r.left + x >= m.right || r.right + x <= m.left || r.top + y >= m.bottom || r.bottom + y <= m.top, "{r:?} {x} {y}");
-                sides.insert((x > 0, y > 0));
+                assert!(y >= 0, "never up: {r:?} {y}");
+                sides.insert(x > 0);
             }
             if r == m {
-                assert_eq!(sides.len(), 4);
+                assert_eq!(sides.len(), 2);
             }
         }
         // One at the left goes to the left.

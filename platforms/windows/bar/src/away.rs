@@ -36,6 +36,8 @@ pub struct Away {
     other: Option<Instant>,
     /// Places and order are checked once the windows are back, at most a few times.
     back: Option<(Vec<Gone>, Instant, u32)>,
+    /// When they were called back.
+    called: Option<Instant>,
     /// The pictures on their way, and when they are to go after the windows are back.
     fly: Option<Fly>,
     land: Option<Instant>,
@@ -102,24 +104,47 @@ impl Away {
             let _ = EnumWindows(Some(each), LPARAM(&mut all as *mut _ as isize));
             let here = MonitorFromRect(&monitor, MONITOR_DEFAULTTOPRIMARY);
             all.retain(|h| !iconic(*h) && MonitorFromWindow(HWND(*h as _), MONITOR_DEFAULTTONEAREST) == here);
-            (self.back, self.land, self.fly) = (None, None, None);
+            let now = |h: &isize| Gone { h: *h, rect: place(*h), zoomed: IsZoomed(HWND(*h as _)).as_bool(), work: work(*h) };
+            self.land = None;
+            let list: Vec<(isize, RECT)> = all.iter().map(|h| (*h, place(*h))).collect();
+            let same = flying && self.monitor == here.0 as isize && self.fly.as_ref().is_some_and(|f| self.back.is_some() || f.shows(&list, monitor));
+            let was = self.monitor == here.0 as isize;
+            if !was {
+                // Those of another monitor come back at once.
+                for g in self.back.take().iter().flat_map(|b| b.0.iter().rev()).filter(|g| alive(g.h) && iconic(g.h)) {
+                    apps::show(HWND(g.h as _), if g.zoomed { SW_SHOWMAXIMIZED } else { SW_SHOWNOACTIVATE });
+                }
+            }
             self.monitor = here.0 as isize;
-            self.gone = all.iter().map(|h| Gone { h: *h, rect: place(*h), zoomed: IsZoomed(HWND(*h as _)).as_bool(), work: work(*h) }).collect();
+            match self.back.take() {
+                // Called while they were still coming back: most are minimized, with their places known.
+                Some((before, ..)) => {
+                    self.gone = before.into_iter().filter(|g| alive(g.h)).collect();
+                    for h in all.iter().filter(|h| !self.gone.iter().any(|g| g.h == **h)).collect::<Vec<_>>() {
+                        // Opened since then, so without a picture.
+                        if same {
+                            apps::show(HWND(*h as _), SW_SHOWMINNOACTIVE);
+                        }
+                        self.gone.push(now(h));
+                    }
+                }
+                None => self.gone = all.iter().map(now).collect(),
+            }
             if self.gone.is_empty() {
+                self.fly = None;
                 return;
             }
             if let Ok(d) = FindWindowW(w!("Progman"), None) {
                 let _ = SetForegroundWindow(d);
             }
-            if flying {
-                let list: Vec<isize> = self.gone.iter().map(|g| g.h).collect();
-                match Fly::new(&list, monitor) {
-                    Ok(mut f) => {
-                        f.out(list);
-                        self.fly = Some(f);
-                    }
-                    Err(e) => crate::log(&format!("windows cannot fly: {e}")),
-                }
+            let list: Vec<isize> = self.gone.iter().map(|g| g.h).collect();
+            if !same {
+                // The one before stays until the new pictures are there.
+                let new = if flying { Fly::new(&list, monitor).map_err(|e| crate::log(&format!("windows cannot fly: {e}"))).ok() } else { None };
+                self.fly = new;
+            }
+            if let Some(f) = &self.fly {
+                f.out(list);
             }
             if self.fly.is_none() {
                 for g in self.gone.iter().rev() {
@@ -139,15 +164,17 @@ impl Away {
         let list: Vec<Gone> = self.gone.drain(..).filter(|g| alive(g.h) && (early || iconic(g.h))).collect();
         let how = |g: &Gone| if g.zoomed { SW_SHOWMAXIMIZED } else { SW_SHOWNOACTIVATE };
         let mut wait = Duration::from_millis(300);
-        if let Some(f) = &mut self.fly {
+        if let Some(f) = &self.fly {
             f.back(list.iter().map(|g| (g.h, how(g))).collect(), top.filter(|t| !iconic(*t)));
-            wait = fly::HOME;
+            wait = Duration::ZERO;
         } else {
             for g in list.iter().rev() {
                 apps::show(HWND(g.h as _), how(g));
             }
         }
-        self.back = Some((list, Instant::now() + wait, 0));
+        let now = Instant::now();
+        self.called = Some(now);
+        self.back = Some((list, now + wait, 0));
     }
     /// Everything back in place before we end.
     pub fn end(&mut self) {
@@ -200,6 +227,17 @@ impl Away {
         let Some((list, at, tries)) = &mut self.back else { return };
         if now < *at {
             return;
+        }
+        if self.fly.as_ref().is_some_and(|f| !f.restored()) {
+            if self.called.is_some_and(|t| now - t < fly::LOST) {
+                *at = now + Duration::from_millis(15);
+                return;
+            }
+            crate::log("the windows did not come back from flying");
+            self.fly = None;
+            for g in list.iter().rev().filter(|g| alive(g.h) && iconic(g.h)) {
+                apps::show(HWND(g.h as _), if g.zoomed { SW_SHOWMAXIMIZED } else { SW_SHOWNOACTIVATE });
+            }
         }
         list.retain(|g| alive(g.h));
         if list.iter().any(|g| iconic(g.h)) && *tries < 12 {
