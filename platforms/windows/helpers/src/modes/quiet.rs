@@ -349,4 +349,33 @@ mod tests {
             assert_eq!(now(), before);
         }
     }
+
+    /// Measures how quickly Windows takes changes of the list, from slow to quick.
+    #[test]
+    #[ignore]
+    fn pace() {
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        let apps: Vec<HSTRING> = ["ScreenSketch", "WindowsAlarms", "WindowsCalculator", "Paint", "WindowsNotepad"].iter().map(|a| HSTRING::from(format!("Microsoft.{a}_8wekyb3d8bbwe!App"))).collect();
+        for ms in [800, 300, 100, 30, 10, 0] {
+            let t = Instant::now();
+            let r = (|| {
+                let b = Bell::open()?;
+                let opened = t.elapsed();
+                let p = b.priority()?;
+                for add in [true, false] {
+                    for a in &apps {
+                        let a = PCWSTR(a.as_ptr());
+                        unsafe { if add { p.AddAllowedApp(a) } else { p.RemoveAllowedApp(a) } }.ok()?;
+                        std::thread::sleep(Duration::from_millis(ms));
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(1500));
+                unsafe { b.0.put_UserSelectedProfile(PCWSTR(HSTRING::from(PRIORITY).as_ptr())) }.ok()?;
+                unsafe { b.0.put_UserSelectedProfile(PCWSTR(HSTRING::from(OPEN).as_ptr())) }.ok()?;
+                std::thread::sleep(Duration::from_millis(1000));
+                Ok::<_, Error>((opened, b.profile()?, allowed(&p)?))
+            })();
+            eprintln!("PACE {ms} ms: {r:?} after {:?}", t.elapsed());
+        }
+    }
 }
