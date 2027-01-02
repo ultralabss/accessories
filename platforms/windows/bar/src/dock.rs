@@ -11,6 +11,8 @@ const DIVIDER: f32 = 15.0;
 const PRESS: f32 = 0.05;
 /// How much the icon under the pointer grows.
 pub const GROW: f32 = 0.36;
+/// Glass around an enlarged icon where the edge curves.
+const RIM: f32 = 5.0;
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum Kind {
@@ -132,6 +134,33 @@ pub fn lens(cells: &[Cell], size: f32, len: f32) -> Lens {
         })
         .collect();
     Lens { cells: out, from: -len / 2.0 - all, to: len / 2.0 + all }
+}
+
+/// A second piece of glass that melts into the dock behind the enlarged icon, so that the edge
+/// curves around it: its rectangle and corners, and how far the two flow into each other.
+pub struct Bulge {
+    pub rect: [f32; 4],
+    pub r: f32,
+    pub blend: f32,
+}
+/// From icon to icon there is one that flows along, not two.
+pub fn bulge(cells: &[Cell], l: &Lens, st: &Stand) -> Option<Bulge> {
+    let mag = |c: &Cell| if c.kind == Kind::Divider { 0.0 } else { c.mag.x.max(0.0) * c.grow.x.clamp(0.0, 1.0) };
+    let all: f32 = cells.iter().map(mag).sum();
+    if all < 0.01 {
+        return None;
+    }
+    let at = cells.iter().zip(&l.cells).map(|(c, p)| mag(c) * p.0).sum::<f32>() / all;
+    let blend = st.thick() * 0.5;
+    // Where both meet, the edge lies a quarter of the blend further out. Around the icon stays a
+    // narrow rim. At 0 it lies so deep in the dock that nothing of it shows.
+    let out = st.size * GROW - st.pad + RIM - blend * 0.25;
+    let far = st.gap + st.thick() + out * all.min(1.15) - blend * 1.1 * (1.0 - all).max(0.0);
+    // The side at the edge of the screen stays straight.
+    let near = (st.gap + blend * 1.1).min(far - 8.0);
+    let half = st.size * (1.0 + GROW) * 0.5 + RIM - blend * 0.25;
+    let rect = st.rect(at - half, at + half, near, far);
+    Some(Bulge { rect, r: half.min((far - near) / 2.0), blend })
 }
 
 /// Place for a dragged icon among the programs: how many of them lie before `p`.
@@ -311,6 +340,30 @@ mod tests {
         v
     }
 
+    #[test]
+    fn the_edge_curves_around_the_enlarged_icon() {
+        let mut c: Vec<Cell> = (0..5).map(|i| Cell::new(Kind::App(i), i.to_string(), String::new())).collect();
+        c.iter_mut().for_each(|c| c.grow = Spring::at(1.0));
+        let len = arrange(&mut c, 48.0, true);
+        let st = Stand { edge: Edge::Bottom, mid: 400.0, depth: 170.0, size: 48.0, gap: GAP, pad: PAD, full: None };
+        let of = |c: &[Cell]| bulge(c, &lens(c, 48.0, len), &st);
+        assert!(of(&c).is_none());
+        let top = st.glass(&lens(&c, 48.0, len))[1];
+        // Begins out of sight: where the two lie further apart than the blend they do not touch.
+        c[2].mag = Spring::at(0.02);
+        let b = of(&c).unwrap();
+        assert!(b.rect[1] - top > b.blend);
+        c[2].mag = Spring::at(1.0);
+        let b = of(&c).unwrap();
+        let icon = st.depth - GAP - PAD - 48.0 * (1.0 + GROW);
+        assert!((b.rect[1] - b.blend * 0.25 - (icon - RIM)).abs() < 0.01 && b.rect[0] + b.rect[2] / 2.0 == 400.0);
+        // The edge at the screen stays as it is.
+        assert!(st.depth - GAP - (b.rect[1] + b.rect[3]) > b.blend);
+        // From one icon to the next it is between them, as far out as before.
+        (c[2].mag, c[3].mag) = (Spring::at(0.5), Spring::at(0.5));
+        let m = of(&c).unwrap();
+        assert!((m.rect[1] - b.rect[1]).abs() < 0.01 && m.rect[0] > b.rect[0]);
+    }
     #[test]
     fn magnifies_only_the_one() {
         let mut d = dock(8);
