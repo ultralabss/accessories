@@ -301,4 +301,30 @@ mod tests {
         bring(&None).unwrap();
         assert_eq!((bell.profile().unwrap(), level(), allowed(&bell.priority().unwrap()).unwrap()), before);
     }
+
+    /// Which order Windows takes, each with a new connection as a failed one may end the server.
+    #[test]
+    #[ignore]
+    fn there_and_back_by_steps() {
+        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        let show = |what: &str| {
+            std::thread::sleep(Duration::from_millis(500));
+            let b = Bell::open();
+            println!("{what}: {:?} {:?} {:?}", b.as_ref().map(|b| b.profile()), level(), b.as_ref().map(|b| b.priority().and_then(|p| allowed(&p))));
+        };
+        show("start");
+        let app = HSTRING::from("Microsoft.WindowsCalculator_8wekyb3d8bbwe!App");
+        let list = || Bell::open().unwrap().priority().unwrap();
+        let mut can = BOOL(0);
+        println!("customizable {:?} {can:?}", unsafe { list().get_IsCustomizable(&mut can) });
+        println!("add {:?}", unsafe { list().AddAllowedApp(PCWSTR(app.as_ptr())) });
+        show("added");
+        println!("remove {:?}", unsafe { list().RemoveAllowedApp(PCWSTR(app.as_ptr())) });
+        show("removed");
+        for id in [PRIORITY, OPEN] {
+            let b = Bell::open().unwrap();
+            println!("put {id} {:?}", unsafe { b.0.put_UserSelectedProfile(PCWSTR(HSTRING::from(id).as_ptr())) });
+            show("put");
+        }
+    }
 }

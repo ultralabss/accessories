@@ -64,4 +64,4 @@ jobs:
         with:
           workspaces: platforms/windows/helpers
           cache-on-failure: true
-      - run: cargo test --lib --locked -- --ignored --nocapture there_and_back
+      - run: cargo test --lib --locked -- --ignored --nocapture --test-threads=1 there_and_back
