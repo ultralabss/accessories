@@ -19,6 +19,7 @@ mod guests;
 mod headset;
 mod media;
 mod news;
+mod notify;
 mod privacy;
 #[cfg(feature = "shots")]
 mod shots;
@@ -78,6 +79,7 @@ const WM_PRIVACY: u32 = WM_APP + 10;
 const WM_SHOT: u32 = WM_APP + 11;
 const WM_DISCORD: u32 = WM_APP + 12;
 const WM_LYRICS: u32 = WM_APP + 13;
+const WM_TOAST: u32 = WM_APP + 14;
 
 pub fn data_dir() -> PathBuf {
     let d = PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("Ultra Accessories");
@@ -111,7 +113,7 @@ fn push(e: Event) {
 extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     if h.0 as isize == INPUT.load(Ordering::Relaxed) {
         match m {
-            WM_MOUSEMOVE | WM_MOUSELEAVE | WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_RBUTTONUP | WM_MOUSEWHEEL | WM_CAPTURECHANGED | WM_DISPLAYCHANGE | WM_DPICHANGED | WM_POWERBROADCAST | WM_TIMECHANGE | WM_HOTKEY | WM_CLIPBOARDUPDATE | WM_BACKGROUND..=WM_LYRICS => {
+            WM_MOUSEMOVE | WM_MOUSELEAVE | WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_RBUTTONUP | WM_MOUSEWHEEL | WM_CAPTURECHANGED | WM_DISPLAYCHANGE | WM_DPICHANGED | WM_POWERBROADCAST | WM_TIMECHANGE | WM_HOTKEY | WM_CLIPBOARDUPDATE | WM_BACKGROUND..=WM_TOAST => {
                 push(Event::Island(m, w, l));
                 return LRESULT((m == WM_POWERBROADCAST) as _);
             }
@@ -413,6 +415,10 @@ struct App {
     hover: bool,
     /// When the pointer entered or left; acted upon after a short delay.
     hover_since: Option<Instant>,
+    /// Notifications that wait, the one that is shown and until when.
+    toasts: VecDeque<notify::Note>,
+    toast: Option<notify::Note>,
+    toast_end: Instant,
     pointer: (f32, f32),
     /// How far the hit area extends past the left side of the island, dips.
     hit_x: f32,
@@ -546,6 +552,9 @@ impl App {
             shot: None,
             hover: false,
             hover_since: None,
+            toasts: Default::default(),
+            toast: None,
+            toast_end: Instant::now(),
             pointer: (-1.0, -1.0),
             hit_x: 0.0,
             timer: None,
@@ -566,6 +575,7 @@ impl App {
         };
         app.apply_style();
         app.take_focus(false);
+        notify::start(input, WM_TOAST);
         #[cfg(feature = "shots")]
         app.take_media();
         app.retarget();
@@ -661,9 +671,20 @@ config::set("style", if glass { "glass" } else { "solid" });
             self.discord.send(discord::Cmd::App(discord_app(&new)));
             self.take_call();
         }
+        self.allow_toasts();
         self.check_screen(true);
         self.retarget();
         Ok(())
+    }
+
+    /// Whether notifications are looked for at all.
+    fn allow_toasts(&mut self) {
+        notify::ON.store(self.cfg.notify && !self.silent, Ordering::Relaxed);
+        notify::DISCORD.store(self.cfg.notify_discord, Ordering::Relaxed);
+        if !self.cfg.notify {
+            self.toasts.clear();
+            self.toast = None;
+        }
     }
 
     fn register_hotkey(&mut self) {
@@ -959,6 +980,9 @@ config::set("style", if glass { "glass" } else { "solid" });
             let _ = unsafe { ShowWindow(self.render, SW_HIDE) };
         }
         self.d.art = None;
+        if let Some(t) = &mut self.d.toast {
+            t.icon.bmp = None;
+        }
         if let Some(s) = &mut self.d.shot {
             s.bmp = None;
         }
@@ -968,6 +992,9 @@ config::set("style", if glass { "glass" } else { "solid" });
         self.gfx = Gfx::new(Target::Window(self.render), (self.area.right - self.area.left) as u32, (self.area.bottom - self.area.top) as u32)?;
         self.load_art();
         self.load_faces();
+        if let (Some(t), Some(i)) = (&mut self.d.toast, self.toast.as_ref().and_then(|t| t.icon.as_ref())) {
+            t.icon.bmp = self.gfx.bitmap(i.0, i.1, &i.2).ok();
+        }
         if let Some(s) = &mut self.d.shot {
             s.bmp = self.gfx.bitmap(s.px.0, s.px.1, &s.px.2).ok();
         }
@@ -1094,6 +1121,7 @@ config::set("style", if glass { "glass" } else { "solid" });
     fn take_focus(&mut self, news: bool) {
         let new = read_focus();
         self.silent = new.as_ref().is_some_and(|f| f.1);
+        self.allow_toasts();
         let new = new.map(|f| f.0);
         let old = std::mem::replace(&mut self.d.focus, new.clone());
         let id = |f: &Option<view::Focus>| f.as_ref().map(|f| f.id.clone());
@@ -1158,7 +1186,7 @@ config::set("style", if glass { "glass" } else { "solid" });
             State::Called => return true,
             State::Shown => {}
         }
-        !self.waits() || self.called.is_some() || self.expanded.is_some() || self.transient.is_some() || self.offer.is_some() || self.leave_out.is_some() || self.shot.is_some() || self.hover || self.hover_since.is_some()
+        !self.waits() || self.called.is_some() || self.expanded.is_some() || self.transient.is_some() || self.offer.is_some() || self.leave_out.is_some() || self.shot.is_some() || self.toast.is_some() || self.hover || self.hover_since.is_some()
     }
 
     /// Whether it is away until something happens.
@@ -1213,6 +1241,7 @@ config::set("style", if glass { "glass" } else { "solid" });
             (Some(m), _) => m,
             (_, Some((m, _))) => m,
             _ if self.leave_out.is_some() => Mode::Leave,
+            _ if self.toast.is_some() => Mode::Toast,
             _ if self.shot.is_some() => Mode::Shot,
             _ if self.offer.is_some() => Mode::Offer,
             _ => Mode::Compact,
@@ -1303,7 +1332,7 @@ config::set("style", if glass { "glass" } else { "solid" });
         let hw = if self.cfg.edge && m == Mode::Compact { w.max(240.0) } else { w };
         // Pages that float beside it.
         let far = |way: f32| orbs.iter().map(|(_, c)| c.0 * way + view::ORB / 2.0).fold(0.0, f32::max);
-        let deep = h.max(self.side_top() + if side { side_h } else { 0.0 }.max(if left { left_h } else { 0.0 }));
+        let deep = h.max(if side { side_h } else { 0.0 }).max(if left { left_h } else { 0.0 });
         let hh = if self.shown() { ((self.top() + deep) * s) as i32 } else { (1.5 * s).ceil() as i32 };
         let right = if side { (w / 2.0 + side_gap(self.attach.to) + side_w).max(hw / 2.0) } else { (hw / 2.0).max(far(1.0)) };
         let before = if left { (w / 2.0 + side_gap(self.attach.to) + left_w).max(hw / 2.0) } else { (hw / 2.0).max(far(-1.0)) };
@@ -1382,13 +1411,8 @@ config::set("style", if glass { "glass" } else { "solid" });
 
     /// Opens the menu that a program using the microphone has in the tray; the bar draws it.
     fn mic_menu(&self) -> bool {
-        let row = view::tip_row(&self.d, self.pointer.1 - self.side_top()).or_else(|| self.d.mic.iter().position(|n| n.starts_with("Discord"))).unwrap_or(0);
+        let row = view::tip_row(&self.d, self.pointer.1).or_else(|| self.d.mic.iter().position(|n| n.starts_with("Discord"))).unwrap_or(0);
         self.pids.get(row).is_some_and(|p| tell_bar(w!("UltraAccessories.TrayMenu"), *p as usize))
-    }
-
-    /// Where the small island begins below the top of the main one.
-    fn side_top(&self) -> f32 {
-        (view::size(self.mode, &self.d).1 - view::SIDE_H).max(0.0) / 2.0 * (1.0 - self.attach.to)
     }
 
     /// Picks dark or light glass from the brightness of the desktop behind.
@@ -1419,13 +1443,14 @@ config::set("style", if glass { "glass" } else { "solid" });
     /// Shows the hand over what can be clicked.
     fn show_hand(&self) {
         // The resting island opens wherever it is clicked.
-        let hand = self.hover && (self.expanded.is_none() && !matches!(self.mode, Mode::Offer | Mode::Leave | Mode::Shot) || self.pick.is_some() || self.dots.is_some() || view::on_dots(self.mode, &self.d, self.pointer) || self.hot().is_some());
+        let hand = self.hover && (self.expanded.is_none() && !matches!(self.mode, Mode::Offer | Mode::Leave | Mode::Shot | Mode::Toast) || self.pick.is_some() || self.dots.is_some() || view::on_dots(self.mode, &self.d, self.pointer) || self.hot().is_some());
         if HAND.swap(hand, Ordering::Relaxed) != hand && self.hover {
             point();
         }
     }
 
     fn expand(&mut self) {
+        let from = self.mode;
         self.transient = None;
         self.hover_since = None;
         self.alt = false;
@@ -1436,7 +1461,11 @@ config::set("style", if glass { "glass" } else { "solid" });
             d if d.media.as_ref().is_some_and(|m| m.playing) => Mode::Music,
             _ => Mode::Main,
         });
-        let from = view::size(self.mode, &self.d).0;
+        // And what the pointer is at, when there is a choice.
+        if let Some(m) = view::pointed(from, &self.d, self.pointer.0).filter(|_| !self.cfg.overview) {
+            self.expanded = Some(m);
+        }
+        let from = view::size(from, &self.d).0;
         self.retarget();
         // The pointer keeps its place although the island is sized anew.
         self.pointer.0 += (view::size(self.mode, &self.d).0 - from) / 2.0;
@@ -1598,7 +1627,14 @@ config::set("style", if glass { "glass" } else { "solid" });
                 self.hover_since = None;
                 return self.retarget();
             }
-            Action::Reopen | Action::Dismiss => {
+            Action::ToastOpen | Action::Dismiss if self.mode == Mode::Toast => {
+                if let Some(t) = self.toast.take().filter(|_| a == Action::ToastOpen) {
+                    notify::open(t.id, t.aumid);
+                }
+                self.hover_since = None;
+                return self.retarget();
+            }
+            Action::Reopen | Action::Dismiss | Action::ToastOpen => {
                 if a == Action::Reopen && !tell(w!("UltraHelpers"), None, REOPEN, 1) {
                     log("reopen: nobody is there to do it");
                 }
@@ -1680,6 +1716,48 @@ config::set("style", if glass { "glass" } else { "solid" });
         let from = view::size(self.mode, &self.d).0;
         self.retarget();
         self.pointer.0 += (view::size(self.mode, &self.d).0 - from) / 2.0;
+    }
+
+    /// Shows notifications one after another, a shorter while when more of them wait.
+    fn follow_toasts(&mut self, now: Instant) {
+        // The program in front fills the screen or a page is open: what has waited too long is no news.
+        self.toasts.retain(|n| now - n.came < Duration::from_secs(20));
+        let more = !self.toasts.is_empty();
+        if let Some(t) = &self.toast {
+            let over = self.hover && self.mode == Mode::Toast && !self.on_side() && !self.on_left();
+            if over != self.d.toast.as_ref().is_some_and(|t| t.open) {
+                if let Some(d) = &mut self.d.toast {
+                    d.open = over;
+                }
+                if !over {
+                    self.toast_end = now + Duration::from_millis(1500);
+                }
+                return self.retarget();
+            }
+            let rest = self.toast_end.saturating_duration_since(now);
+            // Nobody who watches the shared screen should read one that came just before.
+            let gone = self.shares && !t.title.is_empty() && self.d.toast.as_ref().is_some_and(|d| !d.private);
+            if !gone && (over || !rest.is_zero() && !(more && rest < Duration::from_millis(2500))) {
+                return;
+            }
+            self.toast = None;
+            if !more {
+                return self.retarget();
+            }
+        }
+        if !more || self.expanded.is_some() || self.transient.is_some() || self.hidden() || self.silent {
+            if self.silent {
+                self.toasts.clear();
+            }
+            return;
+        }
+        let Some(n) = self.toasts.pop_front() else { return };
+        let bmp = n.icon.as_ref().and_then(|i| self.gfx.bitmap(i.0, i.1, &i.2).ok());
+        self.d.toast = Some(view::Toast::new(&self.gfx, &n, bmp, self.shares, self.d.sk));
+        self.toast = Some(n);
+        self.toast_end = now + Duration::from_secs(5);
+        self.fade = 0.0;
+        self.retarget();
     }
 
     /// News from the search: when the computer restarts, or that it does not.
@@ -1837,7 +1915,7 @@ config::set("style", if glass { "glass" } else { "solid" });
                 if self.expanded.is_none() && (self.on_side() || view::on_strip_mic(self.mode, &self.d, self.pointer.0)) {
                     privacy::toggle_mute();
                 } else if self.expanded.is_none() {
-                    if matches!(self.mode, Mode::Offer | Mode::Leave | Mode::Shot) {
+                    if matches!(self.mode, Mode::Offer | Mode::Leave | Mode::Shot | Mode::Toast) {
                         // Only its buttons do something.
                         if let Some(a) = self.hot() {
                             self.act(a);
@@ -1938,6 +2016,7 @@ config::set("style", if glass { "glass" } else { "solid" });
             }
             WM_DISCORD => self.take_call(),
             WM_LYRICS => self.dirty = true,
+            WM_TOAST => self.toasts.extend(notify::take()),
             WM_HOTKEY => self.stash(),
             WM_CLIPBOARDUPDATE => self.clipboard = Some(Instant::now()),
             WM_VOLUME => {
@@ -2185,7 +2264,7 @@ config::set("style", if glass { "glass" } else { "solid" });
                 self.hover_since = None;
                 if self.on_side() || self.on_left() {
                     // Here it only says who listens or which VPN it is.
-                } else if self.hover && self.expanded.is_none() && !matches!(self.mode, Mode::Ring | Mode::Offer | Mode::Leave | Mode::Shot | Mode::Note) && self.cfg.hover && !self.waits() {
+                } else if self.hover && self.expanded.is_none() && !matches!(self.mode, Mode::Ring | Mode::Offer | Mode::Leave | Mode::Shot | Mode::Note | Mode::Toast) && self.cfg.hover && !self.waits() {
                     // An island that waits behind the edge only shows itself; a click opens it.
                     if view::on_leave(self.mode, &self.d, self.pointer.0) {
                         self.show_leave(3.0);
@@ -2211,6 +2290,7 @@ config::set("style", if glass { "glass" } else { "solid" });
             self.shot = (self.hover && self.mode == Mode::Shot).then(|| now + Duration::from_secs(2));
             self.retarget();
         }
+        self.follow_toasts(now);
         if self.transient.is_some_and(|(_, until)| now >= until) {
             self.transient = None;
             self.silence();
@@ -2410,6 +2490,9 @@ config::set("style", if glass { "glass" } else { "solid" });
         if let Some(t) = self.offer {
             wait = wait.min(t.saturating_duration_since(now));
         }
+        if self.toast.is_some() || !self.toasts.is_empty() {
+            wait = wait.min(self.toast_end.saturating_duration_since(now).clamp(Duration::from_millis(50), Duration::from_millis(200)));
+        }
         if let Some((_, until)) = self.transient {
             wait = wait.min(until.saturating_duration_since(now));
         }
@@ -2512,7 +2595,8 @@ pub fn draw_island(gfx: &Gfx, d: &Model, k: Look, sync: bool) -> Result<()> {
     // Writing on the coloured glass is always white.
     let light = k.light * (1.0 - k.pour);
     let side_x = cx + k.w / 2.0 - side_w + (side_w + side_gap(k.attach)) * split;
-    let side_y = y + (k.h - view::SIDE_H).max(0.0) / 2.0 * (1.0 - k.attach);
+    // The small ones keep their place at the top while the main one grows.
+    let side_y = y;
     let grow = |split: f32| if split > 0.01 { 0.7 + 0.3 * split.min(1.0) } else { 0.0 };
     let neck = |split: f32| (6.0 + 12.0 * (1.0 - split).clamp(0.0, 1.0)) * (split * 4.0).clamp(0.0, 1.0) * s;
     let grown = grow(split);

@@ -8,7 +8,7 @@ mod quiet;
 #[cfg(windows)]
 mod run;
 #[cfg(windows)]
-pub use run::{load, message, now, save, turn, Modes, SWITCHED_OFF};
+pub use run::{load, message, now, save, turn, Modes};
 
 /// Files beside the settings.
 #[cfg(windows)]
