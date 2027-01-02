@@ -20,7 +20,7 @@ pub struct Dock {
     pub light: f32,
 }
 
-fn message() -> u32 {
+pub fn message() -> u32 {
     static ID: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     *ID.get_or_init(|| unsafe { RegisterWindowMessageW(w!("UltraAccessories.DockGallery")) })
 }
