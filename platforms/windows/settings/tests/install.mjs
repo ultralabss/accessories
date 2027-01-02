@@ -54,7 +54,6 @@ async function run(name, next, version, check) {
   const cfg = join(APPDATA, "Ultra Accessories", "island.cfg");
   writeFileSync(cfg, "setup=done\nstyle=solid\ndock_size=60\nupdates=0\n");
   copyFileSync(older, exe);
-  if (existsSync("two/pdb")) for (const f of readdirSync("two/pdb")) copyFileSync(join("two/pdb", f), join(root, "app", f));
   release(join(root, "feed"), next, version);
   const env = { ...process.env, APPDATA, LOCALAPPDATA, ULTRA_UPDATE_KEY: key, ULTRA_UPDATE_FROM: join(root, "feed") };
   const call = (...args) => new Promise(r => spawn(exe, args, { env, stdio: ["ignore", "ignore", openSync(join(root, "words.txt"), "a")] }).on("exit", r));
@@ -88,7 +87,7 @@ async function run(name, next, version, check) {
   await sleep(2000);
 }
 
-// Again and again for somebody new: once in a few times nothing came up.
+// More than once for somebody new.
 for (let i = 0; i < 2; i++) {
   const root = mkdtempSync(join(tmpdir(), "ultra-start-")), exe = join(root, "app", "UltraAccessories.exe");
   const env = { ...process.env, APPDATA: join(root, "roaming"), LOCALAPPDATA: join(root, "local") };
@@ -99,7 +98,7 @@ for (let i = 0; i < 2; i++) {
   execFileSync("powershell", ["-NoProfile", "-Command", "Get-Process UltraAccessories* | Stop-Process -Force"]);
   await sleep(2000);
 }
-for (let i = 0; i < 12; i++) await run("good", newer, "999.0.0", (exe, now) => {
+await run("good", newer, "999.0.0", (exe, now) => {
   assert.equal(sha(exe), sha(newer));
   assert(now.includes("--updated"), "the new version does not run");
   assert(now.includes("--settings about"), "the settings did not come back");

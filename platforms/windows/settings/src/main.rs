@@ -64,27 +64,6 @@ fn main() {
     if let Some(code) = ultra_optimize::elevated() {
         std::process::exit(code);
     }
-    // TRACE
-    #[cfg(windows)]
-    if let (true, Some("--trial")) = (cfg!(debug_assertions), std::env::args().nth(1).as_deref()) {
-        unsafe { windows::Win32::System::Diagnostics::Debug::SetUnhandledExceptionFilter(Some(fell)) };
-        if std::env::args().nth(2).as_deref() == Some("kept") {
-            let _ = unsafe { windows::Win32::System::Com::CoIncrementMTAUsage() };
-        }
-        for n in 0..400 {
-            let t = std::thread::spawn(|| {
-                os::viewer(true);
-                os::text(true);
-            });
-            ultra_desktop::remember();
-            let _ = t.join();
-            if n % 50 == 0 {
-                eprintln!("round {n}");
-            }
-        }
-        eprintln!("trial over");
-        return;
-    }
     // Threads that never ask for COM borrow the apartment of those that do. Without this it goes away with the last of
     // them, under the feet of who still uses it: now and then the program fell like that as it started.
     #[cfg(windows)]
@@ -148,38 +127,24 @@ fn main() {
                 return first();
             }
             // A settings window left open by an older version would come up instead of the new one.
-            if cfg!(debug_assertions) {
-                unsafe { windows::Win32::System::Diagnostics::Debug::SetUnhandledExceptionFilter(Some(fell)) };
-            }
-            step("close_settings");
             os::close_settings();
-            step("autostart");
             os::refresh_autostart();
-            step("enter");
             uninstall::enter();
-            step("device");
             // This computer gets its name and key for others once; a new user's setup has done it already.
             if ultra_drop::device::look().id.is_empty() {
                 std::thread::spawn(|| {
-                    step("device begins");
                     if let Err(e) = ultra_drop::device::me() {
                         eprintln!("device: {e}");
                     }
-                    step("device ends");
                 });
             }
             // Windows learns where this version is, for pictures, videos and texts the user has given to us.
             std::thread::spawn(|| {
-                step("viewer begins");
                 os::viewer(ultra_viewer::on());
-                step("text begins");
                 os::text(ultra_text::on());
-                step("text ends");
             });
-            step("remember");
             // Before the bar takes its strip and Windows moves icons out of it.
             ultra_desktop::remember();
-            step("parts");
             // First, so that locked programs that start with Windows are not open for long.
             let _ = start("--lock");
             let _ = start("--desktop");
@@ -197,7 +162,6 @@ fn main() {
             if matches!(how, Some("--updated" | "--resume")) {
                 let _ = start("--settings about");
             }
-            step("older");
             // Files left open by the version before give way to this one.
             let older = std::thread::spawn(|| older::replace(|| drop(start("--files home"))));
             if settings::on("island") {
@@ -212,38 +176,6 @@ fn main() {
         #[cfg(not(windows))]
         _ => {}
     }
-}
-
-/// TRACE
-fn step(s: &str) {
-    if cfg!(debug_assertions) {
-        eprintln!("{} {:?} {s}", std::process::id(), std::thread::current().id());
-    }
-}
-#[cfg(windows)]
-unsafe extern "system" fn fell(p: *const windows::Win32::System::Diagnostics::Debug::EXCEPTION_POINTERS) -> i32 {
-    use windows::{core::PCWSTR, Win32::{Foundation::HMODULE, System::LibraryLoader::*}};
-    extern "system" {
-        fn RtlCaptureStackBackTrace(skip: u32, n: u32, to: *mut *mut core::ffi::c_void, hash: *mut u32) -> u16;
-    }
-    unsafe {
-        let place = |a: usize| {
-            let (mut m, mut b) = (HMODULE::default(), [0u16; 260]);
-            let _ = GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, PCWSTR(a as _), &mut m);
-            let n = GetModuleFileNameW(Some(m), &mut b) as usize;
-            let name = if m.is_invalid() { "nowhere".into() } else { String::from_utf16_lossy(&b[..n]) };
-            format!("{}+{:x}", name.rsplit('\\').next().unwrap_or_default(), a.wrapping_sub(m.0 as usize))
-        };
-        let r = &*(*p).ExceptionRecord;
-        eprintln!("FELL {:?} {:x} at {} {:x?}", std::thread::current().id(), r.ExceptionCode.0, place(r.ExceptionAddress as usize), &r.ExceptionInformation[..2]);
-        let mut f = [std::ptr::null_mut(); 48];
-        let n = RtlCaptureStackBackTrace(0, 48, f.as_mut_ptr(), std::ptr::null_mut()) as usize;
-        for a in &f[..n] {
-            eprintln!("  {}", place(*a as usize));
-        }
-        eprintln!("{}", std::backtrace::Backtrace::force_capture());
-    }
-    0
 }
 
 /// The first setup, a window like the settings.

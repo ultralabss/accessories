@@ -413,9 +413,6 @@ mod app {
                     keep::remember(&v);
                 }
             }
-            if cfg!(debug_assertions) {
-                eprintln!("{:?} icons kept", std::thread::current().id()); // TRACE
-            }
             let _ = done.send(());
         });
         let _ = wait.recv_timeout(Duration::from_secs(2));
