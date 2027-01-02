@@ -988,8 +988,9 @@ impl App {
             if let Some(g) = self.gallery.as_mut().filter(|g| g.waits) {
                 let a = g.sheet.pane.area;
                 let meets = l < a.right && b > a.left && t < a.bottom && u > a.top;
-                g.again(meets.then_some(self.input));
+                // First this, as it also puts the window over the icons of the dock.
                 let _ = unsafe { SetForegroundWindow(g.sheet.pane.hwnd) };
+                g.again(meets.then_some(self.input));
             }
         }
     }
@@ -1265,8 +1266,12 @@ impl App {
         });
         match made {
             Ok(g) => {
+                // Coming to the front puts it over the icons of the dock for a moment, which nobody
+                // is to see.
+                cloak(g.sheet.pane.hwnd, true);
                 show(g.sheet.pane.hwnd);
                 g.arrive();
+                cloak(g.sheet.pane.hwnd, false);
                 self.gallery = Some(g);
             }
             Err(e) => log(&format!("gallery: {:?}", e.code())),
@@ -1595,6 +1600,10 @@ fn show(h: HWND) {
         let _ = ShowWindow(h, SW_SHOW);
         let _ = SetForegroundWindow(h);
     }
+}
+fn cloak(h: HWND, on: bool) {
+    let on = BOOL::from(on);
+    let _ = unsafe { DwmSetWindowAttribute(h, DWMWA_CLOAK, &on as *const _ as _, 4) };
 }
 fn hide(h: HWND) {
     let _ = unsafe { DestroyWindow(h) };
