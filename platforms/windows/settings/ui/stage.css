@@ -201,6 +201,11 @@
 .sw2 > i { position: relative; display: grid; justify-items: center; gap: 8px; padding: 9px; border-radius: 20px; transition: background .25s; font-style: normal; } .sw2 > i.on { background: rgba(255,255,255,.24); box-shadow: inset 0 0 0 1px rgba(255,255,255,.35); }
 .sw2 .ic2 { display: grid; place-items: center; width: 58px; height: 58px; border-radius: 16px; background: linear-gradient(rgba(255,255,255,.34), rgba(255,255,255,0) 70%) var(--c); box-shadow: inset 0 .7px .5px rgba(255,255,255,.5), 0 2px 6px rgba(0,0,0,.25); transition: all .45s cubic-bezier(.6,0,.12,1); } .ic2 .ln { width: 32px; height: 32px; }
 .sw2.previews .ic2 { position: relative; width: 104px; height: 70px; border-radius: 10px; background: linear-gradient(var(--c) 0 13px, #f2f2f6 13px); color: var(--c); }
+.sw2.wheel { display: block; width: 470px; height: 152px; padding: 0; perspective: 620px; perspective-origin: 50% -70%; }
+.sw2.wheel .drum { position: absolute; left: 50%; top: 84px; transform-style: preserve-3d; transform: translateZ(-190px) rotateY(calc(var(--turn) * -36deg)); transition: transform .8s cubic-bezier(.6,-.12,.16,1); }
+.sw2.wheel i { position: absolute; left: -51px; top: -36px; width: 102px; height: 72px; border-radius: 11px; transform: rotateY(calc(var(--n) * 36deg)) translateZ(190px); transition: opacity .5s; }
+.sw2.wheel i.far { opacity: .3; } 
+.sw2.wheel .ic2 { position: relative; box-sizing: border-box; margin: 0; width: 102px; height: 72px; border-radius: 11px; background: linear-gradient(var(--c) 0 13px, #f2f2f6 13px); color: var(--c); } .sw2.wheel i:not(.on) .ic2 { filter: brightness(.78); } .sw2.wheel .ic2::after { content: ""; position: absolute; inset: 0; border-radius: 11px; box-shadow: inset 0 0 0 4px var(--accent); opacity: 0; transition: opacity .4s; } .sw2.wheel i.on .ic2::after { opacity: 1; } /* inside: outside it is cut off on turned boxes */
 /* Search in a box */
 :scope.s-find .spot { top: 20px; } :scope.s-find .spot.windows { top: 14px; bottom: auto; }
 /* Pictures, sending, shelf, screenshots, dictation */
