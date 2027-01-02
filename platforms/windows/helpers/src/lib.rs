@@ -97,7 +97,6 @@ mod app {
         Hotkey(i32),
         /// What the settings, the bar or the island want of the modes.
         Mode(usize, usize),
-        ModeOff,
         Quit,
     }
     thread_local!(static QUEUE: RefCell<Vec<Event>> = const { RefCell::new(vec![]) });
@@ -148,7 +147,6 @@ mod app {
                 }
                 return LRESULT(session::COUNT.load(SeqCst) as _);
             }
-            modes::SWITCHED_OFF => push(Event::ModeOff),
             _ if m == modes::message() => push(Event::Mode(w.0, l.0 as usize)),
             _ if m == chosen() => push(Event::SoundChosen),
             _ => {}
@@ -318,7 +316,6 @@ mod app {
                 Event::Hotkey(SHOT | PRINT) => shot::start(),
                 Event::Hotkey(MODE) => self.modes.toggle(),
                 Event::Mode(w, l) => self.modes.message(w, l),
-                Event::ModeOff => self.modes.switched_off(),
                 Event::Hotkey(MIC) => {
                     if let Some(s) = &self.sound {
                         let _ = s.send(sound::Cmd::ToggleMic);

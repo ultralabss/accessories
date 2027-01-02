@@ -1,281 +1,172 @@
-//! "Do not disturb" of Windows and the programs it lets through.
+//! Quiets the notifications of Windows, program by program.
 //!
-//! Windows has no documented way to switch it. Its own bell uses the server `QuietHoursSettings`, and so do we; seen working
-//! by others on Windows 11 up to build 26300. Should it go one day, `Quiet::works` is false and the rest of a mode goes on.
-//! What was set before is noted in a file first, so that it comes back even after a crash.
-#![allow(non_snake_case)]
+//! Each program has a key with the switches of Windows' own settings, and there we turn off its bubble and its sound. Windows
+//! follows at once, and the notification still waits in the list. "Do not disturb" itself is left alone: its only switch for
+//! others, the undocumented `QuietHoursSettings`, crashed the notification service with every order (Windows 26100, measured
+//! on GitHub). What was there before is noted in a file first, so that it comes back even after a crash.
 use super::file;
 use serde::{Deserialize, Serialize};
-use std::{
-    collections::BTreeSet,
-    ffi::c_void,
-    sync::{
-        atomic::{AtomicBool, Ordering::SeqCst},
-        mpsc::{channel, RecvTimeoutError, Sender},
-        Arc,
-    },
-    thread::JoinHandle,
-    time::{Duration, Instant},
-};
-use windows::{
-    core::*,
-    Win32::{Foundation::*, System::{Com::*, LibraryLoader::*}, UI::WindowsAndMessaging::*},
-};
-use windows_registry::CURRENT_USER;
+use std::collections::BTreeMap;
+use windows::core::*;
+use windows_registry::{Key, CURRENT_USER};
 
-const SERVER: GUID = GUID::from_u128(0xf53321fa_34f8_4b7f_b9a3_361877cb94cf);
-const OPEN: &str = "Microsoft.QuietHoursProfile.Unrestricted";
-const PRIORITY: &str = "Microsoft.QuietHoursProfile.PriorityOnly";
-/// Programs that have ever sent a notification.
+/// Programs that have ever sent a notification, by the name Windows gives them. A name may hold `\`, so keys lie in keys.
 const SENDERS: &str = r"Software\Microsoft\Windows\CurrentVersion\Notifications\Settings";
-const NOTE: &str = "modes.quiet.json";
-
-#[interface("6bff4732-81ec-4ffb-ae67-b6c1bc29631f")]
-unsafe trait ISettings: IUnknown {
-    unsafe fn get_UserSelectedProfile(&self, id: *mut PWSTR) -> HRESULT;
-    unsafe fn put_UserSelectedProfile(&self, id: PCWSTR) -> HRESULT;
-    unsafe fn GetProfile(&self, id: PCWSTR, out: *mut *mut c_void) -> HRESULT;
-}
-#[interface("e813fe81-62b6-417d-b951-9d2e08486ac1")]
-unsafe trait IProfile: IUnknown {
-    unsafe fn get_DisplayName(&self, v: *mut PWSTR) -> HRESULT;
-    unsafe fn get_ProfileId(&self, v: *mut PWSTR) -> HRESULT;
-    unsafe fn GetSetting(&self, n: i32, v: *mut i32) -> HRESULT;
-    unsafe fn PutSetting(&self, n: i32, v: i32) -> HRESULT;
-    unsafe fn get_IsCustomizable(&self, v: *mut BOOL) -> HRESULT;
-    unsafe fn GetAllowedContacts(&self, n: *mut u32, v: *mut *mut PWSTR) -> HRESULT;
-    unsafe fn AddAllowedContact(&self, v: PCWSTR) -> HRESULT;
-    unsafe fn RemoveAllowedContact(&self, v: PCWSTR) -> HRESULT;
-    unsafe fn GetAllowedApps(&self, n: *mut u32, v: *mut *mut PWSTR) -> HRESULT;
-    unsafe fn AddAllowedApp(&self, v: PCWSTR) -> HRESULT;
-    unsafe fn RemoveAllowedApp(&self, v: PCWSTR) -> HRESULT;
-}
-
-fn taken(p: PWSTR) -> String {
-    if p.is_null() {
-        return String::new();
-    }
-    let s = unsafe { p.to_string() }.unwrap_or_default();
-    unsafe { CoTaskMemFree(Some(p.0 as _)) };
-    s
-}
-struct Bell(ISettings);
-impl Bell {
-    fn open() -> Result<Bell> {
-        unsafe { CoCreateInstance(&SERVER, None, CLSCTX_LOCAL_SERVER) }.map(Bell)
-    }
-    fn profile(&self) -> Result<String> {
-        let mut p = PWSTR::null();
-        unsafe { self.0.get_UserSelectedProfile(&mut p) }.ok()?;
-        Ok(taken(p))
-    }
-    /// Windows does it a little later, and a second order within that time can get lost.
-    fn choose(&self, id: &str) -> Result<()> {
-        unsafe { self.0.put_UserSelectedProfile(PCWSTR(HSTRING::from(id).as_ptr())) }.ok()?;
-        let (want, t) = ((id != OPEN) as u32, Instant::now());
-        while level().is_some_and(|l| (l != 0) as u32 != want) && t.elapsed() < Duration::from_secs(2) {
-            std::thread::sleep(Duration::from_millis(40));
-        }
-        Ok(())
-    }
-    fn priority(&self) -> Result<IProfile> {
-        let mut p = std::ptr::null_mut();
-        unsafe { self.0.GetProfile(PCWSTR(HSTRING::from(PRIORITY).as_ptr()), &mut p) }.ok()?;
-        if p.is_null() { Err(E_POINTER.into()) } else { Ok(unsafe { IProfile::from_raw(p) }) }
-    }
-}
-fn allowed(p: &IProfile) -> Result<BTreeSet<String>> {
-    let (mut n, mut list) = (0u32, std::ptr::null_mut::<PWSTR>());
-    unsafe { p.GetAllowedApps(&mut n, &mut list) }.ok()?;
-    if list.is_null() {
-        return Ok(BTreeSet::new());
-    }
-    let v = (0..n as usize).map(|i| taken(unsafe { *list.add(i) })).filter(|s| !s.is_empty()).collect();
-    unsafe { CoTaskMemFree(Some(list as _)) };
-    Ok(v)
-}
-/// Changes only what differs. One program Windows does not take must not stop the others.
-fn allow(p: &IProfile, want: &BTreeSet<String>) -> Result<()> {
-    let now = allowed(p)?;
-    let same = |a: &str, all: &BTreeSet<String>| all.iter().any(|b| a.eq_ignore_ascii_case(b));
-    let mut bad = 0;
-    for a in now.iter().filter(|a| !same(a, want)) {
-        bad += unsafe { p.RemoveAllowedApp(PCWSTR(HSTRING::from(a).as_ptr())) }.is_err() as u32;
-    }
-    for a in want.iter().filter(|a| !same(a, &now)) {
-        bad += unsafe { p.AddAllowedApp(PCWSTR(HSTRING::from(a).as_ptr())) }.is_err() as u32;
-    }
-    if bad > 0 {
-        crate::log(&format!("modes: {bad} programs were not taken into the list"));
-    }
-    Ok(())
-}
-/// How strict Windows is now: 0 lets everything through. Only read, and `None` where it cannot be.
-fn level() -> Option<u32> {
-    type F = unsafe extern "system" fn(*const u64, *const c_void, *const c_void, *mut u32, *mut c_void, *mut u32) -> NTSTATUS;
-    /// `WNF_SHEL_QUIETHOURS_ACTIVE_PROFILE_CHANGED`
-    const NAME: u64 = 0x0d83063ea3bf1c75;
-    unsafe {
-        let f: F = std::mem::transmute(GetProcAddress(GetModuleHandleW(w!("ntdll.dll")).ok()?, s!("NtQueryWnfStateData"))?);
-        let (mut stamp, mut v, mut n) = (0u32, 0u32, 4u32);
-        (f(&NAME, std::ptr::null(), std::ptr::null(), &mut stamp, &mut v as *mut _ as _, &mut n).is_ok() && n == 4).then_some(v)
-    }
-}
+const NOTE: &str = "modes.banners.json";
+/// An alarm the user has set rings in every mode.
+const ALWAYS: &str = "microsoft.windowsalarms_";
 
 /// Who comes through.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Who {
     Only(Vec<String>),
-    /// All who are known but these.
+    /// All but these.
     Except(Vec<String>),
 }
 impl Who {
-    fn list(&self) -> BTreeSet<String> {
-        match self {
-            Who::Only(v) => v.iter().cloned().collect(),
-            Who::Except(v) => {
-                let all = CURRENT_USER.open(SENDERS).ok().and_then(|k| Some(k.keys().ok()?.collect::<Vec<_>>())).unwrap_or_default();
-                all.into_iter().filter(|a| !v.iter().any(|b| a.eq_ignore_ascii_case(b))).collect()
+    fn quiet(&self, app: &str) -> bool {
+        let app = app.to_lowercase();
+        let has = |v: &[String]| v.iter().any(|a| a.to_lowercase() == app);
+        !app.starts_with(ALWAYS)
+            && match self {
+                Who::Only(v) => !has(v),
+                Who::Except(v) => has(v),
             }
-        }
     }
 }
 
-/// How it was before us.
-#[derive(Serialize, Deserialize)]
+/// How a program was before us.
+#[derive(Clone, Default, PartialEq, Debug, Serialize, Deserialize)]
 struct Before {
-    profile: String,
-    /// `None` when the list could not be read, so it was not changed.
-    apps: Option<BTreeSet<String>>,
+    banner: Option<u32>,
+    sound: Option<String>,
+    /// The key is ours, made before the program sent its first notification.
+    made: bool,
 }
 
-enum Cmd {
-    Set(Option<Who>),
-    End,
+/// Names of all programs below `k`.
+fn senders(k: &Key, at: &str, out: &mut Vec<String>) {
+    let Ok(keys) = k.keys() else { return };
+    for n in keys {
+        let Ok(sub) = k.open(&n) else { continue };
+        let name = if at.is_empty() { n } else { format!("{at}\\{n}") };
+        let leaf = sub.keys().is_ok_and(|mut k| k.next().is_none());
+        if leaf || sub.values().is_ok_and(|mut v| v.next().is_some()) {
+            out.push(name.clone());
+        }
+        if !leaf {
+            senders(&sub, &name, out);
+        }
+    }
 }
+
 pub struct Quiet {
-    tx: Sender<Cmd>,
-    thread: Option<JoinHandle<()>>,
-    works: Arc<AtomicBool>,
+    root: String,
+    note: &'static str,
+    who: Option<Who>,
+    /// What we have changed, as in the file.
+    before: BTreeMap<String, Before>,
+    works: bool,
 }
-
-/// One step of the worker: brings Windows to `want`.
-fn bring(want: &Option<Who>) -> Result<()> {
-    let note: Option<Before> = file::read(NOTE).and_then(|s| serde_json::from_str(&s).ok());
-    match want {
-        None => {
-            let Some(b) = note else { return Ok(()) };
-            let bell = Bell::open()?;
-            // First quiet ends, so that changing the list lets nothing through too early or too late.
-            if bell.profile()? == PRIORITY && b.profile != PRIORITY {
-                bell.choose(&b.profile)?;
-            }
-            if let Some(a) = &b.apps {
-                allow(&bell.priority()?, a)?;
-            }
-            file::remove(NOTE);
-        }
-        Some(who) => {
-            let bell = Bell::open()?;
-            let now = bell.profile()?;
-            let list = bell.priority().and_then(|p| Ok((allowed(&p)?, p)));
-            let before = note.unwrap_or_else(|| Before { profile: now.clone(), apps: list.as_ref().ok().map(|l| l.0.clone()) });
-            file::write(NOTE, &serde_json::to_string(&before).unwrap_or_default()).map_err(|_| Error::from(E_ACCESSDENIED))?;
-            match &list {
-                Ok((_, p)) if before.apps.is_some() => allow(p, &who.list())?,
-                Ok(_) => {}
-                Err(e) => crate::log(&format!("modes: list of programs: {e}")),
-            }
-            if now != PRIORITY {
-                bell.choose(PRIORITY)?;
-            }
-        }
-    }
-    Ok(())
-}
-
 impl Quiet {
-    /// Puts right what a crash has left. When the user switches it off in Windows, `owner` gets `message`.
-    pub fn start(owner: HWND, message: u32) -> Quiet {
-        let (tx, rx) = channel();
-        let works = Arc::new(AtomicBool::new(true));
-        let (ok, owner) = (works.clone(), owner.0 as isize);
-        let thread = std::thread::spawn(move || {
-            let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
-            let mut want: Option<Who> = None;
-            // Done, so a change from now on is somebody else's.
-            let mut done = false;
-            let mut fails = 0;
-            let mut renew = Instant::now();
-            loop {
-                let wait = if want.is_some() || fails > 0 && fails < 5 { Duration::from_secs(5) } else { Duration::from_secs(86_400) };
-                let mut end = false;
-                match rx.recv_timeout(wait) {
-                    Ok(Cmd::Set(w)) => {
-                        // Changes that came meanwhile replace each other.
-                        want = w;
-                        while let Ok(c) = rx.try_recv() {
-                            match c {
-                                Cmd::Set(w) => want = w,
-                                Cmd::End => end = true,
-                            }
-                        }
-                        (done, fails) = (false, 0);
-                    }
-                    Ok(Cmd::End) | Err(RecvTimeoutError::Disconnected) => end = true,
-                    Err(RecvTimeoutError::Timeout) => {}
-                }
-                if end {
-                    (want, done) = (None, false);
-                }
-                if done && want.is_some() {
-                    if Bell::open().and_then(|b| b.profile()).is_ok_and(|p| p == OPEN) {
-                        crate::log("modes: switched off in Windows");
-                        // The list of programs still has to come back.
-                        (want, done) = (None, false);
-                        let _ = unsafe { PostMessageW(Some(HWND(owner as _)), message, WPARAM(0), LPARAM(0)) };
-                    } else if renew.elapsed() < Duration::from_secs(60) || matches!(want, Some(Who::Only(_))) {
-                        // A program that sends its first notification is let through within a minute.
-                        continue;
-                    }
-                }
-                if !done || want.is_some() {
-                    renew = Instant::now();
-                    match bring(&want) {
-                        Ok(()) => (done, fails) = (true, 0),
-                        Err(e) => {
-                            fails += 1;
-                            if fails == 1 {
-                                crate::log(&format!("modes: do not disturb: {e}"));
-                            }
-                        }
-                    }
-                    if want.is_some() {
-                        ok.store(fails == 0, SeqCst);
-                    }
-                }
-                if end {
-                    return;
-                }
-            }
-        });
-        Quiet { tx, thread: Some(thread), works }
+    /// Puts right what a crash has left.
+    pub fn start() -> Quiet {
+        // Version 60 had its note there.
+        file::remove("modes.quiet.json");
+        Quiet::at(SENDERS, NOTE)
     }
-    pub fn set(&self, who: Option<Who>) {
-        let _ = self.tx.send(Cmd::Set(who));
+    fn at(root: &str, note: &'static str) -> Quiet {
+        let before = file::read(note).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        let mut q = Quiet { root: root.into(), note, who: None, before, works: true };
+        q.look();
+        q
+    }
+    pub fn set(&mut self, who: Option<Who>) {
+        self.who = who;
+        self.look();
     }
     /// False when Windows refused the last time.
     pub fn works(&self) -> bool {
-        self.works.load(SeqCst)
+        self.works
     }
-    /// Gives Windows back what it had, but does not wait forever for it.
     pub fn stop(mut self) {
-        let _ = self.tx.send(Cmd::End);
-        let t = Instant::now();
-        while self.thread.as_ref().is_some_and(|h| !h.is_finished()) && t.elapsed() < Duration::from_secs(4) {
-            std::thread::sleep(Duration::from_millis(20));
+        self.set(None);
+    }
+
+    /// Brings Windows to what is wanted. Called now and then while a mode is on, as new programs may have come.
+    pub fn look(&mut self) {
+        if self.who.is_none() && self.before.is_empty() {
+            self.works = true;
+            return;
         }
-        drop(self.thread.take());
+        let r = self.change();
+        if let Err(e) = &r {
+            if self.works {
+                crate::log(&format!("modes: notifications: {e}"));
+            }
+        }
+        self.works = r.is_ok();
+    }
+    fn change(&mut self) -> Result<()> {
+        let root = CURRENT_USER.create(&self.root)?;
+        let mut all = vec![];
+        senders(&root, "", &mut all);
+        if let Some(Who::Except(v)) = &self.who {
+            // Also those that have not sent anything yet.
+            all.extend(v.iter().filter(|a| !all.iter().any(|b| a.eq_ignore_ascii_case(b))).cloned().collect::<Vec<_>>());
+        }
+        let quiet = |a: &str| self.who.as_ref().is_some_and(|w| w.quiet(a));
+        let new: Vec<String> = all.into_iter().filter(|a| quiet(a) && !self.before.contains_key(a)).collect();
+        let back: Vec<String> = self.before.keys().filter(|a| !quiet(a)).cloned().collect();
+        if !new.is_empty() {
+            for a in &new {
+                let k = root.open(a);
+                let b = k.as_ref().map_or(Before { made: true, ..Default::default() }, |k| Before { banner: k.get_u32("ShowBanner").ok(), sound: k.get_string("SoundFile").ok(), made: false });
+                self.before.insert(a.clone(), b);
+            }
+            // First the note, then the change.
+            self.save()?;
+            for a in &new {
+                let k = root.create(a)?;
+                k.set_u32("ShowBanner", 0)?;
+                k.set_string("SoundFile", "")?;
+            }
+        }
+        for a in &back {
+            give(&root, a, &self.before[a]);
+            self.before.remove(a);
+        }
+        if !back.is_empty() {
+            self.save()?;
+        }
+        Ok(())
+    }
+    fn save(&self) -> Result<()> {
+        if self.before.is_empty() {
+            file::remove(self.note);
+            return Ok(());
+        }
+        let s = serde_json::to_string(&self.before).unwrap_or_default();
+        file::write(self.note, &s).map_err(|e| Error::new(e.raw_os_error().map_or(HRESULT(-1), |c| HRESULT::from_win32(c as u32)), e.to_string()))
+    }
+}
+/// As it was, except for what the user has changed meanwhile.
+fn give(root: &Key, a: &str, b: &Before) {
+    let Ok(k) = root.options().read().write().open(a) else { return };
+    if k.get_u32("ShowBanner") == Ok(0) {
+        let _ = match b.banner {
+            Some(v) => k.set_u32("ShowBanner", v),
+            None => k.remove_value("ShowBanner"),
+        };
+    }
+    if k.get_string("SoundFile").is_ok_and(|s| s.is_empty()) {
+        let _ = match &b.sound {
+            Some(v) => k.set_string("SoundFile", v),
+            None => k.remove_value("SoundFile"),
+        };
+    }
+    if b.made && k.keys().is_ok_and(|mut k| k.next().is_none()) && k.values().is_ok_and(|mut v| v.next().is_none()) {
+        let _ = root.remove_tree(a);
     }
 }
 
@@ -283,22 +174,79 @@ impl Quiet {
 mod tests {
     use super::*;
 
-    /// On a real Windows only: `cargo test -- --ignored quiet`. Everything is put back.
+    #[test]
+    fn changes_and_gives_back() {
+        const AT: &str = r"Software\Ultra Accessories Test\Quiet";
+        const NOTE: &str = "modes.test.json";
+        let _ = std::fs::create_dir_all(crate::data_dir());
+        let _ = CURRENT_USER.remove_tree(AT);
+        file::remove(NOTE);
+        let root = CURRENT_USER.create(AT).unwrap();
+        // A name in several keys, one quiet already, one with a sound of its own.
+        root.create(r"{1AC14E77}\PowerShell\powershell.exe").unwrap();
+        root.create("Mail").unwrap().set_u32("ShowBanner", 0).unwrap();
+        root.create("Chat").unwrap().set_string("SoundFile", "ms-winsoundevent:Notification.Mail").unwrap();
+        root.create("Microsoft.WindowsAlarms_8wekyb3d8bbwe!App").unwrap();
+        let see = || {
+            let mut v = vec![];
+            senders(&root, "", &mut v);
+            v.sort();
+            v.into_iter().map(|a| { let k = root.open(&a).unwrap(); (k.get_u32("ShowBanner").ok(), k.get_string("SoundFile").ok(), a) }).collect::<Vec<_>>()
+        };
+        let quiet = || see().into_iter().filter(|a| a.0 == Some(0) && a.1.as_deref() == Some("")).map(|a| a.2).collect::<Vec<_>>();
+        let before = see();
+        let mut q = Quiet::at(AT, NOTE);
+        q.set(Some(Who::Only(vec![])));
+        assert_eq!(quiet(), ["Chat", "Mail", r"{1AC14E77}\PowerShell\powershell.exe"]);
+        // One that comes later, and another mode.
+        root.create("New").unwrap();
+        q.look();
+        assert_eq!(quiet().len(), 4);
+        q.set(Some(Who::Only(vec!["chat".into()])));
+        assert_eq!(quiet(), ["Mail", "New", r"{1AC14E77}\PowerShell\powershell.exe"]);
+        root.remove_tree("New").unwrap();
+        // It ends without a goodbye.
+        drop(q);
+        let mut q = Quiet::at(AT, NOTE);
+        assert_eq!(see(), before);
+        // One that has never sent anything, and a change by the user.
+        q.set(Some(Who::Except(vec!["Mail".into(), r"Game\one".into()])));
+        assert_eq!(quiet(), [r"Game\one", "Mail"]);
+        root.create("Mail").unwrap().set_u32("ShowBanner", 1).unwrap();
+        q.stop();
+        root.create("Mail").unwrap().set_u32("ShowBanner", 0).unwrap();
+        assert_eq!(see().into_iter().filter(|a| a.2 != "Game").collect::<Vec<_>>(), before);
+        assert!(file::read(NOTE).is_none());
+        CURRENT_USER.remove_tree(AT).unwrap();
+    }
+
+    /// For `tests/toast.ps1`: a fresh Windows keeps itself quiet for an hour, and then nothing could be seen. This is the order that
+    /// crashes the notification service, so never for users.
     #[test]
     #[ignore]
-    fn there_and_back() {
-        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-        let bell = Bell::open().unwrap();
-        let before = (bell.profile().unwrap(), level(), allowed(&bell.priority().unwrap()).unwrap());
-        println!("before: {before:?}");
-        let app = "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App".to_string();
-        bring(&Some(Who::Only(vec![app.clone()]))).unwrap();
-        println!("on: {:?} {:?} {:?}", bell.profile(), level(), allowed(&bell.priority().unwrap()));
-        assert_eq!(bell.profile().unwrap(), PRIORITY);
-        assert_eq!(allowed(&bell.priority().unwrap()).unwrap(), BTreeSet::from([app]));
-        bring(&Some(Who::Except(vec![]))).unwrap();
-        println!("all but none: {:?}", allowed(&bell.priority().unwrap()));
-        bring(&None).unwrap();
-        assert_eq!((bell.profile().unwrap(), level(), allowed(&bell.priority().unwrap()).unwrap()), before);
+    fn wake() {
+        use windows::Win32::System::Com::*;
+        #[interface("6bff4732-81ec-4ffb-ae67-b6c1bc29631f")]
+        unsafe trait ISettings: IUnknown {
+            unsafe fn get_profile(&self, id: *mut PWSTR) -> HRESULT;
+            unsafe fn put_profile(&self, id: PCWSTR) -> HRESULT;
+        }
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let s: ISettings = CoCreateInstance(&GUID::from_u128(0xf53321fa_34f8_4b7f_b9a3_361877cb94cf), None, CLSCTX_LOCAL_SERVER).unwrap();
+            s.put_profile(w!("Microsoft.QuietHoursProfile.Unrestricted")).unwrap();
+        }
+    }
+    /// For `tests/toast.ps1`: all are quiet for some seconds.
+    #[test]
+    #[ignore]
+    fn hold() {
+        let _ = std::fs::create_dir_all(crate::data_dir());
+        let mut q = Quiet::start();
+        q.set(Some(Who::Only(vec![])));
+        println!("QUIET {} {}", q.works(), q.before.len());
+        std::thread::sleep(std::time::Duration::from_secs(14));
+        q.stop();
+        println!("LOUD");
     }
 }

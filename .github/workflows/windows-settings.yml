@@ -53,10 +53,10 @@ jobs:
             platforms/windows/settings/target/release/UltraAccessories.exe
             platforms/windows/settings/shots
           retention-days: 7
-  # Do Not Disturb has no documented switch, so an update of Windows may take ours away.
+  # The modes quiet other programs. That Windows follows can only be seen on a real one.
   quiet:
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: platforms/windows/helpers
@@ -67,4 +67,6 @@ jobs:
         with:
           workspaces: platforms/windows/helpers
           cache-on-failure: true
-      - run: cargo test --lib --locked -- --ignored --nocapture there_and_back
+      - run: cargo test --lib --locked modes
+      - run: powershell -NoProfile -ExecutionPolicy Bypass -File tests/toast.ps1
+        timeout-minutes: 4
