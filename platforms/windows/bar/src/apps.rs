@@ -460,6 +460,13 @@ pub fn shot() {
         Err(e) => crate::log(&format!("screenshot: {e}")),
     }
 }
+/// A page of our settings.
+pub fn settings(page: &str) {
+    match std::env::current_exe().and_then(|e| std::process::Command::new(e).args(["--settings", page]).spawn()) {
+        Ok(c) => drop(unsafe { windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(c.id()) }),
+        Err(e) => crate::log(&format!("settings: {e}")),
+    }
+}
 /// A folder, in our file manager or the Explorer.
 pub fn folder(path: &std::path::Path) {
     if OWN_FILES.load(Ordering::Relaxed) { files(&path.to_string_lossy()) } else { run(&path.to_string_lossy()) }

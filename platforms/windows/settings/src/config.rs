@@ -59,7 +59,7 @@ pub fn valid(key: &str, value: &str) -> bool {
         "win_buttons" => matches!(value, "left" | "right" | "off"),
         "taskbar" => matches!(value, "hide" | "keep"),
         "alarms" => value.is_empty() || (value.split(',').all(time) && value.split(',').count() <= 4),
-        "shelf_hotkey" | "mic_hotkey" | "shot_hotkey" | "dictate_key" => value.is_empty() || hotkey(value).is_some(),
+        "shelf_hotkey" | "mic_hotkey" | "mode_hotkey" | "shot_hotkey" | "dictate_key" => value.is_empty() || hotkey(value).is_some(),
         _ => false,
     }
 }

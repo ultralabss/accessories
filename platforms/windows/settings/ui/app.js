@@ -464,6 +464,7 @@ function renderNav() {
       items.push(el("button", { "aria-current": p === top_(page) && "page", "data-id": p, onclick: () => go(p) }, icon(p), tr(p)));
       continue;
     }
+    if (PAGES[p].deep) continue;
     if (fold(tr(p)).includes(q)) items.push(el("button", { onclick: () => go(p) }, icon(p), tr(p)));
     for (const f of PAGES[p].finds) {
       if (fold(tr(f)).includes(q)) items.push(el("button", { onclick: () => go(p, f) }, icon(p), el("span", {}, tr(f), el("small", {}, tr(p)))));
@@ -589,7 +590,9 @@ function slide(old, view) {
   const from = old?.dataset.id;
   const near = from && top_(from) === top_(page), list = p => PAGES[top_(p)].group ?? "app";
   // To the other list of the sidebar as the list itself goes; in one list by which page stands further down.
-  const way = !from ? 0 : near ? !!PAGES[page].parent - !!PAGES[from].parent : (list(page) === "app") - (list(from) === "app");
+  // A page below a page below has `deep`.
+  const level = p => PAGES[p].deep ?? +!!PAGES[p].parent;
+  const way = !from ? 0 : near ? Math.sign(level(page) - level(from)) : (list(page) === "app") - (list(from) === "app");
   const rise = !from || near ? 0 : Math.sign(placeInList(top_(page)) - placeInList(top_(from)));
   document.querySelector(".leaving")?.remove();
   if (!from || matchMedia("(prefers-reduced-motion: reduce)").matches) return box.replaceChildren(view);

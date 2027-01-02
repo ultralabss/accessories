@@ -1,5 +1,6 @@
 //! The bubble that belongs to an item: its name, window previews or a small panel.
 use crate::{
+    modes::FOR,
     bar::{degrees, fg, Model},
     controls::{self, *},
     draw::*,
@@ -76,6 +77,8 @@ pub enum Content {
     Outputs,
     /// How long the computer stays awake.
     Awake,
+    /// The modes and how long the chosen one stays.
+    Modes,
     /// The outputs of the program `Model::mix_of`.
     AppOutput,
     Weather,
@@ -109,6 +112,12 @@ pub enum Act {
     /// Opens the choice of how long, and one of `AWAKE`.
     AwakeMenu,
     AwakeFor(usize),
+    /// Turns the last mode on, or the present one off; opens the list, one of it, and how long.
+    Mode,
+    ModeMenu,
+    ModeOn(usize),
+    ModeFor(usize),
+    ModeSettings,
     /// The task manager.
     Tasks,
     Share,
@@ -157,8 +166,14 @@ const SHADOW: f32 = 22.0;
 fn wide(c: f32, r: f32) -> [f32; 4] {
     [12.0 + c * 152.0, 12.0 + r * 60.0, 144.0, 52.0]
 }
+/// The wide tiles, icon and body of each; the last one goes across.
+const WIDE: [(Act, Act); 7] = [(Act::Wifi, Act::Network), (Act::Bluetooth, Act::Devices), (Act::Vpn, Act::VpnMenu), (Act::Airplane, Act::Airplane), (Act::Awake, Act::AwakeMenu), (Act::Tasks, Act::Tasks), (Act::Mode, Act::ModeMenu)];
+fn wide_at(n: usize) -> [f32; 4] {
+    let [x, y, w, h] = wide((n % 2) as f32, (n / 2) as f32);
+    [x, y, if n + 1 == WIDE.len() { 296.0 } else { w }, h]
+}
 /// Where the small tiles begin.
-const UNDER: f32 = 192.0;
+const UNDER: f32 = 252.0;
 fn small(c: f32, r: f32) -> [f32; 4] {
     [12.0 + c * 76.0, UNDER + r * (SMALL + GAP), 68.0, SMALL]
 }
@@ -176,7 +191,11 @@ fn cell(m: &Model, n: usize) -> [f32; 4] {
 }
 /// The line between its tiles and its sliders.
 fn cut(m: &Model) -> f32 {
-    below(m) + 20.0 + 88.0 * CELLS.len().div_ceil(3) as f32 + 6.0
+    across_at(m)[1] + 62.0
+}
+/// The mode has a tile across all columns, below the others.
+fn across_at(m: &Model) -> [f32; 4] {
+    [22.0, below(m) + 20.0 + 88.0 * CELLS.len().div_ceil(3) as f32 + 2.0, 300.0, 52.0]
 }
 /// The same as in the look of the Mac, in the same order. Icon and body of each tile.
 const CELLS: [(Act, Act); 12] = [(Act::Wifi, Act::Network), (Act::Bluetooth, Act::Devices), (Act::Vpn, Act::VpnMenu), (Act::Airplane, Act::Airplane), (Act::Awake, Act::AwakeMenu), (Act::Tasks, Act::Tasks), (Act::Night, Act::Night), (Act::Dark, Act::Dark), (Act::Mic, Act::Mic), (Act::Access, Act::Access), (Act::Share, Act::Share), (Act::Shot, Act::Shot)];
@@ -224,6 +243,10 @@ fn levels(m: &Model) -> usize {
 fn icon_part(r: [f32; 4]) -> [f32; 4] {
     [r[0], r[1], controls::ICON, r[3]]
 }
+/// The choices of how long, below the modes; the one after the last is where they end.
+fn mode_time(m: &Model, n: usize) -> [f32; 4] {
+    [8.0, 48.0 + 34.0 * m.modes.list.len().max(1) as f32 + 14.0 + 34.0 * n as f32, 248.0, 32.0]
+}
 /// Lines of the list of networks: the cable, then what is in the air.
 fn lines(m: &Model) -> usize {
     (m.status.net == crate::status::Net::Cable) as usize + m.status.networks.len().min(6)
@@ -231,7 +254,7 @@ fn lines(m: &Model) -> usize {
 
 impl Content {
     pub fn is_panel(&self) -> bool {
-        matches!(self, Content::Control | Content::Bluetooth | Content::Network | Content::Outputs | Content::AppOutput | Content::Awake | Content::Weather | Content::Vpn | Content::Day | Content::Calendars | Content::Tray | Content::Menu(_))
+        matches!(self, Content::Control | Content::Bluetooth | Content::Network | Content::Outputs | Content::AppOutput | Content::Awake | Content::Modes | Content::Weather | Content::Vpn | Content::Day | Content::Calendars | Content::Tray | Content::Menu(_))
     }
     /// Width, height and corner radius.
     pub fn size(&self, m: &Model, text: impl Fn(&str, f32, i32) -> f32) -> (f32, f32, f32) {
@@ -250,6 +273,7 @@ impl Content {
             Content::Network => (264.0, 104.0 + 32.0 * lines(m).max(1) as f32, 24.0),
             Content::Outputs => (300.0, if levels(m) > 0 { level(m, levels(m))[1] + 6.0 } else { 90.0 + 36.0 * devices(m).max(1) as f32 } + 54.0, 24.0),
             Content::Awake => (264.0, 58.0 + 34.0 * AWAKE.len() as f32, 24.0),
+            Content::Modes => (264.0, mode_time(m, FOR)[1] + 6.0 + if m.modes.refused { 36.0 } else { 0.0 } + 48.0, 24.0),
             Content::AppOutput => (300.0, 60.0 + 36.0 * (devices(m) + 1) as f32, 24.0),
             Content::Bluetooth => (264.0, 104.0 + 30.0 * m.status.devices.len().clamp(1, 6) as f32, 24.0),
             Content::Weather if matches!(m.weather, Some(Weather::Ready(_))) => (308.0, 184.0, 26.0),
@@ -288,6 +312,8 @@ impl Content {
                     }
                     v.push((body, r));
                 }
+                let r = across_at(m);
+                v.extend([(Act::Mode, icon_part(r)), (Act::ModeMenu, r)]);
                 let (bright, s) = sliders(m);
                 let on = |r: [f32; 4]| [r[0] + 38.0, r[1] + 6.0, r[2] - 76.0, r[3] - 12.0];
                 v.extend(bright.map(|r| (Act::Bright, on(r))));
@@ -298,8 +324,8 @@ impl Content {
             Content::Control => {
                 // What lies on top of another button comes before it.
                 let mut v = vec![];
-                for (n, (icon, body)) in [(Act::Wifi, Act::Network), (Act::Bluetooth, Act::Devices), (Act::Vpn, Act::VpnMenu), (Act::Airplane, Act::Airplane), (Act::Awake, Act::AwakeMenu), (Act::Tasks, Act::Tasks)].into_iter().enumerate() {
-                    let r = wide((n % 2) as f32, (n / 2) as f32);
+                for (n, (icon, body)) in WIDE.into_iter().enumerate() {
+                    let r = wide_at(n);
                     if icon != body {
                         v.push((icon, icon_part(r)));
                     }
@@ -345,6 +371,13 @@ impl Content {
                 v.extend((0..AWAKE.len()).map(|i| (Act::AwakeFor(i), [8.0, 48.0 + 34.0 * i as f32, 248.0, 32.0])));
                 v
             }
+            Content::Modes => {
+                let h = self.size(m, |_, _, _| 0.0).1;
+                let mut v = vec![(Act::Back, [8.0, 11.0, 28.0, 28.0]), (Act::Mode, [206.0, 12.0, 44.0, 26.0]), (Act::ModeSettings, [12.0, h - 46.0, 240.0, 34.0])];
+                v.extend((0..m.modes.list.len()).map(|i| (Act::ModeOn(i), [8.0, 48.0 + 34.0 * i as f32, 248.0, 32.0])));
+                v.extend((0..FOR).map(|i| (Act::ModeFor(i), mode_time(m, i))));
+                v
+            }
             Content::AppOutput => {
                 let mut v = vec![(Act::Back, [8.0, 11.0, 28.0, 28.0])];
                 v.extend((0..=devices(m)).map(|i| (Act::AppOutput(i), [8.0, 48.0 + 36.0 * i as f32, 284.0, 34.0])));
@@ -369,6 +402,7 @@ pub fn lit(act: Act, m: &Model, dark: bool) -> bool {
         Act::Mute => m.volume.is_some_and(|v| !v.1),
         Act::Mic => st.mic_muted == Some(false),
         Act::Awake => m.awake,
+        Act::Mode => m.modes.on.is_some(),
         Act::AppMute(i) => m.mix.apps.get(i).is_some_and(|a| !a.muted),
         _ => false,
     }
@@ -826,8 +860,8 @@ pub fn tiles(m: &Model, f: Option<&Feels<Act>>, view: View, a: f32) -> Vec<Tile>
         v.push(piece(below(m), h - below(m)));
         return v;
     }
-    for (n, act) in [Act::Network, Act::Devices, Act::VpnMenu, Act::Airplane, Act::AwakeMenu, Act::Tasks].into_iter().enumerate() {
-        v.push(glass(wide((n % 2) as f32, (n / 2) as f32), &f.get(act), 0.0, view, a));
+    for (n, (_, act)) in WIDE.into_iter().enumerate() {
+        v.push(glass(wide_at(n), &f.get(act), 0.0, view, a));
     }
     for (act, r) in Content::Control.buttons(m) {
         if r[3] == SMALL {
@@ -854,6 +888,14 @@ pub fn draw(i: &Ink, view: View, content: &Content, m: &Model, (w, h): (f32, f32
     let head = |s: &str| {
         kit.back(at(Act::Back), &f.get(Act::Back));
         i.g.text(s, [42.0, 12.0, 160.0, 26.0], 14.0, 600, -1, c, a);
+    };
+    let now = m.modes.now();
+    let mode_left = m.modes.left.map(|n| remaining(n, m.sk));
+    let mode_tile = |r: [f32; 4], icon: &Feel, body: &Feel| {
+        // The sign of what the switch would turn on is there already.
+        let sign = now.or(m.modes.list.get(m.modes.last)).map_or(icons::MOON, |x| crate::signs::sign(&x.icon));
+        let note = mode_left.as_deref().unwrap_or(if now.is_some() { t("Zapnutý", "On") } else { t("Vypnutý", "Off") });
+        kit.wide(r, sign, now.map_or(t("Režim", "Mode"), |x| &x.name), note, icon, body);
     };
     match content {
         Content::Vpn => crate::vpn::draw(&kit, &m.vpn, |a| f.get(Act::InVpn(a))),
@@ -991,6 +1033,9 @@ pub fn draw(i: &Ink, view: View, content: &Content, m: &Model, (w, h): (f32, f32
                 let more = f.get(body);
                 kit.cell(cell(m, n), picture, name, &f.get(icon), (icon != body).then_some(&more), icon == Act::Access);
             }
+            let (icon, body) = (f.get(Act::Mode), f.get(Act::ModeMenu));
+            i.g.piece(across_at(m), 13.0, active(), 0.0, body.hover.x.max(icon.hover.x), a);
+            mode_tile(across_at(m), &icon, &body);
             i.g.rrect([0.0, cut(m), w, 1.0], 0.0, c, 0.13 * a);
             let (bright, s) = sliders(m);
             if let (Some(r), Some(v)) = (bright, m.bright) {
@@ -1035,6 +1080,7 @@ pub fn draw(i: &Ink, view: View, content: &Content, m: &Model, (w, h): (f32, f32
             let left = m.awake_left.map(|n| remaining(n, m.sk));
             tile(Act::Awake, Act::AwakeMenu, icons::COFFEE, t("Nezaspať", "Keep awake"), left.as_deref().unwrap_or(onoff(Some(m.awake))));
             kit.plain(at(Act::Tasks), icons::ACTIVITY, t("Úlohy", "Tasks"), t("Správca úloh", "Task Manager"), &f.get(Act::Tasks));
+            mode_tile(at(Act::ModeMenu), &f.get(Act::Mode), &f.get(Act::ModeMenu));
             let small = |act: Act, picture, name: &str| kit.small(at(act), picture, name, &f.get(act));
             small(Act::Night, icons::SUNSET, t("Nočné svetlo", "Night light"));
             small(Act::Dark, icons::MOON, t("Tmavý režim", "Dark mode"));
@@ -1142,6 +1188,28 @@ pub fn draw(i: &Ink, view: View, content: &Content, m: &Model, (w, h): (f32, f32
                 let left = m.awake_left.filter(|_| on && m.awake).map(|n| remaining(n, m.sk));
                 kit.row(at(Act::AwakeFor(n)), if time.is_none() { icons::COFFEE } else { icons::CLOCK }, &name, left.as_deref().unwrap_or(if on && m.awake { TICK } else { "" }), on && m.awake, &f.get(Act::AwakeFor(n)));
             }
+        }
+        Content::Modes => {
+            head(t("Režimy", "Modes"));
+            kit.switch(at(Act::Mode), &f.get(Act::Mode));
+            if m.modes.list.is_empty() {
+                i.g.text(t("Režimy sa ešte načítavajú", "Modes are not ready yet"), [16.0, 48.0, w - 32.0, 30.0], 12.5, 400, -1, c, 0.62 * a);
+            }
+            for (n, x) in m.modes.list.iter().enumerate() {
+                let on = m.modes.on == Some(n);
+                kit.row(at(Act::ModeOn(n)), crate::signs::sign(&x.icon), &x.name, if on { mode_left.as_deref().unwrap_or(TICK) } else { "" }, on, &f.get(Act::ModeOn(n)));
+            }
+            i.g.rrect([16.0, mode_time(m, 0)[1] - 8.0, w - 32.0, 1.0], 0.5, c, 0.13 * a);
+            for (n, name) in [t("Kým ho nevypnem", "Until I turn it off"), t("Na 1 hodinu", "For 1 hour"), if m.modes.late { t("Do rána", "Until morning") } else { t("Do večera", "Until evening") }].into_iter().enumerate() {
+                let on = m.modes.time == n && (m.modes.on.is_none() || m.modes.by_hand);
+                kit.row(at(Act::ModeFor(n)), [icons::CHECK, icons::CLOCK, icons::SUNSET][n], name, if on { TICK } else { "" }, false, &f.get(Act::ModeFor(n)));
+            }
+            if m.modes.refused {
+                let r = [16.0, mode_time(m, FOR)[1], w - 32.0, 16.0];
+                i.g.text(t("Windows nedovolil stíšiť oznámenia,", "Windows did not let us quiet"), r, 11.5, 500, -1, c, 0.75 * a);
+                i.g.text(t("ostatné z režimu funguje.", "notifications, the rest works."), [r[0], r[1] + 15.0, r[2], r[3]], 11.5, 500, -1, c, 0.75 * a);
+            }
+            button(Act::ModeSettings, t("Nastavenia režimov", "Mode settings"));
         }
         Content::AppOutput => {
             let app = m.mix.apps.iter().find(|x| x.key == m.mix_of);

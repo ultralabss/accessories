@@ -4408,8 +4408,10 @@ dependencies = [
 name = "ultra-helpers"
 version = "0.1.0"
 dependencies = [
+ "serde",
  "serde_json",
  "ultra-archive",
+ "ultra-lock",
  "windows",
  "windows-core",
  "windows-registry",

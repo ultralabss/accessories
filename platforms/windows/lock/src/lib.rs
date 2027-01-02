@@ -57,7 +57,7 @@ use windows::{
 };
 
 pub use hello::ready as hello_ready;
-pub use programs::{addresses, list, Program};
+pub use programs::{addresses, is_game, list, names, of_process, of_window, Program};
 pub use store::{Locked, Store};
 
 /// The hidden window of the lock; `WM_CLOSE` ends it.
