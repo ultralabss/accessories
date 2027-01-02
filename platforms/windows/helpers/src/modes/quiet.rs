@@ -59,18 +59,26 @@ fn taken(p: PWSTR) -> String {
     unsafe { CoTaskMemFree(Some(p.0 as _)) };
     s
 }
+/// Tells the test where it is, as a call may never come back.
+fn trace(_s: &str) {
+    #[cfg(test)]
+    eprintln!("{:?} {_s}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000);
+}
 struct Bell(ISettings);
 impl Bell {
     fn open() -> Result<Bell> {
+        trace("open");
         unsafe { CoCreateInstance(&SERVER, None, CLSCTX_LOCAL_SERVER) }.map(Bell)
     }
     fn profile(&self) -> Result<String> {
         let mut p = PWSTR::null();
+        trace("get");
         unsafe { self.0.get_UserSelectedProfile(&mut p) }.ok()?;
         Ok(taken(p))
     }
     fn priority(&self) -> Result<IProfile> {
         let mut p = std::ptr::null_mut();
+        trace("list");
         unsafe { self.0.GetProfile(PCWSTR(HSTRING::from(PRIORITY).as_ptr()), &mut p) }.ok()?;
         if p.is_null() { Err(E_POINTER.into()) } else { Ok(unsafe { IProfile::from_raw(p) }) }
     }
@@ -105,6 +113,7 @@ fn rest() {
 fn choose(id: &str) -> Result<()> {
     tries(|| {
         if Bell::open()?.profile()? != id {
+            trace("put");
             unsafe { Bell::open()?.0.put_UserSelectedProfile(PCWSTR(HSTRING::from(id).as_ptr())) }.ok()?;
             rest();
             if Bell::open()?.profile()? != id {
@@ -127,9 +136,11 @@ fn allow(want: &BTreeSet<String>) -> Result<()> {
             return Ok(());
         }
         for a in &out {
+            trace("remove");
             let _ = unsafe { p.RemoveAllowedApp(PCWSTR(HSTRING::from(a).as_ptr())) };
         }
         for a in &new {
+            trace("add");
             let _ = unsafe { p.AddAllowedApp(PCWSTR(HSTRING::from(a).as_ptr())) };
         }
         rest();
@@ -238,7 +249,7 @@ impl Quiet {
             let mut fails = 0;
             let mut renew = Instant::now();
             loop {
-                let wait = if want.is_some() || fails > 0 && fails < 5 { Duration::from_secs(5) } else { Duration::from_secs(86_400) };
+                let wait = if want.is_some() || fails == 1 { Duration::from_secs(5) } else { Duration::from_secs(86_400) };
                 let mut end = false;
                 match rx.recv_timeout(wait) {
                     Ok(Cmd::Set(w)) => {
@@ -269,7 +280,8 @@ impl Quiet {
                         continue;
                     }
                 }
-                if !done || want.is_some() {
+                // Two rounds of tries are enough; then Windows is left alone until the next order of the user.
+                if fails < 2 && (!done || want.is_some()) || end {
                     renew = Instant::now();
                     match bring(&want) {
                         Ok(()) => (done, fails) = (true, 0),
@@ -317,7 +329,7 @@ mod tests {
     #[test]
     #[ignore]
     fn there_and_back() {
-        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        let _ = unsafe { CoInitializeEx(None, if std::env::var_os("ULTRA_MTA").is_some() { COINIT_MULTITHREADED } else { COINIT_APARTMENTTHREADED }) };
         let now = || tries(|| { let b = Bell::open()?; Ok((b.profile()?, allowed(&b.priority()?)?)) }).unwrap();
         let app = "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App".to_string();
         // Something to bring back.
