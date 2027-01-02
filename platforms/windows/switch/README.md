@@ -24,7 +24,7 @@ In `island.cfg`, shared with the other parts, default first. After a change, bro
 | Key | Values |
 | --- | --- |
 | `switch` | `1`, `0` (Alt+Tab of Windows) |
-| `switch_look` | `icons`, `previews` (a picture of the window used last, with the icon in its corner) |
+| `switch_look` | `icons`, `previews` (a picture of the window used last, with the icon in its corner), `wheel` (the same pictures around a cylinder that turns, as large as the screen) |
 | `switch_windows` | `1`, `0` (Alt with the key above Tab goes through the windows of one program) |
 
 `style` and `lang` are the island's, `accent` is that of the settings.
@@ -41,6 +41,8 @@ In `island.cfg`, shared with the other parts, default first. After a change, bro
 | W, Delete | closes one window |
 | Esc | nothing changes |
 
+The cylinder is turned by the same keys and the wheel, or dragged with the mouse; thrown, it runs on and stops with a picture in front. Only the one in front has the frame and is chosen. A click on another picture goes to that program.
+
 Letting go of Alt, Enter or a click goes to what is chosen. An Alt+Tab shorter than 110 ms changes the program without showing the box.
 
 ## How it works
@@ -52,6 +54,8 @@ Letting go of Alt, Enter or a click goes to what is chosen. An Alt+Tab shorter t
 - The box takes the keyboard while it is open. That is how it learns that Alt was let go, and why the program behind it does not open its menu.
 - `order.rs`: which program was used last. It is learned from the changes of the window in front; after a start the order on the screen counts.
 - `view.rs`: places and drawing. The window always has the same size on a monitor, as the renderer is made anew for another one.
+- `wheel.rs`: the cylinder. Every picture is finished once on the graphics card (`face`: round corners, icon) and then drawn as narrow upright strips, each moved and sized by the perspective. There is no shader for it. Fewer than six programs go around more than once. Its size follows the screen; many programs reach over the sides.
+- `stage.rs`: what is behind the cylinder, the wallpaper file blurred once on a thread of its own, with light in the colour of the chosen program. It fades in over the open windows; the screen is not read for it. Moving wallpapers are not known, the file is. While hidden, the window is 16 pixels large so that it keeps no memory of the graphics card.
 - Windows on other virtual desktops are left out, as in the switcher of Windows by default.
 
 ## Not yet tried on real Windows

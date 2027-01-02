@@ -199,7 +199,7 @@ fn full() -> bool {
         }
         let mut b = [0u16; 64];
         let n = GetClassNameW(h, &mut b).max(0) as usize;
-        !matches!(String::from_utf16_lossy(&b[..n]).as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Windows.UI.Core.CoreWindow" | "XamlExplorerHostIslandWindow" | "ForegroundStaging")
+        !matches!(String::from_utf16_lossy(&b[..n]).as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Windows.UI.Core.CoreWindow" | "XamlExplorerHostIslandWindow" | "ForegroundStaging" | "UltraSwitch")
     }
 }
 /// The user has locked Windows, or it asks for a password.

@@ -8,8 +8,18 @@ pub struct Config {
     pub on: bool,
     /// Alt and the key above Tab go through the windows of one program.
     pub windows: bool,
-    /// Pictures of the windows instead of icons.
-    pub previews: bool,
+    pub kind: Kind,
+}
+
+/// What stands for each program.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub enum Kind {
+    #[default]
+    Icons,
+    /// Pictures of the windows.
+    Previews,
+    /// The same on a cylinder that turns.
+    Wheel,
 }
 
 /// Broadcast by whoever changed the file.
@@ -25,7 +35,7 @@ impl Config {
     pub fn parse(s: &str) -> Config {
         let get = |k: &str| s.trim_start_matches('\u{feff}').lines().filter_map(|l| l.split_once('=')).filter(|(n, _)| n.trim() == k).map(|(_, v)| v.trim()).last();
         let on = |k: &str| get(k) != Some("0");
-        Config { glass: get("style") != Some("solid"), lang: get("lang").unwrap_or("auto").into(), on: on("switch"), windows: on("switch_windows"), previews: get("switch_look") == Some("previews") }
+        Config { glass: get("style") != Some("solid"), lang: get("lang").unwrap_or("auto").into(), on: on("switch"), windows: on("switch_windows"), kind: match get("switch_look") { Some("previews") => Kind::Previews, Some("wheel") => Kind::Wheel, _ => Kind::Icons } }
     }
 }
 
@@ -34,7 +44,7 @@ mod tests {
     #[test]
     fn reads_its_keys() {
         let c = super::Config::parse("\u{feff}switch = 1\r\nswitch_windows=0\nstyle=solid\nsearch=0\n");
-        assert!(!c.previews && super::Config::parse("switch_look=previews").previews);
+        assert_eq!(["", "switch_look=previews", "switch_look=wheel", "switch_look=x"].map(|s| super::Config::parse(s).kind), [super::Kind::Icons, super::Kind::Previews, super::Kind::Wheel, super::Kind::Icons]);
         assert_eq!((c.on, c.windows, c.glass, c.lang.as_str()), (true, false, false, "auto"));
         assert!(super::Config::parse("").on && !super::Config::parse("switch=0").on);
     }
