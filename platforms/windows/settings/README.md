@@ -102,7 +102,7 @@ message `UltraAccessories.SettingsChanged`; the others then reread the file.
 | `placement` | `floating`, `attached` (to the top edge of the monitor) |
 | `visibility` | `always`, `edge` (hidden until the mouse reaches the top edge) |
 | `lang` | `auto`, `sk`, `en` |
-| `music`, `volume`, `power`, `headset`, `mic`, `sharing`, `vpn` | `1`, `0`: what the island shows |
+| `music`, `volume`, `power`, `headset`, `mic`, `sharing` | `1`, `0`: what the island shows |
 | `opens` | `active` (what is going on: call, then music), `overview`: the page the island opens with |
 | `steps` | `icons`, `bubbles`: how the island's other pages are reached |
 | `lyrics`, `call` | `1`, `0`: lyrics on the music page (from lrclib.net), the call from Discord |
