@@ -131,17 +131,19 @@ fn restore(me: &Path, part: &str) {
 
 /// Our notes in the registry. Those of the optimization stay as long as something can be given back.
 fn forget(optimize: bool) {
-    let Ok(k) = CURRENT_USER.open(OURS) else { return };
-    let names: Vec<String> = k.keys().map(|k| k.collect()).unwrap_or_default();
-    for n in names.iter().filter(|n| optimize || !n.eq_ignore_ascii_case(OPTIMIZE)) {
-        // Not through `k`, which may not delete.
-        let _ = CURRENT_USER.remove_tree(format!(r"{OURS}\{n}"));
+    let names: Vec<String> = CURRENT_USER.open(OURS).and_then(|k| k.keys().map(|k| k.collect())).unwrap_or_default();
+    for n in names {
+        let at = format!(r"{OURS}\{n}");
+        if optimize || !n.eq_ignore_ascii_case(OPTIMIZE) || empty(&at) {
+            let _ = CURRENT_USER.remove_tree(at);
+        }
     }
-    let empty = k.keys().is_ok_and(|mut k| k.next().is_none()) && k.values().is_ok_and(|mut v| v.next().is_none());
-    drop(k);
-    if empty {
+    if empty(OURS) {
         let _ = CURRENT_USER.remove_tree(OURS);
     }
+}
+fn empty(key: &str) -> bool {
+    CURRENT_USER.open(key).is_ok_and(|k| k.keys().is_ok_and(|mut k| k.next().is_none()) && k.values().is_ok_and(|mut v| v.next().is_none()))
 }
 
 /// A folder from the environment; never a relative one, as it is deleted from.
