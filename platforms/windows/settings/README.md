@@ -171,6 +171,7 @@ message `UltraAccessories.SettingsChanged`; the others then reread the file.
 | `keys_app` | `0`, `1`: every program remembers its keyboard layout |
 | `keys_fixed` | `0`, `1`: Alt + Shift and Ctrl + Shift do not change the layout |
 | `keys_clean` | `0`, `1`: layouts missing in Windows' list are removed |
+| `mode_hotkey` | empty (none) or a shortcut as in `shelf_hotkey`: turns the last mode on or the present one off. The modes are in `modes.json`, see `../helpers` |
 | `corner_tl`, `corner_tr`, `corner_bl`, `corner_br` | `none`, `desktop`, `windows`, `search`, `lock`, `off` (the screen) |
 | `dictate` | `0`, `1`: typing by voice. After setting `1` start `--dictate`, which downloads the model; `0` ends it |
 | `dictate_key` | `Win+Shift+D`, empty (none) or a shortcut as in `shelf_hotkey` |

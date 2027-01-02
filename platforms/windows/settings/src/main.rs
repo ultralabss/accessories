@@ -29,6 +29,7 @@
 mod config;
 mod account;
 mod lock;
+mod modes;
 #[cfg(windows)]
 #[path = "windows.rs"]
 mod os;

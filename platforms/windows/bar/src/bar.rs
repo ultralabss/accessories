@@ -21,6 +21,8 @@ pub enum Hit {
     Battery,
     Weather,
     Bluetooth,
+    /// The mode that is on; there is none otherwise.
+    Mode,
     Search,
     Control,
     Clock,
@@ -55,6 +57,7 @@ pub struct Model {
     /// Chosen in `pop::AWAKE`, and the minutes left of it.
     pub awake_for: usize,
     pub awake_left: Option<u32>,
+    pub modes: crate::modes::Modes,
     pub battery: Option<(u8, bool)>,
     /// `None` for a screen that cannot be set.
     pub bright: Option<f32>,
@@ -125,6 +128,7 @@ impl Model {
             Hit::Chevron if self.open => t("Skryť ikony", "Hide icons"),
             Hit::Chevron => t("Zobraziť ikony", "Show icons"),
             Hit::Tray(i) => self.tray.get(i).map_or(String::new(), |i| i.tip.lines().next().unwrap_or("").into()),
+            Hit::Mode => self.modes.now().map_or(String::new(), |m| format!("{}: {}", t("Režim", "Mode"), m.name)),
             Hit::Lang => t("Rozloženie klávesnice", "Keyboard layout"),
             Hit::Net => match self.status.net {
                 Net::Cable => "Ethernet".into(),
@@ -172,6 +176,7 @@ pub fn layout(m: &Model, form: Form, max: f32, text: impl Fn(&str, f32, i32) -> 
         _ => text(&m.date, 11.0, 500).max(text(&m.time, 13.5, 600)) + 16.0,
     };
     let mut fixed = vec![];
+    fixed.extend(m.modes.on.map(|_| small(Hit::Mode)));
     if m.lang.is_some() {
         fixed.push((Hit::Lang, 34.0));
     }
@@ -335,6 +340,7 @@ pub fn draw(s: &Surface, i: &Ink, m: &Model, l: &Layout, out: &[f32], form: Form
                 }
             }
             Hit::Lang => i.g.text(m.lang.as_deref().unwrap_or(""), r, 11.5, 600, 0, c, 0.95 * a),
+            Hit::Mode => icon(m.modes.now().map_or(icons::MOON, |x| crate::signs::sign(&x.icon))),
             Hit::Net => icon(m.net_icon()),
             Hit::Vpn if m.vpn_name().is_some() => icon(icons::SHIELD_CHECK),
             Hit::Vpn => i.icon(icons::SHIELD, mid, 16.0, 1.5, c, 0.55 * a),

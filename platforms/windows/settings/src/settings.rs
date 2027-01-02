@@ -1,5 +1,5 @@
 //! The settings window. It is a process of its own and runs only while it is open.
-use crate::{account::*, config, lock::*, os};
+use crate::{account::*, config, lock::*, modes::*, os};
 use std::{collections::BTreeMap, path::PathBuf};
 use tauri::{Emitter, Manager, WebviewWindow};
 
@@ -414,7 +414,7 @@ fn run(context: tauri::Context) {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![state, set, set_running, finish_setup, open_setup, quit, set_autostart, hotkey_free, headset_report, discord_state, discord_link, open_data, open_files, system_read, system_set, system_open, empty_bin, visit, open_drop, reopen, open_widgets, open_dictate, dictate_state, dictate_remove, shot_take, shot_slovak, shot_add_slovak, viewer_ask, text_ask, rename_device, look, licenses, optimize_state, optimize_set, optimize_basic, optimize_undo, optimize_remove_app, optimize_restore_app, optimize_index, optimize_rebuild_index, optimize_startup, optimize_set_startup, optimize_sleep, optimize_awake, optimize_onedrive, optimize_onedrive_back, optimize_onedrive_stop, account_sign_in, account_cancel, account_refresh, account_rename, account_remove, account_sign_out, lock_state, lock_programs, lock_add, lock_remove, lock_turn, lock_again, lock_hello, lock_pin])
+        .invoke_handler(tauri::generate_handler![state, set, set_running, finish_setup, open_setup, quit, set_autostart, hotkey_free, headset_report, discord_state, discord_link, open_data, open_files, system_read, system_set, system_open, empty_bin, visit, open_drop, reopen, open_widgets, open_dictate, dictate_state, dictate_remove, shot_take, shot_slovak, shot_add_slovak, viewer_ask, text_ask, rename_device, look, licenses, optimize_state, optimize_set, optimize_basic, optimize_undo, optimize_remove_app, optimize_restore_app, optimize_index, optimize_rebuild_index, optimize_startup, optimize_set_startup, optimize_sleep, optimize_awake, optimize_onedrive, optimize_onedrive_back, optimize_onedrive_stop, account_sign_in, account_cancel, account_refresh, account_rename, account_remove, account_sign_out, lock_state, lock_programs, lock_add, lock_remove, lock_turn, lock_again, lock_hello, lock_pin, modes_state, modes_now, modes_save, modes_reset, modes_turn])
         .run(context)
         .expect("the window could not start");
 }

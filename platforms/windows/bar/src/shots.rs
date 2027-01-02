@@ -88,6 +88,15 @@ pub fn run(dir: &str) -> Result<()> {
         volume: Some((0.62, false)),
         mix: crate::mixer::Mix { routes: true, apps: [("Spotify", 0.55, false, Some("2")), ("Discord", 0.9, false, Some("0")), ("Opera GX Internet Browser", 0.7, true, None), ("VALORANT", 0.4, false, None)].map(|(n, v, muted, to)| crate::mixer::App { key: n.into(), name: n.into(), volume: v, muted, to: to.map(Into::into) }).into() },
         mix_of: "Discord".into(),
+        modes: crate::modes::Modes {
+            list: [("target", "Sústredenie"), ("moon", "Nerušiť"), ("briefcase", "Práca"), ("person", "Čas pre seba"), ("gamepad", "Hranie"), ("bed", "Spánok"), ("screen", "Prezentácia"), ("book", "Štúdium")].map(|(i, n)| crate::modes::Mode { id: n.into(), icon: i.into(), name: n.into() }).into(),
+            on: Some(0),
+            until: 1,
+            left: Some(47),
+            by_hand: true,
+            time: 1,
+            ..Default::default()
+        },
         awake: true,
         awake_for: 3,
         awake_left: Some(47),
@@ -106,7 +115,8 @@ pub fn run(dir: &str) -> Result<()> {
     let icons: HashMap<String, _> = (0..9).map(|i| (i.to_string(), app_icon(i))).collect();
     let item = |t: &str, on, off, sub: bool| crate::pop::Item { id: 0, text: t.into(), on, off, sub: if sub { vec![Default::default()] } else { vec![] }, ..Default::default() };
     let menu = vec![item("Razer Central", false, false, false), item("Razer Cortex", false, false, true), item("Razer Axon", true, false, false), item("", false, false, false), item("Check for Updates", false, true, false), item("Exit All Apps", false, false, false)];
-    let cases: [(&str, Edge, bool, bool, bool, f32, Option<Content>); 13] = [
+    let cases: [(&str, Edge, bool, bool, bool, f32, Option<Content>); 14] = [
+        ("modes", Edge::Bottom, false, false, true, 0.0, Some(Content::Modes)),
         ("appout", Edge::Bottom, false, false, true, 0.0, Some(Content::AppOutput)),
         ("awake", Edge::Bottom, false, false, true, 0.0, Some(Content::Awake)),
         ("win", Edge::Bottom, true, false, true, 0.0, Some(Content::Control)),
