@@ -27,8 +27,6 @@ const MODES: &str = "modes.json";
 const NOW: &str = "mode.txt";
 /// What a mode has changed, and the choice of the user, for the next start.
 const KEPT: &str = "modes.kept.json";
-/// The user has switched "do not disturb" off in Windows.
-pub const SWITCHED_OFF: u32 = WM_APP + 40;
 /// A program closed for an update goes on with the mode within this time.
 const PAUSE: i64 = 600;
 
@@ -174,9 +172,7 @@ impl Modes {
                 let _ = unsafe { PostMessageW(Some(HWND(h as _)), RegisterWindowMessageW(w!("UltraAccessories.SettingsChanged")), WPARAM(0), LPARAM(0)) };
             });
         }
-        let quiet = Quiet::start(owner, SWITCHED_OFF);
-        quiet.set(None);
-        let mut m = Modes { store: known.unwrap_or_else(|| Store::first(&[])), turn, on: None, until: None, kept, quiet, hush: Hush::start(), back: vec![], game: None, plain: 0, look: Instant::now(), works: true };
+        let mut m = Modes { store: known.unwrap_or_else(|| Store::first(&[])), turn, on: None, until: None, kept, quiet: Quiet::start(), hush: Hush::start(), back: vec![], game: None, plain: 0, look: Instant::now(), works: true };
         // What a crash has left dark.
         m.darken(false);
         m.tell(false);
@@ -214,13 +210,6 @@ impl Modes {
             self.turn.on(&id, None);
         }
         self.step();
-    }
-    /// The user has ended the quiet in Windows, so all of it ends.
-    pub fn switched_off(&mut self) {
-        if self.on.is_some() {
-            self.turn.off();
-            self.step();
-        }
     }
     /// A window came to the front. One put away is back because the user wants it.
     pub fn front(&mut self, h: isize) {
@@ -297,6 +286,9 @@ impl Modes {
             let old = std::mem::replace(&mut self.on, next);
             self.until = until;
             self.change(old);
+        }
+        if self.on.is_some() {
+            self.quiet.look();
         }
         if self.on.is_some() && self.quiet.works() != self.works {
             self.works = !self.works;
