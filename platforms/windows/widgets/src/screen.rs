@@ -10,7 +10,7 @@ use windows::{
     Win32::{
         Foundation::*,
         Graphics::{Gdi::*, Imaging::*},
-        System::{Com::{StructuredStorage::*, *}, Power::*, SystemInformation::*, Threading::*},
+        System::{Com::{StructuredStorage::*, *}, Diagnostics::ToolHelp::*, Power::*, SystemInformation::*, Threading::*},
         UI::{Input::KeyboardAndMouse::*, Shell::{PropertiesSystem::*, *}, WindowsAndMessaging::*},
     },
 };
@@ -48,6 +48,27 @@ fn text(p: PWSTR) -> Option<String> {
     unsafe { CoTaskMemFree(Some(p.0 as _)) };
     t.map(|t| t.trim().to_string()).filter(|t| !t.is_empty())
 }
+/// Games with an anti-cheat: their processes are left alone, the list of what runs is enough.
+const GUARDED: [(&str, &str, &str); 3] = [
+    ("valorant-win64-shipping.exe", VALORANT, "VALORANT"),
+    ("valorant.exe", VALORANT, "VALORANT"),
+    ("league of legends.exe", "riot:league_of_legends", "League of Legends"),
+];
+pub const VALORANT: &str = "riot:valorant";
+/// The file name of a program, without opening it.
+fn listed(pid: u32) -> Option<String> {
+    unsafe {
+        let all = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
+        let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut r = Process32FirstW(all, &mut e);
+        while r.is_ok() && e.th32ProcessID != pid {
+            r = Process32NextW(all, &mut e);
+        }
+        let _ = CloseHandle(all);
+        r.ok()?;
+        Some(String::from_utf16_lossy(&e.szExeFile[..e.szExeFile.iter().position(|c| *c == 0).unwrap_or(0)]).to_lowercase())
+    }
+}
 /// `None` on the lock screen and where Windows does not tell.
 fn front() -> Option<Option<(String, String)>> {
     const AUMID: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0x9F4C2855_9F79_4B39_A8D0_E1D42DE1D5F3), pid: 5 };
@@ -64,6 +85,10 @@ fn front() -> Option<Option<(String, String)>> {
         }
         let (mut pid, mut b, mut n) = (0, [0u16; 1024], 1024);
         GetWindowThreadProcessId(h, Some(&mut pid));
+        let file = listed(pid)?;
+        if let Some(g) = GUARDED.iter().find(|g| g.0 == file) {
+            return Some(Some((g.1.into(), g.2.into())));
+        }
         let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
         let r = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(b.as_mut_ptr()), &mut n);
         let _ = CloseHandle(p);
@@ -135,7 +160,7 @@ pub fn watch() -> impl FnMut() -> (Duration, bool) {
                 Ok(p) => {
                     let mut all = PICTURES.lock().unwrap();
                     // Those of an earlier day are not needed any more.
-                    all.retain(|p| d.apps.iter().any(|a| a.key == p.0));
+                    all.retain(|p| crate::live::ours(&p.0) || d.apps.iter().any(|a| a.key == p.0));
                     all.push((a.key.clone(), p));
                     new = true;
                 }
@@ -161,8 +186,9 @@ fn save(d: &Day) {
     }
 }
 
-fn icon(key: &str) -> Result<(u32, u32, Vec<u8>)> {
-    let what = key.strip_prefix("app:").map_or(key.to_string(), |id| format!(r"shell:AppsFolder\{id}"));
+pub fn icon(key: &str) -> Result<(u32, u32, Vec<u8>)> {
+    let riot = |id: &str| format!(r"{}\Riot Games\Metadata\{id}.live\{id}.live.ico", std::env::var("PROGRAMDATA").unwrap_or_default());
+    let what = key.strip_prefix("app:").map(|id| format!(r"shell:AppsFolder\{id}")).or_else(|| key.strip_prefix("riot:").map(riot)).unwrap_or(key.into());
     unsafe {
         let f: IShellItemImageFactory = SHCreateItemFromParsingName(&HSTRING::from(what), None)?;
         let bmp = f.GetImage(SIZE { cx: 64, cy: 64 }, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK)?;

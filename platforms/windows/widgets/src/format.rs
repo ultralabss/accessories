@@ -12,8 +12,14 @@ const LETTERS: usize = 400;
 /// Repetitions of one template.
 pub const REPEAT: usize = 48;
 /// Everything a widget may read.
-pub const SOURCES: [&str; 9] = ["clock", "weather", "calendar", "system", "disks", "battery", "devices", "screen", "reminders"];
+pub const SOURCES: [&str; 14] = ["clock", "weather", "calendar", "system", "disks", "battery", "devices", "screen", "reminders", "discord", "valorant", "steam", "music", "unread"];
 pub const ACTIONS: [&str; 7] = ["clock", "weather", "tasks", "network", "files", "power", "reminders"];
+/// What a part of a widget can do when it is pressed; some need to know with what, after a colon.
+pub const PRESSES: [&str; 13] = [
+    "discord.open", "discord.connect", "discord.mute", "discord.deafen", "discord.leave",
+    "valorant.play", "valorant.status", "steam.open", "steam.play",
+    "music.toggle", "music.previous", "music.next", "unread.open",
+];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Size {
@@ -116,6 +122,8 @@ pub struct Node {
     pub valign: Option<Align>,
     /// Reaches to the right edge of the widget, past its margin.
     pub edge: bool,
+    /// What a press on it does.
+    pub press: Option<Template>,
 }
 #[derive(Clone, Debug)]
 pub enum Kind {
@@ -124,7 +132,8 @@ pub enum Kind {
     /// `full`: not only its outline, and weather in its colours.
     Icon { name: Template, size: f32, color: Template, full: bool },
     /// A picture that a source gives out, such as the icon of a program.
-    Picture { key: Template, size: f32 },
+    /// With `cover` it fills its room and is cut where it is too long.
+    Picture { key: Template, size: f32, cover: bool },
     /// Tall digits, as high as there is room.
     Digits { text: Template, color: Template },
     /// Sixty lines around the whole widget, `at` is the darkest one.
@@ -253,8 +262,16 @@ impl Reader {
         Ok(e)
     }
 
+    fn press(&self, v: &Value, at: &str, item: bool) -> Res<Template> {
+        let s = v.as_str().unwrap_or("");
+        let what = s.split(':').next().unwrap_or("");
+        if !ACTIONS.iter().chain(&PRESSES).any(|a| *a == what) {
+            return bad(at, format!("\"{what}\" is not one of {}", ACTIONS.iter().chain(&PRESSES).copied().collect::<Vec<_>>().join(", ")));
+        }
+        self.template(v, at, item)
+    }
     fn node(&mut self, v: &Value, at: &str, depth: usize, item: bool) -> Res<Node> {
-        const COMMON: [&str; 10] = ["grow", "width", "height", "pad", "fill", "round", "when", "align", "valign", "edge"];
+        const COMMON: [&str; 11] = ["press", "grow", "width", "height", "pad", "fill", "round", "when", "align", "valign", "edge"];
         const KINDS: [&str; 13] = ["row", "column", "stack", "text", "icon", "picture", "digits", "ring", "bar", "graph", "clock", "ticks", "space"];
         let m = object(v, at)?;
         self.nodes += 1;
@@ -272,7 +289,7 @@ impl Reader {
             "row" | "column" | "stack" => &["gap", "each", "skip", "take", "side"],
             "text" => &["size", "weight", "color", "lines"],
             "icon" => &["size", "color", "full"],
-            "picture" => &["size"],
+            "picture" => &["size", "cover"],
             "digits" => &["color"],
             "ring" => &["color", "thick", "inside"],
             "bar" => &["from", "color", "thick"],
@@ -320,7 +337,7 @@ impl Reader {
                 }
                 Kind::Icon { name, size: number(m, at, "size", (8.0, 160.0), 18.0)?, color: self.color(m, "color", at, item, "primary")?, full: yes("full") }
             }
-            "picture" => Kind::Picture { key: self.template(here, &down, item)?, size: number(m, at, "size", (8.0, 160.0), 20.0)? },
+            "picture" => Kind::Picture { key: self.template(here, &down, item)?, size: number(m, at, "size", (8.0, 160.0), 20.0)?, cover: yes("cover") },
             "digits" => Kind::Digits { text: self.template(here, &down, item)?, color: self.color(m, "color", at, item, "primary")? },
             "ticks" => Kind::Ticks { at: self.expr(here, &down, item)? },
             "ring" => Kind::Ring {
@@ -401,6 +418,7 @@ impl Reader {
             align: pick(m, at, "align", &[("left", -1), ("center", 0), ("right", 1)])?,
             valign: pick(m, at, "valign", &[("top", -1), ("center", 0), ("bottom", 1)])?,
             edge: yes("edge"),
+            press: m.get("press").map(|v| self.press(v, &format!("{at}.press"), item)).transpose()?,
             kind: k,
         })
     }
@@ -430,8 +448,8 @@ impl Def {
             return bad("icon", format!("there is no icon \"{icon}\""));
         }
         let click = m.get("click").map(|v| r.words(v, "click")).transpose()?;
-        if let Some(c) = click.as_ref().filter(|c| !ACTIONS.contains(&c.as_str())) {
-            return bad("click", format!("\"{c}\" is not one of {}", ACTIONS.join(", ")));
+        if let Some(c) = click.as_ref().filter(|c| !ACTIONS.iter().chain(&PRESSES).any(|a| a == c)) {
+            return bad("click", format!("\"{c}\" is not one of {}", ACTIONS.iter().chain(&PRESSES).copied().collect::<Vec<_>>().join(", ")));
         }
         let mut switches = vec![];
         for (n, v) in m.get("switches").and_then(|v| v.as_array()).into_iter().flatten().enumerate() {
@@ -486,7 +504,7 @@ impl Node {
     fn uses(&self, out: &mut BTreeSet<String>) {
         let mut add = |p: Vec<&str>| out.extend(p.iter().filter_map(|p| p.split('.').next()).filter(|p| SOURCES.contains(p)).map(String::from));
         self.when.iter().for_each(|e| add(e.paths()));
-        self.fill.iter().for_each(|t| add(t.paths()));
+        self.fill.iter().chain(&self.press).for_each(|t| add(t.paths()));
         match &self.kind {
             Kind::Group { kids, each, .. } => {
                 each.iter().for_each(|e| add(e.list.paths()));
@@ -552,6 +570,8 @@ mod tests {
             (r#"{"row":[{"space":true},{"space":true}],"each":"weather.hours"}"#, "exactly one element"),
             (r#"{"text":"{system.cpu|explode}"}"#, "explode"),
             (r#"{"script":"alert(1)"}"#, "exactly one of"),
+            (r#"{"space":true,"press":"{weather.text}"}"#, "sizes.small.press"),
+            (r#"{"space":true,"press":"steam.play:{item.id}"}"#, "item.id"),
         ] {
             assert!(wrong(node).contains(part), "{node}: {}", wrong(node));
         }

@@ -1,0 +1,907 @@
+{
+ "format": 1,
+ "id": "discord",
+ "name": "Discord",
+ "note": {
+  "en": "Who is in your call, who speaks, mute and leave",
+  "sk": "Kto je v hovore, kto hovorí, stlmenie a odchod"
+ },
+ "icon": "headphones",
+ "click": "discord.open",
+ "sizes": {
+  "small": {
+   "stack": [
+    {
+     "column": [
+      {
+       "text": "{discord.name}",
+       "size": 13.5,
+       "weight": 700
+      },
+      {
+       "text": "{discord.time}",
+       "size": 12,
+       "weight": 500,
+       "color": "secondary"
+      },
+      {
+       "space": true
+      },
+      {
+       "row": [
+        {
+         "row": [
+          {
+           "stack": [
+            {
+             "fill": "#30c148",
+             "round": 13.5,
+             "when": "item.speaks",
+             "space": true
+            },
+            {
+             "picture": "{item.icon}",
+             "size": 22,
+             "cover": true,
+             "round": 11.0,
+             "width": 22,
+             "height": 22,
+             "align": "center",
+             "valign": "center"
+            }
+           ],
+           "width": 27,
+           "height": 27
+          }
+         ],
+         "each": "discord.people",
+         "take": 3,
+         "gap": 3
+        },
+        {
+         "text": "{discord.more3}",
+         "size": 12.5,
+         "weight": 600,
+         "color": "secondary",
+         "when": "discord.more3"
+        }
+       ],
+       "gap": 7,
+       "height": 27
+      },
+      {
+       "space": true,
+       "height": 11
+      },
+      {
+       "row": [
+        {
+         "stack": [
+          {
+           "icon": "{discord.mute|then:mic-off|or:mic}",
+           "size": 17.0,
+           "color": "{discord.mute|then:#ff6961|or:primary}",
+           "align": "center",
+           "valign": "center"
+          }
+         ],
+         "width": 34,
+         "height": 34,
+         "fill": "shade-14",
+         "round": 17.0,
+         "press": "discord.mute"
+        },
+        {
+         "space": true
+        },
+        {
+         "stack": [
+          {
+           "icon": "{discord.deaf|then:headphones-off|or:headphones}",
+           "size": 17.0,
+           "color": "{discord.deaf|then:#ff6961|or:primary}",
+           "align": "center",
+           "valign": "center"
+          }
+         ],
+         "width": 34,
+         "height": 34,
+         "fill": "shade-14",
+         "round": 17.0,
+         "press": "discord.deafen"
+        },
+        {
+         "space": true
+        },
+        {
+         "stack": [
+          {
+           "icon": "phone-off",
+           "size": 17.0,
+           "color": "#ffffff",
+           "align": "center",
+           "valign": "center"
+          }
+         ],
+         "width": 34,
+         "height": 34,
+         "fill": "#d63a3b",
+         "round": 17.0,
+         "press": "discord.leave"
+        }
+       ]
+      }
+     ],
+     "when": "discord.in"
+    },
+    {
+     "column": [
+      {
+       "row": [
+        {
+         "icon": "headphones",
+         "size": 16.0,
+         "color": "#8b95ff"
+        },
+        {
+         "text": "Discord",
+         "size": 13.5,
+         "weight": 700,
+         "color": "#8b95ff",
+         "grow": 1
+        }
+       ],
+       "gap": 6,
+       "height": 22
+      },
+      {
+       "space": true,
+       "height": 2
+      },
+      {
+       "text": {
+        "en": "{discord.note|or:Looking for the call…}",
+        "sk": "{discord.note|or:Zisťujem hovor…}"
+       },
+       "size": 12.5,
+       "weight": 500,
+       "color": "secondary",
+       "lines": 3
+      },
+      {
+       "space": true
+      },
+      {
+       "row": [
+        {
+         "space": true
+        },
+        {
+         "text": {
+          "en": "Open Discord",
+          "sk": "Otvoriť Discord"
+         },
+         "size": 12.5,
+         "weight": 600
+        },
+        {
+         "space": true
+        }
+       ],
+       "gap": 0,
+       "height": 30,
+       "fill": "shade-14",
+       "round": 15.0,
+       "press": "discord.open",
+       "when": "discord.open"
+      },
+      {
+       "row": [
+        {
+         "space": true
+        },
+        {
+         "text": {
+          "en": "Connect",
+          "sk": "Prepojiť"
+         },
+         "size": 12.5,
+         "weight": 600
+        },
+        {
+         "space": true
+        }
+       ],
+       "gap": 0,
+       "height": 30,
+       "fill": "shade-14",
+       "round": 15.0,
+       "press": "discord.connect",
+       "when": "discord.connect"
+      },
+      {
+       "row": [
+        {
+         "space": true
+        },
+        {
+         "text": {
+          "en": "Settings",
+          "sk": "Nastavenia"
+         },
+         "size": 12.5,
+         "weight": 600
+        },
+        {
+         "space": true
+        }
+       ],
+       "gap": 0,
+       "height": 30,
+       "fill": "shade-14",
+       "round": 15.0,
+       "press": "discord.connect",
+       "when": "discord.setup"
+      }
+     ],
+     "when": "discord.in|not"
+    }
+   ]
+  },
+  "medium": {
+   "stack": [
+    {
+     "row": [
+      {
+       "column": [
+        {
+         "row": [
+          {
+           "icon": "headphones",
+           "size": 16,
+           "color": "#8b95ff"
+          },
+          {
+           "text": "{discord.name}",
+           "size": 13.5,
+           "weight": 700,
+           "grow": 1
+          }
+         ],
+         "gap": 6,
+         "height": 22
+        },
+        {
+         "text": {
+          "en": "{discord.time} · {discord.count} people",
+          "sk": "{discord.time} · ľudia: {discord.count}"
+         },
+         "size": 12,
+         "weight": 500,
+         "color": "secondary"
+        },
+        {
+         "space": true
+        },
+        {
+         "row": [
+          {
+           "stack": [
+            {
+             "icon": "{discord.mute|then:mic-off|or:mic}",
+             "size": 19.0,
+             "color": "{discord.mute|then:#ff6961|or:primary}",
+             "align": "center",
+             "valign": "center"
+            }
+           ],
+           "width": 38,
+           "height": 38,
+           "fill": "shade-14",
+           "round": 19.0,
+           "press": "discord.mute"
+          },
+          {
+           "stack": [
+            {
+             "icon": "{discord.deaf|then:headphones-off|or:headphones}",
+             "size": 19.0,
+             "color": "{discord.deaf|then:#ff6961|or:primary}",
+             "align": "center",
+             "valign": "center"
+            }
+           ],
+           "width": 38,
+           "height": 38,
+           "fill": "shade-14",
+           "round": 19.0,
+           "press": "discord.deafen"
+          },
+          {
+           "stack": [
+            {
+             "icon": "phone-off",
+             "size": 19.0,
+             "color": "#ffffff",
+             "align": "center",
+             "valign": "center"
+            }
+           ],
+           "width": 38,
+           "height": 38,
+           "fill": "#d63a3b",
+           "round": 19.0,
+           "press": "discord.leave"
+          }
+         ],
+         "gap": 8
+        }
+       ],
+       "grow": 1
+      },
+      {
+       "column": [
+        {
+         "column": [
+          {
+           "row": [
+            {
+             "stack": [
+              {
+               "fill": "#30c148",
+               "round": 12.0,
+               "when": "item.speaks",
+               "space": true
+              },
+              {
+               "picture": "{item.icon}",
+               "size": 19,
+               "cover": true,
+               "round": 9.5,
+               "width": 19,
+               "height": 19,
+               "align": "center",
+               "valign": "center"
+              }
+             ],
+             "width": 24,
+             "height": 24
+            },
+            {
+             "text": "{item.name}",
+             "size": 13,
+             "weight": 500,
+             "grow": 1
+            },
+            {
+             "icon": "{item.state}",
+             "size": 14,
+             "color": "secondary",
+             "when": "item.state"
+            }
+           ],
+           "gap": 9,
+           "height": 28
+          }
+         ],
+         "each": "discord.people",
+         "gap": 0,
+         "take": 4
+        }
+       ],
+       "width": 136,
+       "edge": true,
+       "side": true,
+       "pad": [
+        0,
+        16
+       ],
+       "valign": "center"
+      }
+     ],
+     "gap": 14,
+     "when": "discord.in"
+    },
+    {
+     "row": [
+      {
+       "column": [
+        {
+         "row": [
+          {
+           "icon": "headphones",
+           "size": 17.0,
+           "color": "#8b95ff"
+          },
+          {
+           "text": "Discord",
+           "size": 14.5,
+           "weight": 700,
+           "color": "#8b95ff",
+           "grow": 1
+          }
+         ],
+         "gap": 6,
+         "height": 22
+        },
+        {
+         "space": true,
+         "height": 4
+        },
+        {
+         "text": {
+          "en": "{discord.note|or:Looking for the call…}",
+          "sk": "{discord.note|or:Zisťujem hovor…}"
+         },
+         "size": 12.5,
+         "weight": 500,
+         "color": "secondary",
+         "lines": 3
+        },
+        {
+         "space": true
+        },
+        {
+         "row": [
+          {
+           "stack": [
+            {
+             "fill": "#e5493d",
+             "round": 9,
+             "space": true
+            },
+            {
+             "text": "{discord.unread}",
+             "size": 11,
+             "weight": 700,
+             "color": "#ffffff",
+             "align": "center"
+            }
+           ],
+           "width": 24,
+           "height": 18
+          },
+          {
+           "text": {
+            "en": "unread",
+            "sk": "neprečítané"
+           },
+           "size": 12,
+           "weight": 500,
+           "color": "secondary"
+          }
+         ],
+         "gap": 7,
+         "height": 18,
+         "when": "discord.unread"
+        }
+       ],
+       "grow": 1
+      },
+      {
+       "column": [
+        {
+         "row": [
+          {
+           "space": true
+          },
+          {
+           "text": {
+            "en": "Open Discord",
+            "sk": "Otvoriť Discord"
+           },
+           "size": 12.5,
+           "weight": 600
+          },
+          {
+           "space": true
+          }
+         ],
+         "gap": 0,
+         "height": 34,
+         "fill": "shade-14",
+         "round": 17.0,
+         "press": "discord.open",
+         "when": "discord.open"
+        },
+        {
+         "row": [
+          {
+           "space": true
+          },
+          {
+           "text": {
+            "en": "Connect",
+            "sk": "Prepojiť"
+           },
+           "size": 12.5,
+           "weight": 600
+          },
+          {
+           "space": true
+          }
+         ],
+         "gap": 0,
+         "height": 34,
+         "fill": "shade-14",
+         "round": 17.0,
+         "press": "discord.connect",
+         "when": "discord.connect"
+        },
+        {
+         "row": [
+          {
+           "space": true
+          },
+          {
+           "text": {
+            "en": "Settings",
+            "sk": "Nastavenia"
+           },
+           "size": 12.5,
+           "weight": 600
+          },
+          {
+           "space": true
+          }
+         ],
+         "gap": 0,
+         "height": 34,
+         "fill": "shade-14",
+         "round": 17.0,
+         "press": "discord.connect",
+         "when": "discord.setup"
+        }
+       ],
+       "width": 128,
+       "valign": "center"
+      }
+     ],
+     "gap": 14,
+     "when": "discord.in|not"
+    }
+   ]
+  },
+  "large": {
+   "stack": [
+    {
+     "column": [
+      {
+       "row": [
+        {
+         "icon": "headphones",
+         "size": 18,
+         "color": "#8b95ff"
+        },
+        {
+         "text": "{discord.name}",
+         "size": 16,
+         "weight": 700,
+         "grow": 1
+        },
+        {
+         "text": "{discord.time}",
+         "size": 12.5,
+         "weight": 500,
+         "color": "secondary"
+        }
+       ],
+       "gap": 8,
+       "height": 26
+      },
+      {
+       "space": true,
+       "height": 10
+      },
+      {
+       "fill": "shade-18",
+       "height": 1,
+       "space": true,
+       "edge": true
+      },
+      {
+       "space": true,
+       "height": 8
+      },
+      {
+       "column": [
+        {
+         "row": [
+          {
+           "stack": [
+            {
+             "fill": "#30c148",
+             "round": 14.0,
+             "when": "item.speaks",
+             "space": true
+            },
+            {
+             "picture": "{item.icon}",
+             "size": 23,
+             "cover": true,
+             "round": 11.5,
+             "width": 23,
+             "height": 23,
+             "align": "center",
+             "valign": "center"
+            }
+           ],
+           "width": 28,
+           "height": 28
+          },
+          {
+           "text": "{item.name}",
+           "size": 13,
+           "weight": 500,
+           "grow": 1
+          },
+          {
+           "icon": "{item.state}",
+           "size": 14,
+           "color": "secondary",
+           "when": "item.state"
+          }
+         ],
+         "gap": 9,
+         "height": 35
+        }
+       ],
+       "each": "discord.people",
+       "gap": 0,
+       "take": 6
+      },
+      {
+       "text": {
+        "en": "{discord.more6} more",
+        "sk": "{discord.more6} ďalší"
+       },
+       "size": 12,
+       "weight": 500,
+       "color": "secondary",
+       "when": "discord.more6"
+      },
+      {
+       "space": true
+      },
+      {
+       "row": [
+        {
+         "space": true
+        },
+        {
+         "stack": [
+          {
+           "icon": "{discord.mute|then:mic-off|or:mic}",
+           "size": 21.0,
+           "color": "{discord.mute|then:#ff6961|or:primary}",
+           "align": "center",
+           "valign": "center"
+          }
+         ],
+         "width": 42,
+         "height": 42,
+         "fill": "shade-14",
+         "round": 21.0,
+         "press": "discord.mute"
+        },
+        {
+         "stack": [
+          {
+           "icon": "{discord.deaf|then:headphones-off|or:headphones}",
+           "size": 21.0,
+           "color": "{discord.deaf|then:#ff6961|or:primary}",
+           "align": "center",
+           "valign": "center"
+          }
+         ],
+         "width": 42,
+         "height": 42,
+         "fill": "shade-14",
+         "round": 21.0,
+         "press": "discord.deafen"
+        },
+        {
+         "stack": [
+          {
+           "icon": "phone-off",
+           "size": 21.0,
+           "color": "#ffffff",
+           "align": "center",
+           "valign": "center"
+          }
+         ],
+         "width": 42,
+         "height": 42,
+         "fill": "#d63a3b",
+         "round": 21.0,
+         "press": "discord.leave"
+        },
+        {
+         "space": true
+        }
+       ],
+       "gap": 14
+      }
+     ],
+     "when": "discord.in"
+    },
+    {
+     "column": [
+      {
+       "row": [
+        {
+         "icon": "headphones",
+         "size": 18.5,
+         "color": "#8b95ff"
+        },
+        {
+         "text": "Discord",
+         "size": 16,
+         "weight": 700,
+         "color": "#8b95ff",
+         "grow": 1
+        }
+       ],
+       "gap": 6,
+       "height": 22
+      },
+      {
+       "space": true
+      },
+      {
+       "icon": "headphones",
+       "size": 46,
+       "color": "shade-30",
+       "align": "center"
+      },
+      {
+       "space": true,
+       "height": 14
+      },
+      {
+       "text": {
+        "en": "{discord.note|or:Looking for the call…}",
+        "sk": "{discord.note|or:Zisťujem hovor…}"
+       },
+       "size": 13.5,
+       "weight": 500,
+       "color": "secondary",
+       "lines": 3,
+       "align": "center"
+      },
+      {
+       "space": true,
+       "height": 16
+      },
+      {
+       "row": [
+        {
+         "space": true
+        },
+        {
+         "column": [
+          {
+           "row": [
+            {
+             "space": true
+            },
+            {
+             "text": {
+              "en": "Open Discord",
+              "sk": "Otvoriť Discord"
+             },
+             "size": 12.5,
+             "weight": 600
+            },
+            {
+             "space": true
+            }
+           ],
+           "gap": 0,
+           "height": 36,
+           "fill": "shade-14",
+           "round": 18.0,
+           "press": "discord.open",
+           "when": "discord.open"
+          },
+          {
+           "row": [
+            {
+             "space": true
+            },
+            {
+             "text": {
+              "en": "Connect",
+              "sk": "Prepojiť"
+             },
+             "size": 12.5,
+             "weight": 600
+            },
+            {
+             "space": true
+            }
+           ],
+           "gap": 0,
+           "height": 36,
+           "fill": "shade-14",
+           "round": 18.0,
+           "press": "discord.connect",
+           "when": "discord.connect"
+          },
+          {
+           "row": [
+            {
+             "space": true
+            },
+            {
+             "text": {
+              "en": "Settings",
+              "sk": "Nastavenia"
+             },
+             "size": 12.5,
+             "weight": 600
+            },
+            {
+             "space": true
+            }
+           ],
+           "gap": 0,
+           "height": 36,
+           "fill": "shade-14",
+           "round": 18.0,
+           "press": "discord.connect",
+           "when": "discord.setup"
+          }
+         ],
+         "width": 170
+        },
+        {
+         "space": true
+        }
+       ],
+       "height": 36
+      },
+      {
+       "space": true
+      },
+      {
+       "row": [
+        {
+         "stack": [
+          {
+           "fill": "#e5493d",
+           "round": 9,
+           "space": true
+          },
+          {
+           "text": "{discord.unread}",
+           "size": 11,
+           "weight": 700,
+           "color": "#ffffff",
+           "align": "center"
+          }
+         ],
+         "width": 24,
+         "height": 18
+        },
+        {
+         "text": {
+          "en": "unread",
+          "sk": "neprečítané"
+         },
+         "size": 12,
+         "weight": 500,
+         "color": "secondary"
+        }
+       ],
+       "gap": 7,
+       "height": 18,
+       "when": "discord.unread"
+      }
+     ],
+     "when": "discord.in|not"
+    }
+   ]
+  }
+ }
+}

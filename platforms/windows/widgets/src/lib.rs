@@ -1,5 +1,6 @@
 //! Ultra Widgets: widgets on the desktop, described without any code. See README.md and FORMAT.md.
 #![cfg_attr(not(windows), allow(dead_code))]
+mod apps;
 mod art;
 mod config;
 mod data;
@@ -75,7 +76,15 @@ mod accent;
 #[cfg(windows)]
 mod app;
 #[cfg(windows)]
+mod home;
+#[cfg(windows)]
 mod layer;
+#[cfg(windows)]
+mod live;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "../../island/src/media.rs"]
+mod media;
 #[cfg(windows)]
 mod paint;
 #[cfg(windows)]

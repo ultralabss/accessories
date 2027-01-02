@@ -38,6 +38,7 @@ mod fullscreen;
 #[path = "../../island/src/gfx.rs"]
 mod gfx;
 mod icons;
+mod lend;
 #[allow(dead_code)]
 #[path = "../../island/src/media.rs"]
 mod media;
@@ -278,6 +279,13 @@ extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                 let p = ICONS.with_borrow(|i| i.iter().find(|i| i.0 == w.0 as isize).copied());
                 return LRESULT(p.map_or(0, |(_, x, y)| 1 << 32 | (y as u16 as isize) << 16 | x as u16 as isize));
             }
+            _ if win == Win::Bar && m == lend::message() => {
+                if w.0 < 3 {
+                    return LRESULT(lend::answer(w.0));
+                }
+                push(Event::Input(win, m, w, l));
+                return LRESULT(1);
+            }
             _ if win == Win::Bar && (m == taskbar_created() || m == config::changed_message() || m == microphone_message() || m == tray_menu_message() || m == panel_message() || m == modes::message() || m == shell_message() && w.0 == HSHELL_FLASH) => push(Event::Input(win, m, w, l)),
             _ => {}
         }
@@ -493,6 +501,8 @@ struct App {
     hold: Hold,
     started: HashMap<String, Instant>,
     badges: badge::Badges,
+    /// What the widget of unread messages was told last.
+    unread: Option<String>,
     /// Whether notifications are read for the badges.
     counting: bool,
     /// When Windows' bar of layouts gets its place back after a drag.
@@ -602,6 +612,7 @@ struct App {
     row_down: bool,
     away: away::Away,
     reveal: reveal::Reveal,
+    lend: lend::Lend,
     awake_until: Option<Instant>,
     /// The window in front and its class, as of the last look.
     before: (isize, String),
@@ -677,6 +688,7 @@ impl App {
             hold: Hold::None,
             started: Default::default(),
             badges: Default::default(),
+            unread: None,
             counting: false,
             bar_back: None,
             recent: vec![],
@@ -751,6 +763,7 @@ impl App {
             row_down: false,
             away: Default::default(),
             reveal: Default::default(),
+            lend: lend::Lend::new(),
             awake_until: None,
             before: Default::default(),
             shut: None,
@@ -782,7 +795,8 @@ impl App {
         !self.bar_on() && !self.dock_on()
     }
     fn bar_on(&self) -> bool {
-        self.cfg.bar && !(self.room[0] == State::Hidden && self.cfg.fullscreen_hide)
+        // Beside the dock it gives way together with it.
+        self.cfg.bar && !(self.room[0] == State::Hidden && self.cfg.fullscreen_hide) && !(self.lend.out() && self.cfg.place == Place::Dock)
     }
     fn dock_on(&self) -> bool {
         self.cfg.dock && !(self.room[1] == State::Hidden && self.cfg.fullscreen_hide)
@@ -1229,7 +1243,16 @@ impl App {
     /// Puts the badges on the icons.
     fn mark(&mut self) {
         let front = self.front();
+        let on = self.cfg.dock && self.cfg.badges && !self.d.modes.badges_off;
         let all = if self.cfg.badges && !self.d.modes.badges_off { self.badges.look(&self.apps.list, front) } else { Default::default() };
+        let note = badge::note(&self.apps.list, on.then_some(&all));
+        if self.unread.as_ref() != Some(&note) {
+            self.unread = Some(note.clone());
+            aside::run(move || {
+                let (p, tmp) = (data_dir().join("unread.txt"), data_dir().join("unread.tmp"));
+                let _ = std::fs::write(&tmp, note).and_then(|_| std::fs::rename(&tmp, &p));
+            });
+        }
         for c in &mut self.cells {
             let new = if let Kind::App(i) = c.kind { all.get(&i).cloned() } else { None };
             if new.is_some() as u8 as f32 != c.pop.to || new.is_some() && new != c.badge {
@@ -1730,6 +1753,33 @@ impl App {
             let half = if c.kind == Kind::Divider { 7.0 } else { self.size * k / 2.0 + 4.0 };
             c.grow.to > 0.0 && (p - at).abs() <= half && far <= self.gap() + self.pad() + self.size * k + 6.0
         })
+    }
+
+    /// The gallery of widgets has taken the place of the dock, or has given it back.
+    fn lent(&mut self) {
+        if self.lend.out() {
+            (self.over, self.over_dock, self.hold) = (None, false, Hold::None);
+            self.tip.close();
+            self.fan.close();
+        }
+        self.show_windows();
+        self.dirty_all();
+    }
+    /// The glass as it is when nothing is enlarged, for the gallery.
+    fn resting(&self) -> Option<lend::Rest> {
+        // Nobody can begin at a dock that is just coming or going.
+        if !self.dock_on() || self.full() || !self.up[1] || self.slide[1].active() || self.dock_show.x < 0.95 {
+            return None;
+        }
+        let (a, s) = (self.dock.area, self.screen.s);
+        let r = self.stand().glass(&Lens { cells: vec![], from: -self.dock_len.to / 2.0, to: self.dock_len.to / 2.0 });
+        let px = |o: i32, v: f32| o + (v * s).round() as i32;
+        let g = RECT { left: px(a.left, r[0]).max(a.left), top: px(a.top, r[1]).max(a.top), right: px(a.left, r[0] + r[2]).min(a.right), bottom: px(a.top, r[1] + r[3]).min(a.bottom) };
+        Some(lend::Rest { glass: g, round: (self.round() * s).round() as u32, edge: self.cfg.edge, light: self.dock.light.to > 0.5, hwnd: self.dock.hwnd.0 as isize })
+    }
+    /// Corners of the dock's glass.
+    fn round(&self) -> f32 {
+        if self.cfg.full { 0.0 } else { (self.size * 0.24 + dock::PAD).max(20.0) }
     }
 
     /// The strip of the dock beside it, below all windows and just above the desktop.
@@ -3317,6 +3367,11 @@ impl App {
             }
             WM_DISPLAYCHANGE | WM_DPICHANGED => {}
             _ if m == config::changed_message() => self.reload()?,
+            _ if m == lend::message() => {
+                if self.lend.tell(w.0, l.0) {
+                    self.lent();
+                }
+            }
             _ if m == shell_message() => {
                 self.badges.flash(l.0);
                 self.mark();
@@ -3607,6 +3662,9 @@ impl App {
                 taskbar::keep_hidden();
             }
             self.check_fullscreen();
+            if self.lend.check() {
+                self.lent();
+            }
             self.game = self.d.bright.is_some_and(|v| v < shade::LOW) && shade::game();
             self.keep_shown();
             self.note_large();
@@ -3892,6 +3950,9 @@ impl App {
         moving[1] |= go(&mut self.dock_len, 300.0, 27.0, 0.05);
         moving[1] |= go(&mut self.dock_mid, k, damp - 1.0, 0.05);
         moving[1] |= go(&mut self.dock_show, 210.0, 21.0, 0.002);
+        // Quickly out of the way, and back once the glass has become small again.
+        let (k, damp) = if self.lend.away.to > 0.0 { (520.0, 46.0) } else { (150.0, 25.0) };
+        moving[1] |= go(&mut self.lend.away, k, damp, 0.004);
         moving[1] |= go(&mut self.dock.light, 120.0, 22.0, 0.004);
         self.started.retain(|_, t| (now - *t).as_secs_f32() < 9.0);
         for c in &mut self.cells {
@@ -3963,6 +4024,7 @@ impl App {
             draw.push(0);
         }
         self.place_inputs();
+        lend::rests(self.resting());
         if moving[1] || self.dock.dirty {
             self.note_icons();
         }
@@ -4068,7 +4130,7 @@ impl App {
                 Some(all) => (-st.mid, if self.inside() && self.cfg.bar { self.bar_x.x } else { all } - st.mid),
                 None => (l.from, l.to),
             };
-            put(self.dock_in, self.dock.area, st.rect(from, to, 0.0, far));
+            put(self.dock_in, self.dock.area, if self.lend.out() { [0.0; 4] } else { st.rect(from, to, 0.0, far) });
         }
     }
 
@@ -4161,15 +4223,18 @@ impl App {
                 // One as long as the edge slides in instead of growing.
                 let v = if self.cfg.full { self.slid_in(self.dock_show.x) } else { draw::View::around(k, from) };
                 let k = v.k;
-                let round = if self.cfg.full { 0.0 } else { 1.0 };
-                let shape = Shape { rect: [v.x + r[0] * k, v.y + r[1] * k, r[2] * k, r[3] * k], r: round * (self.size * 0.24 + dock::PAD).max(20.0) * k, attached: false, alpha: self.dock_show.x, tint: 0.0 };
+                let shape = Shape { rect: [v.x + r[0] * k, v.y + r[1] * k, r[2] * k, r[3] * k], r: self.round() * k, attached: false, alpha: self.dock_show.x, tint: 0.0 };
+                // The gallery draws the glass just now.
+                let shape = if self.lend.bare { Shape { rect: [-900.0, -900.0, 2.0, 2.0], ..shape } } else { shape };
+                let gone = self.lend.away.x.clamp(0.0, 1.0);
+                let v = draw::View::around(1.0 - 0.1 * gone, (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0)).within(v);
                 let drag = match self.hold {
                     Hold::Cell { i, moved: true, .. } => Some((i, self.pointer)),
                     _ => None,
                 };
                 self.dock.frame(shape, glass, sync, |ink, light| {
                     ink.view(v);
-                    dock::draw(&self.dock, ink, &dock::Scene { cells: &self.cells, lens: &lens, stand, icons: &self.icons, drag }, light);
+                    dock::draw(&self.dock, ink, &dock::Scene { cells: &self.cells, lens: &lens, stand, icons: &self.icons, drag, alpha: 1.0 - gone }, light);
                 })
             }
             2 => self.tip.draw(&self.d, glass, sync),

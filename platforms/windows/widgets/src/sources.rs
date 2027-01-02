@@ -1,6 +1,6 @@
 //! What widgets show, gathered from Windows and the network. Each source rests completely while no
 //! widget in sight uses it. A widget never asks for anything itself; it only reads the result.
-use crate::{devices, events, forecast, ics::DAY, links, names, places, reminders, screen, system, weather};
+use crate::{apps, devices, events, forecast, ics::DAY, links, live, media, names, places, reminders, screen, system, weather};
 use serde_json::{json, Map, Value};
 use std::{
     collections::{BTreeSet, VecDeque},
@@ -125,6 +125,12 @@ pub struct Sources {
     disks: Option<Worker>,
     devices: Option<Worker>,
     screen: Option<Worker>,
+    unread: Option<Worker>,
+    call: Option<Worker>,
+    steam: Option<Worker>,
+    riot: Option<Worker>,
+    media: Option<Sender<media::Cmd>>,
+    song: media::Slot,
     pub list: Vec<String>,
     system: bool,
     history: History,
@@ -262,7 +268,7 @@ impl Sources {
     /// `msg` is posted to `hwnd` when something is new, `msg + 1` after a look at the load.
     pub fn new(hwnd: HWND, msg: u32) -> Sources {
         system::PACE.store(PACE, Ordering::Relaxed);
-        Sources { hwnd, msg, shared: Default::default(), sky: None, days: None, disks: None, devices: None, screen: None, list: vec![], system: false, history: Default::default(), first: first_day(), read: (0, Value::Null) }
+        Sources { hwnd, msg, shared: Default::default(), sky: None, days: None, disks: None, devices: None, screen: None, unread: None, call: None, steam: None, riot: None, media: None, song: Default::default(), list: vec![], system: false, history: Default::default(), first: first_day(), read: (0, Value::Null) }
     }
     pub fn setup(&mut self, sk: bool, place: Option<(f64, f64)>) {
         if self.shared.sk.swap(sk, Ordering::Relaxed) != sk {
@@ -313,6 +319,27 @@ impl Sources {
             };
             self.devices.get_or_insert_with(make).set(on("devices"));
         }
+        // Discord's own number is among the unread ones.
+        let (talk, unread) = (on("discord"), on("unread") || on("discord"));
+        if unread || self.unread.is_some() {
+            self.unread.get_or_insert_with(|| Worker::new(h, m, live::unread())).set(unread);
+        }
+        if talk || self.call.is_some() {
+            let w = self.call.get_or_insert_with(|| Worker::new(h, m, live::call(h)));
+            if w.on && !talk {
+                live::tell(h, 5);
+            }
+            w.set(talk);
+        }
+        if on("steam") || self.steam.is_some() {
+            self.steam.get_or_insert_with(|| Worker::new(h, m, live::steam())).set(on("steam"));
+        }
+        if on("valorant") || self.riot.is_some() {
+            self.riot.get_or_insert_with(|| Worker::new(h, m, live::riot())).set(on("valorant"));
+        }
+        if on("music") && self.media.is_none() {
+            self.media = Some(media::start(h, m, self.song.clone()));
+        }
         if screen {
             screen::begin();
         }
@@ -329,7 +356,16 @@ impl Sources {
     }
     /// Windows was asleep, or the clock was set: everything may be out of date.
     pub fn again(&self) {
-        [&self.sky, &self.days, &self.disks].into_iter().flatten().for_each(|w| w.again());
+        [&self.sky, &self.days, &self.disks, &self.riot].into_iter().flatten().for_each(|w| w.again());
+    }
+    /// A song runs, so what is shown changes every second.
+    pub fn plays(&self) -> bool {
+        self.song.lock().unwrap().as_ref().is_some_and(|m| m.playing)
+    }
+    pub fn music(&self, c: media::Cmd) {
+        if let Some(tx) = &self.media {
+            let _ = tx.send(c);
+        }
     }
     /// Windows does not tell where we are.
     pub fn lost(&self) -> bool {
@@ -422,6 +458,21 @@ impl Sources {
                     let d = screen::DAY.lock().unwrap().clone().unwrap_or_default();
                     let there = crate::paint::PICTURES.lock().unwrap().iter().map(|p| p.0.clone()).collect::<Vec<_>>();
                     d.read(links::minutes(&local()).div_euclid(DAY), |k| if there.iter().any(|t| t == k) { k.into() } else { String::new() })
+                }
+                "unread" => apps::unread(live::UNREAD.lock().unwrap().as_deref(), |k| live::there(format!("unread:{k}")), sk),
+                "discord" => apps::discord(live::SAID.lock().unwrap().as_ref(), live::UNREAD.lock().unwrap().as_deref(), utc(), live::face, sk),
+                "music" => live::song(&self.song, sk),
+                "steam" => match live::STEAM.lock().unwrap().as_ref() {
+                    Some((games, running)) => apps::steam(games.as_deref(), *running, live::cover, sk),
+                    None => json!({}),
+                },
+                "valorant" => {
+                    let r = live::RIOT.lock().unwrap();
+                    let words = |a: &str, b: &str, tone: &str| json!({"text": if sk { a } else { b }, "tone": tone, "list": []});
+                    let mut v = r.0.as_ref().and_then(|b| apps::status(b, sk)).unwrap_or_else(|| if r.1 { words("Stav neznámy", "Status unknown", "secondary") } else { words("Zisťujem stav…", "Looking up the status…", "secondary") });
+                    v["installed"] = live::installed().into();
+                    v["today"] = screen::DAY.lock().unwrap().as_ref().map_or(Value::Null, |d| d.of(links::minutes(&local()).div_euclid(DAY), screen::VALORANT).into());
+                    v
                 }
                 "reminders" => reminders::read(&self.list, sk),
                 _ => continue,

@@ -417,7 +417,7 @@ fn ours(visible: bool) -> Vec<HWND> {
     list
 }
 fn mine(class: &str) -> bool {
-    ["UltraIsland", "UltraBar", "UltraAppMenu", "UltraSearch", "UltraSwitch", "UltraTrash", "UltraDrop"].iter().any(|c| class.starts_with(c))
+    ["UltraIsland", "UltraBar", "UltraAppMenu", "UltraSearch", "UltraSwitch", "UltraTrash", "UltraDrop", "UltraWidgetPanel"].iter().any(|c| class.starts_with(c))
 }
 
 struct Eye {

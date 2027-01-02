@@ -11,7 +11,9 @@ use std::f32::consts::TAU;
 pub enum Op {
     Text { s: String, r: [f32; 4], size: f32, weight: i32, align: i32, tone: Tone },
     Icon { name: String, at: (f32, f32), size: f32, tone: Tone, full: bool },
-    Picture { key: String, r: [f32; 4] },
+    Picture { key: String, r: [f32; 4], round: f32, cover: bool },
+    /// Can be pressed; `glow` is how much it shows that, in percent.
+    Press { act: String, r: [f32; 4], round: f32, glow: u8 },
     /// Upper left corner and height.
     Digits { s: String, at: (f32, f32), h: f32, tone: Tone },
     /// The right part of the widget from here on, as a panel of its own.
@@ -120,6 +122,9 @@ impl Out<'_> {
         if let Some(f) = &n.fill {
             self.ops.push(Op::Fill { r, round: n.round.min(r[2] / 2.0).min(r[3] / 2.0), tone: color(f, s) });
         }
+        if let Some(p) = &n.press {
+            self.ops.push(Op::Press { act: p.fill(s), r, round: n.round.min(r[2] / 2.0).min(r[3] / 2.0), glow: 0 });
+        }
         let r = [r[0] + n.pad[1], r[1] + n.pad[0], r[2] - 2.0 * n.pad[1], r[3] - 2.0 * n.pad[0]];
         match &n.kind {
             Kind::Group { axis, kids, gap, each, side } => {
@@ -149,7 +154,10 @@ impl Out<'_> {
                 let at = (put(r[0], r[2], *size, align) + size / 2.0, put(r[1], r[3], *size, valign) + size / 2.0);
                 self.ops.push(Op::Icon { name: name.fill(s), at, size: *size, tone: color(c, s), full: *full });
             }
-            Kind::Picture { key, size } => self.ops.push(Op::Picture { key: key.fill(s), r: [put(r[0], r[2], *size, align), put(r[1], r[3], *size, valign), *size, *size] }),
+            Kind::Picture { key, size, cover } => {
+                let r = if *cover { r } else { [put(r[0], r[2], *size, align), put(r[1], r[3], *size, valign), *size, *size] };
+                self.ops.push(Op::Picture { key: key.fill(s), r, round: n.round, cover: *cover })
+            }
             Kind::Digits { text, color: c } => {
                 let t = text.fill(s);
                 let wide = crate::digits::width(&t).max(1.0);
@@ -403,6 +411,12 @@ pub mod tests {
         assert_eq!(rects(&o), [("2", [18.0, 0.0, 50.0, 18.0]), ("3", [68.0, 0.0, 50.0, 18.0])].map(|(s, r)| (s, [r[0], 18.0 + (100.0 - r[3]) / 2.0, r[2], r[3]])));
         let o = ops(r#"{"column":[{"text":"one two three four five six","size":10,"lines":2}]}"#);
         assert_eq!(rects(&o).iter().map(|r| r.0).collect::<Vec<_>>(), ["one two three four", "five six"]);
+    }
+    #[test]
+    fn what_can_be_pressed() {
+        let o = ops(r#"{"row":[{"text":"a","press":"steam.play:{item.t}","round":9,"grow":1}],"each":"weather.hours","take":2}"#);
+        let p: Vec<_> = o.iter().filter_map(|o| if let Op::Press { act, r, .. } = o { Some((act.as_str(), r[0])) } else { None }).collect();
+        assert_eq!(p, [("steam.play:1", 18.0), ("steam.play:2", 68.0)]);
     }
     #[test]
     fn shapes() {

@@ -66,7 +66,7 @@ pub enum State {
     Error,
 }
 impl State {
-    fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             State::Off => "off",
             State::NoApp => "noapp",

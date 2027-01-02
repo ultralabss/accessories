@@ -15,6 +15,7 @@ mod web;
 mod files;
 mod fullscreen;
 mod gfx;
+mod guests;
 mod headset;
 mod media;
 mod news;
@@ -38,6 +39,7 @@ use media::Cmd;
 use shelf::Shelf;
 use slide::{Act, Slide, Way};
 use sound::Sound;
+use serde_json::json;
 use std::{
     cell::RefCell,
     collections::VecDeque,
@@ -129,7 +131,7 @@ extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                 unsafe { PostQuitMessage(0) };
                 return LRESULT(0);
             }
-            _ if m == taskbar_created() || m == reopen() || m == connect() || m == focus() || m == leave() || m == config::changed_message() => push(Event::Island(m, w, l)),
+            _ if m == taskbar_created() || m == reopen() || m == connect() || m == focus() || m == guests::message() || m == leave() || m == config::changed_message() => push(Event::Island(m, w, l)),
             _ => {}
         }
     }
@@ -381,6 +383,7 @@ struct App {
     /// Alt was up since the island has opened.
     alt: bool,
     discord: discord::Control,
+    guests: guests::Guests,
     /// The channel of the call and since when.
     call: Option<(String, Instant)>,
     /// The song whose words were looked for, and the line that is sung.
@@ -522,6 +525,7 @@ impl App {
             zones: Spring::at(0.0),
             alt: false,
             discord,
+            guests: Default::default(),
             call: None,
             asked: Default::default(),
             line: None,
@@ -1012,8 +1016,65 @@ config::set("style", if glass { "glass" } else { "solid" });
             self.call = None;
         }
         self.time_call(now);
+        self.tell_guests(state);
         self.load_faces();
         self.retarget();
+    }
+    /// Our widgets show the same.
+    fn tell_guests(&self, state: discord::State) {
+        if !self.guests.any() {
+            return;
+        }
+        let state = if self.cfg.call { state.name() } else { "off" };
+        let call = self.d.call.as_ref().filter(|c| c.known);
+        let faces = call.map_or(vec![], |c| c.people.iter().map(|p| (p.id.clone(), p.avatar.clone())).collect());
+        let since = self.call.as_ref().and_then(|c| std::time::SystemTime::now().checked_sub(c.1.elapsed())).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+        let call = call.map(|c| {
+            let people: Vec<_> = c.people.iter().map(|p| json!({"id": p.id, "avatar": p.avatar, "name": p.name, "me": p.me, "speaks": p.speaks, "mute": p.mute, "deaf": p.deaf})).collect();
+            json!({"name": c.name, "since": since, "mute": c.mute, "deaf": c.deaf, "people": people})
+        });
+        self.guests.news(json!({"state": state, "call": call}), faces);
+    }
+    /// From the island and from a widget.
+    fn act_call(&mut self, a: Action) {
+        let Some(c) = &mut self.d.call else { return };
+        self.dirty = true;
+        // Discord confirms it a moment later.
+        self.discord.send(match a {
+            Action::CallMute if c.deaf => {
+                // As in Discord itself: speaking again means hearing again.
+                (c.deaf, c.mute) = (false, false);
+                self.discord.send(discord::Cmd::Deaf(false));
+                discord::Cmd::Mute(false)
+            }
+            Action::CallMute => {
+                c.mute = !c.mute;
+                discord::Cmd::Mute(c.mute)
+            }
+            Action::CallDeaf => {
+                c.deaf = !c.deaf;
+                discord::Cmd::Deaf(c.deaf)
+            }
+            _ => discord::Cmd::Leave,
+        });
+    }
+    fn guest(&mut self, what: usize, from: isize) {
+        if !guests::ours(from) {
+            return;
+        }
+        let known = self.d.call.as_ref().is_some_and(|c| c.known);
+        match what {
+            0 => {
+                self.guests.add(from);
+                self.tell_guests(discord::now().0);
+            }
+            1 if known => self.act_call(Action::CallMute),
+            2 if known => self.act_call(Action::CallDeaf),
+            3 if known => self.act_call(Action::CallLeave),
+            4 if self.cfg.call => self.discord.send(discord::Cmd::Connect),
+            5 => self.guests.drop(from),
+            _ => {}
+        }
     }
     fn time_call(&mut self, now: Instant) {
         if let (Some(c), Some((_, since))) = (&mut self.d.call, &self.call) {
@@ -1498,28 +1559,7 @@ config::set("style", if glass { "glass" } else { "solid" });
             }
             Action::File(_) | Action::AllFiles => return,
             Action::Mute => return privacy::toggle_mute(),
-            Action::CallMute | Action::CallDeaf | Action::CallLeave => {
-                let Some(c) = &mut self.d.call else { return };
-                self.dirty = true;
-                // Discord confirms it a moment later.
-                return self.discord.send(match a {
-                    Action::CallMute if c.deaf => {
-                        // As in Discord itself: speaking again means hearing again.
-                        (c.deaf, c.mute) = (false, false);
-                        self.discord.send(discord::Cmd::Deaf(false));
-                        discord::Cmd::Mute(false)
-                    }
-                    Action::CallMute => {
-                        c.mute = !c.mute;
-                        discord::Cmd::Mute(c.mute)
-                    }
-                    Action::CallDeaf => {
-                        c.deaf = !c.deaf;
-                        discord::Cmd::Deaf(c.deaf)
-                    }
-                    _ => discord::Cmd::Leave,
-                });
-            }
+            Action::CallMute | Action::CallDeaf | Action::CallLeave => return self.act_call(a),
             Action::CallSetup => {
                 if self.d.call.as_ref().is_some_and(|c| c.ask) {
                     return self.discord.send(discord::Cmd::Connect);
@@ -1936,6 +1976,7 @@ config::set("style", if glass { "glass" } else { "solid" });
                 self.set_leave((w.0 > 0 && (1..=3).contains(&l.0)).then_some((end, l.0 as u8, from)));
             }
             _ if m == connect() => self.discord.send(if w.0 == 2 { discord::Cmd::Forget } else { discord::Cmd::Connect }),
+            _ if m == guests::message() => self.guest(w.0, l.0),
             _ if m == focus() => self.take_focus(true),
             _ if m == reopen() => {
                 self.d.offer = w.0.min(999);

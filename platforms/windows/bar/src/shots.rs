@@ -371,7 +371,7 @@ pub fn run(dir: &str) -> Result<()> {
             let shape = Shape { rect: stand.glass(&lens), r: if full { 0.0 } else { (size * 0.24 + PAD).max(20.0) }, attached: false, alpha: 1.0, tint: 0.0 };
             s.frame(shape, g, true, |i, li| {
                 i.view(View::NONE);
-                crate::dock::draw(&s, i, &Scene { cells: &cells, lens: &lens, stand, icons: &icons, drag: None }, li)
+                crate::dock::draw(&s, i, &Scene { cells: &cells, lens: &lens, stand, icons: &icons, drag: None, alpha: 1.0 }, li)
             })?;
             d.put(&s)?;
 

@@ -1,0 +1,310 @@
+{
+ "format": 1,
+ "id": "unread",
+ "name": {
+  "en": "Unread messages",
+  "sk": "Neprečítané správy"
+ },
+ "note": {
+  "en": "Which apps have something new, a click opens them",
+  "sk": "Ktoré appky majú niečo nové, kliknutím ich otvoríš"
+ },
+ "icon": "inbox",
+ "sizes": {
+  "small": {
+   "column": [
+    {
+     "row": [
+      {
+       "icon": "inbox",
+       "size": 15.5,
+       "color": "#ff8a80"
+      },
+      {
+       "text": {
+        "en": "Unread",
+        "sk": "Neprečítané"
+       },
+       "size": 13,
+       "weight": 700,
+       "color": "#ff8a80",
+       "grow": 1
+      }
+     ],
+     "gap": 6,
+     "height": 22
+    },
+    {
+     "text": "{unread.total|or:0}",
+     "size": 42,
+     "weight": 300,
+     "height": 50,
+     "when": "unread.some"
+    },
+    {
+     "text": {
+      "en": "{unread.note|or:Looking…}",
+      "sk": "{unread.note|or:Zisťujem…}"
+     },
+     "size": 12.5,
+     "weight": 500,
+     "color": "secondary",
+     "lines": 4,
+     "when": "unread.some|not"
+    },
+    {
+     "space": true
+    },
+    {
+     "row": [
+      {
+       "stack": [
+        {
+         "picture": "{item.icon}",
+         "size": 28,
+         "width": 28,
+         "height": 28
+        }
+       ],
+       "press": "unread.open:{item.key}",
+       "round": 7,
+       "width": 28,
+       "height": 28
+      }
+     ],
+     "each": "unread.list",
+     "take": 3,
+     "gap": 12,
+     "height": 28,
+     "when": "unread.some"
+    }
+   ]
+  },
+  "medium": {
+   "row": [
+    {
+     "column": [
+      {
+       "icon": "inbox",
+       "size": 24,
+       "color": "#ff8a80"
+      },
+      {
+       "space": true
+      },
+      {
+       "text": "{unread.total|or:0}",
+       "size": 38,
+       "weight": 700,
+       "height": 42
+      },
+      {
+       "text": {
+        "en": "Unread",
+        "sk": "Neprečítané"
+       },
+       "size": 13,
+       "weight": 700,
+       "color": "#ff8a80"
+      }
+     ],
+     "width": 92
+    },
+    {
+     "fill": "shade-14",
+     "width": 1,
+     "space": true
+    },
+    {
+     "stack": [
+      {
+       "column": [
+        {
+         "row": [
+          {
+           "picture": "{item.icon}",
+           "size": 24,
+           "width": 24,
+           "height": 24
+          },
+          {
+           "text": "{item.name}",
+           "size": 13,
+           "weight": 500,
+           "grow": 1
+          },
+          {
+           "stack": [
+            {
+             "fill": "#e5493d",
+             "round": 9,
+             "space": true
+            },
+            {
+             "text": "{item.count}",
+             "size": 11,
+             "weight": 700,
+             "color": "#ffffff",
+             "align": "center"
+            }
+           ],
+           "width": 30,
+           "height": 18,
+           "when": "item.count"
+          },
+          {
+           "fill": "#e5493d",
+           "round": 4,
+           "width": 8,
+           "height": 8,
+           "space": true,
+           "when": "item.count|not"
+          }
+         ],
+         "gap": 10,
+         "height": 28,
+         "press": "unread.open:{item.key}",
+         "round": 7
+        }
+       ],
+       "each": "unread.list",
+       "take": 4,
+       "gap": 4
+      },
+      {
+       "text": {
+        "en": "{unread.note|or:Looking…}",
+        "sk": "{unread.note|or:Zisťujem…}"
+       },
+       "size": 12.5,
+       "weight": 500,
+       "color": "secondary",
+       "lines": 4,
+       "when": "unread.some|not"
+      }
+     ],
+     "grow": 1,
+     "valign": "center"
+    }
+   ],
+   "gap": 14
+  },
+  "large": {
+   "column": [
+    {
+     "row": [
+      {
+       "icon": "inbox",
+       "size": 19,
+       "color": "#ff8a80"
+      },
+      {
+       "text": {
+        "en": "Unread",
+        "sk": "Neprečítané"
+       },
+       "size": 16,
+       "weight": 700,
+       "color": "#ff8a80",
+       "grow": 1
+      },
+      {
+       "text": "{unread.total|or:0}",
+       "size": 24,
+       "weight": 700,
+       "align": "right",
+       "width": 60
+      }
+     ],
+     "gap": 8,
+     "height": 30
+    },
+    {
+     "space": true,
+     "height": 8
+    },
+    {
+     "fill": "shade-18",
+     "height": 1,
+     "space": true,
+     "edge": true
+    },
+    {
+     "space": true,
+     "height": 10
+    },
+    {
+     "stack": [
+      {
+       "column": [
+        {
+         "row": [
+          {
+           "picture": "{item.icon}",
+           "size": 28,
+           "width": 28,
+           "height": 28
+          },
+          {
+           "text": "{item.name}",
+           "size": 13.5,
+           "weight": 500,
+           "grow": 1
+          },
+          {
+           "stack": [
+            {
+             "fill": "#e5493d",
+             "round": 9,
+             "space": true
+            },
+            {
+             "text": "{item.count}",
+             "size": 11,
+             "weight": 700,
+             "color": "#ffffff",
+             "align": "center"
+            }
+           ],
+           "width": 30,
+           "height": 18,
+           "when": "item.count"
+          },
+          {
+           "fill": "#e5493d",
+           "round": 4,
+           "width": 8,
+           "height": 8,
+           "space": true,
+           "when": "item.count|not"
+          }
+         ],
+         "gap": 12,
+         "height": 34,
+         "press": "unread.open:{item.key}",
+         "round": 8
+        }
+       ],
+       "each": "unread.list",
+       "take": 6,
+       "gap": 5
+      },
+      {
+       "text": {
+        "en": "{unread.note|or:Looking…}",
+        "sk": "{unread.note|or:Zisťujem…}"
+       },
+       "size": 12.5,
+       "weight": 500,
+       "color": "secondary",
+       "lines": 3,
+       "when": "unread.some|not"
+      }
+     ],
+     "valign": "top",
+     "grow": 1
+    }
+   ]
+  }
+ }
+}
