@@ -19,6 +19,7 @@
 //! - `--shot`: takes a picture of the screen, `--shot --edit <path>` marks one up; ends with its windows
 //! - `--lock`: keeps chosen programs locked, and ends at once where none is; `--lock --ask …` asks one question
 //! - `--dictate`: typing by voice; ends at once where it is off,
+//! - `--saver [--now]`: words of the song that plays over the whole screen while nobody is here; ends at once where it is off
 //! - `--widgets [--gallery]`: widgets on the desktop, and the window where they are added; ends at once where
 //!   they are switched off
 //! - `--settings`: settings window
@@ -100,6 +101,8 @@ fn main() {
         #[cfg(windows)]
         Some("--lock") => std::process::exit(ultra_lock::main(&std::env::args().skip(2).collect::<Vec<_>>())),
         #[cfg(windows)]
+        Some("--saver") => ultra_saver::main(&std::env::args().skip(2).collect::<Vec<_>>()),
+        #[cfg(windows)]
         Some("--widgets") => ultra_widgets::main(&["--widgets"], &std::env::args().skip(2).collect::<Vec<_>>()),
         #[cfg(windows)]
         Some("--island") => island(),
@@ -137,6 +140,7 @@ fn main() {
             let _ = start("--drop --background");
             let _ = start("--widgets");
             let _ = start("--dictate");
+            let _ = start("--saver");
             // Files left open by the version before give way to this one.
             let older = std::thread::spawn(|| older::replace(|| drop(start("--files home"))));
             if settings::on("island") {

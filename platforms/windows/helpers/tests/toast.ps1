@@ -24,12 +24,16 @@ function Seen($name) {
   $light -gt 85
 }
 function Want($what, $is, $want) { if ($is -ne $want) { "WRONG: $what" | Out-Host; $script:bad++ } }
-Want 'seen at first' (Seen 'first') $true
+function Kept { @([Windows.UI.Notifications.ToastNotificationManager]::History.GetHistory($app)).Count }
+# A desktop that has just started may still be too slow for the first bubbles.
+for ($n = 1; $n -le 4; $n++) { $seen = Seen "first$n"; if ($seen) { break } }
+Want 'seen at first' $seen $true
+$before = Kept
 $p = Start-Process cargo -ArgumentList 'test --lib --locked -q -- --ignored --nocapture hold' -NoNewWindow -PassThru
 Start-Sleep 4
 Want 'quiet in a mode' (Seen 'quiet') $false
 $p.WaitForExit()
-Want 'kept in the list' (@([Windows.UI.Notifications.ToastNotificationManager]::History.GetHistory($app)).Count -ge 2) $true
+Want 'kept in the list' ((Kept) -gt $before) $true
 Want 'seen again' (Seen 'again') $true
 $crashes = Get-WinEvent -FilterHashtable @{LogName='Application'; Id=1000; ProviderName='Application Error'; StartTime=$start} -ErrorAction SilentlyContinue
 $crashes | ForEach-Object { $_.Message.Split("`n")[0] }

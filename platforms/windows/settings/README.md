@@ -19,6 +19,7 @@ libraries from the neighbouring folders. Each part runs as its own process of th
 | `--archive` | opens or makes one archive for the file manager or the helpers; the job comes on its input, see `../archive` |
 | `--shot [area, window, screen or text]` | takes a picture of the screen; `--shot --edit <path>` marks one up, `--pin <path>` keeps it over other windows, see `../shots` |
 | `--empty-bin` | asks, then empties the Recycle Bin of the user and shows the progress, see `../trash` |
+| `--saver` | words of the song over the whole screen; ends where it is off, `--saver --now` shows it at once, see `../saver` |
 | `--dictate` | typing by voice; ends where it is off, see `../dictate` |
 | `--drop [files]` | sends files to devices nearby; `--drop --background` waits hidden for others and ends where it is off, see `../drop` |
 | `--lock` | keeps chosen programs locked, ends at once where none is; `--lock --ask confirm`, `pin` or `hello` asks one question for the settings, see `../lock` |
@@ -177,6 +178,9 @@ message `UltraAccessories.SettingsChanged`; the others then reread the file.
 | `keys_clean` | `0`, `1`: layouts missing in Windows' list are removed |
 | `mode_hotkey` | empty (none) or a shortcut as in `shelf_hotkey`: turns the last mode on or the present one off. The modes are in `modes.json`, see `../helpers` |
 | `corner_tl`, `corner_tr`, `corner_bl`, `corner_br` | `none`, `desktop`, `windows`, `search`, `lock`, `off` (the screen) |
+| `saver` | `0`, `1`: words of the song over the whole screen while nobody is here. After setting `1` start `--saver`; `0` ends it |
+| `saver_after` | `3`, minutes without the user, 1 to 60 |
+| `saver_awake` | `0`, `1`: while it is shown and the computer is plugged in, Windows leaves the screen on |
 | `dictate` | `0`, `1`: typing by voice. After setting `1` start `--dictate`, which downloads the model; `0` ends it |
 | `dictate_key` | `Win+Shift+D`, empty (none) or a shortcut as in `shelf_hotkey` |
 | `widgets` | `1`, `0`: widgets on the desktop. After setting `1` start `--widgets`; `0` ends it. Which there are is in `widgets.json` |

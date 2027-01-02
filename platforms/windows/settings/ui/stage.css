@@ -219,4 +219,7 @@
 .pick em { position: absolute; right: 0; bottom: -26px; padding: 2px 8px; border-radius: 8px; background: rgba(0,0,0,.6); font: 560 11px Inter; }
 .toolbar2 { left: 50%; bottom: 12px; translate: -50% 0; display: flex; gap: 14px; padding: 9px 16px; border-radius: 18px; } .toolbar2.gone { transform: translateY(60px); }
 .say2 { left: 50%; top: 50%; translate: -50% -50%; min-width: 300px; display: flex; align-items: center; gap: 13px; padding: 13px 20px 13px 15px; border-radius: 26px; font-size: 15px; white-space: nowrap; } .say2 .bars u { background: #64d2ff; }
+.verse { inset: 0; background: radial-gradient(70% 90% at 55% 35%, #4a3a80 0, transparent 70%), linear-gradient(#1d1c25, #08080f); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; line-height: .78; }
+.verse b { font-weight: 640; background: linear-gradient(100deg, #b9a8e6, #f4f0ff 55%, #9c8bd0); background-clip: text; color: transparent; padding-top: .06em; } .verse b:nth-child(1) { font-size: 20px; } .verse b:nth-child(2) { font-size: 88px; letter-spacing: -.01em; } .verse b:nth-child(3) { font-size: 34px; }
+.verse .v-bar { display: flex; align-items: center; gap: 9px; margin-top: 12px; } .verse .v-bar i { width: 20px; height: 20px; border-radius: 6px; background: linear-gradient(#6a55d6, #b76fd0); } .verse .bars { margin: 0; } .verse .bars u { background: #d8ccff; }
 }
