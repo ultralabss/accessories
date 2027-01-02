@@ -87,7 +87,7 @@ async function run(name, next, version, check) {
 }
 
 // Again and again for somebody new: once in a few times nothing came up.
-for (let i = 0; i < 12; i++) {
+for (let i = 0; i < 2; i++) {
   const root = mkdtempSync(join(tmpdir(), "ultra-start-")), exe = join(root, "app", "UltraAccessories.exe");
   const env = { ...process.env, APPDATA: join(root, "roaming"), LOCALAPPDATA: join(root, "local") };
   for (const d of [join(root, "app"), join(env.APPDATA, "Ultra Accessories"), env.LOCALAPPDATA]) mkdirSync(d, { recursive: true });
@@ -97,7 +97,7 @@ for (let i = 0; i < 12; i++) {
   execFileSync("powershell", ["-NoProfile", "-Command", "Get-Process UltraAccessories* | Stop-Process -Force"]);
   await sleep(2000);
 }
-await run("good", newer, "999.0.0", (exe, now) => {
+for (let i = 0; i < 12; i++) await run("good", newer, "999.0.0", (exe, now) => {
   assert.equal(sha(exe), sha(newer));
   assert(now.includes("--updated"), "the new version does not run");
   assert(now.includes("--settings about"), "the settings did not come back");

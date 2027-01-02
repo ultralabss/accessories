@@ -123,9 +123,13 @@ fn main() {
                 return first();
             }
             // A settings window left open by an older version would come up instead of the new one.
+            step("close_settings");
             os::close_settings();
+            step("autostart");
             os::refresh_autostart();
+            step("enter");
             uninstall::enter();
+            step("device");
             // This computer gets its name and key for others once; a new user's setup has done it already.
             if ultra_drop::device::look().id.is_empty() {
                 std::thread::spawn(|| {
@@ -139,8 +143,10 @@ fn main() {
                 os::viewer(ultra_viewer::on());
                 os::text(ultra_text::on());
             });
+            step("remember");
             // Before the bar takes its strip and Windows moves icons out of it.
             ultra_desktop::remember();
+            step("parts");
             // First, so that locked programs that start with Windows are not open for long.
             let _ = start("--lock");
             let _ = start("--desktop");
@@ -158,6 +164,7 @@ fn main() {
             if matches!(how, Some("--updated" | "--resume")) {
                 let _ = start("--settings about");
             }
+            step("older");
             // Files left open by the version before give way to this one.
             let older = std::thread::spawn(|| older::replace(|| drop(start("--files home"))));
             if settings::on("island") {
@@ -171,6 +178,13 @@ fn main() {
         }
         #[cfg(not(windows))]
         _ => {}
+    }
+}
+
+/// TRACE
+fn step(s: &str) {
+    if cfg!(debug_assertions) {
+        eprintln!("{} {s}", std::process::id());
     }
 }
 
