@@ -28,7 +28,7 @@ From Linux: install `gcc-mingw-w64-x86-64`, then
 - Reopening work after a restart: the helpers post the registered message `UltraAccessories.Reopen` to `UltraIslandInput` with the number of things in WPARAM; the island offers it for 20 s (longer while the pointer is on it) and posts the same message with WPARAM 1 to the window class `UltraHelpers` when it is accepted. Dismissing sends nothing
 - Planned restart: the search keeps the time and restarts, the island counts down. Registered message `UltraAccessories.Leave`: to `UltraIslandInput` with the seconds left in WPARAM (0: nothing planned) and 1 restart, 2 shut down, 3 sleep in LPARAM; back to `UltraSearch` 0 to ask, 1 to cancel, 2 for 5 minutes more. Amber glass, purple when the screen is shared as well. The buttons come out on a click and for the last minute; without the window of the search the countdown goes away
 - `under.rs` whether a framed window lies under the island or its bubbles (asked every 300 ms; it has to stay there for 600 ms, and not while the `UltraBarStill` of the dock covers windows that come back from the desktop), and the call from the edge: the pointer has to stay at the very top for half a second without a click. While the island is tucked away its input window is hidden, so every click goes to the program. News such as charging or a timer still slides out for a few seconds
-- `vpn.rs` connected VPNs, from the network adapters that are up. Ours counts once `HKCU\Software\Ultra Accessories\VPN` holds its name in `Connected`; one of the WireGuard program counts when it is switched on. The time is the age of the adapter's address (within 2 s of the tunnel's start on a real PC); if the address is set anew, it starts again
+- `vpn.rs` connected VPNs, used by the bar only since the island no longer shows them, from the network adapters that are up. Ours counts once `HKCU\Software\Ultra Accessories\VPN` holds its name in `Connected`; one of the WireGuard program counts when it is switched on. The time is the age of the adapter's address (within 2 s of the tunnel's start on a real PC); if the address is set anew, it starts again
 - `discord.rs` the call in Discord over its local RPC (named pipe `discord-ipc-N`, only if `Discord.exe` or its PTB or Canary build serves it): people, who speaks, mute, deafen, leave. See "Call in Discord"
 - `lyrics.rs` words with times from lrclib.net. It is asked with title, artist and length, once per song and only when the page of the music is opened; `lyrics=0` turns it off. Nothing is stored on the disk
 - `notify.rs` new notifications of Windows (`UserNotificationListener`, which works without a package; asked once a second, as the event is refused to such programs). Nothing during full screen, Do Not Disturb or a mode of silence, nor afterwards about what came meanwhile. While the screen is shared only the name of the program is shown. A click opens the program and takes the notification away from Windows, the pointer over it shows the whole text. `island.log` has `notifications: read`, or why not
@@ -53,7 +53,6 @@ After a change, broadcast the registered window message `UltraAccessories.Settin
 | `headset` | `1`, `0` (battery of wireless headphones, in a small island beside the main one) |
 | `mic` | `1`, `0` (microphone in the small island while a program uses it) |
 | `sharing` | `1`, `0` (purple glass and a note while the screen is shared) |
-| `vpn` | `1`, `0` (small island on the left while a VPN is connected) |
 | `opens` | `active` (during a call the part of the island that is pointed at: the phone or the music; otherwise a call, then playing music, then the overview), `overview` |
 | `steps` | `icons` (of all pages, above the open one), `bubbles` (the other pages float beside it) |
 | `lyrics` | `1`, `0` |
@@ -73,7 +72,7 @@ The crate is a library (`ultra_island::main()` returns true when the user quit i
 
 ## Pages
 
-1. Overview: a clock with hands, the date on its left, music in one line, and a small line for everything else that goes on (call, timer, shared screen, microphone, VPNs, mode of silence, batteries). The clock button opens timer, stopwatch and alarms.
+1. Overview: a clock with hands, the date on its left, music in one line, and a small line for everything else that goes on (call, timer, shared screen, microphone, mode of silence, batteries). The clock button opens timer, stopwatch and alarms.
 2. Call, while there is one.
 3. Music, while something plays or is paused: the player and two lines of the words.
 4. Load and temperatures.
