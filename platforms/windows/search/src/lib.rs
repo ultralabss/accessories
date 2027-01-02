@@ -946,9 +946,15 @@ impl App {
             Do::File(p) if side => run_shell("open", "explorer.exe".into(), Some(format!("/select,\"{}\"", p.display()))),
             Do::File(p) if self.cfg.own_files => open_here(p),
             Do::File(p) => open_file(p),
-            Do::Page(p) => run_shell("open", p, None),
             Do::Web(q) => run_shell("open", format!("https://www.google.com/search?q={}", encode(&q)), None),
-            Do::Link(a) => run_shell("open", a, None),
+            Do::Link(a) | Do::Page(a) if self.cfg.own_files && !side && a == "shell:RecycleBinFolder" => {
+                std::thread::spawn(move || {
+                    if !own_files(&["bin"]) {
+                        run_shell("open", a, None);
+                    }
+                });
+            }
+            Do::Link(a) | Do::Page(a) => run_shell("open", a, None),
             Do::Copy(s) => {
                 clips::copy(self.hwnd, &s);
                 return self.close(true);

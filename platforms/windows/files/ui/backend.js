@@ -71,7 +71,13 @@ const backend = (() => {
   let clip = [[], false], back = [], held = false;
   const touch = d => setTimeout(() => say("touched", d), 30);
   const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const BIN = d => d + "$Recycle.Bin\\S-1-5-21-1001";
+  let bin = q.get("bin") === "0" ? [] : [["7.Days.to.Die.v1.1.torrent", "Downloads", 149e3, .2], ["13. maturitná téma.docx", "Downloads", 21e3, .5], ["500hunters.zip", "Downloads", 1.9e9, .6], ["ACLib", "Downloads", 13e3, .6, 1], ["AdvancedSeasons-1.9.9.jar", "Downloads", 1.66e6, .7], ["Výlet Tatry.mp4", "Videos", 3.4e9, 1.4], ["IMG_2045.jpg", "Pictures", 4.1e6, 1.5], ["IMG_2046.jpg", "Pictures", 4.3e6, 1.5], ["starý projekt", "Documents", 2.2e9, 3.2, 1], ["node_modules", "Documents\\Projekty", 8.1e8, 5.1, 1], ["Audacity.lnk", "Desktop", 1e3, 6], ["faktúra 2025.pdf", "Documents", 2.4e5, 8.3], ["obsinstaller.exe", "Downloads", 1.4e8, 9.2], ["podcast 12.mp3", "Music", 6.1e7, 12.1], ["zaloha.7z", "Documents", 6.4e8, 41]].map(([n, f, s, ago, d], i) => ({ n, from: U + "\\" + f, p: BIN("C:\\") + "\\$R" + String(i).padStart(6, "A") + (/\.\w+$/.exec(n)?.[0] ?? ""), d: !!d, s, m: now - (ago + 30) * D, t: now - ago * D }));
+  const inBin = async (a, f) => { if (q.get("held") === "1" && holding.length && a.paths.some(p => bin.find(i => i.p === p)?.n.includes("Tatry"))) throw "held|$RAAAAA5.mp4: Proces nemá prístup k súboru."; await slowly(a.id); const l = bin.filter(i => a.paths.includes(i.p)); bin = bin.filter(i => !l.includes(i)); setTimeout(() => say("touched", BIN("C:\\")), 30); return f(l); };
   const calls = {
+    bin_list: () => ({ items: structuredClone(bin), drives: [{ path: "C:\\", dir: BIN("C:\\"), total: 999e9, free: 212e9 }, { path: "D:\\", dir: BIN("D:\\"), total: 2e12, free: 140e9 }] }),
+    bin_restore: a => inBin(a, l => { back.push(() => { bin.push(...l); }); return l.map(i => { put(i.from, i.n, i.d ? 0 : i.s, 0, i.d); const p = tree[i.from].at(-1).p; if (i.d) tree[p] = []; return p; }); }),
+    bin_delete: a => inBin(a, () => null), bin_empty: () => { bin = []; say("touched", BIN("C:\\")); },
     state: () => ({ values, prefs: structuredClone(prefs), glass: q.has("glass"), accent: "#0078d4", at: q.get("at") ?? "", home: U }),
     set_prefs: a => Object.assign(prefs, structuredClone(a.change)),
     places: a => structuredClone(put_[a.path.toLowerCase()] ?? {}), set_places: a => { put_[a.path.toLowerCase()] = structuredClone(a.places); },
