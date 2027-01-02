@@ -54,6 +54,13 @@ extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
         _ => unsafe { DefWindowProcW(h, m, w, l) },
     }
 }
+/// Where the button was pressed or let go. While the screen is being frozen or the computer is busy the message
+/// waits, and the pointer is already somewhere else.
+fn place(h: isize, l: LPARAM) -> At {
+    let mut p = POINT { x: l.0 as i16 as i32, y: (l.0 >> 16) as i16 as i32 };
+    let _ = unsafe { ClientToScreen(HWND(h as _), &mut p) };
+    (p.x, p.y)
+}
 fn class(h: HWND) -> String {
     let mut b = [0u16; 32];
     let n = unsafe { GetClassNameW(h, &mut b) }.max(0) as usize;
@@ -254,14 +261,14 @@ impl Overlay<'_> {
                 self.dirty = true;
             }
             WM_LBUTTONDOWN => {
-                self.pick.go(screen::pointer());
+                self.pick.go(place(h, l));
                 self.pick.down();
                 unsafe { SetCapture(HWND(h as _)) };
                 self.aim();
             }
             WM_LBUTTONUP => {
                 let _ = unsafe { ReleaseCapture() };
-                self.pick.go(screen::pointer());
+                self.pick.go(place(h, l));
                 let d = self.pick.up();
                 if d.is_some() { self.end(d) } else { self.aim() }
             }
