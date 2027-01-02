@@ -19,6 +19,9 @@ mod fullscreen;
 #[allow(dead_code)]
 #[path = "../../island/src/gfx.rs"]
 mod gfx;
+#[cfg(windows)]
+mod judge;
+#[cfg(windows)]
 mod keys;
 #[allow(dead_code)]
 #[path = "../../bar/src/icons.rs"]
@@ -154,7 +157,7 @@ struct Switch {
     hwnd: HWND,
     cfg: Config,
     keys: Keys,
-    judge: keys::Judge,
+    judge: judge::Judge,
     /// The window in front when it was last looked at.
     front: isize,
     follow: fullscreen::Follow,

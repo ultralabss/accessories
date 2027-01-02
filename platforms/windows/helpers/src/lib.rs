@@ -2,6 +2,20 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 mod config;
 mod downloads;
+#[cfg(windows)]
+#[path = "../../island/src/fullscreen.rs"]
+#[allow(dead_code)]
+mod fullscreen;
+#[cfg(windows)]
+#[path = "../../switch/src/judge.rs"]
+mod judge;
+#[cfg(windows)]
+#[path = "../../island/src/snap.rs"]
+#[allow(dead_code)]
+mod snap;
+#[cfg(windows)]
+#[path = "../../switch/src/tap.rs"]
+mod tap;
 pub mod modes;
 #[cfg(windows)]
 mod corners;
@@ -64,6 +78,7 @@ mod app {
     const SHOT: i32 = 3;
     const PRINT: i32 = 4;
     const MODE: i32 = 5;
+    const WIN_S: i32 = 6;
     /// How often the windows and keyboards are looked at.
     const LOOK: Duration = Duration::from_secs(5);
     /// Nobody is here: what moves now is not the user's doing.
@@ -175,6 +190,7 @@ mod app {
         session: Option<Sender<()>>,
         unzip: Option<Unzip>,
         modes: Modes,
+        win_s: shot::WinS,
         look: Instant,
         typed: Option<Instant>,
     }
@@ -313,7 +329,7 @@ mod app {
                         g.give_back();
                     }
                 }
-                Event::Hotkey(SHOT | PRINT) => shot::start(),
+                Event::Hotkey(SHOT | PRINT | WIN_S) => shot::start(),
                 Event::Hotkey(MODE) => self.modes.toggle(),
                 Event::Mode(w, l) => self.modes.message(w, l),
                 Event::Hotkey(MIC) => {
@@ -333,6 +349,7 @@ mod app {
                 }
             }
             self.modes.poll(now);
+            self.win_s.want(self.input, WIN_S, self.cfg.shot_win);
             if self.places.wait(now) == Some(Duration::ZERO) {
                 self.places.step(now);
             }
@@ -369,7 +386,7 @@ mod app {
         /// Until something has to be done, `None` when only an event can bring it.
         fn wait(&self, now: Instant) -> Option<Duration> {
             let looks = self.cfg.win_return || self.memory.is_some() || self.cleaner.is_some();
-            [self.places.wait(now), self.modes.wait(now), self.typed.map(|t| t.saturating_duration_since(now)), looks.then(|| self.look.saturating_duration_since(now)), (self.corners_on() || cfg!(feature = "poll")).then_some(corners::POLL)].into_iter().flatten().min()
+            [self.cfg.shot_win.then_some(shot::LOOK), self.places.wait(now), self.modes.wait(now), self.typed.map(|t| t.saturating_duration_since(now)), looks.then(|| self.look.saturating_duration_since(now)), (self.corners_on() || cfg!(feature = "poll")).then_some(corners::POLL)].into_iter().flatten().min()
         }
         /// Windows gets everything back as it was.
         fn stop(mut self) {
@@ -378,6 +395,7 @@ mod app {
             self.memory.take().into_iter().for_each(Memory::stop);
             keyboards::free_shortcuts();
             shot::free_print();
+            self.win_s.want(self.input, WIN_S, false);
             unsafe {
                 for id in [SHOT, PRINT, MODE] {
                     let _ = UnregisterHotKey(Some(self.input), id);
@@ -409,7 +427,7 @@ mod app {
             // Not a message-only window: these get no broadcasts.
             let input = CreateWindowExW(WS_EX_TOOLWINDOW, INPUT, None, WS_POPUP, 0, 0, 0, 0, None, None, Some(module), None)?;
             let hooks = [EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MOVESIZEEND].map(hook);
-            let mut a = App { input, cfg: read(), places: Places::default(), guard: None, memory: None, cleaner: None, corners: Corners::default(), sound: None, session: None, unzip: None, modes: Modes::start(input), look: Instant::now(), typed: None };
+            let mut a = App { input, cfg: read(), places: Places::default(), guard: None, memory: None, cleaner: None, corners: Corners::default(), sound: None, session: None, unzip: None, modes: Modes::start(input), win_s: Default::default(), look: Instant::now(), typed: None };
             a.apply(None);
             loop {
                 let wait = a.wait(Instant::now()).map_or(u32::MAX, |d| d.as_millis() as u32 + 1);
