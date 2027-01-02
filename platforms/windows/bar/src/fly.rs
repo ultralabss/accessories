@@ -625,8 +625,22 @@ impl Fly {
 }
 
 #[cfg(test)]
-mod tests {
+impl Fly {
+    /// How far out the pictures are together.
+    pub fn far(&self) -> f32 {
+        self.flight.at.lock().unwrap().iter().sum()
+    }
+}
+#[cfg(test)]
+pub mod tests {
     use super::*;
+
+    pub fn classes() {
+        let _ = still::register_classes();
+        unsafe {
+            RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(crate::plainproc), hInstance: GetModuleHandleW(None).unwrap().into(), lpszClassName: crate::pop::THUMB_CLASS, hbrBackground: HBRUSH(GetStockObject(BLACK_BRUSH).0), ..Default::default() });
+        }
+    }
 
     #[test]
     fn the_curve_starts_and_ends_gently() {

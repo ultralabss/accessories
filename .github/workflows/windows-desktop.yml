@@ -1,13 +1,26 @@
 name: Windows desktop
 on:
   pull_request:
-    paths: ["platforms/windows/widgets/**", "platforms/windows/bar/src/lend.rs", "platforms/windows/island/src/guests.rs", ".github/workflows/windows-desktop.yml"]
+    paths: ["platforms/windows/widgets/**", "platforms/windows/bar/src/lend.rs", "platforms/windows/bar/src/away.rs", "platforms/windows/bar/src/fly.rs", "platforms/windows/island/src/guests.rs", ".github/workflows/windows-desktop.yml"]
 permissions:
   contents: read
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  # Windows leaving for the desktop and coming back, many times in a row.
+  away:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: platforms/windows/bar
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: platforms/windows/bar
+      - run: cargo test --locked the_desktop_again_and_again -- --ignored --nocapture
   widgets:
     runs-on: windows-latest
     timeout-minutes: 40

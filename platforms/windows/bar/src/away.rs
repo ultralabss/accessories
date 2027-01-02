@@ -240,3 +240,111 @@ impl Away {
         });
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{atomic::{AtomicU32, Ordering::Relaxed}, mpsc};
+
+    static MINIMIZED: AtomicU32 = AtomicU32::new(0);
+    static PAINTED: AtomicU32 = AtomicU32::new(0);
+
+    /// A program that needs its time to paint.
+    extern "system" fn program(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+        unsafe {
+            match m {
+                WM_PAINT => {
+                    PAINTED.fetch_add(1, Relaxed);
+                    let mut p = PAINTSTRUCT::default();
+                    let dc = BeginPaint(h, &mut p);
+                    std::thread::sleep(Duration::from_millis(12));
+                    for i in 0..20 {
+                        let _ = TextOutW(dc, 10, i * 22, &[b'a' as u16 + i as u16; 50]);
+                    }
+                    let _ = EndPaint(h, &p);
+                    return LRESULT(0);
+                }
+                WM_SIZE if w.0 == SIZE_MINIMIZED as usize => drop(MINIMIZED.fetch_add(1, Relaxed)),
+                _ => {}
+            }
+            DefWindowProcW(h, m, w, l)
+        }
+    }
+    fn open(n: i32) -> isize {
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || unsafe {
+            let class = WNDCLASSW { lpfnWndProc: Some(program), lpszClassName: w!("TestProgram"), hbrBackground: HBRUSH(GetStockObject(WHITE_BRUSH).0), ..Default::default() };
+            RegisterClassW(&class);
+            let h = CreateWindowExW(WINDOW_EX_STYLE(0), class.lpszClassName, w!("Program"), WS_OVERLAPPEDWINDOW | WS_VISIBLE, 40 + n * 45, 30 + n * 30, 520, 380, None, None, None, None).unwrap();
+            tx.send(h.0 as isize).unwrap();
+            let mut m = MSG::default();
+            while GetMessageW(&mut m, None, 0, 0).0 > 0 {
+                DispatchMessageW(&m);
+            }
+        });
+        rx.recv().unwrap()
+    }
+    fn pump() {
+        let mut m = MSG::default();
+        while unsafe { PeekMessageW(&mut m, None, 0, 0, PM_REMOVE) }.as_bool() {
+            unsafe { DispatchMessageW(&m) };
+        }
+    }
+
+    /// Needs a desktop with its compositor, so only on a real Windows: `-- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn the_desktop_again_and_again() {
+        fly::tests::classes();
+        let all: Vec<isize> = (0..8).map(open).collect();
+        let m = RECT { left: 0, top: 0, right: unsafe { GetSystemMetrics(SM_CXSCREEN) }, bottom: unsafe { GetSystemMetrics(SM_CYSCREEN) } };
+        std::thread::sleep(Duration::from_millis(800));
+        let before: Vec<RECT> = all.iter().map(|h| place(*h)).collect();
+        for pause in [200u64, 500, 900, 1500] {
+            let mut a = Away::default();
+            (MINIMIZED.store(0, Relaxed), PAINTED.store(0, Relaxed));
+            let (mut late, mut call, mut still) = (vec![], Duration::ZERO, vec![]);
+            for i in 0..12 {
+                let out = !a.active();
+                let t = Instant::now();
+                if out { a.send(m, true) } else { a.bring_back(None) }
+                call = call.max(t.elapsed());
+                assert!(a.fly.is_some(), "no pictures, turn {i}");
+                // When the pictures turn, and the longest they stand although they have a way to go.
+                let (mut first, mut last, mut since, mut worst) = (None, a.fly.as_ref().unwrap().far(), t, Duration::ZERO);
+                while t.elapsed() < Duration::from_millis(pause) {
+                    let s = Instant::now();
+                    a.step(s);
+                    pump();
+                    call = call.max(s.elapsed());
+                    if let Some(f) = a.fly.as_ref().map(|f| f.far()) {
+                        if f != last {
+                            if first.is_none() && (f > last) == out {
+                                first = Some(t.elapsed());
+                            } else if first.is_some() {
+                                worst = worst.max(since.elapsed());
+                            }
+                            (last, since) = (f, Instant::now());
+                        }
+                    }
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                late.push(first.map_or(-1, |f| f.as_millis() as i32));
+                still.push(worst.as_millis() as i32);
+            }
+            println!("every {pause} ms: turned after {late:?} ms, longest stand {still:?} ms, slowest call {call:?}, minimized {} times, painted {} times", MINIMIZED.load(Relaxed), PAINTED.load(Relaxed));
+            if a.active() {
+                a.bring_back(None);
+            }
+            let t = Instant::now();
+            while t.elapsed() < Duration::from_secs(4) {
+                a.step(Instant::now());
+                pump();
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let after: Vec<RECT> = all.iter().map(|h| place(*h)).collect();
+            assert!(all.iter().all(|h| !iconic(*h)) && a.fly.is_none(), "somebody stayed away");
+            assert_eq!(before, after);
+        }
+    }
+}
