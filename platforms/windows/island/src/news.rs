@@ -90,8 +90,8 @@ fn dims(b: &[u8]) -> (u32, u32) {
     (at(16), at(20))
 }
 /// Starts another part of the exe with this file, and lets it come to the front.
-pub fn start(what: &[&str], file: &Path) {
-    let go = || std::process::Command::new(std::env::current_exe()?).args(what).arg(file).spawn();
+pub fn start(what: &[&str], file: Option<&Path>) {
+    let go = || std::process::Command::new(std::env::current_exe()?).args(what).args(file).spawn();
     match go() {
         Ok(c) => drop(unsafe { AllowSetForegroundWindow(c.id()) }),
         Err(e) => crate::log(&format!("start: {e}")),
