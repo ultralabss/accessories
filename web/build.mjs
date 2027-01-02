@@ -24,9 +24,11 @@ async function build() {
 
 await build();
 if (dev) {
-  const { createServer } = await import("node:http"), { spawn } = await import("node:child_process"), { createReadStream, existsSync, statSync } = await import("node:fs");
+  const { createServer, request } = await import("node:http"), { spawn } = await import("node:child_process"), { createReadStream, existsSync, statSync } = await import("node:fs");
   const types = { html: "text/html; charset=utf-8", js: "text/javascript", css: "text/css", webp: "image/webp", png: "image/png", svg: "image/svg+xml", mp4: "video/mp4", woff2: "font/woff2", webmanifest: "application/manifest+json", xml: "application/xml", txt: "text/plain", glb: "model/gltf-binary", ico: "image/x-icon" };
   createServer((q, r) => {
+    // the contact service, when it runs beside (see README.md)
+    if (q.url === "/api/contact") return q.pipe(request({ host: "127.0.0.1", port: 3519, path: q.url, method: q.method, headers: q.headers }, a => { r.writeHead(a.statusCode, a.headers); a.pipe(r); }).on("error", () => r.writeHead(502).end()));
     let f = join(out, decodeURIComponent(new URL(q.url, "http://x").pathname));
     if (!f.startsWith(out)) return r.writeHead(400).end();
     if (existsSync(f) && statSync(f).isDirectory()) f = join(f, "index.html");

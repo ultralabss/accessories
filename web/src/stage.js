@@ -147,7 +147,7 @@ export async function makeStage(canvas, signs, calm) {
   /** Where the camera stands for a scene in a window of this shape: the monitor clear of the words, the sign in the room above it. */
   function solve(s, n) {
     const { tall, w, h } = size, k = w / h, o = { az: s.az * (tall ? .6 : 1), el: s.el, at: [0, .385, -.094], shift: [0, 0] };
-    o.d = tall ? 1.17 / k / (s.near ?? 1) : s.d * (s.side === "mid" ? Math.max(1, 1.5 / k) : Math.min(1.6, Math.max(1, (1.6 / k) ** 1.15)));
+    o.d = tall ? 1.17 / k / (s.near ?? 1) : s.d * (s.side === "mid" ? Math.max(1, 1.5 / k) * Math.min(1.35, Math.max(1, 780 / h)) : Math.min(1.6, Math.max(1, (1.6 / k) ** 1.15)));
     if (tall) o.at[0] = (s.focus ?? 0) * .3;
     stand(o.az, o.el, o.d, o.at); frame(0, 0);
     const P = (x, y) => { v3.set(x * .309, .385 + y * .178, -.094).project(cam); return [v3.x, v3.y]; };

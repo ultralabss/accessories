@@ -11,7 +11,7 @@ export const t = {
 
   listTitle: ["Everything, honestly labelled.", "Všetko, s poctivým označením."],
   listText: ["Most of this was built within one week and is still being tried on real PCs. So each line says how far it is.", "Väčšina z toho vznikla za týždeň a na skutočných počítačoch sa ešte skúša. Pri každom riadku preto vidíš, ako je ďaleko."],
-  find: ["Find a feature", "Nájdi funkciu"], every: ["All", "Všetko"], none: ["Nothing like that yet. Maybe it is an idea for us?", "Také tu ešte nie je. Možno je to nápad pre nás?"], suggest: ["Suggest it on GitHub", "Navrhni to na GitHube"],
+  find: ["Find a feature", "Nájdi funkciu"], every: ["All", "Všetko"], none: ["Nothing like that yet. Maybe it is an idea for us?", "Také tu ešte nie je. Možno je to nápad pre nás?"], suggest: ["Tell us", "Povedz nám"],
 
   ideasTitle: ["Little ideas we could not leave out.", "Malé nápady, ktoré sme nevedeli vynechať."],
   ideasText: ["Nobody asks for these in a shop. You notice them on the third day.", "V obchode sa na ne nikto nepýta. Všimneš si ich na tretí deň."],
@@ -24,7 +24,7 @@ export const t = {
     [["Still a prototype", "Stále prototyp"], ["For Windows 11 and Windows 10 from build 19041. It is not signed yet, and there is no public installer.", "Pre Windows 11 a Windows 10 od zostavy 19041. Ešte nie je podpísaný a verejný inštalátor zatiaľ nie je."]],
   ],
   nova: ["This is Nova. She peeks in from the edge of the settings now and then.", "Toto je Nova. Občas nakukne spoza okraja nastavení."],
-  by: ["Made by Ultra Labs", "Vyrobili Ultra Labs"], privacy: ["Privacy", "Súkromie"], terms: ["Terms", "Podmienky"], report: ["Report a problem", "Nahlásiť problém"],
+  by: ["Made by Ultra Labs", "Vyrobili Ultra Labs"], privacy: ["Privacy", "Súkromie"], terms: ["Terms", "Podmienky"], contact: ["Contact", "Kontakt"],
   marks: ["Windows, Discord, WireGuard, Steam, Valorant and other names belong to their owners. Ultra Accessories is not made or endorsed by them. Songs, people and files in the pictures are made up.", "Windows, Discord, WireGuard, Steam, Valorant a ďalšie názvy patria svojim vlastníkom. Ultra Accessories nevyrobili ani neschválili oni. Piesne, ľudia a súbory na obrázkoch sú vymyslené."],
   lost: ["This page flew aside.", "Táto stránka odletela do strany."], home: ["Back to the desk", "Späť k stolu"],
 };

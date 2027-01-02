@@ -1,4 +1,6 @@
 node_modules
 dist
+contact/*
+!contact/choices.mjs
 Dockerfile
 *.md
