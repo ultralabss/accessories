@@ -63,6 +63,8 @@ pub struct Model {
     pub date: String,
     pub time: String,
     pub vpn: crate::vpn::Menu,
+    /// How far the icon of the VPN is lit, 0..1.
+    pub vpn_lit: f32,
     pub day: crate::day::Panel,
     /// The tray icons are in a menu behind the arrow.
     pub tray_menu: bool,
@@ -336,8 +338,20 @@ pub fn draw(s: &Surface, i: &Ink, m: &Model, l: &Layout, out: &[f32], form: Form
             }
             Hit::Lang => i.g.text(m.lang.as_deref().unwrap_or(""), r, 11.5, 600, 0, c, 0.95 * a),
             Hit::Net => icon(m.net_icon()),
-            Hit::Vpn if m.vpn_name().is_some() => icon(icons::SHIELD_CHECK),
-            Hit::Vpn => i.icon(icons::SHIELD, mid, 16.0, 1.5, c, 0.55 * a),
+            Hit::Vpn => {
+                let k = m.vpn_lit.clamp(0.0, 1.0);
+                if k > 0.01 {
+                    // A lamp in the accent colour with a faint glow around it.
+                    let disc = |half: f32, v: f32| i.g.rrect([mid.0 - half, mid.1 - half, half * 2.0, half * 2.0], half, active(), v * k * a);
+                    disc(12.5, 0.16);
+                    disc(11.5, 0.20);
+                    disc(6.5 + 4.0 * k, 0.95);
+                }
+                let on = m.vpn_name().is_some();
+                let to = on_active();
+                let c = std::array::from_fn(|n| c[n] + (to[n] - c[n]) * k);
+                i.icon(if on { icons::SHIELD_CHECK } else { icons::SHIELD }, mid, 16.0 - 2.0 * k, 1.5 + 0.2 * k, c, (0.55 + 0.45 * k) * a);
+            }
             Hit::Volume => icon(m.volume_icon()),
             Hit::Battery => {
                 let (p, charging) = m.battery.unwrap_or_default();

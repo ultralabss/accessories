@@ -557,6 +557,8 @@ struct App {
     days_tx: Sender<agenda::Order>,
     day_seen: bool,
     vpn_seen: bool,
+    /// The VPN's icon in the bar lights up while one is connected.
+    vpn_lit: Spring,
     /// The window in front before the form took the keyboard.
     vpn_before: Option<HWND>,
     /// First half of a character that takes two messages.
@@ -724,6 +726,7 @@ impl App {
             days_slot,
             day_seen: false,
             vpn_seen: false,
+            vpn_lit: Spring::at(0.0),
             vpn_before: None,
             vpn_wide: None,
             menu: None,
@@ -3833,6 +3836,9 @@ impl App {
             }
         }
         moving[0] |= go(&mut self.bar_show, 210.0, 21.0, 0.002);
+        self.vpn_lit.to = (self.d.vpn_name().is_some() && !self.d.vpn.joining()) as u8 as f32;
+        moving[0] |= go(&mut self.vpn_lit, 190.0, 22.0, 0.004);
+        self.d.vpn_lit = self.vpn_lit.x;
         moving[0] |= go(&mut self.bar.light, 120.0, 22.0, 0.004);
         if let Some((_, s)) = &mut self.hot {
             moving[0] |= go(s, 420.0, 38.0, 0.01);
