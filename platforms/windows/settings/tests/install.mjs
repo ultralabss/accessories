@@ -38,7 +38,7 @@ async function begin(exe, env) {
       console.log(execFileSync("powershell", ["-NoProfile", "-Command", "Get-CimInstance Win32_Process -Filter \"Name like 'UltraAccessories%'\" | Format-List ProcessId, CreationDate, ExecutablePath, CommandLine"], { encoding: "utf8" }));
       const logs = join(env.APPDATA, "Ultra Accessories");
       for (const f of [words, ...readdirSync(logs).filter(f => f.endsWith(".log")).map(f => join(logs, f))]) console.log("----", f + "\n" + readFileSync(f, "utf8").slice(-3000));
-      console.log(execFileSync("powershell", ["-NoProfile", "-Command", "Get-WinEvent -FilterHashtable @{LogName='Application';StartTime=(Get-Date).AddMinutes(-3)} -ErrorAction SilentlyContinue | Where-Object Message -match 'UltraAcc' | Format-List TimeCreated, Message; Test-Path '" + exe + "'"], { encoding: "utf8" }));
+      console.log(execFileSync("powershell", ["-NoProfile", "-Command", "Get-WinEvent -FilterHashtable @{LogName='Application';StartTime=(Get-Date).AddMinutes(-3)} -ErrorAction SilentlyContinue | Where-Object Message -match 'UltraAcc' | Format-List TimeCreated, Message; (Get-Item '" + exe + "' -ErrorAction SilentlyContinue).Length; Get-MpComputerStatus -ErrorAction SilentlyContinue | Format-List RealTimeProtectionEnabled, BehaviorMonitorEnabled; Get-MpThreatDetection -ErrorAction SilentlyContinue | Format-List InitialDetectionTime, Resources"], { encoding: "utf8" }));
       assert.fail("the parts did not start, the first one " + end);
     }
     await sleep(1000);
