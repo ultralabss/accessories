@@ -883,15 +883,18 @@ impl App {
         }
         if is_desktop(f) {
             // From the top: do we come before the desktop, and does a program? One that came back may
-            // not be allowed to the front by Windows, and the desktop stays the active window.
+            // not be allowed to the front by Windows. Then the desktop stays the active window, and the
+            // program comes up where it lay while minimized, at the very bottom, below us.
             let mut h = unsafe { GetTopWindow(None) }.ok();
-            let (mut above, mut busy) = (false, false);
+            let (mut above, mut busy, mut under) = (false, false, false);
             while let Some(x) = h.filter(|x| *x != f) {
                 above |= self.widgets.iter().any(|w| w.hwnd == x);
-                busy = busy || program(x);
+                let p = program(x);
+                busy |= p;
+                under |= p && above;
                 h = unsafe { GetWindow(x, GW_HWNDNEXT) }.ok();
             }
-            if raised() && busy {
+            if busy && (raised() || under) {
                 self.raise(false);
             } else if !above && !busy && !raised() && h.is_some() {
                 self.raise(true);
