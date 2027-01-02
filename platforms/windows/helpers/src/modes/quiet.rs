@@ -228,13 +228,13 @@ mod tests {
         use windows::Win32::System::Com::*;
         #[interface("6bff4732-81ec-4ffb-ae67-b6c1bc29631f")]
         unsafe trait ISettings: IUnknown {
-            unsafe fn get_UserSelectedProfile(&self, id: *mut PWSTR) -> HRESULT;
-            unsafe fn put_UserSelectedProfile(&self, id: PCWSTR) -> HRESULT;
+            unsafe fn get_profile(&self, id: *mut PWSTR) -> HRESULT;
+            unsafe fn put_profile(&self, id: PCWSTR) -> HRESULT;
         }
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
             let s: ISettings = CoCreateInstance(&GUID::from_u128(0xf53321fa_34f8_4b7f_b9a3_361877cb94cf), None, CLSCTX_LOCAL_SERVER).unwrap();
-            s.put_UserSelectedProfile(w!("Microsoft.QuietHoursProfile.Unrestricted")).unwrap();
+            s.put_profile(w!("Microsoft.QuietHoursProfile.Unrestricted")).unwrap();
         }
     }
     /// For `tests/toast.ps1`: all are quiet for some seconds.
