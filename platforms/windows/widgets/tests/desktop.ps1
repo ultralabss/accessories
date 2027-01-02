@@ -1,0 +1,89 @@
+# Runs bar, island and widgets on a real desktop, opens the gallery out of the dock and closes it again.
+# usage: desktop.ps1 <UltraAccessories.exe> <folder for pictures>
+param($Exe, $Out)
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+Add-Type @"
+using System; using System.Runtime.InteropServices;
+public class U {
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern uint RegisterWindowMessage(string s);
+  [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, int d, UIntPtr e);
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
+  public struct R { public int L, T, Ri, B; }
+}
+"@
+[U]::SetProcessDPIAware() | Out-Null
+New-Item -ItemType Directory -Force $Out | Out-Null
+try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { "resolution: $_" }
+$b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+"screen $($b.Width) x $($b.Height)"
+function Grab($name) {
+  $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+  $g = [System.Drawing.Graphics]::FromImage($i)
+  $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+  $i.Save("$Out/$name.png"); $g.Dispose(); $i.Dispose()
+}
+function Film($name, $n) {
+  $all = @(); $t = [Diagnostics.Stopwatch]::StartNew()
+  for ($k = 0; $k -lt $n; $k++) {
+    $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+    $g = [System.Drawing.Graphics]::FromImage($i)
+    $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size); $g.Dispose()
+    $all += , @($i, $t.ElapsedMilliseconds)
+  }
+  foreach ($a in $all) { $a[0].Save(("{0}/{1}-{2:d4}.jpg" -f $Out, $name, $a[1]), [System.Drawing.Imaging.ImageFormat]::Jpeg); $a[0].Dispose() }
+}
+function Wait-For($what, $test, $secs = 25) {
+  for ($k = 0; $k -lt $secs * 5; $k++) { if (& $test) { return }; Start-Sleep -Milliseconds 200 }
+  Grab "failed"; throw "waited in vain for: $what"
+}
+$dir = "$env:APPDATA\Ultra Accessories"
+New-Item -ItemType Directory -Force $dir | Out-Null
+"lang=sk`nisland=1`nbar=1`ndock=1`nwidgets=1" | Set-Content -Encoding ascii "$dir\island.cfg"
+$w = @(); $id = 1
+foreach ($k in "discord", "valorant", "steam", "music", "unread") {
+  $w += @{ id = $id; widget = $k; size = "medium"; monitor = "\\.\DISPLAY1"; from = "left"; x = 10 + 352 * (($id - 1) % 3); y = 60 + 176 * [math]::Floor(($id - 1) / 3); options = @{} }; $id++
+}
+@{ version = 1; widgets = $w } | ConvertTo-Json -Depth 5 | Set-Content -Encoding ascii "$dir\widgets.json"
+(New-Object -ComObject Shell.Application).MinimizeAll()
+$run = @()
+try {
+  $run += Start-Process $Exe "--island" -PassThru
+  $run += Start-Process $Exe "--bar" -PassThru
+  Wait-For "bar" { [U]::FindWindow("UltraBarInput", $null) -ne [IntPtr]::Zero }
+  Start-Sleep 6
+  $run += Start-Process $Exe "--widgets" -PassThru
+  Wait-For "widgets" { [U]::FindWindow("UltraWidgets", $null) -ne [IntPtr]::Zero }
+  Start-Sleep 8
+  $ask = [U]::RegisterWindowMessage("UltraAccessories.DockGallery")
+  $bar = [U]::FindWindow("UltraBarInput", $null)
+  $r = [U]::SendMessage($bar, $ask, [IntPtr]0, [IntPtr]0).ToInt64()
+  "dock: {0} {1} {2} {3}" -f ($r -band 0xffff), (($r -shr 16) -band 0xffff), (($r -shr 32) -band 0xffff), (($r -shr 48) -band 0xffff)
+  Grab "1-desktop"
+  Start-Process $Exe "--widgets --gallery"
+  Film "2-open" 30
+  Start-Sleep 1; Grab "3-gallery"
+  if ([U]::FindWindow("UltraWidgetPanel", $null) -eq [IntPtr]::Zero) { throw "no gallery" }
+  # One widget is pulled to the desktop; the gallery goes and comes again.
+  $q = New-Object U+R; [U]::GetWindowRect([U]::FindWindow("UltraWidgetPanel", $null), [ref]$q) | Out-Null
+  "gallery: $($q.L) $($q.T) $($q.Ri) $($q.B)"
+  $x = $q.L + 330; $y = $q.T + 170
+  [U]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 300; [U]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 100
+  for ($k = 1; $k -le 20; $k++) { [U]::SetCursorPos($x + 30 * $k, $y - 15 * $k) | Out-Null; Start-Sleep -Milliseconds 20 }
+  Start-Sleep 1; Grab "4-in-hand"; [U]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+  Start-Sleep 2; Grab "5-back"
+  [U]::keybd_event(27, 0, 0, [UIntPtr]::Zero); [U]::keybd_event(27, 0, 2, [UIntPtr]::Zero)
+  Film "6-close" 24
+  Wait-For "the gallery to go" { [U]::FindWindow("UltraWidgetPanel", $null) -eq [IntPtr]::Zero } 10
+  Start-Sleep 1; Grab "7-closed"
+  if ((Get-Content "$dir\widgets.json" -Raw | ConvertFrom-Json).widgets.Count -ne 6) { throw "the widget was not put on the desktop" }
+  foreach ($p in $run) { if ($p.HasExited) { throw "a part has ended: $($p.ExitCode)" } }
+} finally {
+  foreach ($p in $run) { if (!$p.HasExited) { $p.Kill() } }
+  Copy-Item "$dir\*.log", "$dir\*.txt", "$dir\widgets.json" $Out -ErrorAction SilentlyContinue
+  Get-ChildItem "$dir\*.log" | ForEach-Object { "--- $($_.Name)"; Get-Content $_ -Tail 40 }
+}
