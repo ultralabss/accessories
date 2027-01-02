@@ -6,7 +6,7 @@ let press = null;
 /** The last click in columns: the row runs on at once, so the second click of a double click can meet something else. */
 let once = null, twice = false;
 $("stage").addEventListener("pointerdown", e => {
-  if (!view?.files || carry || e.target.closest(".heads, input")) return;
+  if (!view?.files || carry || e.target.closest(".heads, .binhead, .news, input")) return;
   const f = view.files, b = f.box, big = f.mode === "icons";
   const c = e.target.closest(big ? ".hug, .name" : ".cell .in")?.closest(".cell");
   // The scroll bars are not the page.
@@ -73,7 +73,7 @@ let carry = null;
 let load_ = null;
 
 function lift_(x, y) {
-  const items = chosen().filter(i => !i.app), f = view.files;
+  const items = chosen().filter(i => !i.app && !i.bin), f = view.files;
   if (!items.length) return;
   const r = f.canvas.getBoundingClientRect(), big = f.mode === "icons";
   const off = items.map((it, n) => { if (!big) return drift(n); const [a, b] = f.spot(f.at.get(it.k)); return [a + r.left - x, b + r.top - y]; });
@@ -146,6 +146,7 @@ async function drop(t, x, y, paths, c) {
   const inward = () => { if (c) run(c.layer, [{}, { opacity: 0, scale: .4 }], { duration: 200, easing: "ease-in", fill: "forwards" }).finished.finally(() => c.layer.remove()); };
   if (c) c.layer.style.transformOrigin = `${c.x0}px ${c.y0}px`;
   if (t.pin != null) { inward(); await pin(paths, t.pin); return toast(tr("pinnedNow", paths.map(base).join(", "))); }
+  if (t.to === "bin") { inward(); return trash(c?.items ?? paths.map(p => ({ n: base(p), p, k: p, d: false }))); }
   const here = t.el === $("stage"), f = here && free(view) ? view.files : null;
   const r = f?.canvas.getBoundingClientRect(), at = tab().at, off = paths.map((_, n) => c?.off[n] ?? drift(n));
   const spots = f && off.map(([a, b]) => [x + a - r.left, y + b - r.top]);
@@ -182,6 +183,7 @@ function target(x, y) {
   // Between icons is the place itself, not the nearest folder.
   const d = e?.closest(".cell") && view.files?.mode === "icons" && !e.closest(".hug, .name") ? null : e?.closest("[data-drop]");
   if (d && !(load_?.paths ?? []).some(p => same(p, d.dataset.drop))) return { to: d.dataset.drop, el: d };
+  if (e?.closest("#stage") && tab().at === "bin") return { to: "bin", el: $("stage") };
   const col = e?.closest(".column")?.col;
   if (col?.files) return { to: col.at, el: col.el };
   if (view?.columns) return null;
@@ -201,7 +203,7 @@ function hover(x, y) {
     if (!line.isConnected) $("nav").append(line);
     line.style.transform = `translateY(${(t.rows[t.pin] ? b.top : b.bottom) - n.top + $("nav").scrollTop - 1}px)`;
   } else $("line")?.remove();
-  spring(t?.to && !whole(t) ? t : null, x, y);
+  spring(t?.to && t.to !== "bin" && !whole(t) ? t : null, x, y);
   edge(x, y);
 }
 /** A folder under resting files blinks and opens. */

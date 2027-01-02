@@ -37,12 +37,13 @@ function thing(it, size, tight) {
 const COLUMNS = {
   modified: { w: 168, text: i => date(i.when ?? i.m) },
   kind: { w: 170, text: i => i.d ? tr("folder") : kinds[ext(i.n)] ?? "" },
-  size: { w: 92, text: i => i.d ? "" : i.app && !i.s ? "" : bytes(i.s), right: true },
+  size: { w: 92, text: i => i.d && !i.bin ? "" : i.app && !i.s ? "" : bytes(i.s), right: true },
   why: { w: 120, text: i => tr(i.why) },
   where: { w: 220, text: i => crumbs(i.p.slice(0, i.p.lastIndexOf("\\"))).map(c => c.name).join(" › ") },
   publisher: { w: 190, text: i => i.publisher },
   version: { w: 130, text: i => i.version },
 };
+Object.assign(COLUMNS, { from: { w: 220, text: i => COLUMNS.where.text({ p: i.from + "\\" }) }, deleted: { w: 168, text: i => date(i.t) } });
 const NAMED = { why: "sort", where: "folder" };
 
 /** Files or programs. Only what is in view exists as elements, so a folder of 100 000 files stays quick. */
@@ -94,7 +95,7 @@ class Files {
       if (this.by === c) b.setAttribute("aria-sort", this.down ? "descending" : "ascending"); else b.removeAttribute("aria-sort");
     }
   }
-  sort(c) { sortBy(c, this.by === c ? !this.down : c === "modified" || c === "size"); }
+  sort(c) { sortBy(c, this.by === c ? !this.down : ["modified", "deleted", "size"].includes(c)); }
   /** The heading at a place, whatever of it lies there: its whole field counts, and so do the ends of the row. */
   headAt(x) {
     const l = [...this.head.children], b = l.find(b => x < b.getBoundingClientRect().right) ?? l.at(-1);
@@ -375,8 +376,8 @@ async function preview(it) {
   const text = it.d || PICTURED.has(ext(it.n)) ? null : await backend.call("read_text", { path: it.p }).catch(() => null);
   if (preview.at !== it.k) return;
   const body = text != null ? el("pre", {}, text) : el("div", { class: "large" }, thing(it, 512));
-  const box = el("div", { class: "peek glass" }, el("header", {}, el("button", { class: "round", "aria-label": tr("close"), onclick: () => preview.close() }, icon("cross")), el("strong", {}, it.n), el("button", { class: "gbtn", onclick: () => { preview.close(); openItem(it); } }, tr("open"))), body,
-    el("small", {}, [it.d ? tr("folder") : kinds[ext(it.n)], !it.d && bytes(it.s), date(it.m)].filter(Boolean).join(" · ")));
+  const box = el("div", { class: "peek glass" }, el("header", {}, el("button", { class: "round", "aria-label": tr("close"), onclick: () => preview.close() }, icon("cross")), el("strong", {}, it.n), el("button", { class: "gbtn", onclick: () => { preview.close(); it.bin ? putBack([it]) : openItem(it); } }, tr(it.bin ? "putBack" : "open"))), body,
+    el("small", {}, [it.d ? tr("folder") : kinds[ext(it.n)], (!it.d || it.bin) && bytes(it.s), date(it.m)].filter(Boolean).join(" · ")));
   const old = document.querySelector(".veil.look");
   const veil = el("div", { class: "veil look", onpointerdown: e => e.target === veil && preview.close() }, box);
   document.body.append(veil);

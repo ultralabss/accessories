@@ -6,6 +6,8 @@ mod apps;
 #[cfg(windows)]
 mod archives;
 #[cfg(windows)]
+mod bin;
+#[cfg(windows)]
 pub mod defaults;
 #[cfg(windows)]
 mod holders;
@@ -37,7 +39,7 @@ pub use window::main;
 
 #[cfg(all(test, windows))]
 mod tests {
-    use crate::{apps, holders, map, ops, places, shell};
+    use crate::{apps, bin, holders, map, ops, places, shell};
     use std::{fs, path::PathBuf};
 
     fn dir(name: &str) -> PathBuf {
@@ -137,6 +139,46 @@ mod tests {
         fs::write(std::env::temp_dir().join("ultra-icon.bmp"), b).unwrap();
         let dir = s(d.join("a"));
         assert_eq!(shell::open(&dir, "").unwrap(), Some(dir));
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    /// A made-up bin in the temporary folder, never the real one.
+    #[test]
+    fn the_bin() {
+        let d = dir("bin");
+        let b = d.join("$Recycle.Bin").join("S-1-5-21-1-2-3-1001");
+        fs::create_dir_all(b.join("$RAAAAAA")).unwrap();
+        fs::write(b.join("$RAAAAAA").join("x"), "123").unwrap();
+        for (n, text) in [("$RBBBBBB.txt", "12"), ("$RCCCCCC.txt", "nobody knows me"), ("$RDDDDDD.txt", "1234")] {
+            fs::write(b.join(n), text).unwrap();
+        }
+        let was = d.join("zmazaný priečinok");
+        let note = |id: &str, size: u64, path: PathBuf| {
+            let mut n = [2u64, size, 133_000_000_000_000_000].map(u64::to_le_bytes).concat();
+            n.extend((s(path.clone()).encode_utf16().count() as u32 + 1).to_le_bytes());
+            n.extend(s(path).encode_utf16().chain([0]).flat_map(u16::to_le_bytes));
+            fs::write(b.join(format!("$I{id}")), n).unwrap();
+        };
+        note("AAAAAA", 3, was.join("projekt"));
+        note("BBBBBB.txt", 2, was.join("čaj.txt"));
+        note("DDDDDD.txt", 4, d.join("a").join("čaj.txt"));
+        let mut l = bin::read(&b);
+        l.sort_by(|a, b| a.p.cmp(&b.p));
+        assert_eq!(l.iter().map(|t| (t.n.as_str(), t.d, t.s, t.from.clone())).collect::<Vec<_>>(), [("projekt", true, 3, s(was.clone())), ("čaj.txt", false, 2, s(was.clone())), ("čaj.txt", false, 4, s(d.join("a")))]);
+        assert!(l[0].t > 1_600_000_000_000);
+        // Nothing outside a bin
+        assert!(bin::delete(0, vec![s(d.join("a").join("čaj.txt"))], |_, _, _| {}).is_err() && bin::restore(0, vec![s(d.join("a"))], |_, _, _| {}).is_err());
+        if !wine() {
+            // The folder they were in is gone too; where the name is taken both stay.
+            let back = bin::restore(0, l.iter().map(|t| t.p.clone()).collect(), |_, _, _| {}).unwrap();
+            assert!(back.len() == 3 && was.join("projekt").join("x").exists() && fs::read_to_string(was.join("čaj.txt")).unwrap() == "12", "{back:?}");
+            assert!(fs::read_to_string(d.join("a").join("čaj.txt")).unwrap() == "1" && fs::read_dir(d.join("a")).unwrap().count() == 2);
+            assert!(bin::read(&b).is_empty() && !b.join("$IAAAAAA").exists());
+            fs::write(b.join("$REEEEEE.txt"), "1").unwrap();
+            note("EEEEEE.txt", 1, was.join("e.txt"));
+            bin::delete(0, vec![s(b.join("$REEEEEE.txt"))], |_, _, _| {}).unwrap();
+            assert!(!b.join("$REEEEEE.txt").exists() && !b.join("$IEEEEEE.txt").exists());
+        }
         fs::remove_dir_all(d).unwrap();
     }
 

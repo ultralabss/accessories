@@ -272,6 +272,25 @@ pub fn make(dir: String, wanted: String, folder: bool) -> Res<String> {
     Ok(p)
 }
 
+/// Moves things from where they are to where they were, making their folders again. Beside something of the same name they
+/// get another one. Gives their paths now.
+pub fn restore(id: u32, l: Vec<(String, String)>, tell: impl Fn(u32, u32, &str) + Send + 'static) -> Res<Vec<String>> {
+    let r = sta(move || {
+        for (_, was) in &l {
+            std::fs::create_dir_all(parent(was)).map_err(|e| e.to_string())?;
+        }
+        let steps: Vec<_> = l.iter().map(|(now, was)| Step::Move(now.clone(), parent(was), Some(name(was)))).collect();
+        let s = run(id, &steps, FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_RENAMEONCOLLISION, Box::new(tell))?;
+        let new = |now: &str| s.done.iter().find(|(a, b)| a.eq_ignore_ascii_case(now) && !b.is_empty()).map(|d| d.1.clone());
+        let done: Vec<_> = l.iter().filter(|(now, _)| Path::new(now).symlink_metadata().is_err()).map(|(now, was)| new(now).unwrap_or(was.clone())).collect();
+        made(done.clone());
+        result(&s)?;
+        Ok(done)
+    });
+    forget(id);
+    r
+}
+
 /// Takes the last change back. False when there is none.
 pub fn undo() -> Res<bool> {
     let Some(b) = BACK.lock().unwrap().pop() else { return Ok(false) };

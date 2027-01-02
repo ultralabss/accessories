@@ -1,6 +1,6 @@
 "use strict";
 let prefs, side, kinds = {}, KNOWN = [];
-const VIRTUAL = ["home", "recents", "apps", "pc"];
+const VIRTUAL = ["home", "recents", "apps", "pc", "bin"];
 const cut = new Set(), removing = new Set();
 const systemDark = matchMedia("(prefers-color-scheme: dark)");
 
@@ -47,7 +47,7 @@ function savePlaces(at, spots) {
 // Reading a place
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
-const DEFAULT = { downloads: { mode: "list", by: "created", down: true }, pictures: { mode: "icons", by: "modified", down: true }, apps: { mode: "icons", by: "name", down: false }, recents: { mode: "icons", by: null, down: true } };
+const DEFAULT = { downloads: { mode: "list", by: "created", down: true }, pictures: { mode: "icons", by: "modified", down: true }, apps: { mode: "icons", by: "name", down: false }, recents: { mode: "icons", by: null, down: true }, bin: { mode: "list", by: "deleted", down: true } };
 const viewKey = at => isPath(at) ? at.toLowerCase().replace(/\\+$/, "") : at;
 function look(at) {
   const known = KNOWN.find(k => same(k.path, at))?.id;
@@ -63,10 +63,11 @@ function sorted(items, { by, down }) {
   const f = {
     name: (a, b) => collator.compare(a.n, b.n), modified: (a, b) => a.m - b.m, created: (a, b) => a.c - b.c, size: (a, b) => a.s - b.s,
     kind: (a, b) => collator.compare(kinds[ext(a.n)] ?? "", kinds[ext(b.n)] ?? ""), publisher: (a, b) => collator.compare(a.publisher, b.publisher), version: (a, b) => collator.compare(a.version, b.version),
+    from: (a, b) => collator.compare(a.from, b.from), deleted: (a, b) => a.t - b.t,
   }[by];
   const s = down ? -1 : 1;
   // Folders stay on top when sorted by name, kind or size; by date they stand among the rest.
-  const top = by === "modified" || by === "created" ? () => 0 : (a, b) => b.d - a.d;
+  const top = ["modified", "created", "deleted", "from"].includes(by) ? () => 0 : (a, b) => b.d - a.d;
   return items.sort((a, b) => top(a, b) || s * f(a, b) || collator.compare(a.n, b.n));
 }
 async function learnKinds(items) {
@@ -78,6 +79,7 @@ const keyed = l => { for (const i of l) i.k = i.p; return l; };
 async function load(at, soon) {
   if (at === "home") return keyed(await backend.call("recents", { n: 6 }));
   if (at === "pc") return backend.call("pc");
+  if (at === "bin") return loadBin();
   if (at === "recents") { const l = keyed(await backend.call("recents", { n: 200 })); await learnKinds(l); return l; }
   if (at === "apps") return (await backend.call("programs")).map(a => ({ ...a, n: a.name, k: a.remove + "|" + a.open + "|" + a.name, p: a.exe, d: false, s: a.bytes, m: 0, app: true }));
   const [list, spots] = await Promise.all([backend.call("list", { path: at }), backend.call("places", { path: at }).catch(() => ({}))]);
@@ -99,6 +101,10 @@ function arrange(v) {
     const main = sorted(items.filter(i => i.open.startsWith("shell:")), o), rest = sorted(items.filter(i => !i.open.startsWith("shell:")), o);
     items = [...main, ...rest];
     groups = rest.length ? [[main.length ? tr("inStart") : "", main.length], [tr("otherApps"), rest.length]] : null;
+  } else if (v.at === "bin") {
+    columns = ["from", "deleted", "size"];
+    if (v.only && !items.some(i => binKind(i) === v.only)) v.only = null;
+    items = sorted(items.filter(i => (!v.only || binKind(i) === v.only) && i.n.toLowerCase().includes(words)), o);
   } else if (v.at === "recents" && !v.found) {
     columns = ["why", "modified", "size"];
     items = items.filter(i => i.n.toLowerCase().includes(words));
@@ -114,7 +120,8 @@ function arrange(v) {
   v.files.set(items, { ...o, groups, columns, by: o.by, free, spots: places.get(viewKey(v.at)) ?? {}, onspots: s => savePlaces(v.at, s) }, v.drawn);
   v.drawn = true;
   v.el.querySelector(".empty")?.remove();
-  if (!items.length && !v.searching) v.el.append(el("div", { class: "empty" }, icon(words ? "search" : v.at === "recents" ? "recents" : "folder"), el("span", {}, tr(words ? "nothing" : v.at === "recents" ? "noRecents" : "empty"))));
+  if (!items.length && !v.searching) v.el.append(el("div", { class: "empty" }, icon(words ? "search" : v.at === "recents" ? "recents" : v.at === "bin" ? "trash" : "folder"), el("span", {}, tr(words ? "nothing" : v.at === "recents" ? "noRecents" : v.at === "bin" ? "binEmpty" : "empty"))));
+  v.over?.draw(v);
 }
 
 let turn = 0;
@@ -159,7 +166,8 @@ async function go(at, way = null, keep = false) {
     v.items = at === "home" ? data : [];
   } else {
     v.files = new Files();
-    v.el = el("div", { class: "place" + (at === "apps" ? " apps" : "") }, at === "apps" && newsPart(), v.files.box);
+    if (at === "bin") v.over = binPart();
+    v.el = el("div", { class: "place" + (at === "apps" ? " apps" : v.over ? " apps bin" : "") }, at === "apps" && newsPart(), v.over?.el, v.files.box);
   }
   dispose();
   view = v;
@@ -172,7 +180,7 @@ async function go(at, way = null, keep = false) {
     if (i >= 0) select(i);
   }
   bars();
-  backend.call("watch", { paths: isPath(at) && !error ? [at] : [] }).catch(() => {});
+  backend.call("watch", { paths: error ? [] : isPath(at) ? [at] : at === "bin" ? binDirs() : [] }).catch(() => {});
 }
 /** Changes what stands in the window: the old goes, then the new comes, never both at once. It is one movement: the old
     picks up speed, the new brings it to rest. `way` is deeper or back, `rise` a place further down or up in the sidebar. */
@@ -276,10 +284,11 @@ function bars() {
 function foot() {
   const files = view?.files, sel = files ? chosen() : [];
   const d = side?.drives.find(d => isPath(tab().at) && under(tab().at, d.path));
-  const total = sel.filter(i => !i.d).reduce((n, i) => n + i.s, 0);
+  const total = sel.filter(i => !i.d || i.bin).reduce((n, i) => n + i.s, 0);
   $("foot").classList.toggle("on", !!files);
   if (!files) return;
   const words = [view.searching ? tr("searching") : count(view.items.length), sel.length && tr("selected", sel.length) + (total ? ` (${bytes(total)})` : ""), d?.total && !sel.length && tr("free", bytes(d.free)) + bytes(d.total)].filter(Boolean).join("  ·  ");
+  view.over?.buttons(view);
   const icons = look(view.at).mode === "icons";
   if (!$("foot").firstChild) $("foot").append(el("span"), el("input", { type: "range", min: 40, max: 144, step: 4, "aria-label": tr("size"), oninput: e => { prefs.icon = +e.target.value; e.target.style.setProperty("--p", (prefs.icon - 40) / 104); view.files.canvas.replaceChildren(); view.files.cells.clear(); arrange(view); }, onchange: () => savePrefs({ icon: prefs.icon }) }));
   const [text, range] = $("foot").children;
@@ -312,7 +321,8 @@ function drawSide() {
     group("pinned", tr("pinned"), ...side.pins.map(p => row(p.path || p.id, TEXT[p.id] ? p.id : "folder", pinName(p), { "data-pin": p.id, "data-drop": p.path || null, class: "row" + (p.gone ? " faint" : "") }))),
     group("computer", tr("computer"), row("pc", "pc", tr("pc")),
       ...side.drives.map(d => row(d.path, d.kind === "usb" ? "usb" : "drive", driveName(d), { "data-drop": d.path, "data-drive": d.path }, d.kind === "usb" && el("span", { class: "eject", title: tr("eject"), onclick: e => { e.stopPropagation(); eject(d.path); } }, icon("eject")))),
-      ...side.others.map(o => row(o.path, o.kind, placeName(o), { "data-drop": o.kind === "network" ? null : o.path }))));
+      ...side.others.map(o => row(o.path, o.kind, placeName(o), { "data-drop": o.kind === "network" ? null : o.path })),
+      row("bin", "trash", tr("bin"), { "data-drop": "bin" })));
   list.scrollTop = top;
   newsBadge();
   markSide(true);
@@ -506,7 +516,7 @@ async function carryOver(kind, paths, to, placed) {
   if (same(tab().at, to)) selectPaths(done);
   if (kind === "move") toast(tr("moved", naming(paths)), clash === "replace" ? null : [tr("undo"), undo]);
 }
-const trash = (items, forGood) => single(items.map(i => i.p), paths => throwOut(items.filter(i => paths.includes(i.p)), paths, forGood));
+const trash = (items, forGood) => items[0]?.bin ? erase(items) : single(items.map(i => i.p), paths => throwOut(items.filter(i => paths.includes(i.p)), paths, forGood));
 async function throwOut(items, paths, forGood) {
   if (forGood || !(await backend.call("has_bin", { path: paths[0] }))) {
     const ok = await ask({ picture: el("span", { class: "pic" }, thing(items[0], 64)), title: tr("deleteQ"), text: tr("deleteText", naming(paths)), buttons: [{ key: null, text: tr("cancel") }, { key: "yes", text: tr("del"), red: true, main: true }] });
@@ -521,6 +531,8 @@ async function throwOut(items, paths, forGood) {
   toast(tr("trashed", naming(paths)), [tr("undo"), undo]);
 }
 async function openItem(it, verb = "") {
+  // What is in the bin opens only after it was put back.
+  if (it.bin) return preview(it);
   if (it.app) {
     if (it.open.startsWith("shell:")) await backend.call("open", { path: verb && it.exe ? it.exe : it.open, verb }).catch(fail);
     return;
@@ -534,11 +546,11 @@ async function openItem(it, verb = "") {
 }
 function openChosen() {
   const l = chosen();
-  if (l.length === 1) return openItem(l[0]);
+  if (l.length === 1 || l[0]?.bin) return l[0] && openItem(l[0]);
   for (const i of l.slice(0, 15)) i.d ? addTab(i.p) : openItem(i);
 }
 async function clip(cutting) {
-  const l = chosen().filter(i => !i.app).map(i => i.p);
+  const l = chosen().filter(i => !i.app && !i.bin).map(i => i.p);
   if (!l.length) return;
   cut.clear();
   if (cutting) l.forEach(p => cut.add(p));
@@ -552,7 +564,7 @@ async function paste(to = here()) {
   await bring(cutting ? "move" : "copy", paths, to);
   if (cutting) { cut.clear(); backend.call("clip_clear").catch(() => {}); }
 }
-const copyPath = l => navigator.clipboard.writeText(l.map(i => i.p).join("\r\n")).then(() => toast(tr("pathCopied")), fail);
+const copyPath = l => navigator.clipboard.writeText(l.map(i => i.bin ? i.from.replace(/\\$/, "") + "\\" + i.n : i.p).join("\r\n")).then(() => toast(tr("pathCopied")), fail);
 async function make(folder) {
   // In columns: into the folder that is selected, not into one still open further to the right.
   const l = view.columns ? chosen() : [], at = view.columns ? l.length === 1 && l[0].d ? l[0].p : tab().at : here();
@@ -567,7 +579,7 @@ async function make(folder) {
 }
 function renameChosen() {
   const [it] = chosen();
-  const cell = it && !it.app && view.files.cells.get(it.k);
+  const cell = it && !it.app && !it.bin && view.files.cells.get(it.k);
   if (!cell) return;
   const name = cell.querySelector(".name"), was = name.firstChild;
   let over = false;
@@ -633,6 +645,7 @@ const isPinned = p => prefs.pins.some(i => same(i, pinId(p)));
 const inWindows = (paths, folder = tab().at) => backend.call("menu", { folder, paths }).then(v => ({ rename: renameChosen, delete: () => trash(chosen()), cut: () => clip(true), copy: () => clip(false), paste: () => paste() })[v]?.(), fail).finally(refresh);
 function fileMenu(l) {
   const [i] = l, one = l.length === 1, dirs = l.every(x => x.d), exe = one && [".exe", ".lnk", ".msi", ".bat", ".cmd"].includes(ext(i.n));
+  if (i.bin) return binMenu(l);
   if (i.app) return [
     { icon: "open", text: tr("open"), off: !i.open.startsWith("shell:"), act: () => openItem(i) },
     i.exe && { icon: "shield", text: tr("runas"), act: () => openItem(i, "runas") },
@@ -668,11 +681,11 @@ function fileMenu(l) {
   ].filter(x => x !== false);
 }
 function sortItems() {
-  const o = look(tab().at), by = tab().at === "apps" ? ["name", "size", "publisher"] : ["name", "modified", "created", "kind", "size"];
+  const o = look(tab().at), by = tab().at === "apps" ? ["name", "size", "publisher"] : tab().at === "bin" ? ["name", "deleted", "from", "kind", "size"] : ["name", "modified", "created", "kind", "size"];
   const can = isPath(tab().at), icons = o.mode === "icons", ordered = !can || !icons || o.lay === "sort";
   const lay = l => ({ text: tr(l), on: icons && o.lay === l, act: () => setLook({ mode: "icons", lay: l }) });
   return [...(can ? [lay("none"), lay("snap"), null] : []),
-    ...by.map(b => ({ text: b === "publisher" ? (sk() ? "Vydavateľ" : "Publisher") : tr(b), on: ordered && o.by === b, act: () => sortBy(b, ordered && o.by === b ? o.down : ["modified", "created", "size"].includes(b)) })), null,
+    ...by.map(b => ({ text: b === "publisher" ? (sk() ? "Vydavateľ" : "Publisher") : tr(b), on: ordered && o.by === b, act: () => sortBy(b, ordered && o.by === b ? o.down : ["modified", "created", "deleted", "size"].includes(b)) })), null,
     { text: tr("ascending"), on: ordered && !o.down, act: () => sortBy(o.by, false) }, { text: tr("descending"), on: ordered && o.down, act: () => sortBy(o.by, true) },
     ...(can && icons && !ordered ? [null, { text: tr("cleanUp"), off: !view.files?.loose, act: cleanUp }] : [])];
 }
@@ -685,6 +698,9 @@ function cleanUp() {
 function placeMenu() {
   const at = here(), path = isPath(at) && !view.found && !at.startsWith("::"), files = !!view.files;
   return [
+    at === "bin" && { icon: "undo", text: tr("putBackAll"), off: !view.all?.length, act: () => putBack(view.all, true) },
+    at === "bin" && { icon: "trash", text: tr("emptyBin") + "…", red: true, off: !view.all?.length, act: emptyBin },
+    at === "bin" && null,
     path && { icon: "newFolder", text: tr("newFolder"), note: "Ctrl+Shift+N", act: () => make(true) },
     path && { icon: "newFile", text: tr("newText"), act: () => make(false) },
     path && { icon: "paste", text: tr("paste"), note: "Ctrl+V", act: () => paste() },
@@ -713,6 +729,7 @@ function sideMenu(r) {
     { icon: "tab", text: tr("openTab"), act: () => addTab(at) },
     { icon: "window", text: tr("openWindow"), act: () => backend.call("new_window", { at }).catch(fail) },
     isPath(at) && !at.startsWith("::") && { icon: "info", text: tr("properties"), act: () => backend.call("properties", { path: at }).catch(fail) },
+    at === "bin" && { icon: "trash", text: tr("emptyBin") + "…", red: true, act: emptyBin },
     drive?.ready && { icon: "map", text: tr("map"), act: () => go("map:" + drive.path) },
     drive?.kind === "usb" && { icon: "lock", text: tr("whoHolds"), act: () => whoHolds([drive.path]) },
     drive?.kind === "usb" && { icon: "eject", text: tr("eject"), act: () => eject(drive.path) },
@@ -799,7 +816,7 @@ function endSearch() {
 $("q").addEventListener("input", () => {
   endSearch();
   const q = $("q").value.trim(), at = here(), v = view;
-  if (["apps", "recents"].includes(at)) return arrange(v), foot();
+  if (["apps", "recents", "bin"].includes(at)) return arrange(v), foot();
   if (!q) { if (v.found && v.started) return go(at, 0, true); v.found = null; v.searching = false; if (v.files) arrange(v); return foot(); }
   searchWait = setTimeout(() => {
     if (!view.files || view.columns) {
@@ -887,7 +904,7 @@ addEventListener("keydown", e => {
     "c+s+n": () => make(true), "c+s+c": () => copyPath(chosen()), "c+1": () => f && setLook({ mode: "icons" }), "c+2": () => f && setLook({ mode: "list" }), "c+3": () => f && isPath(t.at) && setLook({ mode: "columns" }),
     "c+tab": () => showTab((now + 1) % tabs.length), "c+s+tab": () => showTab((now + tabs.length - 1) % tabs.length),
     "a+arrowleft": () => step(-1), "a+arrowright": () => step(1), "a+arrowup": up, "backspace": up, "f5": refresh, "f2": renameChosen, "a+d": typePath, "f4": typePath, "f3": () => $("q").focus(),
-    "a+enter": () => chosen()[0] && backend.call("properties", { path: chosen()[0].p }).catch(fail),
+    "a+enter": () => chosen()[0] && !chosen()[0].bin && backend.call("properties", { path: chosen()[0].p }).catch(fail),
     "delete": () => f && (chosen()[0]?.app ? chosen()[0].remove && uninstall(chosen()[0]) : trash(chosen())), "s+delete": () => f && !chosen()[0]?.app && trash(chosen(), true),
     "enter": () => f && openChosen(), " ": () => preview(chosen()[0]), "escape": () => f && none(), "s+f10": () => {}, "contextmenu": () => {},
   };
@@ -985,6 +1002,8 @@ addEventListener("resize", () => backend.maximized().then(m => document.document
 
 let touching;
 /** Changes come in bursts; while a name is being typed the page waits. */
+/** The bin can lose thousands of things in one go, so its page looks only twice a second. */
+const binTouched = () => { binTouched.wait ??= setTimeout(() => { binTouched.wait = null; if (view?.at === "bin") refresh(); }, 500); };
 const touched = () => { clearTimeout(touching); touching = setTimeout(() => document.querySelector(".cell input") ? touched() : refresh(), 90); };
 async function reload() {
   S = await backend.call("state");
@@ -1010,7 +1029,7 @@ async function reload() {
   await document.fonts.ready;
   if (side) markSide(true);
   backend.show();
-  backend.on("touched", p => (same(p, tab().at) || view?.columns?.some(c => same(p, c.at))) && touched());
+  backend.on("touched", p => view?.at === "bin" ? binDirs().some(d => same(p, d)) && binTouched() : (same(p, tab().at) || view?.columns?.some(c => same(p, c.at))) && touched());
   backend.on("changed", async () => { await reload(); drawSide(); bars(); if (view?.files) arrange(view); });
   // Only what another window has changed: drawing the sidebar anew would end the movement in it.
   backend.on("prefs", async () => { const was = JSON.stringify(prefs); await reload(); if (JSON.stringify(prefs) === was) return; await loadSide(); bars(); });
