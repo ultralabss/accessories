@@ -1,6 +1,6 @@
 //! The VPN page of the control center: the list, and the form for a new or stored VPN.
 use crate::{controls::*, draw::*, field::{self, Field, RED}, icons};
-use std::time::{Duration, Instant};
+use std::{collections::HashMap, time::{Duration, Instant}};
 use ultra_vpn::{client::{self, View as State}, model::{Draft, Field as Name, Other, Phase, Reach, Trouble, EVERYTHING}};
 use windows::Win32::{Foundation::HWND, UI::Input::KeyboardAndMouse::*};
 
@@ -13,6 +13,8 @@ const BOX: f32 = 118.0;
 const FOOT: f32 = 52.0;
 /// Lines of the list in sight; the wheel shows the others.
 const MOST: usize = 7;
+/// Between the connected VPNs and the others.
+const GAP: f32 = 6.0;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Act {
@@ -85,6 +87,20 @@ pub struct Menu {
     /// What is known of other programs' VPNs is from now, which it is only while a menu follows them.
     fresh: bool,
     left: Option<Instant>,
+    places: Places,
+}
+/// Where the lines lie just now, by their VPN, and the lower end of the box around the connected
+/// ones. Only what is drawn follows this, the mouse finds a line at its final place.
+#[derive(Clone, Default, Debug)]
+struct Places {
+    rows: HashMap<String, Spring>,
+    /// 0 without a box.
+    box_h: Option<Spring>,
+}
+impl PartialEq for Places {
+    fn eq(&self, _: &Places) -> bool {
+        true
+    }
 }
 /// How long that still counts after the menu is gone; by then the network has been read again.
 const COUNTS: Duration = Duration::from_secs(6);
@@ -212,8 +228,58 @@ impl Menu {
         self.state.profiles.len() + self.state.others.len()
     }
     fn count(&self) -> usize {
-        let most = if self.room > 0.0 { ((self.room - self.top() - FOOT) / ROW).max(1.0) as usize } else { MOST };
+        let most = if self.room > 0.0 { ((self.room - self.top() - self.gap() - FOOT) / ROW).max(1.0) as usize } else { MOST };
         self.all().min(MOST).min(most)
+    }
+    /// Really connected, not only on the way: a line moves once it is there, not under the click.
+    fn up(&self, n: usize) -> bool {
+        let phase = match self.state.profiles.get(n) {
+            Some(p) => self.state.active.as_ref().filter(|a| a.id == p.id).map(|a| a.phase),
+            None => self.other(n).and_then(|o| o.phase),
+        };
+        phase.is_some_and(|p| p != Phase::Connecting)
+    }
+    fn gap(&self) -> f32 {
+        let up = (0..self.all()).filter(|n| self.up(*n)).count();
+        if up > 0 && up < self.all() { GAP } else { 0.0 }
+    }
+    /// The VPNs in sight from top to bottom, the connected ones first, and where each line begins.
+    fn sight(&self) -> Vec<(usize, f32)> {
+        let mut all: Vec<usize> = (0..self.all()).collect();
+        all.sort_by_key(|n| !self.up(*n));
+        all[self.rows()].iter().enumerate().map(|(at, n)| (*n, ROW * at as f32 + if self.up(*n) { 0.0 } else { self.gap() })).collect()
+    }
+    fn tag(&self, n: usize) -> String {
+        match (self.state.profiles.get(n), self.other(n)) {
+            (Some(p), _) => p.id.clone(),
+            (_, Some(o)) => format!("{:?} {}", o.app, o.id),
+            _ => String::new(),
+        }
+    }
+    /// A VPN is on its way, but not there yet.
+    pub fn joining(&self) -> bool {
+        self.state.active.as_ref().map(|a| a.phase).or_else(|| self.foreign()?.phase) == Some(Phase::Connecting)
+    }
+    /// Lets the lines glide to their places.
+    fn glide(&mut self, dt: f32, reduced: bool) -> bool {
+        let now = self.sight();
+        let end = now.iter().filter(|(n, _)| self.up(*n)).map(|(_, y)| y + ROW - 2.0).fold(0.0, f32::max);
+        let want: Vec<_> = now.into_iter().map(|(n, y)| (self.tag(n), y)).collect();
+        // Out of sight, or after the wheel, everything is simply in its place.
+        let still = reduced || self.left.is_some() || self.form.is_some();
+        let p = &mut self.places;
+        p.rows.retain(|k, _| want.iter().any(|w| w.0 == *k));
+        let mut moving = false;
+        let box_h = p.box_h.get_or_insert(Spring::at(end));
+        let rows = &mut p.rows;
+        for (key, y) in want {
+            let s = rows.entry(key).or_insert(Spring::at(y));
+            s.to = y;
+            if still { *s = Spring::at(y) } else { moving |= s.step(dt, 210.0, 25.0, 0.1) }
+        }
+        box_h.to = end;
+        if still { *box_h = Spring::at(end) } else { moving |= box_h.step(dt, 210.0, 25.0, 0.1) }
+        moving
     }
     /// The lines in sight.
     fn rows(&self) -> std::ops::Range<usize> {
@@ -230,6 +296,7 @@ impl Menu {
             return self.roll_to(self.roll.0.to + if up { -1.5 * LINE } else { 1.5 * LINE });
         }
         let r = self.rows();
+        self.places = Places::default();
         self.from = if up { r.start.saturating_sub(1) } else { (r.start + 1).min(self.all() - r.len()) };
     }
     fn top(&self) -> f32 {
@@ -255,6 +322,9 @@ impl Menu {
     }
     /// Advances the rolling; true while it moves.
     pub fn step(&mut self, dt: f32, reduced: bool) -> bool {
+        self.glide(dt, reduced) | self.roll(dt, reduced)
+    }
+    fn roll(&mut self, dt: f32, reduced: bool) -> bool {
         let (all, seen) = self.long();
         let s = &mut self.roll.0;
         s.to = s.to.clamp(0.0, all - seen);
@@ -300,7 +370,7 @@ impl Menu {
         let h = match &self.form {
             Some(_) => HEAD + note + self.long().1 + FOOT,
             None if self.count() == 0 => HEAD + note + 96.0 + FOOT,
-            None => HEAD + note + ROW * self.count() as f32 + FOOT,
+            None => HEAD + note + ROW * self.count() as f32 + self.gap() + FOOT,
         };
         (W, h, 24.0)
     }
@@ -329,8 +399,8 @@ impl Menu {
                     (_, true) => v.extend([(Act::Windows, left), (Act::Clean, right)]),
                     _ => v.push((Act::Windows, whole)),
                 }
-                for (at, n) in self.rows().enumerate() {
-                    let y = top + ROW * at as f32;
+                for (n, y) in self.sight() {
+                    let y = top + y;
                     if self.other(n).is_none_or(|o| o.reach == Reach::Full) {
                         v.push((Act::Edit(n), [W - 44.0, y, 36.0, ROW - 2.0]));
                     }
@@ -613,10 +683,20 @@ pub fn draw(k: &Kit, m: &Menu, feel: impl Fn(Act) -> Feel) {
             return;
         }
         round(Act::Add, icons::PLUS);
-        for (line, n) in m.rows().enumerate() {
-            let y = top + ROW * line as f32;
+        let sight = m.sight();
+        // A hint of the accent colour around the connected ones.
+        let long = m.places.box_h.map_or_else(|| sight.iter().filter(|s| m.up(s.0)).map(|s| s.1 + ROW - 2.0).fold(0.0, f32::max), |s| s.x);
+        let seen = (long / (ROW - 2.0)).clamp(0.0, 1.0);
+        if seen > 0.01 {
+            let r = [8.0, top, W - 16.0, long.max(1.0)];
+            let round = 14.0f32.min(r[3] / 2.0);
+            g.rrect(r, round, tint, 0.13 * seen * a);
+            g.rrect_line([r[0] + 0.5, r[1] + 0.5, r[2] - 1.0, (r[3] - 1.0).max(0.5)], round, 1.0, tint, 0.30 * seen * a);
+        }
+        for (n, to) in sight {
+            let y = top + m.places.rows.get(&m.tag(n)).map_or(to, |s| s.x);
             let (row, arrow) = (feel(Act::Row(n)), feel(Act::Edit(n)));
-            let r = at(Act::Row(n));
+            let r = [8.0, y, W - 16.0, ROW - 2.0];
             let over = row.hover.x.max(arrow.hover.x).clamp(0.0, 1.0);
             // Programs without a VPN to switch open by themselves.
             let (name, below) = match (m.state.profiles.get(n), m.other(n)) {
@@ -818,5 +898,25 @@ mod tests {
         assert!(m.clean);
         m.act(Act::Add, None, h, 0.0);
         assert!(!m.clean);
+    }
+    #[test]
+    fn connected_ones_glide_to_the_top() {
+        let o = |n: u64| Other { app: App::WireGuard, id: n.to_string(), name: format!("vpn{n}"), reach: Reach::Full, phase: None, seconds: None };
+        let mut m = Menu { state: State { others: (0..4).map(o).collect(), ..Default::default() }, fresh: true, ..Default::default() };
+        let order = |m: &Menu| m.sight().iter().map(|s| s.0).collect::<Vec<_>>();
+        m.step(0.0, false);
+        let h = m.size().1;
+        // Nothing moves away under the click.
+        m.state.others[2].phase = Some(Phase::Connecting);
+        assert!(order(&m) == [0, 1, 2, 3] && m.joining() && m.size().1 == h);
+        m.state.others[2].phase = Some(Phase::Connected);
+        assert!(order(&m) == [2, 0, 1, 3] && !m.joining() && m.size().1 == h + GAP);
+        // The mouse finds it there at once, the picture follows.
+        assert_eq!(m.buttons().iter().find(|b| b.0 == Act::Row(2)).unwrap().1[1], m.top());
+        assert!(m.step(0.016, false) && m.places.rows[&m.tag(2)].x > ROW);
+        (0..200).for_each(|_| _ = m.step(0.016, false));
+        assert!((m.places.rows[&m.tag(2)].x, m.places.rows[&m.tag(0)].x) == (0.0, ROW + GAP) && !m.step(0.016, false));
+        m.state.others.iter_mut().for_each(|o| o.phase = Some(Phase::Connected));
+        assert!(order(&m) == [0, 1, 2, 3] && m.size().1 == h);
     }
 }

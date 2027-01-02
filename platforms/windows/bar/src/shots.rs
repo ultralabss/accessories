@@ -77,6 +77,7 @@ pub fn run(dir: &str) -> Result<()> {
     let model = |win: bool, tray: Vec<Icon>| bar::Model {
         sk: true,
         tray,
+        vpn_lit: 1.0,
         open: !win,
         tray_menu: win,
         win_panel: win,
@@ -84,7 +85,7 @@ pub fn run(dir: &str) -> Result<()> {
         lang: Some("SLK".into()),
         status: Status { net: Net::Cable, wifi: Some(true), accent: None, done: 0,
             networks: [("Doma 5G", 92, true, true), ("Praca", 60, true, false), ("Kaviareň Hosť", 48, false, false)].map(|(n, signal, known, on)| crate::wlan::Network { name: n.into(), signal, profile: known.then(|| n.into()), on }).into(),
-             bluetooth: Some(true), devices: vec![("AirPods Pro".into(), true), ("MX Master 3S".into(), true), ("Xbox Wireless Controller".into(), false)], mic_muted: Some(false), dark: true, vpn: None, airplane: Some(false), outputs: ["Slúchadlá (Razer Barracuda X Chroma)", "LG ULTRAGEAR (NVIDIA High Definition Audio)", "Reproduktory (Realtek)"].iter().enumerate().map(|(i, n)| crate::output::Output { id: i.to_string(), name: n.to_string(), on: i == 0 }).collect() },
+             bluetooth: Some(true), devices: vec![("AirPods Pro".into(), true), ("MX Master 3S".into(), true), ("Xbox Wireless Controller".into(), false)], mic_muted: Some(false), dark: true, vpn: Some("ultralabs-mgmt".into()), airplane: Some(false), outputs: ["Slúchadlá (Razer Barracuda X Chroma)", "LG ULTRAGEAR (NVIDIA High Definition Audio)", "Reproduktory (Realtek)"].iter().enumerate().map(|(i, n)| crate::output::Output { id: i.to_string(), name: n.to_string(), on: i == 0 }).collect() },
         volume: Some((0.62, false)),
         mix: crate::mixer::Mix { routes: true, apps: [("Spotify", 0.55, false, Some("2")), ("Discord", 0.9, false, Some("0")), ("Opera GX Internet Browser", 0.7, true, None), ("VALORANT", 0.4, false, None)].map(|(n, v, muted, to)| crate::mixer::App { key: n.into(), name: n.into(), volume: v, muted, to: to.map(Into::into) }).into() },
         mix_of: "Discord".into(),
