@@ -1446,16 +1446,16 @@ impl Pen<'_> {
     }
 
     /// The icons of the pages, `step` apart around x = 0. They stay in place when the height of the
-    /// page changes. `on` says how much each of them is lit, `zones` how far they are boxes.
+    /// page changes. `on` says how much each of them is lit, `zones` how far they stand in zones.
     pub fn icons(&self, step: f32, zones: f32, d: &Model, on: &[f32], hot: Option<Action>) {
         let all = pages(d);
         let n = all.len() as f32;
         for (i, (m, on)) in all.iter().zip(on).enumerate() {
             let x = step * (i as f32 - (n - 1.0) / 2.0);
-            let w = 24.0 + (step - 4.0 - 24.0) * zones;
-            self.fill([x - w / 2.0, 3.0, w, 18.0], 9.0, self.ink(), 0.16 * on + 0.06 * zones);
+            // In the zones the lit icon alone says which page it is.
+            self.fill([x - 12.0, 3.0, 24.0, 18.0], 9.0, self.ink(), 0.16 * on * (1.0 - zones));
             let near = (hot == Some(Action::Page(*m))) as u8 as f32;
-            self.icon(icon_of(*m), (x, 12.0), 12.0, 1.35, false, self.ink(), (0.42 + 0.58 * on).max(0.8 * near));
+            self.icon(icon_of(*m), (x, 12.0), 12.0 + 3.0 * on * zones, 1.35 + 0.3 * on * zones, false, self.ink(), (0.42 + 0.58 * on).max(0.8 * near * (1.0 - zones)));
         }
     }
 

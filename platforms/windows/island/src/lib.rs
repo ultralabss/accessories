@@ -1767,7 +1767,9 @@ config::set("style", if glass { "glass" } else { "solid" });
             }
             // The second press of a quick pair arrives as a double click.
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
-                self.press.to = 1.0;
+                // The island gives way only when it is pressed itself, not a button on or beside it.
+                let button = self.hot().is_some() || self.on_side() || self.on_left() || view::on_strip_mic(self.mode, &self.d, self.pointer.0) || view::on_leave(self.mode, &self.d, self.pointer.0);
+                self.press.to = !button as u8 as f32;
                 self.dirty = true;
                 if self.expanded.is_some() && view::on_dots(self.mode, &self.d, self.pointer) {
                     self.dots = Some((self.pointer, Instant::now()));
