@@ -53,7 +53,14 @@ async function run(name, next, version, check) {
   assert(readFileSync(cfg, "utf8").startsWith("setup=done\nstyle=solid\ndock_size=60\nupdates=0\n"), readFileSync(cfg, "utf8"));
   assert(!now.some(p => p.includes("--setup")), "the first setup opened");
   assert.equal(note().fault, "");
-  check(exe, now, note());
+  try {
+    check(exe, now, note());
+  } catch (e) {
+    // Why a part is missing is in what the parts wrote.
+    const logs = join(APPDATA, "Ultra Accessories");
+    for (const f of readdirSync(logs).filter(f => f.endsWith(".log"))) console.log("----", f + "\n" + readFileSync(join(logs, f), "utf8").slice(-3000));
+    throw e;
+  }
   // Leaves nothing for the next one.
   execFileSync("powershell", ["-NoProfile", "-Command", "Get-Process UltraAccessories* | Stop-Process -Force"]);
   await sleep(2000);

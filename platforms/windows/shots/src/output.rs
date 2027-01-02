@@ -17,6 +17,7 @@ use windows::{
 
 const DIB: u32 = 8;
 const TEXT: u32 = 13;
+const HDROP: u32 = 15;
 
 fn wide(p: &Path) -> HSTRING {
     HSTRING::from_wide(&p.as_os_str().encode_wide().collect::<Vec<_>>())
@@ -87,14 +88,22 @@ pub fn size(data: &[u8]) -> Result<(u32, u32)> {
     }
 }
 
-/// The folder where Windows puts screenshots too; it is made if there is none.
-fn folder() -> Option<PathBuf> {
+fn known(id: &GUID, sub: &str) -> Option<PathBuf> {
     unsafe {
-        let p = SHGetKnownFolderPath(&FOLDERID_Screenshots, KF_FLAG_CREATE, None).ok()?;
-        let d = PathBuf::from(std::ffi::OsString::from_wide(p.as_wide()));
+        let p = SHGetKnownFolderPath(id, KF_FLAG_CREATE, None).ok()?;
+        let d = PathBuf::from(std::ffi::OsString::from_wide(p.as_wide())).join(sub);
         CoTaskMemFree(Some(p.0 as _));
         std::fs::create_dir_all(&d).ok().map(|_| d)
     }
+}
+/// The folder where Windows puts screenshots too; it is made if there is none.
+fn folder() -> Option<PathBuf> {
+    known(&FOLDERID_Screenshots, "")
+}
+/// Where a new video goes.
+pub fn film() -> Result<PathBuf> {
+    let dir = known(&FOLDERID_Videos, crate::t("Nahrávky obrazovky", "Screen recordings")).ok_or(Error::from(E_ACCESSDENIED))?;
+    Ok(free_as(&dir, &stamped(crate::t("Video", "Video")), "mp4"))
 }
 /// Pictures the user does not want to keep, so that they can still be dragged and changed.
 fn passing() -> PathBuf {
@@ -114,14 +123,18 @@ pub fn tidy() {
 /// A name nothing has yet.
 fn name(keep: bool) -> PathBuf {
     let dir = if keep { folder() } else { None }.unwrap_or_else(passing);
-    let t = unsafe { GetLocalTime() };
-    let (what, at) = if crate::slovak() { ("Snímka", "o") } else { ("Screenshot", "at") };
-    let base = format!("{what} {}-{:02}-{:02} {at} {:02}.{:02}.{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
-    free(&dir, &base)
+    free(&dir, &stamped(crate::t("Snímka", "Screenshot")))
+}
+fn stamped(what: &str) -> String {
+    let (t, at) = (unsafe { GetLocalTime() }, crate::t("o", "at"));
+    format!("{what} {}-{:02}-{:02} {at} {:02}.{:02}.{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond)
 }
 /// `base.png`, or with a number when there is one already.
 pub fn free(dir: &Path, base: &str) -> PathBuf {
-    (1..).map(|i| dir.join(if i == 1 { format!("{base}.png") } else { format!("{base} ({i}).png") })).find(|p| !p.exists()).unwrap()
+    free_as(dir, base, "png")
+}
+fn free_as(dir: &Path, base: &str, kind: &str) -> PathBuf {
+    (1..).map(|i| dir.join(if i == 1 { format!("{base}.{kind}") } else { format!("{base} ({i}).{kind}") })).find(|p| !p.exists()).unwrap()
 }
 
 /// Where a changed picture is saved: over a screenshot of ours, but beside any other file, which
@@ -142,9 +155,12 @@ fn goes(from: &Path, more: bool, passing: &Path, folder: Option<PathBuf>) -> Pat
 pub fn write(to: &Path, png: &[u8]) -> std::io::Result<()> {
     let part = to.with_extension("png.part");
     std::fs::write(&part, png).and_then(|_| std::fs::rename(&part, to)).inspect_err(|_| drop(std::fs::remove_file(&part)))?;
-    // The folder shows it at once.
-    unsafe { SHChangeNotify(SHCNE_CREATE, SHCNF_PATHW, Some(wide(to).as_ptr() as _), None) };
+    appeared(to);
     Ok(())
+}
+/// The folder shows a new file at once.
+pub fn appeared(p: &Path) {
+    unsafe { SHChangeNotify(SHCNE_CREATE, SHCNF_PATHW, Some(wide(p).as_ptr() as _), None) };
 }
 pub fn save(png: &[u8], keep: bool) -> Result<PathBuf> {
     let p = name(keep);
@@ -207,6 +223,28 @@ pub fn copy_text(s: &str) -> Result<()> {
     clip(&[(TEXT, global(&[&b])?)])
 }
 
+/// The file itself, as if it was copied in its folder.
+pub fn copy_file(p: &Path) -> Result<()> {
+    clip(&[(HDROP, global(&[&dropped(p)])?)])
+}
+/// How Windows lists files there: where the names begin, and that they have two bytes a letter.
+fn dropped(p: &Path) -> Vec<u8> {
+    let head = [20u32, 0, 0, 0, 1];
+    head.into_iter().flat_map(u32::to_le_bytes).chain(p.as_os_str().encode_wide().chain([0, 0]).flat_map(u16::to_le_bytes)).collect()
+}
+/// Opens the folder with the file selected.
+pub fn reveal(p: &Path) {
+    unsafe {
+        let item = ILCreateFromPathW(&wide(p));
+        if !item.is_null() {
+            if let Err(e) = SHOpenFolderAndSelectItems(item, None, 0) {
+                crate::log(&format!("show: {e}"));
+            }
+            ILFree(Some(item));
+        }
+    }
+}
+
 /// What the island is told; its side is `island/src/lib.rs`.
 #[derive(Clone, Copy)]
 pub enum News {
@@ -214,6 +252,8 @@ pub enum News {
     Text = 0x5502,
     /// Nothing to read was found.
     NoText = 0x5503,
+    /// A path, and its seconds on another line.
+    Video = 0x5505,
 }
 /// Tells the island. False when there is none; over a game it stays silent on purpose.
 pub fn tell(what: News, s: &str) -> bool {
@@ -261,6 +301,13 @@ mod tests {
             let _ = GlobalUnlock(m);
             CloseClipboard().unwrap();
         }
+    }
+
+    #[test]
+    fn a_file_on_the_clipboard() {
+        let b = dropped(Path::new(r"C:\a.mp4"));
+        assert_eq!((b[0], b[16], b.len()), (20, 1, 20 + 2 * 10));
+        assert!(b[20] == b'C' && b.ends_with(&[b'4', 0, 0, 0, 0, 0]));
     }
 
     #[test]

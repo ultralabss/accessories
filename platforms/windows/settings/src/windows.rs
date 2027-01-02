@@ -105,7 +105,7 @@ pub fn make_device(name: Option<&str>) -> Result<(), String> {
 
 /// The bar, the desktop, the frames and the helpers put back what they changed before they end.
 pub fn close_parts() {
-    for class in [w!("UltraBarInput"), w!("UltraDesktopInput"), w!("UltraFrameInput"), w!("UltraSearch"), w!("UltraSwitch"), w!("UltraHelpers"), w!("UltraDrop"), w!("UltraWidgets"), w!("UltraLock"), w!("UltraShot"), w!("UltraDictate"), w!("UltraSaver")] {
+    for class in [w!("UltraBarInput"), w!("UltraDesktopInput"), w!("UltraFrameInput"), w!("UltraSearch"), w!("UltraSwitch"), w!("UltraHelpers"), w!("UltraDrop"), w!("UltraWidgets"), w!("UltraLock"), w!("UltraShot"), w!("UltraRecord"), w!("UltraDictate"), w!("UltraSaver")] {
         if let Ok(h) = unsafe { FindWindowW(class, None) } {
             let _ = unsafe { PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)) };
         }

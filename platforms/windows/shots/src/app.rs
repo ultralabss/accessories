@@ -1,10 +1,12 @@
 //! From the start of the part to the finished picture.
 use crate::{
     accent,
-    config::{After, Config},
+    config::{with, After, Config},
     draw, ocr, output,
+    overlay::{self, Choice, Sounds, Start},
     paint::Picture,
-    pick::{Done, Mode},
+    pick::{Area, Done, Mode},
+    record::{self, What},
     screen, words,
 };
 use std::{
@@ -58,22 +60,32 @@ fn accent_color(cfg: &str) -> Option<[u8; 3]> {
     })
 }
 
-fn take(mode: Mode, cfg: &Config) -> Result<()> {
+fn take(mode: Mode, film: bool, now: bool, cfg: &Config) -> Result<()> {
     let screens = screen::monitors();
     let windows = screen::windows();
     let src = screen::freeze()?;
-    let done = if mode == Mode::Screen && std::env::args().any(|a| a == "--now") {
+    let sounds = Sounds { system: cfg.sound, mic: cfg.mic };
+    let choice = if mode == Mode::Screen && now {
         let at = screen::pointer();
-        Some(Done::Screen(screens.iter().position(|s| s.0.has(at)).unwrap_or(0)))
+        Some(Choice { what: Done::Screen(screens.iter().position(|s| s.0.has(at)).unwrap_or(0)), film: film.then_some(sounds) })
     } else {
-        crate::overlay::choose(&src, mode, &screens, &windows)?
+        // Right under the island, or where it would be.
+        let top = if cfg.attached { 40.0 } else { 48.0 };
+        overlay::choose(&src, Start { mode, film, sounds, top }, &screens, &windows)?
     };
-    let pic = match done {
-        None => return Ok(()),
-        Some(Done::Text(a)) => return text(&src.crop(a)),
-        Some(Done::Area(a)) => src.crop(a).solid(),
-        Some(Done::Screen(n)) => src.crop(screens[n].0).solid(),
-        Some(Done::Window(n)) => {
+    let Some(Choice { what, film }) = choice else { return Ok(()) };
+    if let Some(s) = film {
+        drop(src);
+        if s != sounds {
+            remember(s);
+        }
+        return record(what, s, &screens, &windows, cfg);
+    }
+    let pic = match what {
+        Done::Text(a) => return text(&src.crop(a)),
+        Done::Area(a) => src.crop(a).solid(),
+        Done::Screen(n) => src.crop(screens[n].0).solid(),
+        Done::Window(n) => {
             let w = &windows[n];
             let whole = src.crop(w.area);
             // What reaches out of the screen or lies under another window has to be asked for.
@@ -82,6 +94,37 @@ fn take(mode: Mode, cfg: &Config) -> Result<()> {
         }
     };
     keep(&pic, cfg)
+}
+fn record(what: Done, sounds: Sounds, screens: &[(Area, f32)], windows: &[screen::Window], cfg: &Config) -> Result<()> {
+    let (what, on) = match what {
+        Done::Area(a) | Done::Text(a) => (What::Area(a), a),
+        Done::Screen(n) => (What::Screen(screens[n].0), screens[n].0),
+        // A game with an anticheat is never asked for anything; its part of the screen is.
+        Done::Window(n) if crate::peek::hands_off(&crate::apps::program(windows[n].h)) => (What::Area(windows[n].area), windows[n].area),
+        Done::Window(n) => (What::Window(windows[n].h), windows[n].area),
+    };
+    let near = screens.iter().max_by_key(|s| {
+        let c = s.0.cut(on);
+        c.w() as i64 * c.h() as i64
+    });
+    record::run(what, sounds, cfg.fps, *near.ok_or(Error::from(E_FAIL))?, cfg.after != After::Nothing)
+}
+/// The next video hears the same.
+fn remember(s: Sounds) {
+    let p = data_dir().join("island.cfg");
+    let on = |b: bool| if b { "1" } else { "0" };
+    let write = || {
+        let old = match std::fs::read_to_string(&p) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            r => r?,
+        };
+        let part = p.with_extension("cfg.shot");
+        std::fs::write(&part, with(&old, &[("video_sound", on(s.system)), ("video_mic", on(s.mic))]))?;
+        std::fs::rename(&part, &p)
+    };
+    if let Err(e) = write() {
+        log(&format!("island.cfg: {e}"));
+    }
 }
 /// Copies and saves a picture, then shows it.
 fn keep(pic: &Picture, cfg: &Config) -> Result<()> {
@@ -137,7 +180,10 @@ fn begin() -> Result<()> {
 fn run(args: &[String]) -> Result<()> {
     begin()?;
     unsafe {
-        // The shortcut once more puts it away.
+        // The shortcut once more ends a video, or puts the choosing away.
+        if let Some(h) = record::window() {
+            return PostMessageW(Some(h), record::message(), WPARAM(2), LPARAM(0));
+        }
         if let Ok(h) = FindWindowW(crate::overlay::CLASS, None) {
             return PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
         }
@@ -157,11 +203,12 @@ fn run(args: &[String]) -> Result<()> {
         }
         std::thread::sleep(Duration::from_millis(60));
     }
-    take(args.first().and_then(|a| Mode::parse(a)).unwrap_or(Mode::Area), &Config::parse(&cfg))
+    let has = |n: &str| args.iter().any(|a| a == n);
+    take(args.first().and_then(|a| Mode::parse(a)).unwrap_or(Mode::Area), has("--video"), has("--now"), &Config::parse(&cfg))
 }
 
 /// What follows `--shot`: `area`, `window`, `screen` or `text`; with `--now` after `screen` nothing is
-/// asked. `--edit <path>` opens the marking up, `--pin <path>` keeps a picture over other windows,
+/// asked; `--video` begins with a video. `--edit <path>` opens the marking up, `--pin <path>` keeps a picture over other windows,
 /// `--read <path>` copies its text.
 /// `context` is the page of the editor; none where it cannot be shown.
 pub fn main(context: impl FnOnce() -> Option<tauri::Context>, args: &[String]) {

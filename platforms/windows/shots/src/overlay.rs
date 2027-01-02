@@ -7,7 +7,7 @@ use crate::{
     pick::{Area, At, Done, Mode, Pick},
     pointer, screen,
     surface::Surface,
-    tools::{self, Hit, Plan},
+    tools::{self, Hit, Look, Plan, RED},
 };
 use std::{
     cell::RefCell,
@@ -71,6 +71,20 @@ struct Pane {
     whole: bool,
 }
 
+/// What the user chose.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Choice {
+    pub what: Done,
+    /// A video with these sounds, or a picture.
+    pub film: Option<Sounds>,
+}
+/// What is heard in a video.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Sounds {
+    pub system: bool,
+    pub mic: bool,
+}
+
 struct Overlay<'a> {
     src: &'a Picture,
     pick: Pick,
@@ -85,9 +99,15 @@ struct Overlay<'a> {
     /// The pointer is over the bar.
     on_bar: bool,
     accent: [f32; 3],
+    /// A video is chosen, how far the bar has changed for it, and what is heard.
+    film: bool,
+    turned: Spring,
+    sounds: Sounds,
+    /// Dips between the upper edge of the screen and the bar.
+    top: f32,
     dim: Spring,
     show: Spring,
-    mark: [Spring; 2],
+    mark: Spring,
     hole: [Spring; 4],
     round: Spring,
     lit: Spring,
@@ -95,7 +115,7 @@ struct Overlay<'a> {
     label: Option<(String, u32, Mask)>,
     still: bool,
     dirty: bool,
-    over: Option<Option<Done>>,
+    over: Option<Option<Choice>>,
 }
 
 /// White letters on black, whose brightness is how much they cover.
@@ -128,25 +148,23 @@ impl Overlay<'_> {
     fn pane(&self) -> usize {
         self.pick.screen().min(self.panes.len() - 1)
     }
-    /// The bar at the bottom of the monitor with the pointer, on the frozen picture.
+    /// The bar under the island of the monitor with the pointer, on the frozen picture.
     fn place_bar(&mut self) -> Result<()> {
         let p = &self.panes[self.pane()];
         let (w, h) = self.plan.size();
         let (w, h) = ((w * p.s) as i32, (h * p.s) as i32);
         let x = p.area.0[0] + (p.area.w() - w) / 2;
-        let y = p.area.0[3] - h - (34.0 * p.s) as i32;
+        let y = p.area.0[1] + ((self.top - tools::MARGIN) * p.s) as i32;
         let a = Area([x, y, x + w, y + h]);
         self.surf.place(screen::rect(a), p.s)?;
         *self.surf.slot.lock().unwrap() = Some(piece(self.src, a));
-        self.surf.take_background(self.plan.rect());
+        self.surf.take_background(self.plan.rect(self.film as u8 as f32));
         self.surf.light.x = self.surf.light.to;
         Ok(())
     }
     fn aim(&mut self) {
-        let m = self.plan.mark(self.pick.mode);
-        for (s, to) in self.mark.iter_mut().zip([m[0], m[2]]) {
-            s.aim(to, 3.0);
-        }
+        self.mark.aim(Mode::ALL.iter().position(|m| *m == self.pick.mode).unwrap() as f32, 3.0);
+        self.turned.aim(self.film as u8 as f32, 3.0);
         let mode = self.pick.mode;
         let aimed = if self.on_bar && !self.dragging() { None } else { self.pick.aimed() };
         if let Some(a) = aimed {
@@ -183,9 +201,15 @@ impl Overlay<'_> {
         self.pick.mode = m;
         self.aim();
     }
+    fn film(&mut self, on: bool) {
+        self.film = on;
+        // A video has no text to read.
+        let m = if on && self.pick.mode == Mode::Text { Mode::Area } else { self.pick.mode };
+        self.turn(m);
+    }
     fn end(&mut self, d: Option<Done>) {
         if self.over.is_none() {
-            self.over = Some(d);
+            self.over = Some(d.map(|what| Choice { what, film: self.film.then_some(self.sounds) }));
             // What was taken stays in light while the rest comes back.
             self.dim.to = 0.0;
             self.show.to = 0.0;
@@ -203,14 +227,14 @@ impl Overlay<'_> {
                 let before = self.pane();
                 self.pick.go(screen::pointer());
                 self.on_bar = bar && !self.dragging();
-                self.hot = if self.on_bar { self.plan.at(at(&self.surf)) } else { None };
+                self.hot = if self.on_bar { self.plan.at(at(&self.surf), self.film) } else { None };
                 if self.pane() != before && !self.dragging() {
                     self.place_bar()?;
                 }
                 self.aim();
             }
             WM_LBUTTONDOWN if bar => {
-                self.pressed = self.plan.at(at(&self.surf));
+                self.pressed = self.plan.at(at(&self.surf), self.film);
                 self.pressed.into_iter().for_each(|h| self.feels.down(h));
                 unsafe { SetCapture(self.bar) };
                 self.dirty = true;
@@ -218,9 +242,12 @@ impl Overlay<'_> {
             WM_LBUTTONUP if self.pressed.is_some() || bar => {
                 let _ = unsafe { ReleaseCapture() };
                 self.feels.up();
-                let hit = self.plan.at(at(&self.surf));
+                let hit = self.plan.at(at(&self.surf), self.film);
                 match self.pressed.take().filter(|h| hit == Some(*h)) {
+                    Some(Hit::Film(on)) => self.film(on),
                     Some(Hit::Mode(m)) => self.turn(m),
+                    Some(Hit::Sound) => self.sounds.system = !self.sounds.system,
+                    Some(Hit::Mic) => self.sounds.mic = !self.sounds.mic,
                     Some(Hit::Close) => self.end(None),
                     None => {}
                 }
@@ -278,9 +305,10 @@ impl Overlay<'_> {
             VK_DOWN => by(0, 1),
             VK_TAB => {
                 let n = Mode::ALL.iter().position(|m| *m == self.pick.mode).unwrap();
-                self.turn(Mode::ALL[(n + 1) % 4]);
+                self.turn(Mode::ALL[(n + 1) % if self.film { 3 } else { 4 }]);
             }
-            VIRTUAL_KEY(n @ 0x31..=0x34) => self.turn(Mode::ALL[n as usize - 0x31]),
+            VK_V if !again => self.film(!self.film),
+            VIRTUAL_KEY(n @ 0x31..=0x34) if n < 0x34 || !self.film => self.turn(Mode::ALL[n as usize - 0x31]),
             _ => {}
         }
     }
@@ -288,10 +316,20 @@ impl Overlay<'_> {
     fn step(&mut self, dt: f32) -> bool {
         let hot = self.hot;
         let mode = self.pick.mode;
-        let on = Plan::all().map(|h| (h, h == Hit::Mode(mode)));
+        let (film, sounds) = (self.film, self.sounds);
+        let on = Plan::all().map(|h| {
+            let on = match h {
+                Hit::Film(f) => f == film,
+                Hit::Mode(m) => m == mode,
+                Hit::Sound => sounds.system,
+                Hit::Mic => sounds.mic,
+                Hit::Close => false,
+            };
+            (h, on)
+        });
         let mut busy = self.feels.step(dt, self.still, on, hot);
         if self.still {
-            for s in [&mut self.dim, &mut self.show, &mut self.round, &mut self.lit].into_iter().chain(&mut self.mark).chain(&mut self.hole).chain(&mut self.side) {
+            for s in [&mut self.dim, &mut self.show, &mut self.round, &mut self.lit, &mut self.mark, &mut self.turned].into_iter().chain(&mut self.hole).chain(&mut self.side) {
                 busy |= s.x != s.to;
                 *s = Spring::at(s.to);
             }
@@ -300,9 +338,8 @@ impl Overlay<'_> {
         let fast = if self.over.is_some() { (1400.0, 75.0) } else { (420.0, 41.0) };
         busy |= self.dim.step(dt, fast.0, fast.1, 0.004);
         busy |= self.show.step(dt, if self.show.to > 0.0 { 420.0 } else { 1200.0 }, if self.show.to > 0.0 { 32.0 } else { 70.0 }, 0.004);
-        for s in &mut self.mark {
-            busy |= s.step(dt, 520.0, 36.0, 0.1);
-        }
+        busy |= self.mark.step(dt, 520.0, 36.0, 0.002);
+        busy |= self.turned.step(dt, 360.0, 32.0, 0.002);
         for s in &mut self.hole {
             busy |= s.step(dt, 620.0, 48.0, 0.4);
         }
@@ -326,9 +363,12 @@ impl Overlay<'_> {
             }
         }
         let hole = self.hole.map(|s| s.x);
+        // The line around a video is red, as everything that records.
+        let t = self.turned.x.clamp(0.0, 1.0);
+        let accent = std::array::from_fn(|k| self.accent[k] + (RED[2 - k] - self.accent[k]) * t);
         for (n, p) in self.panes.iter_mut().enumerate() {
             let lens = (lens && n == at).then(|| Lens { at: self.pick.at, side: (self.side[0].x, self.side[1].x), label: self.label.as_ref().filter(|_| label.is_some()).map(|l| &l.2) });
-            let scene = Scene { src: self.src, screen: p.area, s: p.s, dim: self.dim.x, hole, round: self.round.x, lit: self.lit.x, accent: self.accent, lens };
+            let scene = Scene { src: self.src, screen: p.area, s: p.s, dim: self.dim.x, hole, round: self.round.x, lit: self.lit.x, accent, lens };
             let busy = scene.busy();
             // The first pictures change everywhere.
             let part = if p.whole || self.dim.x != self.dim.to { p.area } else { busy.with(p.busy) };
@@ -347,8 +387,8 @@ impl Overlay<'_> {
             }
         }
         let show = self.show.x;
-        let mark = self.mark.map(|s| s.x);
-        self.surf.frame(self.plan.shape(show), 1.0, false, |i, light| self.plan.draw(i, light, show, mark, &self.feels))
+        let look = Look { film: self.turned.x, mark: self.mark.x, sound: self.sounds.system, mic: self.sounds.mic };
+        self.surf.frame(self.plan.shape(show, look.film), 1.0, false, |i, light| self.plan.draw(i, light, show, &look, &self.feels))
     }
     fn raise(&self) {
         for h in self.panes.iter().map(|p| p.h).chain([self.bar]) {
@@ -378,8 +418,16 @@ fn cloak(h: HWND, on: bool) {
     let _ = unsafe { DwmSetWindowAttribute(h, DWMWA_CLOAK, &b as *const _ as _, 4) };
 }
 
+/// How the choosing begins.
+pub struct Start {
+    pub mode: Mode,
+    pub film: bool,
+    pub sounds: Sounds,
+    pub top: f32,
+}
 /// Lets the user choose. `None` when they changed their mind.
-pub fn choose(src: &Picture, mode: Mode, screens: &[(Area, f32)], windows: &[screen::Window]) -> Result<Option<Done>> {
+pub fn choose(src: &Picture, start: Start, screens: &[(Area, f32)], windows: &[screen::Window]) -> Result<Option<Choice>> {
+    let Start { mode, film, sounds, top } = start;
     unsafe {
         let hi: HINSTANCE = GetModuleHandleW(None)?.into();
         for c in [CLASS, BAR] {
@@ -412,9 +460,13 @@ pub fn choose(src: &Picture, mode: Mode, screens: &[(Area, f32)], windows: &[scr
             pressed: None,
             on_bar: false,
             accent: [c[2], c[1], c[0]],
+            film,
+            turned: Spring::at(film as u8 as f32),
+            sounds,
+            top,
             dim: zero,
             show: zero,
-            mark: [zero; 2],
+            mark: Spring::at(Mode::ALL.iter().position(|m| *m == mode).unwrap() as f32),
             hole: [zero; 4],
             round: zero,
             lit: zero,
@@ -444,8 +496,6 @@ pub fn choose(src: &Picture, mode: Mode, screens: &[(Area, f32)], windows: &[scr
         o.surf.place(RECT { left: at.0, top: at.1, right: at.0 + 100, bottom: at.1 + 100 }, o.panes[o.pane()].s)?;
         o.plan = Plan::new(|s| o.surf.ink.as_ref().map_or(0.0, |i| tools::measure(i, s)));
         o.place_bar()?;
-        let m = o.plan.mark(mode);
-        o.mark = [Spring::at(m[0]), Spring::at(m[2])];
         o.dim.to = 1.0;
         let side = Scene::side(o.panes[o.pane()].area, o.panes[o.pane()].s, at);
         o.side = [Spring::at(side.0), Spring::at(side.1)];
