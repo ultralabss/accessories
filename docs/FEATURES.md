@@ -55,7 +55,7 @@ Kto funkciu dokončí alebo zmení, upraví tu jej riadok. Číslo verzie dopĺ�
 | Widgety (Widgets) | Počasie, hodiny, kalendár a vyťaženie počítača priamo na ploche. | plocha, Dock a lišta › Widgety | v38 | nie | |
 | Pripomienky na ploche (Reminders widget) | Krátky zoznam úloh priamo na ploche, odškrtneš ich kliknutím. | plocha, Widgety | v52 | nie | |
 | Čas pri obrazovke (Screen time) | Widget ukáže, koľko času dnes tráviš v ktorých appkách. Údaje ostávajú v počítači. | plocha, Widgety | v52 | nie | |
-| Prepínanie appiek (App switcher) | Alt + Tab ukáže jednu ikonku na appku, naposledy použitú ako prvú; v nastaveniach sa dajú namiesto ikoniek zapnúť náhľady okien. | Prepínanie appiek | v43 | nie | v38 až v42 na skutočnom Windowse nefungovalo; v hrách, na celej obrazovke, pri spustenom Valorante alebo League of Legends a pri programoch správcu ostáva Alt + Tab z Windowsu; netvrdiť, že nesleduje klávesnicu |
+| Prepínanie appiek (App switcher) | Alt + Tab ukáže jednu ikonku na appku, naposledy použitú ako prvú; v nastaveniach sa dá vybrať z troch vzhľadov: ikonky, náhľady okien a otáčavý 3D valec s náhľadmi cez celú obrazovku (od v66). | Prepínanie appiek | v43 | nie | v38 až v42 na skutočnom Windowse nefungovalo; v hrách, na celej obrazovke, pri spustenom Valorante alebo League of Legends a pri programoch správcu ostáva Alt + Tab z Windowsu; netvrdiť, že nesleduje klávesnicu |
 | Voľné ikony na ploche (Free desktop icons) | Ikony dáš kamkoľvek alebo ich necháš samé zoradiť. | Dock a lišta › Ikony na ploche | v12 | nie | |
 
 ## Hľadanie a súbory
@@ -74,6 +74,7 @@ Kto funkciu dokončí alebo zmení, upraví tu jej riadok. Číslo verzie dopĺ�
 | Mapa disku (Disk map) | Celý disk ako dlaždice podľa veľkosti, takže hneď vidno, čo zaberá miesto. | Prieskumník › Tento počítač | v38 | nie | |
 | Aktualizovať všetky appky (Update all apps) | Ukáže, ktoré programy majú novú verziu, a aktualizuje ich naraz alebo po jednom. | Prieskumník › Aplikácie | v38 | nie | len programy, ktoré pozná winget, nie appky z Microsoft Store |
 | Snímky obrazovky (Screenshots) | Odfotíš časť obrazovky, okno alebo celú obrazovku, dokreslíš šípku či rozmazanie, skopíruješ z nej text a pripneš ju nad ostatné okná. | Win + Shift + S, ovládacie centrum, Snímky obrazovky | v41 | nie | dlhé snímky s posúvaním, hry na celej obrazovke a chránené video, presné farby HDR, slovenské písmená v texte až po pridaní súčasti od Microsoftu |
+| Nahrávanie obrazovky (Screen recording) | Nahráš časť obrazovky, jedno okno alebo celú obrazovku aj so zvukom počítača a mikrofónom. Island ukazuje čas, pauzu a stop a hotové video z neho hneď potiahneš ďalej. | Win + Shift + S a pod islandom Video | v66 | nie | presné farby HDR, zastavenie počas hry na celej obrazovke |
 | Ultra View (Picture and video viewer) | Obrázky aj videá otvoríš v jednom peknom okne, šípkami prejdeš celý priečinok a fotku otočíš bez straty kvality. | Obrázky a videá | v40 | nie | predvolenú appku si vo Windowse potvrdíš sám, HEIC a HEVC môžu chcieť doplnok od Microsoftu, AVI, WMV a MPG neotvára |
 | Ultra Text (Text editor) | Textové súbory v kartách jedného okna. JSON a YAML aj ako strom, CSV ako tabuľka, Markdown ako hotová stránka, a formátovanie jedným klikom. Neuložený text sa nestratí ani po zavretí okna. | Texty | v56 | nie | predvolenú appku si vo Windowse potvrdíš sám; formátuje JSON, YAML, TOML a XML, nie programovací kód; súbory nad 48 MB ukáže len z časti a nedajú sa meniť |
 | uDrop (uDrop) | Pošli súbory na iný počítač alebo telefón v tej istej Wi-Fi, šifrovane a bez cloudu. | uDrop | v33 | nie | nie je to AirDrop, Mac a iPhone idú cez QR kód |
@@ -82,6 +83,7 @@ Kto funkciu dokončí alebo zmení, upraví tu jej riadok. Číslo verzie dopĺ�
 | Vlastný avatar (Your own avatar) | Kým nemáš účet, zastupuje ťa farebná postavička s očami. Vyberieš si inú ceruzkou. | Nastavenia, Účet | v48 | nie | |
 | Živé ukážky v nastaveniach (Live examples in settings) | Nad prepínačmi hneď vidíš, čo sa zmení: dock, okná, Alt+Tab, hľadanie, widgety a ďalšie. | Nastavenia | v48 | nie | |
 | Rýchle vysypanie koša (Fast bin emptying) | Kôš s tisíckami súborov vysype naraz viacerými vláknami. | kôš v docku | v20 | nie | |
+| Kôš v našom prieskumníku (Recycle Bin page) | Koľko miesta kôš zaberá, čo v ňom je a kedy sa to vymazalo, pod tým súbory s obnovením a vymazaním. | prieskumník, kôš v docku, vyhľadávanie | v66 | nie | |
 
 ## Počítač a súkromie
 

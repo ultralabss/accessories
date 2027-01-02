@@ -421,6 +421,9 @@ pub fn open(what: &str) {
     if is_explorer(what) && OWN_FILES.load(Ordering::Relaxed) {
         return files("home");
     }
+    if what == BIN && OWN_FILES.load(Ordering::Relaxed) {
+        return files("bin");
+    }
     if viewer::view(what) || text::edit(what) {
         return;
     }
@@ -467,6 +470,7 @@ pub fn settings(page: &str) {
         Err(e) => crate::log(&format!("settings: {e}")),
     }
 }
+const BIN: &str = "shell:RecycleBinFolder";
 /// A folder, in our file manager or the Explorer.
 pub fn folder(path: &std::path::Path) {
     if OWN_FILES.load(Ordering::Relaxed) { files(&path.to_string_lossy()) } else { run(&path.to_string_lossy()) }
@@ -474,7 +478,7 @@ pub fn folder(path: &std::path::Path) {
 fn files(at: &str) {
     if let Err(e) = std::env::current_exe().and_then(|e| std::process::Command::new(e).args(["--files", at]).spawn()) {
         crate::log(&format!("files: {e}"));
-        run(if at == "home" { "explorer.exe" } else { at });
+        run(match at { "home" => "explorer.exe", "bin" => BIN, _ => at });
     }
 }
 /// Our own task manager where the program has one, otherwise that of Windows.

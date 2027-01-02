@@ -22,6 +22,8 @@ const RED: [f32; 3] = [1.0, 0.30, 0.26];
 pub const PURPLE: [f32; 3] = [0.50, 0.20, 0.95];
 /// The same while a restart is planned.
 pub const AMBER: [f32; 3] = [0.86, 0.36, 0.02];
+/// And while it is recorded.
+pub const FILM: [f32; 3] = [0.82, 0.06, 0.10];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Mode {
@@ -64,6 +66,8 @@ pub enum Action {
     Toggle,
     Next,
     Seek,
+    /// The song and its words over the whole screen.
+    Whole,
     Timer(u32),
     AddMinute,
     CancelTimer,
@@ -101,6 +105,11 @@ pub enum Action {
     ShotText,
     ShotPin,
     ShotSend,
+    /// The same for a recorded video.
+    ShotOpen,
+    ShotFolder,
+    RecPause,
+    RecStop,
 }
 
 /// A notification, its text cut into lines.
@@ -153,7 +162,17 @@ pub struct Shot {
     pub bmp: Option<ID2D1Bitmap1>,
     /// Sending to devices nearby is turned on.
     pub send: bool,
+    /// It is a video.
+    pub film: bool,
 }
+/// The screen is being recorded.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Rec {
+    pub secs: f32,
+    /// 1 it runs, 2 it is paused, 3 it is being saved.
+    pub state: u8,
+}
+
 
 /// Somebody in the call.
 #[derive(Default)]
@@ -209,6 +228,7 @@ pub struct Model {
     /// Seconds until the computer restarts (1), shuts down (2) or sleeps (3), and which of them.
     pub leave: Option<(f32, u8)>,
     pub shot: Option<Shot>,
+    pub rec: Option<Rec>,
     /// The text that was copied from the screen, or none; a title and a line when it has two lines.
     pub note: String,
     /// Programs that use the microphone, and how brightly its icon is lit by the voice.
@@ -282,7 +302,7 @@ pub const ZONES: f32 = WIDE - 56.0;
 
 /// Whether something stands beside the icons of the pages.
 fn marked(m: Mode, d: &Model) -> bool {
-    d.leave.is_some() || m != Mode::Main && (d.sharing || mic_on(d) && !on_call(m, d))
+    d.leave.is_some() || d.rec.is_some() || m != Mode::Main && (d.sharing || mic_on(d) && !on_call(m, d))
 }
 fn on_call(m: Mode, d: &Model) -> bool {
     m == Mode::Call && d.call.is_some()
@@ -434,9 +454,9 @@ pub fn size(m: Mode, d: &Model) -> (f32, f32, f32) {
     }
 }
 
-/// Parts of the resting island from the left: shared screen, planned restart, call, music or
+/// Parts of the resting island from the left: recording, shared screen, planned restart, call, music or
 /// time, and the microphone with the headphones. The last is here only when it is attached.
-fn strip(d: &Model) -> [f32; 5] {
+fn strip(d: &Model) -> [f32; 6] {
     let main = match (d.media.is_some(), d.timer.is_some() || d.stopwatch.is_some(), d.battery.is_some()) {
         // Beside a note only the cover and what moves next to it.
         (true, true, _) if tight(d) => 126.0,
@@ -448,14 +468,14 @@ fn strip(d: &Model) -> [f32; 5] {
         _ => 92.0,
     };
     let side = if d.attached && (d.headset.is_some() || mic_on(d)) { side_width(d) } else { 0.0 };
-    [share_width(d), leave_width(d), call_width(d), main, side]
+    [rec_width(d), share_width(d), leave_width(d), call_width(d), main, side]
 }
 fn strip_at(d: &Model, part: usize) -> f32 {
     strip(d)[..part].iter().sum()
 }
 /// Whether the pointer is over the microphone of an attached resting island.
 pub fn on_strip_mic(m: Mode, d: &Model, x: f32) -> bool {
-    let at = strip_at(d, 4);
+    let at = strip_at(d, 5);
     m == Mode::Compact && d.attached && mic_on(d) && (at..at + 34.0).contains(&x)
 }
 /// So many of the others in the call are shown in the resting island.
@@ -475,6 +495,21 @@ fn call_width(d: &Model) -> f32 {
     } + if n > FEW { 20.0 } else { 0.0 }
 }
 
+/// Room for the recording with its two buttons. Beside the shared screen the time is enough.
+fn rec_width(d: &Model) -> f32 {
+    match d.rec {
+        None => 0.0,
+        Some(r) if r.state == 3 => 104.0,
+        Some(r) => rec_label(d) + if r.secs >= 3600.0 { 17.0 } else { 0.0 } + 140.0,
+    }
+}
+fn rec_label(d: &Model) -> f32 {
+    if d.sharing { 0.0 } else if d.sk { 74.0 } else { 66.0 }
+}
+/// Whether the pointer is over the recording, which opens nothing so that its buttons can be reached.
+pub fn on_rec(m: Mode, d: &Model, x: f32) -> bool {
+    m == Mode::Compact && (0.0..rec_width(d)).contains(&x)
+}
 /// Room for the note about the shared screen in the resting island.
 fn share_width(d: &Model) -> f32 {
     if !d.sharing { 0.0 } else if d.sk { 158.0 } else { 142.0 }
@@ -486,9 +521,17 @@ fn leave_width(d: &Model) -> f32 {
     let hours = if left.ceil() >= 3600.0 { 17.0 } else { 0.0 };
     hours + if d.sharing { 80.0 } else { 86.0 + if d.sk { [70.0, 74.0, 74.0] } else { [66.0, 82.0, 58.0] }[(kind.clamp(1, 3) - 1) as usize] }
 }
+/// Colour of the glass.
+pub fn hue(d: &Model) -> Option<[f32; 3]> {
+    match () {
+        _ if d.rec.is_some() => Some(FILM),
+        _ if d.sharing => Some(PURPLE),
+        _ => d.leave.map(|_| AMBER),
+    }
+}
 /// Notes leave less room for the music.
 fn tight(d: &Model) -> bool {
-    d.sharing || d.leave.is_some() || d.call.as_ref().is_some_and(|c| c.known)
+    d.sharing || d.rec.is_some() || d.leave.is_some() || d.call.as_ref().is_some_and(|c| c.known)
 }
 /// The page of the part of the resting island that is pointed at. Only a call makes a choice of it.
 pub fn pointed(m: Mode, d: &Model, x: f32) -> Option<Mode> {
@@ -497,14 +540,14 @@ pub fn pointed(m: Mode, d: &Model, x: f32) -> Option<Mode> {
     }
     let in_part = |p: usize| (strip_at(d, p)..strip_at(d, p + 1)).contains(&x);
     match () {
-        _ if in_part(2) => Some(Mode::Call),
-        _ if in_part(3) => Some(if d.media.is_some() { Mode::Music } else { Mode::Main }),
+        _ if in_part(3) => Some(Mode::Call),
+        _ if in_part(4) => Some(if d.media.is_some() { Mode::Music } else { Mode::Main }),
         _ => None,
     }
 }
 /// Whether the pointer is over the planned restart in the resting island.
 pub fn on_leave(m: Mode, d: &Model, x: f32) -> bool {
-    m == Mode::Compact && d.leave.is_some() && (strip_at(d, 1)..strip_at(d, 2)).contains(&x)
+    m == Mode::Compact && d.leave.is_some() && (strip_at(d, 2)..strip_at(d, 3)).contains(&x)
 }
 fn leave_name(d: &Model) -> &str {
     match d.leave {
@@ -555,7 +598,9 @@ const PICTURE: [f32; 4] = [12.0, 12.0, 112.0, 68.0];
 fn shot_buttons(d: &Model) -> Vec<(Action, [f32; 4])> {
     let mut x = PICTURE[0] + PICTURE[2] + 12.0;
     let mut v = vec![];
-    for (a, w) in [(Action::ShotEdit, if d.sk { 76.0 } else { 54.0 }), (Action::ShotText, 56.0), (Action::ShotPin, if d.sk { 76.0 } else { 50.0 }), (Action::ShotSend, 66.0)] {
+    let film = [(Action::ShotOpen, if d.sk { 76.0 } else { 58.0 }), (Action::ShotFolder, if d.sk { 84.0 } else { 66.0 }), (Action::ShotSend, 66.0)];
+    let picture = [(Action::ShotEdit, if d.sk { 76.0 } else { 54.0 }), (Action::ShotText, 56.0), (Action::ShotPin, if d.sk { 76.0 } else { 50.0 }), (Action::ShotSend, 66.0)];
+    for &(a, w) in if d.shot.as_ref().is_some_and(|s| s.film) { &film[..] } else { &picture } {
         if a != Action::ShotSend || d.shot.as_ref().is_some_and(|s| s.send) {
             v.push((a, [x, 49.0, w, 30.0]));
             x += w + 6.0;
@@ -617,7 +662,7 @@ pub fn side(m: Mode, d: &Model) -> bool {
 pub fn art_rect(m: Mode, d: &Model) -> Option<[f32; 4]> {
     d.media.as_ref()?;
     match m {
-        Mode::Compact => Some([strip_at(d, 3) + 6.0, 6.0, 20.0, 6.0]),
+        Mode::Compact => Some([strip_at(d, 4) + 6.0, 6.0, 20.0, 6.0]),
         Mode::Track => Some([9.0, 9.0, 38.0, 12.0]),
         Mode::Main => Some([18.0, head(m, d) + HEADING + 4.0, 24.0, 7.0]),
         Mode::Music => Some([18.0, head(m, d) + 6.0, 44.0, 12.0]),
@@ -757,9 +802,10 @@ fn inner_buttons(m: Mode, d: &Model) -> Vec<(Action, [f32; 4])> {
             }
         }
         Mode::Music => {
-            v.push((Action::Prev, [262.0, 12.0, 32.0, 32.0]));
-            v.push((Action::Toggle, [296.0, 10.0, 36.0, 36.0]));
-            v.push((Action::Next, [334.0, 12.0, 32.0, 32.0]));
+            v.push((Action::Prev, [232.0, 12.0, 32.0, 32.0]));
+            v.push((Action::Toggle, [266.0, 10.0, 36.0, 36.0]));
+            v.push((Action::Next, [304.0, 12.0, 32.0, 32.0]));
+            v.push((Action::Whole, [338.0, 14.0, 28.0, 28.0]));
             if d.media.as_ref().is_some_and(|m| m.duration > 1.0) {
                 v.push((Action::Seek, [SEEK.0 - 2.0, 57.0, SEEK.1 + 4.0, 18.0]));
             }
@@ -788,6 +834,11 @@ fn inner_buttons(m: Mode, d: &Model) -> Vec<(Action, [f32; 4])> {
             let w = size(m, d).0;
             v.push((Action::Reopen, [w - 126.0, 11.0, 82.0, 30.0]));
             v.push((Action::Dismiss, [w - 40.0, 12.0, 28.0, 28.0]));
+        }
+        Mode::Compact if d.rec.is_some_and(|r| r.state != 3) => {
+            let end = rec_width(d);
+            v.push((Action::RecPause, [end - 62.0, 4.0, 24.0, 24.0]));
+            v.push((Action::RecStop, [end - 33.0, 4.0, 24.0, 24.0]));
         }
         Mode::Toast => {
             v.push((Action::Dismiss, [TOAST - 36.0, 2.0, 28.0, 28.0]));
@@ -963,6 +1014,11 @@ impl Pen<'_> {
     }
 
     /// A screen from which something goes out.
+    /// The red light of a camera; it blinks while it runs.
+    fn recording(&self, (x, y): (f32, f32), r: Rec) {
+        let a = if r.state == 1 && r.secs as u32 % 2 == 1 { 0.55 } else { 1.0 };
+        self.fill([x - 5.0, y - 5.0, 10.0, 10.0], 5.0, self.ink(), a);
+    }
     fn screen(&self, (x, y): (f32, f32)) {
         self.g.rrect_line(self.at([x - 7.5, y - 5.5, 15.0, 10.0]), 2.4, 1.4, self.ink(), self.a);
         self.fill([x - 3.2, y + 6.0, 6.4, 1.4], 0.7, self.ink(), 1.0);
@@ -1019,6 +1075,12 @@ impl Pen<'_> {
             let x = leave_mark(m, d);
             self.leaving((x, 12.0), kind);
             self.text(&clock(left.ceil()), [x + 12.0, 2.0, 60.0, 20.0], 12.0, 600, -1, 1.0);
+        }
+        if let Some(r) = d.rec {
+            // In the corner, apart from the pages.
+            let x = 30.0 - size(m, d).0 / 2.0;
+            self.recording((x, 13.0), r);
+            self.text(&clock(r.secs), [x + 11.0, 3.0, 60.0, 20.0], 12.0, 600, -1, 1.0);
         }
         if m == Mode::Main {
             return;
@@ -1243,12 +1305,13 @@ impl Pen<'_> {
     fn music(&self, d: &Model, hot: Option<Action>) {
         let Some(m) = &d.media else { return };
         let one = m.artist.trim().is_empty();
-        self.text(&m.title, [74.0, if one { 16.0 } else { 7.0 }, 180.0, 22.0], 14.5, 600, -1, 1.0);
-        self.text(&m.artist, [74.0, 28.0, 180.0, 18.0], 12.0, 400, -1, 0.68);
-        for (i, x) in [(BACK, 278.0), (FORWARD, 350.0)] {
+        self.text(&m.title, [74.0, if one { 16.0 } else { 7.0 }, 152.0, 22.0], 14.5, 600, -1, 1.0);
+        self.text(&m.artist, [74.0, 28.0, 152.0, 18.0], 12.0, 400, -1, 0.68);
+        for (i, x) in [(BACK, 248.0), (FORWARD, 320.0)] {
             self.icon(i, (x, 28.0), 15.0, 1.2, true, self.ink(), 1.0);
         }
-        self.icon(if m.playing { PAUSE } else { PLAY }, (314.0 + if m.playing { 0.0 } else { 1.0 }, 28.0), 19.0, 0.8, true, self.ink(), 1.0);
+        self.icon(if m.playing { PAUSE } else { PLAY }, (284.0 + if m.playing { 0.0 } else { 1.0 }, 28.0), 19.0, 0.8, true, self.ink(), 1.0);
+        self.icon(EXPAND, (352.0, 28.0), 13.0, 1.5, false, self.ink(), if hot == Some(Action::Whole) { 1.0 } else { 0.7 });
         if m.duration > 1.0 {
             let (now, k) = (m.now(), (m.now() / m.duration) as f32);
             let t = if hot == Some(Action::Seek) { 6.0 } else { 4.0 };
@@ -1498,7 +1561,7 @@ impl Pen<'_> {
                 Action::File(_) if !on => {}
                 Action::File(_) => self.fill(r, 16.0, self.ink(), 0.10),
                 Action::Page(_) if !on => {}
-                Action::Prev | Action::Next | Action::Toggle | Action::Shift(..) | Action::Dismiss => {
+                Action::Prev | Action::Next | Action::Toggle | Action::Whole | Action::Shift(..) | Action::Dismiss => {
                     if on {
                         self.fill(r, r[2].min(r[3]) / 2.0, self.ink(), 0.13);
                     }
@@ -1511,8 +1574,30 @@ impl Pen<'_> {
             Mode::Pick => {}
             Mode::Compact => {
                 let line = |x: f32| self.fill([x, 8.0, 1.0, h - 16.0], 0.5, self.ink(), 0.17);
-                let [share, leave, call, main, side] = strip(d);
+                let [rec, share, leave, call, main, side] = strip(d);
                 let mut x = 0.0;
+                if let Some(r) = d.rec {
+                    self.recording((18.0, h / 2.0), r);
+                    if r.state == 3 {
+                        self.text(d.t("Ukladá sa", "Saving"), [31.0, 0.0, rec - 36.0, h], 13.0, 600, -1, 1.0);
+                    } else {
+                        let (label, end) = (rec_label(d), rec - 62.0);
+                        if label > 0.0 {
+                            self.text(if r.state == 2 { d.t("Pauza", "Paused") } else { d.t("Nahráva sa", "Recording") }, [31.0, 0.0, label, h], 13.0, 600, -1, 1.0);
+                        }
+                        self.text(&clock(r.secs), [31.0 + label, 0.0, end - 31.0 - label - 7.0, h], 13.0, 600, 1, 1.0);
+                        let c = (end + 12.0, h / 2.0);
+                        if r.state == 2 {
+                            self.poly(&[(c.0 - 3.0, c.1 - 4.6), (c.0 + 4.8, c.1), (c.0 - 3.0, c.1 + 4.6)], 1.0, 1.0);
+                        } else {
+                            self.fill([c.0 - 4.2, c.1 - 4.5, 3.0, 9.0], 1.0, self.ink(), 1.0);
+                            self.fill([c.0 + 1.2, c.1 - 4.5, 3.0, 9.0], 1.0, self.ink(), 1.0);
+                        }
+                        self.fill([c.0 + 25.0, c.1 - 4.0, 8.0, 8.0], 2.0, self.ink(), 1.0);
+                    }
+                    x += rec;
+                    line(x);
+                }
                 if d.sharing {
                     self.screen((x + 21.0, h / 2.0));
                     self.text(d.t("Zdieľaš obrazovku", "Sharing screen"), [x + 36.0, 0.0, share - 40.0, h], 13.0, 600, -1, 1.0);
@@ -1637,14 +1722,21 @@ impl Pen<'_> {
                     if let Some(b) = &s.bmp {
                         self.g.image(b, self.at(r), rad, self.a);
                     }
+                    if s.film {
+                        let c = (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
+                        self.fill([c.0 - 13.0, c.1 - 13.0, 26.0, 26.0], 13.0, [0.0; 3], 0.5);
+                        self.g.poly(&[(c.0 - 4.0, c.1 - 6.0), (c.0 + 6.5, c.1), (c.0 - 4.0, c.1 + 6.0)].map(|p| (self.x + p.0, self.y + p.1)), 1.0, [1.0; 3], self.a);
+                    }
                     let x = PICTURE[0] + PICTURE[2] + 12.0;
-                    self.text(d.t("Snímka je v schránke", "Screenshot copied"), [x + 1.0, 9.0, w - x - 40.0, 19.0], 13.5, 600, -1, 1.0);
+                    self.text(if s.film { d.t("Video je v schránke", "Video copied") } else { d.t("Snímka je v schránke", "Screenshot copied") }, [x + 1.0, 9.0, w - x - 40.0, 19.0], 13.5, 600, -1, 1.0);
                     self.text(&s.size, [x + 1.0, 27.0, w - x - 40.0, 17.0], 12.0, 400, -1, 0.68);
                 }
                 for (a, r) in shot_buttons(d) {
                     let name = match a {
                         Action::ShotEdit => d.t("Upraviť", "Edit"),
                         Action::ShotText => "Text",
+                        Action::ShotOpen => d.t("Otvoriť", "Open"),
+                        Action::ShotFolder => d.t("Priečinok", "Folder"),
                         Action::ShotPin => d.t("Pripnúť", "Pin"),
                         _ => "uDrop",
                     };
@@ -1869,7 +1961,7 @@ mod tests {
     fn buttons_of_a_screenshot_stay_apart() {
         for (sk, send) in [(true, true), (true, false), (false, true), (false, false)] {
             let mut d = Model { sk, glass: true, headset: Some((50, false)), ..Default::default() };
-            d.shot = Some(Shot { path: "a".into(), size: String::new(), px: (400, 20, vec![]), bmp: None, send });
+            d.shot = Some(Shot { path: "a".into(), size: String::new(), px: (400, 20, vec![]), bmp: None, send, film: !sk });
             let (w, h, _) = size(Mode::Shot, &d);
             let all = buttons(Mode::Shot, &d);
             assert_eq!(all.iter().any(|b| b.0 == Action::ShotSend), send);
@@ -1893,7 +1985,7 @@ mod tests {
         assert_eq!(pointed(Mode::Compact, &d, 20.0), None);
         (d.call, d.sharing) = (called(true), true);
         let at = |p: usize| strip_at(&d, p) + 10.0;
-        assert_eq!([0, 2, 3].map(|p| pointed(Mode::Compact, &d, at(p))), [None, Some(Mode::Call), Some(Mode::Music)]);
+        assert_eq!([1, 3, 4].map(|p| pointed(Mode::Compact, &d, at(p))), [None, Some(Mode::Call), Some(Mode::Music)]);
         assert_eq!(pointed(Mode::Track, &d, at(3)), None);
     }
 
@@ -1933,6 +2025,18 @@ mod tests {
         d.focus = Some(Focus::default());
         d.call = called(true);
         assert_eq!(roll_max(&d), 1.0);
+    }
+
+    #[test]
+    fn a_recording_has_its_buttons() {
+        let mut d = Model { rec: Some(Rec { secs: 4000.0, state: 1 }), sharing: true, ..Default::default() };
+        let (w, h, _) = size(Mode::Compact, &d);
+        let all = buttons(Mode::Compact, &d);
+        assert_eq!(all.iter().map(|b| b.0).collect::<Vec<_>>(), [Action::RecPause, Action::RecStop]);
+        assert!(all.iter().all(|(_, r)| on_rec(Mode::Compact, &d, r[0]) && on_rec(Mode::Compact, &d, r[0] + r[2]) && r[1] + r[3] <= h && r[0] + r[2] < w));
+        assert!(!on_rec(Mode::Main, &d, 9.0) && hue(&d) == Some(FILM));
+        d.rec = Some(Rec { secs: 1.0, state: 3 });
+        assert!(buttons(Mode::Compact, &d).is_empty());
     }
 
     #[test]
