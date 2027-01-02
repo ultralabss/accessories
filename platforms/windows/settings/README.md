@@ -186,6 +186,8 @@ message `UltraAccessories.SettingsChanged`; the others then reread the file.
 | `shot_print` | `0`, `1`: Print Screen starts it too; the helpers take it from Windows and give it back |
 | `shot_save` | `1`, `0`: into the folder Screenshots, or only the clipboard and a day in our own folder |
 | `shot_after` | `island`, `editor`, `none`: where the finished picture shows up |
+| `video_sound`, `video_mic` | `1`, `0`: a video hears the computer (on at first), the microphone (off at first); the bubble under the island writes them too |
+| `video_fps` | `60`, `30`: pictures of a video in a second |
 | `search_look` | `mac`, `windows` |
 | `dock_look` | `floating`, `full`: full width at the edge |
 | `dock_badges` | `1`, `0`: what is new in a program, on its icon in the dock |
