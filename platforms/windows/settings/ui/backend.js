@@ -52,6 +52,9 @@ const backend = (() => {
     licenses: () => "# Third-party notices\n\nMIT License\n",
     finish_setup: a => { s.finished = a; },
     open_setup() {},
+    // Discord asks for two seconds, then it is connected.
+    discord_state: () => s.values.discord_app ? s.discord ?? "ask" : "noapp",
+    discord_link: a => { s.discord = a.on ? "waiting" : "ask"; if (a.on) setTimeout(() => { s.discord = "ok"; }, 2000); },
     quit() {},
     open_data() {},
     open_files() {},

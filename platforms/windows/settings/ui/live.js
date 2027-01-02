@@ -2,11 +2,11 @@
 /* Live examples: what a page of the settings changes, shown at once on a made-up desktop in a box above its rows. The parts of
    that desktop are those of the first setup (setup-stage.js). Loaded after all pages. Nothing here touches anything real. */
 Object.assign(TEXT, {
-  lv_headset: ["Slúchadlá", "Headphones"], lv_mic: ["Mikrofón vypnutý", "Microphone off"], lv_sharing: ["Zdieľaš obrazovku", "Sharing your screen"], lv_vpn: ["VPN pripojená", "VPN connected"],
+  lv_call: ["Hovor, traja ľudia", "Call, three people"], lv_headset: ["Slúchadlá", "Headphones"], lv_mic: ["Mikrofón vypnutý", "Microphone off"], lv_sharing: ["Zdieľaš obrazovku", "Sharing your screen"], lv_vpn: ["VPN pripojená", "VPN connected"],
   lv_alarm: ["Budík", "Alarm"], lv_saved: ["Snímka hotová", "Screenshot taken"], lv_said: ["Dobrý deň, posielam faktúru.", "Hello, here is the invoice."], lv_phone: ["Druhé zariadenie", "The other device"], lv_trip: ["Výlet", "Trip"], lv_video: ["Video", "Video"], lv_money: ["Rozpočet", "Budget"], lv_project: ["Projekt", "Project"],
 });
 {
-  const SHOWS = ["music", "volume", "power", "headset", "mic", "sharing", "vpn"];
+  const SHOWS = ["music", "call", "volume", "power", "headset", "mic", "sharing", "vpn"];
   /** What was turned on last is shown first. */
   let showing = 0, were = {};
   globalThis.liveIsland = () => {
@@ -24,6 +24,7 @@ Object.assign(TEXT, {
   };
   globalThis.liveParts = () => [
     span("v-live v-headset", line("headset"), tr("lv_headset"), el("b", {}, "82 %")),
+    span("v-live v-call", line("sound", "green"), tr("lv_call")),
     span("v-live v-mic", line("mic", "red"), tr("lv_mic")),
     span("v-live v-sharing", line("screen", "green"), tr("lv_sharing")),
     span("v-live v-vpn", line("shield", "blue"), tr("lv_vpn")),
