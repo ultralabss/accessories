@@ -34,8 +34,12 @@ struct Line {
     start: f64,
     words: Vec<Word>,
     size: (f32, f32),
-    /// Its middle, in the row of all lines.
+    /// Its middle, on the sheet of all lines, and the way from the one before.
     x: f32,
+    y: f32,
+    way: words::Way,
+    /// Whether it is the one sung or next to it, 0..1.
+    near: f32,
     /// The largest word again, only as an outline behind.
     ghost: Option<(Rc<Shape>, f32)>,
     /// 0 waits or is over, 1 is sung.
@@ -54,12 +58,12 @@ pub struct Song {
 }
 
 const BARS: usize = 72;
-/// Free space between two lines, as a part of the width.
-const APART: f32 = 0.13;
 /// Around the blurred picture of a line.
 const EDGE: f32 = 60.0;
 /// The middle of the words, as a part of the height.
 const MIDDLE: f32 = 0.435;
+/// Below the player.
+const FLOOR: f32 = 0.97;
 /// Without words for so long the title comes back.
 const QUIET: f64 = 7.0;
 
@@ -106,7 +110,7 @@ impl Song {
                 plan.push((*t, end, title.clone(), true));
             }
         }
-        let (mut last, mut x) = (None, 0.0);
+        let mut last = None;
         for (i, (start, end, text, is_title)) in plan.into_iter().enumerate() {
             let r = words::mix(seed.wrapping_add(i as u64));
             let text = if !is_title && r % 5 == 0 { text } else { text.to_uppercase() };
@@ -122,12 +126,12 @@ impl Song {
             let names: Vec<String> = list.iter().map(|w| w.0.clone()).collect();
             let times = words::times(&names, start, end);
             let ghost = list.iter().zip(&places).max_by(|a, b| (a.1.size * a.0 .1.ink.right).total_cmp(&(b.1.size * b.0 .1.ink.right))).map(|(w, _)| (w.1.clone(), (c.vw * 1.25 / w.1.ink.right.max(0.3)).min(c.vh * 0.62)));
-            if let Some(l) = s.lines.last() {
-                let l: &Line = l;
-                x = l.x + l.size.0 / 2.0 + size.0 / 2.0 + c.vw * APART;
-            }
             let words = list.into_iter().zip(places).zip(times).map(|((w, at), start)| Word { shape: w.1, at, start }).collect();
-            s.lines.push(Line { start, words, size, x, ghost, on: 0.0, past: None });
+            s.lines.push(Line { start, words, size, x: 0.0, y: 0.0, way: (1.0, 0.0), near: 0.0, ghost, on: 0.0, past: None });
+        }
+        let sizes: Vec<_> = s.lines.iter().map(|l| l.size).collect();
+        for (l, ((x, y), way)) in s.lines.iter_mut().zip(words::route(&sizes, seed, c.vw, c.vh, MIDDLE, FLOOR)) {
+            (l.x, l.y, l.way) = (x, y, way);
         }
         s
     }
@@ -142,8 +146,10 @@ impl Song {
 }
 
 struct Move {
-    from: f32,
-    to: f32,
+    from: (f32, f32),
+    to: (f32, f32),
+    /// How fast it was when the last one was left, so that the turn is a curve and no corner.
+    speed: (f32, f32),
     t: f32,
     secs: f32,
 }
@@ -155,6 +161,8 @@ pub struct Scene {
     now: Now,
     cur: usize,
     at: Move,
+    /// While a line is sung, the view leans towards where the next one will come from.
+    lean: (f32, f32),
     /// The light, on the screen.
     spot: (f32, f32),
     level: f32,
@@ -178,7 +186,7 @@ pub enum Button {
 impl Scene {
     pub fn new(c: &Canvas) -> Scene {
         let (main, other) = words::colours(&[]);
-        Scene { song: None, next: None, a: 0.0, now: Now::default(), cur: 0, at: Move { from: 0.0, to: 0.0, t: 1.0, secs: 1.0 }, spot: (c.vw / 2.0, c.vh * MIDDLE), level: 0.0, main, other, buttons: 0.0, over: None, clock: 0.0, title: 0.0 }
+        Scene { song: None, next: None, a: 0.0, now: Now::default(), cur: 0, at: Move { from: (0.0, 0.0), to: (0.0, 0.0), speed: (0.0, 0.0), t: 1.0, secs: 1.0 }, lean: (0.0, 0.0), spot: (c.vw / 2.0, c.vh * MIDDLE), level: 0.0, main, other, buttons: 0.0, over: None, clock: 0.0, title: 0.0 }
     }
     /// Shows another song, or the same one with its words, once the old one has faded.
     pub fn play(&mut self, s: Song) {
@@ -202,26 +210,37 @@ impl Scene {
                 self.title = self.clock;
                 let s = self.song.as_ref().unwrap();
                 self.cur = s.line(self.now.at);
-                let x = s.lines.get(self.cur).map_or(0.0, |l| l.x);
-                self.at = Move { from: x - c.vw * 0.12, to: x, t: 0.0, secs: 0.9 };
+                let (to, way) = s.lines.get(self.cur).map_or(((0.0, 0.0), (1.0, 0.0)), |l| ((l.x, l.y), l.way));
+                let d = c.vw * 0.12;
+                self.at = Move { from: (to.0 - way.0 * d, to.1 - way.1 * d), to, speed: (0.0, 0.0), t: 0.0, secs: 0.9 };
+                self.lean = (0.0, 0.0);
             }
         } else {
             self.a = (self.a + dt / 0.5).min(1.0);
         }
         let Some(s) = &mut self.song else { return };
         for i in 0..3 {
-            near(&mut self.main[i], s.main[i], 2.5);
-            near(&mut self.other[i], s.other[i], 2.5);
+            near(&mut self.main[i], s.main[i], 1.7);
+            near(&mut self.other[i], s.other[i], 1.3);
         }
         let n = s.line(self.now.at);
+        let before = place(&self.at);
         self.at.t += dt;
+        let now_at = place(&self.at);
+        let to = s.lines.get(n + 1).map_or((0.0, 0.0), |l| (l.way.0 * 30.0, l.way.1 * 30.0));
+        if self.at.t > self.at.secs {
+            near(&mut self.lean.0, to.0, 0.45);
+            near(&mut self.lean.1, to.1, 0.45);
+        }
         if n != self.cur && n < s.lines.len() {
-            let here = place(&self.at);
-            let to = s.lines[n].x;
+            let here = (now_at.0 + self.lean.0, now_at.1 + self.lean.1);
+            let to = (s.lines[n].x, s.lines[n].y);
             // After a jump in the song only the last piece of the way is shown.
-            let most = c.vw * 1.1;
-            let from = if n == self.cur + 1 { here } else { to + (here - to).clamp(-most, most) };
-            self.at = Move { from, to, t: 0.0, secs: 0.85 };
+            let (dx, dy) = (here.0 - to.0, here.1 - to.1);
+            let k = if n == self.cur + 1 { 1.0 } else { (c.vw * 1.1 / dx.hypot(dy).max(1.0)).min(1.0) };
+            let speed = if n == self.cur + 1 { ((now_at.0 - before.0) / dt.max(0.001), (now_at.1 - before.1) / dt.max(0.001)) } else { (0.0, 0.0) };
+            self.at = Move { from: (to.0 + dx * k, to.1 + dy * k), to, speed, t: 0.0, secs: 0.9 };
+            self.lean = (0.0, 0.0);
             self.cur = n;
             if s.lines[n].start == f64::MIN {
                 self.title = self.clock;
@@ -232,6 +251,8 @@ impl Scene {
             if l.on != to {
                 l.on = (l.on + if to > l.on { dt / 0.45 } else { -dt / 0.55 }).clamp(0.0, 1.0);
             }
+            let beside = i + 1 >= n && i <= n + 1;
+            l.near = (l.near + if beside { dt / 0.5 } else { -dt / 0.7 }).clamp(0.0, 1.0);
             if i < n && i + 2 >= n && l.past.is_none() {
                 l.past = blur(c, l).ok();
             } else if i + 4 < n || i > n + 4 {
@@ -240,15 +261,17 @@ impl Scene {
         }
         // The light goes to the word that is sung, and wanders when there is none.
         let (mut x, mut y) = (c.vw / 2.0 + (self.clock * 0.31).sin() * c.vw * 0.12, c.vh * (MIDDLE + 0.08 * (self.clock * 0.23).cos()));
+        let here = place(&self.at);
+        let here = (here.0 + self.lean.0, here.1 + self.lean.1);
         if let Some(l) = s.lines.get(n).filter(|l| l.start > f64::MIN) {
             if let Some(w) = l.words.iter().rev().find(|w| w.start <= self.now.at) {
                 let i = w.shape.ink;
-                x = c.vw / 2.0 + l.x - place(&self.at) + w.at.x + (i.left + i.right) / 2.0 * w.at.size;
-                y = c.vh * MIDDLE + w.at.y + (i.top + i.bottom) / 2.0 * w.at.size;
+                x = c.vw / 2.0 + l.x - here.0 + w.at.x + (i.left + i.right) / 2.0 * w.at.size;
+                y = c.vh * MIDDLE + l.y - here.1 + w.at.y + (i.top + i.bottom) / 2.0 * w.at.size;
             }
         }
         near(&mut self.spot.0, x.clamp(0.0, c.vw), 4.5);
-        near(&mut self.spot.1, y, 4.5);
+        near(&mut self.spot.1, y.clamp(0.0, c.vh), 4.5);
         // Nothing stands at the same place for hours.
         c.shift.set(((self.clock / 47.0).sin() * 9.0, (self.clock / 61.0).cos() * 7.0 - 7.0));
     }
@@ -273,33 +296,39 @@ impl Scene {
 
     fn words(&self, c: &Canvas, s: &Song) {
         let here = place(&self.at);
-        let lit = blend(self.main, [1.0; 3], 0.86);
-        let Some(light) = c.glow(self.spot, c.vw * 0.5, &[(0.0, lit, 0.96), (0.45, blend(self.main, [0.88; 3], 0.62), 0.88), (1.0, blend(self.main, [0.5; 3], 0.6), 0.72)]) else { return };
+        let here = (here.0 + self.lean.0, here.1 + self.lean.1);
+        // In the colours of the cover, but always light enough to be read.
+        let lit = words::at_least(self.main, 0.74);
+        let Some(light) = c.glow(self.spot, c.vw * 0.5, &[(0.0, lit, 0.96), (0.45, words::at_least(self.main, 0.52), 0.92), (1.0, words::at_least(self.other, 0.36), 0.84)]) else { return };
         let wire = blend(self.main, [1.0; 3], 0.8);
         let t = self.now.at;
         for (i, l) in s.lines.iter().enumerate() {
-            if i + 2 < self.cur || i > self.cur + 2 {
+            if l.near <= 0.0 {
                 continue;
             }
-            let (mx, my) = (c.vw / 2.0 + l.x - here, c.vh * MIDDLE);
+            let (mx, my) = (c.vw / 2.0 + l.x - here.0, c.vh * MIDDLE + l.y - here.1);
             // Behind everything and slower, so it seems to be far away.
             if let Some((g, size)) = l.ghost.as_ref().filter(|_| l.on > 0.0) {
-                let x = c.vw / 2.0 + (l.x - here) * 0.35 - (g.ink.left + g.ink.right) / 2.0 * size - (self.clock * 0.11).sin() * 40.0;
-                c.word(g, (x, c.vh * 1.0 - g.ink.bottom * size), *size, None, 0.0, (1.2, wire, 0.055 * l.on * self.a));
+                let x = c.vw / 2.0 + (l.x - here.0) * 0.35 - (g.ink.left + g.ink.right) / 2.0 * size - (self.clock * 0.11).sin() * 40.0;
+                c.word(g, (x, c.vh * 1.0 + (l.y - here.1) * 0.35 - g.ink.bottom * size), *size, None, 0.0, (1.2, wire, 0.055 * l.on * self.a));
             }
-            if mx + l.size.0 / 2.0 + EDGE < 0.0 || mx - l.size.0 / 2.0 > c.vw + EDGE {
+            if mx + l.size.0 / 2.0 + EDGE < 0.0 || mx - l.size.0 / 2.0 > c.vw + EDGE || my + l.size.1 / 2.0 + EDGE < 0.0 || my - l.size.1 / 2.0 > c.vh + EDGE {
                 continue;
             }
             let over = i < self.cur;
+            // The player stays free when a line leaves downwards or comes from there.
+            let seen = l.near * self.a * (1.0 - words::soft((my + l.size.1 / 2.0 - c.vh * 0.86) / (c.vh * 0.18)));
             if let Some(p) = l.past.as_ref().filter(|_| over) {
-                c.stamp(p, [mx - l.size.0 / 2.0 - EDGE, my - l.size.1 / 2.0 - EDGE, l.size.0 + 2.0 * EDGE, l.size.1 + 2.0 * EDGE], 0.16 * (1.0 - l.on) * self.a);
+                c.stamp(p, [mx - l.size.0 / 2.0 - EDGE, my - l.size.1 / 2.0 - EDGE, l.size.0 + 2.0 * EDGE, l.size.1 + 2.0 * EDGE], 0.16 * (1.0 - l.on) * seen);
             }
             for (n, w) in l.words.iter().enumerate() {
                 // The title needs nobody to sing it.
                 let since = if l.start == f64::MIN { self.clock - self.title - 0.25 - n as f32 * 0.12 } else { (t - w.start) as f32 };
                 let k = words::soft(since / 0.26);
-                let (x, y) = (mx + w.at.x, my + w.at.y + (1.0 - k) * (w.at.size * 0.09).min(16.0));
-                let shown = if over { l.on } else { 1.0 } * self.a;
+                // Each word comes from the side its line came from.
+                let far = (1.0 - k) * (w.at.size * 0.12).min(22.0);
+                let (x, y) = (mx + w.at.x + l.way.0 * far, my + w.at.y + l.way.1 * far);
+                let shown = if over { l.on } else { 1.0 } * seen;
                 if k < 1.0 && !over {
                     c.word(&w.shape, (x, y), w.at.size, None, 0.022 * (1.0 - k) * shown * (0.5 + 0.5 * l.on), (1.2, wire, (0.05 + 0.08 * l.on) * (1.0 - k) * shown));
                 }
@@ -364,8 +393,10 @@ impl Scene {
 fn lighter(c: Rgb) -> Rgb {
     blend(c, [1.0; 3], 0.5)
 }
-fn place(m: &Move) -> f32 {
-    m.from + (m.to - m.from) * words::glide(m.t / m.secs)
+fn place(m: &Move) -> (f32, f32) {
+    let (k, rest) = (words::glide(m.t / m.secs), (1.0 - m.t / m.secs).max(0.0));
+    let on = |from: f32, to: f32, v: f32| from + (to - from) * k + v * m.t * rest * rest * rest;
+    (on(m.from.0, m.to.0, m.speed.0), on(m.from.1, m.to.1, m.speed.1))
 }
 /// The player.
 fn strip(c: &Canvas) -> [f32; 4] {
@@ -394,13 +425,13 @@ pub fn hit(c: &Canvas, x: i32, y: i32) -> Option<Button> {
 
 /// The dark with soft light in the colours of the cover. Alone on the other screens.
 pub fn backdrop(c: &Canvas, main: Rgb, other: Rgb, light: Option<((f32, f32), f32)>, clock: f32) {
-    c.fall(blend([0.085, 0.086, 0.098], main, 0.05), blend([0.018, 0.018, 0.030], main, 0.03));
+    c.fall(blend([0.085, 0.086, 0.098], main, 0.09), blend([0.018, 0.018, 0.024], other, 0.05));
     let soft = |rgb: Rgb, a: f32| [(0.0, rgb, a), (0.35, rgb, a * 0.55), (0.7, rgb, a * 0.14), (1.0, rgb, 0.0)];
     let wide = c.vw.max(c.vh);
     let (x, y) = (c.vw * (0.16 + 0.07 * (clock * 0.07).sin()), c.vh * (0.95 + 0.08 * (clock * 0.05).cos()));
-    c.glow((x, y), wide * 0.55, &soft(other, 0.17)).inspect(|b| c.flood(b));
+    c.glow((x, y), wide * 0.55, &soft(other, 0.34 * words::dim(other))).inspect(|b| c.flood(b));
     let (at, level) = light.unwrap_or(((c.vw * 0.6, c.vh * 0.3), 0.0));
-    c.glow(at, wide * (0.44 + 0.05 * level), &soft(main, 0.27 + 0.12 * level)).inspect(|b| c.flood(b));
+    c.glow(at, wide * (0.44 + 0.05 * level), &soft(main, (0.34 + 0.12 * level) * words::dim(main))).inspect(|b| c.flood(b));
 }
 
 fn blur(c: &Canvas, l: &Line) -> Result<ID2D1Bitmap1> {
