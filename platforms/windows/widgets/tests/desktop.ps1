@@ -89,6 +89,27 @@ try {
   Wait-For "the gallery to go" { [U]::FindWindow("UltraWidgetPanel", [NullString]::Value) -eq [IntPtr]::Zero } 10
   Start-Sleep 1; Grab "7-closed"
   if ((Get-Content "$dir\widgets.json" -Raw | ConvertFrom-Json).widgets.Count -ne 6) { throw "the widget was not put on the desktop" }
+  # It belongs to the desktop: whoever goes back to a program does not see it any more.
+  function Panel { [U]::FindWindow("UltraWidgetPanel", [NullString]::Value) -ne [IntPtr]::Zero }
+  function Click($x, $y) { [U]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 200; [U]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60; [U]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero) }
+  $note = Start-Process charmap -PassThru; $run += $note; Start-Sleep 4
+  (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 2
+  Start-Process $Exe "--widgets --gallery"; Start-Sleep 3
+  if (!(Panel)) { throw "no gallery beside a program" }
+  Click 1600 250; Start-Sleep 1
+  if (!(Panel)) { throw "a click on the desktop closed the gallery" }
+  Grab "8-desktop"
+  (New-Object -ComObject WScript.Shell).AppActivate($note.Id) | Out-Null
+  Wait-For "the gallery to go with the desktop" { !(Panel) } 5
+  Start-Sleep 1; Grab "9-program"
+  # The same by clicks alone: the first one on the desktop sends the program away, the next one
+  # brings it back.
+  Click 1600 250; Start-Sleep 2; Grab "10-sent"
+  Start-Process $Exe "--widgets --gallery"; Start-Sleep 3
+  if (!(Panel)) { throw "no gallery on the cleared desktop" }
+  Click 1600 250
+  Wait-For "the gallery to go after a click" { !(Panel) } 5
+  Start-Sleep 1; Grab "11-back"
   foreach ($p in $run) { if ($p.HasExited) { throw "a part has ended: $($p.ExitCode)" } }
 } finally {
   foreach ($p in $run) { if (!$p.HasExited) { $p.Kill() } }

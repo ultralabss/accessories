@@ -248,6 +248,8 @@ pub struct Gallery {
     sk: bool,
     /// Back in the dock while a widget is carried to its place.
     pub waits: bool,
+    /// It or the desktop has been in front, so a program that is there now was gone to.
+    pub front: bool,
     widths: RefCell<HashMap<(String, u32), f32>>,
 }
 impl Gallery {
@@ -280,7 +282,7 @@ impl Gallery {
         };
         sheet.seat = Some(Seat { dock, glass: [from[0] - corner.0, from[1] - corner.1, from[2], from[3]], round: dock.map_or(RADIUS, |d| d.round / s), light: dock.map_or(sheet.pane.light, |d| d.light), hold, returning: false, landed: None, empty: false });
         let apps = defs.iter().take_while(|d| crate::defs::app(&d.id)).count();
-        Ok(Gallery { sheet, defs, apps, at: 0, pressed: POINT::default(), old: 0, turn: 1.0, mark: Spring::at(0.0), scroll: Spring::at(0.0), data: crate::sample::data(sk), sk, waits: false, widths: Default::default() }.ready())
+        Ok(Gallery { sheet, defs, apps, at: 0, pressed: POINT::default(), old: 0, turn: 1.0, mark: Spring::at(0.0), scroll: Spring::at(0.0), data: crate::sample::data(sk), sk, waits: false, front: false, widths: Default::default() }.ready())
     }
     fn ready(mut self) -> Gallery {
         self.mark = Spring::at(self.top(0));
@@ -313,6 +315,11 @@ impl Gallery {
         }
         self.sheet.show.aim(0.0, 0.7);
         self.sheet.hot = None;
+    }
+    /// Somebody went back to their programs. It belongs to the desktop and does not come again.
+    pub fn leave(&mut self) {
+        self.waits = false;
+        self.close();
     }
     /// The widget lies on the desktop now, and another one can be chosen. `owner`: it lies behind
     /// the gallery, so the picture there has to be taken anew.
