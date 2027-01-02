@@ -41,13 +41,21 @@ impl Drop for Dib {
     }
 }
 
+/// Whether it is a part of another window, such as the desktop.
+pub fn inside(h: HWND) -> bool {
+    unsafe { GetWindowLongW(h, GWL_STYLE) as u32 & WS_CHILD.0 != 0 }
+}
 /// Moves the window and gives it a new picture (premultiplied BGRA) in one step.
 pub fn push(hwnd: HWND, (x, y): (i32, i32), (w, h): (i32, i32), px: &[u8], alpha: f32) {
     let Some(d) = Dib::new(w, h).filter(|d| d.len == px.len()) else { return };
+    let mut at = POINT { x, y };
+    if inside(hwnd) {
+        let _ = unsafe { ScreenToClient(GetAncestor(hwnd, GA_PARENT), &mut at) };
+    }
     unsafe {
         std::ptr::copy_nonoverlapping(px.as_ptr(), d.bits, d.len);
         let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, SourceConstantAlpha: (alpha.clamp(0.0, 1.0) * 255.0) as u8, AlphaFormat: AC_SRC_ALPHA as u8, ..Default::default() };
-        let _ = UpdateLayeredWindow(hwnd, None, Some(&POINT { x, y }), Some(&SIZE { cx: w, cy: h }), Some(d.dc), Some(&POINT::default()), COLORREF(0), Some(&blend), ULW_ALPHA);
+        let _ = UpdateLayeredWindow(hwnd, None, Some(&at), Some(&SIZE { cx: w, cy: h }), Some(d.dc), Some(&POINT::default()), COLORREF(0), Some(&blend), ULW_ALPHA);
     }
 }
 /// What is on the screen right now.

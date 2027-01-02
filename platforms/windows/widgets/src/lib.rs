@@ -76,6 +76,8 @@ mod accent;
 #[cfg(windows)]
 mod app;
 #[cfg(windows)]
+mod desk;
+#[cfg(windows)]
 mod home;
 #[cfg(windows)]
 mod layer;
