@@ -65,7 +65,7 @@
         : el("div", { class: "row busy", "data-id": "dictate_down" },
           el("div", { class: "l" }, el("span", { role: "status" }, tr("dictate_down")), info(tr("dictate_down"), tr("dictate_downNote")), el("i", {}, el("b", { style: `width:${done / total * 100}%` }))),
           el("span", { class: "v" }, `${Math.round(done / 1e6)} ${tr("optOf")} ${mb(total)}`));
-      return [card(main, how), card(hotkeyRow("dictate_key", "dictate_key", "dictate_keyNote"))];
+      return [card(main, ...under(how)), card(hotkeyRow("dictate_key", "dictate_key", "dictate_keyNote"))];
     },
   };
 }

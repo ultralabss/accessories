@@ -210,7 +210,20 @@ function hideTip() {
 
 const row = (id, text, note, ...control) => el("div", { class: "row", "data-id": id }, el("div", { class: "l" }, el("span", { "data-id": id + "-name" }, text), note ? info(text, note) : null), ...control);
 const flag = (key, id, note) => row(id, tr(id), note && tr(note), toggle(tr(id), val(key) === "1", on => set(key, on ? "1" : "0")));
-const card = (...rows) => el("div", { class: "card", "data-id": "card-" + (rows.find(r => r?.dataset.id)?.dataset.id ?? "") }, ...rows);
+/** Rows that belong to the one above them stand under it like the branches of a tree, also two deep. */
+const under = (...rows) => rows.filter(Boolean).map(r => { r.deep = (r.deep ?? 0) + 1; r.classList.add("under", "deep" + r.deep); r.style.setProperty("--deep", r.deep); return r; });
+/** The stem goes on past a row as long as there is another branch below. */
+function branches(rows) {
+  const more = [];
+  for (const r of rows.filter(Boolean).reverse()) {
+    const d = r.deep ?? 0;
+    for (let k = 1; k <= d; k++) if (more[k]) r.classList.add("stem" + k);
+    more.length = d + 1;
+    if (!r.classList.contains("leaf")) more[d] = true;
+  }
+  return rows;
+}
+const card = (...rows) => el("div", { class: "card", "data-id": "card-" + (rows.find(r => r?.dataset.id)?.dataset.id ?? "") }, ...branches(rows));
 const named = (id, e) => { e.dataset.id = id; return e; };
 const head = (k, note) => el("h2", { "data-id": "h-" + k }, tr(k), note ? info(tr(k), tr(note)) : null);
 
