@@ -26,6 +26,8 @@ const TEXT = {
   bottom: ["Dole", "Bottom"],
   dock_size: ["Veľkosť ikon", "Icon size"],
   dock_zoom: ["Zväčšiť ikonu pod myšou", "Magnify the icon under the pointer"],
+  dock_curve: ["Zakriviť dock okolo zväčšenej ikony", "Curve the dock around the magnified icon"],
+  dock_curveNote: ["Okraj skla sa za ňou jemne vyduje a ide s ňou.", "The edge of the glass bulges gently behind it and moves along."],
   dock_preview: ["Náhľad okna", "Window preview"],
   dock_previewNote: ["Ukáže sa po dlhšom podržaní myši na appke, s názvom pod ním. Bez neho vidno len názov.", "Appears when the pointer rests on an app, with the name below it. Without it only the name is shown."],
   dock_desktop: ["Klik na plochu ukáže plochu", "Click on the desktop shows it"],

@@ -208,13 +208,13 @@ const PAGES = {
     parent: "desk",
     color: "#34c759",
     icon: '<rect x="2" y="5.4" width="12" height="5.2" rx="2.4"/><path d="M5 8h.1M8 8h.1M11 8h.1"/>',
-    finds: ["dock", "dock_pos", "dock_size", "dock_zoom", "dock_preview", "dock_desktop", "dock_look", "dock_badges", "dock_bin", "dock_downloads"],
+    finds: ["dock", "dock_pos", "dock_size", "dock_zoom", "dock_curve", "dock_preview", "dock_desktop", "dock_look", "dock_badges", "dock_bin", "dock_downloads"],
     body: () => [
       card(screen(), flag("dock", "dock"), ...(val("dock") === "1" ? under(
         row("dock_look", tr("dock_look"), null, segments("dock_look", tr("dock_look"), [["floating", tr("floatingDock")], ["full", tr("fullDock")]])),
         row("dock_pos", tr("dock_pos"), null, menu("dock_pos", tr("dock_pos"), [["bottom", tr("bottom")], ["left", tr("left")], ["right", tr("right")]])),
         row("dock_size", tr("dock_size"), null, slider("dock_size", tr("dock_size"), 28, 80)),
-        flag("dock_zoom", "dock_zoom"), flag("dock_preview", "dock_preview", "dock_previewNote"), flag("dock_desktop", "dock_desktop", "dock_desktopNote"),
+        flag("dock_zoom", "dock_zoom"), ...(val("dock_zoom") === "1" ? under(flag("dock_curve", "dock_curve", "dock_curveNote")) : []), flag("dock_preview", "dock_preview", "dock_previewNote"), flag("dock_desktop", "dock_desktop", "dock_desktopNote"),
         flag("dock_badges", "dock_badges", "dock_badgesNote"), flag("dock_bin", "dock_bin"), flag("dock_downloads", "dock_downloads", "dock_downloadsNote")) : [])),
     ],
   },
