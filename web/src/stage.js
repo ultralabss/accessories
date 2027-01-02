@@ -176,8 +176,8 @@ export async function makeStage(canvas, signs, calm) {
       // The upper edge of the monitor at a place across its width, in screen units.
       const top = X => P(clamp((X - P(-1, 1)[0]) / (P(1, 1)[0] - P(-1, 1)[0])) * 2 - 1, 1)[1];
       if (s.behind) {
-        // Behind the monitor, wider than it: the screen hides the middle, the ends reach out on both sides.
-        const wide = Math.min(2 * .96, (right - left) * 1.75), high = wide * k / word.r * word.size;
+        // Behind the monitor and far wider than the page: the screen hides the middle, the letters run off both sides.
+        const wide = 4.6, high = wide * k / word.r * word.size;
         const c = at(x, P(0, 0)[1] + .02), a = at(x - wide / 2, 0), b = at(x + wide / 2, 0);
         o.sign = { x: c.x, y: c.y, w: b.x - a.x, ghost: 1 };
       } else {
