@@ -86,10 +86,9 @@ fn stack(ink: &[Ink], rows: &[(usize, f32)], gap: f32, out: &mut Vec<Place>) -> 
     let (mut n, mut y) = (0, 0.0);
     for (i, &(many, size)) in rows.iter().enumerate() {
         let row = &ink[n..n + many];
-        // Accents may reach into the space between rows, or they would tear the rows apart.
-        let up = rise(row);
-        let up = if i > 0 { up - (up - 0.72).max(0.0) * 0.4 } else { up };
-        y += up * size + if i > 0 { gap } else { 0.0 };
+        // Accents may use most of the space between rows, or they would tear the rows apart, but never the letters above.
+        let accent = (rise(row) - 0.72).max(0.0) * size;
+        y += rise(row) * size + if i > 0 { gap - accent.min(gap * 0.6) } else { 0.0 };
         let mut x = -row[0].left * size;
         for w in row {
             out.push(Place { x, y, size });
@@ -287,6 +286,17 @@ mod tests {
         let (p, (w, _)) = place(&i, Look::Block, false, 1920.0, 1080.0);
         let ends: Vec<f32> = p.iter().zip(&i).enumerate().filter(|(n, (a, _))| p.get(n + 1).is_none_or(|b| b.y != a.y)).map(|(_, (a, i))| a.x + i.right * a.size).collect();
         assert!(ends.len() > 1 && ends.iter().all(|e| (e - w / 2.0).abs() < 1.0), "{ends:?}");
+    }
+    #[test]
+    fn accents_stay_off_the_row_above() {
+        let mut i = ink("stay with me until dawn");
+        i.iter_mut().for_each(|i| i.top = -0.95);
+        for look in [Look::Block, Look::Poster] {
+            let (p, _) = place(&i, look, false, 1920.0, 1080.0);
+            for (n, a) in p.iter().enumerate() {
+                assert!(p[..n].iter().zip(&i).all(|(b, w)| b.y == a.y || b.y + w.bottom * b.size < a.y + i[n].top * a.size), "{look:?}");
+            }
+        }
     }
     #[test]
     fn moves_a_hair_too_far() {
