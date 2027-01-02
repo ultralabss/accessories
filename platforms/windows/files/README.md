@@ -48,7 +48,7 @@ The window is made in `../settings/src/main.rs`, which embeds `tauri.conf.json` 
   answer), then loaded programs and libraries, then Windows is asked file by file, which also shows programs run as
   administrator. A program is first asked to close as by its cross; only then it can be ended. Explorer loses only its
   windows, parts of Windows cannot be closed. Shown before a drive is ejected, when a change fails because of it (the error
-  begins with `held|`), and from the menu.
+  begins with `held|`), and from the menu. The same files are never removed, moved or asked about twice at a time (`single` in `ui/app.js`).
 - Leftovers: before a program is removed its name, publisher and file are noted (`Trace`). Afterwards folders with exactly
   that name are looked for in the usual places and below the publisher's folder. Never the registry, never a folder that
   an installed program lives in or shares its name with. They go to the bin, and only after the user has agreed.
