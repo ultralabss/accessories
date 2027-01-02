@@ -38,8 +38,8 @@ In `%APPDATA%\Ultra Accessories\island.cfg`, shared with the island, default fir
 | `dock_preview` | `1`, `0` (windows of the program after a longer hover, with the name below; the last pictures are kept, so a second look needs no loading; resting on one shows that window in its place with the rest out of focus; after a click neither name nor preview comes until the pointer has been on another icon or away from the dock) |
 | `dock_desktop` | `1`, `0` (a click on the empty desktop or in the dock's strip beside it sends all windows away, another click there or on the dock, Esc, or going to any program brings all windows back, that program on top) |
 | `dock_look` | `floating`, `full` (as wide as the screen and without a gap, like the taskbar; the bar with `bar_place=dock` lies in its glass at the end, the last pixels in the corner show the desktop) |
-| `dock_bin` | `1`, `0` (the bin; its icon says whether something is in it) |
-| `dock_downloads` | `1`, `0` (the newest download beside the bin; a click spreads the last ones out along a curve, with a dock on the left or right in a menu) |
+| `dock_bin` | `1`, `0` (the bin; its icon says whether something is in it; also "Show Bin" in the right-click menu) |
+| `dock_downloads` | `1`, `0` (the newest download beside the bin; a click spreads the last ones out along a curve, with a dock on the left or right in a menu; also "Show Downloads" in the right-click menu) |
 | `dock_badges` | `1`, `0` (what is new in a program, on its icon: number, the program's own picture, or a dot; see `badge.rs` below) |
 | `bar` | `1`, `0` |
 | `bar_place` | `corner`, `island` (bubble beside it), `dock` (directly beside the dock; needs the dock) |
