@@ -154,7 +154,10 @@ pub struct Focus {
 pub struct Model {
     pub sk: bool,
     pub time: String,
-    pub date: String,
+    /// Day, short month and year.
+    pub date: [String; 3],
+    /// Hours, minutes and seconds.
+    pub hms: [u8; 3],
     pub battery: Option<(u8, bool)>,
     /// Battery of the headphones.
     pub headset: Option<(u8, bool)>,
@@ -237,8 +240,9 @@ impl Model {
 const WIDE: f32 = 380.0;
 /// Distance of the icons of the pages.
 pub const STEP: f32 = 28.0;
-/// Width of all zones together while Alt is held, the same on every page.
-pub const ZONES: f32 = 372.0;
+/// Width of all zones together while Alt is held, the same on every page. Clear of the round
+/// corners of the narrowest one.
+pub const ZONES: f32 = WIDE - 56.0;
 
 /// Whether something stands beside the icons of the pages.
 fn marked(m: Mode, d: &Model) -> bool {
@@ -269,7 +273,7 @@ enum Cell<'a> {
     Battery(&'a str, u8, bool, Kind),
 }
 /// Height of the heading of the overview and of its lines, with and without the space between.
-const HEADING: f32 = 42.0;
+const HEADING: f32 = 64.0;
 const CELL: f32 = 32.0;
 const NEXT: f32 = 38.0;
 /// So many lines are seen at once; the wheel shows the others.
@@ -708,7 +712,7 @@ fn inner_buttons(m: Mode, d: &Model) -> Vec<(Action, [f32; 4])> {
     let mut v = vec![];
     match m {
         Mode::Main => {
-            v.push((Action::Page(Mode::Clock), [WIDE - 46.0, 3.0, 32.0, 32.0]));
+            v.push((Action::Page(Mode::Clock), [WIDE - 48.0, 15.0, 32.0, 32.0]));
             if d.media.is_some() {
                 v.push((Action::Toggle, [WIDE - 47.0, HEADING, CELL, CELL]));
                 v.push((Action::Open(Mode::Music), [14.0, HEADING, WIDE - 28.0, CELL]));
@@ -1013,7 +1017,8 @@ impl Pen<'_> {
             self.screen((-at, 12.0));
         }
         if !d.vpn.is_empty() {
-            self.lock((-at - if d.sharing { 24.0 } else { 0.0 }, 11.0));
+            // Apart from the pages, in the corner of the island.
+            self.icon(LOCK, (29.0 - size(m, d).0 / 2.0, 13.5), 12.5, 1.5, false, self.accent(GREEN), 1.0);
         }
     }
 
@@ -1097,9 +1102,11 @@ impl Pen<'_> {
 
     /// The overview: the time, the music and a line for everything else that goes on.
     fn overview(&self, d: &Model, hot: Option<Action>) {
-        self.text(&d.time, [20.0, 3.0, 130.0, 32.0], 24.0, 600, -1, 1.0);
-        let x = 20.0 + self.g.text_width(&d.time, 24.0, 600) + 10.0;
-        self.text(&d.date, [x, 7.0, WIDE - 52.0 - x, 28.0], 12.5, 400, -1, 0.7);
+        let [day, month, year] = &d.date;
+        self.text(day, [20.0, 2.0, 100.0, 25.0], 20.0, 650, -1, 1.0);
+        self.text(month, [20.0, 26.0, 100.0, 16.0], 13.0, 600, -1, 0.85);
+        self.text(year, [20.0, 41.0, 100.0, 16.0], 12.0, 500, -1, 0.6);
+        self.watch((WIDE / 2.0, 32.0), 25.5, d.hms);
         let back = |p: &Pen, r: [f32; 4], on: bool| p.fill(r, 11.0, p.ink(), if on { 0.17 } else { 0.085 });
         if let Some(m) = &d.media {
             let r = [14.0, HEADING, WIDE - 28.0, CELL];
@@ -1209,6 +1216,27 @@ impl Pen<'_> {
             self.fill([WIDE - 8.5, y, 3.0, track], 1.5, self.ink(), 0.10);
             self.fill([WIDE - 8.5, y + track * (1.0 - share) * d.roll / max, 3.0, track * share], 1.5, self.ink(), 0.45);
         }
+    }
+
+    /// A small clock with hands.
+    fn watch(&self, c: (f32, f32), r: f32, [h, m, s]: [u8; 3]) {
+        self.fill([c.0 - r, c.1 - r, 2.0 * r, 2.0 * r], r, self.ink(), 0.10);
+        let hand = |turn: f32, from: f32, to: f32, w: f32, col: [f32; 3], a: f32| {
+            let (y, x) = (turn * std::f32::consts::TAU).sin_cos();
+            // Up is the beginning of the turn.
+            let at = |l: f32, side: f32| (self.x + c.0 + y * l + x * side, self.y + c.1 - x * l + y * side);
+            self.g.poly(&[at(from, -w / 2.0), at(to, -w / 2.0), at(to, w / 2.0), at(from, w / 2.0)], w * 0.45, col, a * self.a);
+        };
+        for i in 0..12 {
+            let main = i % 3 == 0;
+            hand(i as f32 / 12.0, r - if main { 6.0 } else { 4.5 }, r - 2.5, if main { 1.6 } else { 1.1 }, self.ink(), if main { 0.8 } else { 0.38 });
+        }
+        let minutes = m as f32 + s as f32 / 60.0;
+        hand((h % 12) as f32 / 12.0 + minutes / 720.0, 0.0, r * 0.50, 3.0, self.ink(), 1.0);
+        hand(minutes / 60.0, 0.0, r * 0.76, 2.2, self.ink(), 1.0);
+        let c2 = self.accent(ORANGE);
+        hand(s as f32 / 60.0, -5.0, r * 0.82, 1.1, c2, 1.0);
+        self.fill([c.0 - 2.2, c.1 - 2.2, 4.4, 4.4], 2.2, c2, 1.0);
     }
 
     /// The player with smaller controls and two lines of the words.
@@ -1339,12 +1367,6 @@ impl Pen<'_> {
         }
     }
 
-    fn dial(&self, (x, y): (f32, f32)) {
-        self.arc((x, y), 6.8, 0.0, 1.0, 1.5, self.ink(), 1.0);
-        self.fill([x - 0.75, y - 4.2, 1.5, 5.0], 0.7, self.ink(), 1.0);
-        self.fill([x - 0.75, y - 0.75, 4.2, 1.5], 0.7, self.ink(), 1.0);
-    }
-
     fn timer_labels(&self, m: Mode, d: &Model) {
         for (act, r) in inner_buttons(m, d) {
             match act {
@@ -1359,7 +1381,7 @@ impl Pen<'_> {
                     }
                 }
                 Action::CancelTimer => self.text(d.t("Zrušiť", "Cancel"), r, 13.0, 600, 0, 1.0),
-                Action::Page(Mode::Clock) => self.dial((r[0] + 16.0, r[1] + 16.0)),
+                Action::Page(Mode::Clock) => self.icon(TIMER, (r[0] + 16.0, r[1] + 16.0), 17.0, 1.5, false, self.ink(), 1.0),
                 _ => {}
             }
         }
@@ -1861,7 +1883,7 @@ mod tests {
         d.media = Some(Media::default());
         d.call = called(true);
         assert_eq!(pages(&d), [Mode::Main, Mode::Call, Mode::Music, Mode::System, Mode::Files]);
-        assert_eq!([-900.0, -100.0, 0.0, 100.0, 900.0].map(|x| zone_at(&d, x)), [Mode::Main, Mode::Call, Mode::Music, Mode::System, Mode::Files]);
+        assert_eq!([-900.0, -60.0, 0.0, 60.0, 900.0].map(|x| zone_at(&d, x)), [Mode::Main, Mode::Call, Mode::Music, Mode::System, Mode::Files]);
         // The others float on the sides where their icons would be.
         d.bubbles = true;
         let o = orbs(Mode::Call, &d);

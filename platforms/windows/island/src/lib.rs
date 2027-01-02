@@ -251,14 +251,20 @@ impl Spring {
     }
 }
 
-fn local_time() -> (String, String) {
+fn local_time() -> (String, [String; 3]) {
     let mut b = [0u16; 96];
     unsafe {
         let n = GetTimeFormatEx(PCWSTR::null(), TIME_NOSECONDS, None, None, Some(&mut b));
         let t = String::from_utf16_lossy(&b[..(n - 1).max(0) as usize]);
         let locale = if slovak() { w!("sk-SK") } else { w!("en-GB") };
-        let n = GetDateFormatEx(locale, ENUM_DATE_FORMATS_FLAGS(0), None, if slovak() { w!("dddd, d. MMMM") } else { w!("dddd, d MMMM") }, Some(&mut b), PCWSTR::null());
-        (t, String::from_utf16_lossy(&b[..(n - 1).max(0) as usize]))
+        let mut part = |f: PCWSTR| {
+            let n = GetDateFormatEx(locale, ENUM_DATE_FORMATS_FLAGS(0), None, f, Some(&mut b), PCWSTR::null());
+            String::from_utf16_lossy(&b[..(n - 1).max(0) as usize])
+        };
+        let month = part(w!("MMM"));
+        let mut c = month.trim_end_matches('.').chars();
+        let month = c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default();
+        (t, [part(w!("d'.'")), month, part(w!("yyyy"))])
     }
 }
 fn battery() -> Option<(u8, bool)> {
@@ -2056,6 +2062,9 @@ config::set("style", if glass { "glass" } else { "solid" });
             self.dirty = true;
         }
         let t = unsafe { GetLocalTime() };
+        let hms = [t.wHour as u8, t.wMinute as u8, t.wSecond as u8];
+        self.dirty |= hms != self.d.hms && self.mode == Mode::Main;
+        self.d.hms = hms;
         let minute = (t.wHour as u8, t.wMinute as u8);
         if minute != self.minute {
             self.minute = minute;
@@ -2309,6 +2318,10 @@ config::set("style", if glass { "glass" } else { "solid" });
         }
         if let Some((_, since)) = self.call.as_ref().filter(|_| !hidden && matches!(self.mode, Mode::Call | Mode::Main)) {
             wait = wait.min(Duration::from_millis(1005 - (now - *since).subsec_millis() as u64));
+        }
+        if self.mode == Mode::Main && !hidden {
+            // The clock there has a hand for seconds.
+            wait = wait.min(Duration::from_millis(1003 - t.wMilliseconds.min(999) as u64));
         }
         if alt {
             wait = wait.min(Duration::from_millis(30));
