@@ -34,7 +34,7 @@ In `%APPDATA%\Ultra Accessories\island.cfg`. After a change, broadcast `UltraAcc
 | --- | --- |
 | `widgets` | `1`, `0`: ends the program. After setting `1` start it |
 
-It also follows `style`, `accent`, `lang`, `weather_place`, `dock`, `dock_pos`, `dock_size`, `files`, `desktop` and `desktop_sort`.
+It also follows `style`, `accent`, `lang`, `weather_place`, `dock`, `dock_pos`, `dock_size`, `files`, `lyrics`, `desktop` and `desktop_sort`.
 
 | File | |
 | --- | --- |
@@ -42,6 +42,7 @@ It also follows `style`, `accent`, `lang`, `weather_place`, `dock`, `dock_pos`, 
 | `widgets.areas.txt` | where they lie in pixels of the screen, for the desktop icons (`../desktop`), which give way |
 | `reminders.json` | open reminders, a list of texts |
 | `screen.json` | time in front of the screen today, by hours and programs. Written only while there is a widget of screen time, deleted with the last one, never sent anywhere |
+| `games.json` | time in games by days, two weeks. Written only while there is a widget of play time, deleted with the last one, never sent anywhere |
 | `unread.txt` | only read: badges of the dock, written by the bar |
 | `devices.txt` | only read: batteries of devices, written by the island |
 | `widgets.log` | |
@@ -77,6 +78,13 @@ The glass is computed from the wallpaper file. Moving wallpapers of other progra
   badge of the dock.
 - Steam: what it notes on the disk, as in the bar. Started with `steam://rungameid/`.
 - Music: the media service of Windows, the same code as in the island.
+- League of Legends: the same as Valorant, from `lol.secure.dyn.riotcdn.net`.
+- News of a game: of the Steam game that runs or was played last. Steam's public `ISteamNews` and `GetNumberOfCurrentPlayers`, every
+  10 minutes while the widget is seen, without an account or a key. Steam learns the number of the game, nothing else.
+- Lyrics: as in the island (`../island/src/lyrics.rs`): title, artist and length of the song go to `lrclib.net`, only while the widget is
+  seen and `lyrics` is not `0`.
+- Play time: counts like screen time which program is in front; a game is what lies in a folder of Steam, Epic, GOG, Xbox, Ubisoft or EA
+  (`usage::game`), and the two of Riot by the list of processes alone. `games.json` keeps two weeks, and goes with the last widget of the kind.
 - Valorant: Riot's public status page (`valorant.secure.dyn.riotcdn.net`, every 10 minutes while the widget is seen; only the region
   is in the address) and the time it was in front today. Ranks and matches would need a key approved by Riot and a server of ours.
   Nothing opens a process of a game with an anti-cheat: its name comes from the list of running programs.

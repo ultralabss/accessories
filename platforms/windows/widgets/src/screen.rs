@@ -1,5 +1,5 @@
 //! Looks which program is in front, for the widget of screen time. Runs only while there is one.
-use crate::{data_dir, log, paint::PICTURES, usage::Day};
+use crate::{data_dir, log, paint::PICTURES, usage::{self, Day, Games}};
 use std::{
     path::PathBuf,
     sync::Mutex,
@@ -16,6 +16,8 @@ use windows::{
 };
 
 pub static DAY: Mutex<Option<Day>> = Mutex::new(None);
+/// Of two weeks, only while there is a widget of games.
+pub static GAMES: Mutex<Option<Games>> = Mutex::new(None);
 const PACE: Duration = Duration::from_secs(5);
 /// Without a key or the mouse for this long nobody is there, unless a film plays.
 const AWAY: u32 = 5 * 60 * 1000;
@@ -26,6 +28,16 @@ fn file() -> PathBuf {
 /// There is a widget again: goes on where the day was left.
 pub fn begin() {
     DAY.lock().unwrap().get_or_insert_with(|| std::fs::read_to_string(file()).ok().and_then(|s| Day::parse(&s)).unwrap_or_default());
+}
+fn games_file() -> PathBuf {
+    data_dir().join("games.json")
+}
+pub fn begin_games() {
+    GAMES.lock().unwrap().get_or_insert_with(|| std::fs::read_to_string(games_file()).ok().and_then(|s| Games::parse(&s)).unwrap_or_default());
+}
+pub fn forget_games() {
+    *GAMES.lock().unwrap() = None;
+    let _ = std::fs::remove_file(games_file());
 }
 /// The last widget of this kind was removed, so nothing is remembered either.
 pub fn forget() {
@@ -52,8 +64,9 @@ fn text(p: PWSTR) -> Option<String> {
 const GUARDED: [(&str, &str, &str); 3] = [
     ("valorant-win64-shipping.exe", VALORANT, "VALORANT"),
     ("valorant.exe", VALORANT, "VALORANT"),
-    ("league of legends.exe", "riot:league_of_legends", "League of Legends"),
+    ("league of legends.exe", LEAGUE, "League of Legends"),
 ];
+pub const LEAGUE: &str = "riot:league_of_legends";
 pub const VALORANT: &str = "riot:valorant";
 /// The file name of a program, without opening it.
 fn listed(pid: u32) -> Option<String> {
@@ -141,6 +154,9 @@ pub fn watch() -> impl FnMut() -> (Duration, bool) {
             if let Some(app) = now {
                 let t = unsafe { GetLocalTime() };
                 let day = crate::data::day_of(t.wYear as i64, t.wMonth as i64, t.wDay as i64);
+                if let (Some(g), Some(a)) = (GAMES.lock().unwrap().as_mut(), app.as_ref().filter(|a| usage::game(&a.0))) {
+                    g.add(day, secs, &a.0, &a.1);
+                }
                 if let Some(d) = DAY.lock().unwrap().as_mut() {
                     d.add(day, t.wHour as usize, secs, app.as_ref().map(|a| (a.0.as_str(), a.1.as_str())));
                 }
@@ -149,10 +165,13 @@ pub fn watch() -> impl FnMut() -> (Duration, bool) {
         let Some(d) = DAY.lock().unwrap().clone() else { return (PACE, false) };
         if saved.elapsed() > Duration::from_secs(60) {
             saved = Instant::now();
-            save(&d);
+            keep();
         }
         let mut new = false;
-        for a in d.top(4) {
+        let t = unsafe { GetLocalTime() };
+        let today = crate::data::day_of(t.wYear as i64, t.wMonth as i64, t.wDay as i64);
+        let games: Vec<_> = GAMES.lock().unwrap().iter().flat_map(|g| g.top(today)).take(4).collect();
+        for a in d.top(4).into_iter().chain(&games) {
             if failed.contains(&a.key) || PICTURES.lock().unwrap().iter().any(|p| p.0 == a.key) {
                 continue;
             }
@@ -160,7 +179,7 @@ pub fn watch() -> impl FnMut() -> (Duration, bool) {
                 Ok(p) => {
                     let mut all = PICTURES.lock().unwrap();
                     // Those of an earlier day are not needed any more.
-                    all.retain(|p| crate::live::ours(&p.0) || d.apps.iter().any(|a| a.key == p.0));
+                    all.retain(|p| crate::live::ours(&p.0) || d.apps.iter().chain(&games).any(|a| a.key == p.0));
                     all.push((a.key.clone(), p));
                     new = true;
                 }
@@ -175,14 +194,17 @@ pub fn watch() -> impl FnMut() -> (Duration, bool) {
 }
 /// At the end, so that the last minute is not lost.
 pub fn keep() {
+    let write = |p: PathBuf, s: String| {
+        let tmp = p.with_extension("tmp");
+        if let Err(e) = std::fs::write(&tmp, s).and_then(|_| std::fs::rename(&tmp, &p)) {
+            log(&format!("{}: {e}", p.display()));
+        }
+    };
     if let Some(d) = DAY.lock().unwrap().as_ref() {
-        save(d);
+        write(file(), d.write());
     }
-}
-fn save(d: &Day) {
-    let tmp = file().with_extension("tmp");
-    if let Err(e) = std::fs::write(&tmp, d.write()).and_then(|_| std::fs::rename(&tmp, file())) {
-        log(&format!("screen.json: {e}"));
+    if let Some(g) = GAMES.lock().unwrap().as_ref() {
+        write(games_file(), g.write());
     }
 }
 

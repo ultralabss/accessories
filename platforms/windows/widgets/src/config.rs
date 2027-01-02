@@ -22,6 +22,8 @@ pub struct Config {
     pub accent: Option<[u8; 3]>,
     /// `Sort By > Snap to Grid` of the desktop.
     pub grid: bool,
+    /// Words of songs may be looked up.
+    pub lyrics: bool,
 }
 impl Config {
     pub fn parse(s: &str) -> Config {
@@ -45,6 +47,7 @@ impl Config {
             files: get("files") != Some("0"),
             tasks: get("tasks") != Some("0"),
             accent: crate::accent::chosen(s),
+            lyrics: get("lyrics") != Some("0"),
             grid: get("desktop_sort") == Some("grid") && get("desktop") != Some("0"),
         }
     }
@@ -57,6 +60,7 @@ mod tests {
     #[test]
     fn values() {
         let c = Config::parse("");
+        assert!(c.lyrics && !Config::parse("lyrics=0").lyrics);
         assert!(c.on && c.glass && c.files && c.place.is_none() && c.dock == Some((Edge::Bottom, 48.0)) && c.accent.is_none());
         assert!(Config::parse("accent=pink").accent.is_some());
         let c = Config::parse("\u{feff}widgets=0\r\nstyle = solid\nweather_place=48.15, 17.11\ndock_pos=left\ndock_size=900\nfiles=0");

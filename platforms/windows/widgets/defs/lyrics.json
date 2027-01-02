@@ -1,0 +1,390 @@
+{
+ "format": 1,
+ "id": "lyrics",
+ "name": {
+  "en": "Lyrics",
+  "sk": "Text piesne"
+ },
+ "note": {
+  "en": "The words of the song that plays, line by line",
+  "sk": "Slová práve hranej piesne, riadok po riadku"
+ },
+ "icon": "music",
+ "sizes": {
+  "small": {
+   "stack": [
+    {
+     "column": [
+      {
+       "text": "{lyrics.now}",
+       "size": 16,
+       "weight": 700,
+       "lines": 4
+      },
+      {
+       "space": true,
+       "height": 6
+      },
+      {
+       "text": "{lyrics.next}",
+       "size": 12.5,
+       "weight": 600,
+       "color": "shade-45",
+       "lines": 2
+      },
+      {
+       "space": true
+      },
+      {
+       "text": "{music.title}",
+       "size": 11.5,
+       "weight": 500,
+       "color": "secondary"
+      }
+     ],
+     "when": "lyrics.some"
+    },
+    {
+     "column": [
+      {
+       "row": [
+        {
+         "picture": "{music.cover}",
+         "size": 44,
+         "cover": true,
+         "round": 8,
+         "width": 44,
+         "height": 44
+        },
+        {
+         "column": [
+          {
+           "text": "{music.title}",
+           "size": 13.5,
+           "weight": 700
+          },
+          {
+           "text": "{music.artist}",
+           "size": 12,
+           "weight": 500,
+           "color": "secondary"
+          }
+         ],
+         "grow": 1
+        }
+       ],
+       "gap": 11,
+       "height": 44,
+       "when": "music.some"
+      },
+      {
+       "icon": "music",
+       "size": 28,
+       "color": "shade-45",
+       "when": "music.some|not"
+      },
+      {
+       "space": true
+      },
+      {
+       "text": "{lyrics.note}",
+       "size": 13,
+       "weight": 500,
+       "color": "secondary",
+       "lines": 3
+      },
+      {
+       "text": "{music.note}",
+       "size": 13,
+       "weight": 500,
+       "color": "secondary",
+       "lines": 2
+      }
+     ],
+     "when": "lyrics.some|not"
+    }
+   ]
+  },
+  "medium": {
+   "stack": [
+    {
+     "column": [
+      {
+       "text": "{lyrics.before}",
+       "size": 13,
+       "weight": 600,
+       "color": "shade-35"
+      },
+      {
+       "space": true,
+       "height": 5
+      },
+      {
+       "text": "{lyrics.now}",
+       "size": 18,
+       "weight": 700,
+       "lines": 2
+      },
+      {
+       "space": true,
+       "height": 5
+      },
+      {
+       "text": "{lyrics.next}",
+       "size": 13,
+       "weight": 600,
+       "color": "shade-55"
+      },
+      {
+       "space": true
+      },
+      {
+       "text": "{music.title} · {music.artist}",
+       "size": 11.5,
+       "weight": 500,
+       "color": "secondary"
+      }
+     ],
+     "when": "lyrics.some"
+    },
+    {
+     "column": [
+      {
+       "row": [
+        {
+         "picture": "{music.cover}",
+         "size": 44,
+         "cover": true,
+         "round": 8,
+         "width": 44,
+         "height": 44
+        },
+        {
+         "column": [
+          {
+           "text": "{music.title}",
+           "size": 13.5,
+           "weight": 700
+          },
+          {
+           "text": "{music.artist}",
+           "size": 12,
+           "weight": 500,
+           "color": "secondary"
+          }
+         ],
+         "grow": 1
+        }
+       ],
+       "gap": 11,
+       "height": 44,
+       "when": "music.some"
+      },
+      {
+       "icon": "music",
+       "size": 28,
+       "color": "shade-45",
+       "when": "music.some|not"
+      },
+      {
+       "space": true
+      },
+      {
+       "text": "{lyrics.note}",
+       "size": 13,
+       "weight": 500,
+       "color": "secondary",
+       "lines": 3
+      },
+      {
+       "text": "{music.note}",
+       "size": 13,
+       "weight": 500,
+       "color": "secondary",
+       "lines": 2
+      }
+     ],
+     "when": "lyrics.some|not"
+    }
+   ]
+  },
+  "large": {
+   "stack": [
+    {
+     "column": [
+      {
+       "row": [
+        {
+         "picture": "{music.cover}",
+         "size": 36,
+         "cover": true,
+         "round": 7,
+         "width": 36,
+         "height": 36
+        },
+        {
+         "column": [
+          {
+           "text": "{music.title}",
+           "size": 12.5,
+           "weight": 700
+          },
+          {
+           "text": "{music.artist}",
+           "size": 11.5,
+           "weight": 500,
+           "color": "secondary"
+          }
+         ],
+         "grow": 1
+        },
+        {
+         "stack": [
+          {
+           "icon": "{music.playing|then:pause|or:play}",
+           "size": 17,
+           "full": true,
+           "align": "center",
+           "valign": "center"
+          }
+         ],
+         "width": 34,
+         "height": 34,
+         "fill": "shade-14",
+         "round": 17,
+         "press": "music.toggle"
+        }
+       ],
+       "gap": 11,
+       "height": 36
+      },
+      {
+       "space": true
+      },
+      {
+       "text": "{lyrics.list.0.text}",
+       "size": 14,
+       "weight": 600,
+       "color": "shade-25"
+      },
+      {
+       "space": true,
+       "height": 9
+      },
+      {
+       "space": true,
+       "height": 1
+      },
+      {
+       "text": "{lyrics.before}",
+       "size": 15,
+       "weight": 600,
+       "color": "shade-45",
+       "lines": 2
+      },
+      {
+       "space": true,
+       "height": 10
+      },
+      {
+       "text": "{lyrics.now}",
+       "size": 22,
+       "weight": 700,
+       "lines": 3
+      },
+      {
+       "space": true,
+       "height": 10
+      },
+      {
+       "text": "{lyrics.next}",
+       "size": 15,
+       "weight": 600,
+       "color": "shade-55",
+       "lines": 2
+      },
+      {
+       "space": true,
+       "height": 9
+      },
+      {
+       "text": "{lyrics.after}",
+       "size": 14,
+       "weight": 600,
+       "color": "shade-35"
+      },
+      {
+       "space": true
+      },
+      {
+       "bar": "music.share",
+       "thick": 4,
+       "color": "primary",
+       "when": "music.timed"
+      }
+     ],
+     "when": "lyrics.some"
+    },
+    {
+     "column": [
+      {
+       "row": [
+        {
+         "picture": "{music.cover}",
+         "size": 44,
+         "cover": true,
+         "round": 8,
+         "width": 44,
+         "height": 44
+        },
+        {
+         "column": [
+          {
+           "text": "{music.title}",
+           "size": 13.5,
+           "weight": 700
+          },
+          {
+           "text": "{music.artist}",
+           "size": 12,
+           "weight": 500,
+           "color": "secondary"
+          }
+         ],
+         "grow": 1
+        }
+       ],
+       "gap": 11,
+       "height": 44,
+       "when": "music.some"
+      },
+      {
+       "icon": "music",
+       "size": 28,
+       "color": "shade-45",
+       "when": "music.some|not"
+      },
+      {
+       "space": true
+      },
+      {
+       "text": "{lyrics.note}",
+       "size": 13,
+       "weight": 500,
+       "color": "secondary",
+       "lines": 3
+      },
+      {
+       "text": "{music.note}",
+       "size": 13,
+       "weight": 500,
+       "color": "secondary",
+       "lines": 2
+      }
+     ],
+     "when": "lyrics.some|not"
+    }
+   ]
+  }
+ }
+}

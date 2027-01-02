@@ -1,0 +1,404 @@
+{
+ "format": 1,
+ "id": "games",
+ "name": {
+  "en": "Play time",
+  "sk": "Hranie"
+ },
+ "note": {
+  "en": "Hours in games over the last seven days, by game",
+  "sk": "Koľko hodín si hral za posledných sedem dní a čo"
+ },
+ "icon": "hourglass",
+ "sizes": {
+  "small": {
+   "stack": [
+    {
+     "column": [
+      {
+       "text": {
+        "en": "Games, 7 days",
+        "sk": "Hry za 7 dní"
+       },
+       "size": 11.5,
+       "weight": 500,
+       "color": "secondary"
+      },
+      {
+       "text": "{games.week}",
+       "size": 19,
+       "weight": 600
+      },
+      {
+       "space": true,
+       "height": 6
+      },
+      {
+       "graph": "games.bars",
+       "max": 1,
+       "columns": true,
+       "color": "#9b7bf5",
+       "grow": 1
+      },
+      {
+       "space": true,
+       "height": 3
+      },
+      {
+       "row": [
+        {
+         "text": "{item.name}",
+         "size": 10.5,
+         "weight": 600,
+         "color": "{item.tone}",
+         "align": "center",
+         "grow": 1
+        }
+       ],
+       "each": "games.days",
+       "height": 14
+      }
+     ],
+     "when": "games.list"
+    },
+    {
+     "column": [
+      {
+       "row": [
+        {
+         "icon": "hourglass",
+         "size": 15.5,
+         "color": "#9b7bf5"
+        },
+        {
+         "text": {
+          "en": "Play time",
+          "sk": "Hranie"
+         },
+         "size": 13,
+         "weight": 700,
+         "color": "#9b7bf5",
+         "grow": 1
+        }
+       ],
+       "gap": 6,
+       "height": 22
+      },
+      {
+       "space": true,
+       "height": 4
+      },
+      {
+       "text": {
+        "en": "{games.note|or:Your time is counted from the next game you start.}",
+        "sk": "{games.note|or:Odohraný čas sa začne počítať, keď spustíš hru.}"
+       },
+       "size": 12.5,
+       "weight": 500,
+       "color": "secondary",
+       "lines": 4
+      }
+     ],
+     "when": "games.list|not"
+    }
+   ]
+  },
+  "medium": {
+   "stack": [
+    {
+     "row": [
+      {
+       "column": [
+        {
+         "row": [
+          {
+           "text": "{games.week}",
+           "size": 15,
+           "weight": 600
+          },
+          {
+           "text": {
+            "en": "in 7 days",
+            "sk": "za 7 dní"
+           },
+           "size": 11.5,
+           "weight": 500,
+           "color": "secondary"
+          }
+         ],
+         "gap": 6
+        },
+        {
+         "space": true,
+         "height": 6
+        },
+        {
+         "graph": "games.bars",
+         "max": 1,
+         "columns": true,
+         "color": "#9b7bf5",
+         "grow": 1
+        },
+        {
+         "space": true,
+         "height": 3
+        },
+        {
+         "row": [
+          {
+           "text": "{item.name}",
+           "size": 10.5,
+           "weight": 600,
+           "color": "{item.tone}",
+           "align": "center",
+           "grow": 1
+          }
+         ],
+         "each": "games.days",
+         "height": 14
+        }
+       ],
+       "grow": 1
+      },
+      {
+       "column": [
+        {
+         "row": [
+          {
+           "picture": "{item.icon}",
+           "size": 24,
+           "width": 24
+          },
+          {
+           "text": "{item.short}",
+           "size": 12,
+           "weight": 600,
+           "color": "secondary",
+           "grow": 1
+          }
+         ],
+         "gap": 9,
+         "height": 26
+        }
+       ],
+       "each": "games.list",
+       "take": 3,
+       "gap": 17,
+       "width": 104,
+       "edge": true,
+       "side": true,
+       "pad": [
+        6,
+        18
+       ],
+       "valign": "center"
+      }
+     ],
+     "gap": 14,
+     "when": "games.list"
+    },
+    {
+     "column": [
+      {
+       "row": [
+        {
+         "icon": "hourglass",
+         "size": 17,
+         "color": "#9b7bf5"
+        },
+        {
+         "text": {
+          "en": "Play time",
+          "sk": "Hranie"
+         },
+         "size": 14.5,
+         "weight": 700,
+         "color": "#9b7bf5",
+         "grow": 1
+        }
+       ],
+       "gap": 6,
+       "height": 22
+      },
+      {
+       "space": true,
+       "height": 4
+      },
+      {
+       "text": {
+        "en": "{games.note|or:Your time is counted from the next game you start.}",
+        "sk": "{games.note|or:Odohraný čas sa začne počítať, keď spustíš hru.}"
+       },
+       "size": 12.5,
+       "weight": 500,
+       "color": "secondary",
+       "lines": 4
+      }
+     ],
+     "when": "games.list|not"
+    }
+   ]
+  },
+  "large": {
+   "stack": [
+    {
+     "column": [
+      {
+       "row": [
+        {
+         "text": "{games.week}",
+         "size": 24,
+         "weight": 600
+        },
+        {
+         "space": true
+        },
+        {
+         "text": {
+          "en": "Games, 7 days",
+          "sk": "Hry za 7 dní"
+         },
+         "size": 11.5,
+         "weight": 500,
+         "color": "secondary"
+        }
+       ],
+       "height": 32
+      },
+      {
+       "text": {
+        "en": "today {games.today}",
+        "sk": "dnes {games.today}"
+       },
+       "size": 12.5,
+       "weight": 500,
+       "color": "secondary"
+      },
+      {
+       "space": true,
+       "height": 8
+      },
+      {
+       "graph": "games.bars",
+       "max": 1,
+       "columns": true,
+       "color": "#9b7bf5",
+       "grow": 1
+      },
+      {
+       "space": true,
+       "height": 4
+      },
+      {
+       "row": [
+        {
+         "text": "{item.name}",
+         "size": 10.5,
+         "weight": 600,
+         "color": "{item.tone}",
+         "align": "center",
+         "grow": 1
+        }
+       ],
+       "each": "games.days",
+       "height": 14
+      },
+      {
+       "space": true,
+       "height": 12
+      },
+      {
+       "column": [
+        {
+         "row": [
+          {
+           "picture": "{item.icon}",
+           "size": 24,
+           "width": 24
+          },
+          {
+           "column": [
+            {
+             "row": [
+              {
+               "text": "{item.name}",
+               "size": 13,
+               "weight": 600,
+               "grow": 1
+              },
+              {
+               "text": "{item.time}",
+               "size": 12,
+               "weight": 500,
+               "color": "secondary",
+               "align": "right",
+               "width": 84
+              }
+             ],
+             "height": 17
+            },
+            {
+             "bar": "item.share",
+             "thick": 4,
+             "color": "#9b7bf5"
+            }
+           ],
+           "gap": 4,
+           "grow": 1
+          }
+         ],
+         "gap": 12,
+         "height": 30
+        }
+       ],
+       "each": "games.list",
+       "take": 4,
+       "gap": 5
+      }
+     ],
+     "when": "games.list"
+    },
+    {
+     "column": [
+      {
+       "row": [
+        {
+         "icon": "hourglass",
+         "size": 19.5,
+         "color": "#9b7bf5"
+        },
+        {
+         "text": {
+          "en": "Play time",
+          "sk": "Hranie"
+         },
+         "size": 17,
+         "weight": 700,
+         "color": "#9b7bf5",
+         "grow": 1
+        }
+       ],
+       "gap": 6,
+       "height": 22
+      },
+      {
+       "space": true,
+       "height": 4
+      },
+      {
+       "text": {
+        "en": "{games.note|or:Your time is counted from the next game you start.}",
+        "sk": "{games.note|or:Odohraný čas sa začne počítať, keď spustíš hru.}"
+       },
+       "size": 12.5,
+       "weight": 500,
+       "color": "secondary",
+       "lines": 4
+      }
+     ],
+     "when": "games.list|not"
+    }
+   ]
+  }
+ }
+}

@@ -1,11 +1,15 @@
 //! The widgets that come with the program. They are written in the same format that others will use.
 use crate::format::Def;
 
-const ALL: [&str; 18] = [
+const ALL: [&str; 22] = [
     include_str!("../defs/discord.json"),
     include_str!("../defs/valorant.json"),
+    include_str!("../defs/league.json"),
     include_str!("../defs/steam.json"),
+    include_str!("../defs/steam-news.json"),
+    include_str!("../defs/games.json"),
     include_str!("../defs/music.json"),
+    include_str!("../defs/lyrics.json"),
     include_str!("../defs/unread.json"),
     include_str!("../defs/digital.json"),
     include_str!("../defs/clock.json"),
@@ -24,7 +28,7 @@ const ALL: [&str; 18] = [
 
 /// Widgets about other programs, they come first.
 pub fn app(id: &str) -> bool {
-    ["discord", "valorant", "steam", "music", "unread"].contains(&id)
+    ["discord", "valorant", "league", "steam", "steam-news", "games", "music", "lyrics", "unread"].contains(&id)
 }
 pub fn all(sk: bool) -> Vec<Def> {
     ALL.iter().filter_map(|j| Def::parse(j, sk).ok()).collect()

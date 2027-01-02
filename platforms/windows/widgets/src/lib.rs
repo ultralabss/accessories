@@ -88,6 +88,14 @@ mod live;
 #[path = "../../island/src/media.rs"]
 mod media;
 #[cfg(windows)]
+#[allow(dead_code)]
+#[path = "../../island/src/lyrics.rs"]
+mod lyrics;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "../../drop/src/account/web.rs"]
+mod web;
+#[cfg(windows)]
 mod paint;
 #[cfg(windows)]
 mod panel;

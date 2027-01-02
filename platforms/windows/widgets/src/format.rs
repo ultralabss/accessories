@@ -12,13 +12,13 @@ const LETTERS: usize = 400;
 /// Repetitions of one template.
 pub const REPEAT: usize = 48;
 /// Everything a widget may read.
-pub const SOURCES: [&str; 14] = ["clock", "weather", "calendar", "system", "disks", "battery", "devices", "screen", "reminders", "discord", "valorant", "steam", "music", "unread"];
+pub const SOURCES: [&str; 18] = ["clock", "weather", "calendar", "system", "disks", "battery", "devices", "screen", "reminders", "discord", "valorant", "steam", "music", "unread", "lyrics", "steamgame", "league", "games"];
 pub const ACTIONS: [&str; 7] = ["clock", "weather", "tasks", "network", "files", "power", "reminders"];
 /// What a part of a widget can do when it is pressed; some need to know with what, after a colon.
-pub const PRESSES: [&str; 13] = [
+pub const PRESSES: [&str; 16] = [
     "discord.open", "discord.connect", "discord.mute", "discord.deafen", "discord.leave",
     "valorant.play", "valorant.status", "steam.open", "steam.play",
-    "music.toggle", "music.previous", "music.next", "unread.open",
+    "music.toggle", "music.previous", "music.next", "unread.open", "steam.news", "league.play", "league.status",
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
