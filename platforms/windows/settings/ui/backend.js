@@ -84,6 +84,9 @@ const backend = (() => {
     },
     update_look: () => { s.update.working = true; s.update.note.fault = ""; },
     update_install: () => { s.update.working = true; },
+    // `?undo=0` is a Windows the optimization has not changed.
+    uninstall_changed: () => +(q.get("undo") ?? 7),
+    uninstall: a => { s.uninstalled = a; },
     shot_take() {},
     dictate_state: () => {
       const d = s.dictate ??= { ready: false, done: 0, total: 688923705, fault: "" };

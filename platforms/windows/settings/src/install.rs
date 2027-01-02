@@ -23,7 +23,7 @@ const STOP: PCWSTR = w!(r"Local\UltraAccessories.Update.Stop");
 const WATCH: PCWSTR = w!(r"Local\UltraAccessories.Update.Watch");
 /// A look at it (`working`) holds it for an instant too, so whoever wants it waits a little.
 /// Held while something is asked, downloaded or installed.
-const WORK: PCWSTR = w!(r"Local\UltraAccessories.Update.Work");
+pub const WORK: PCWSTR = w!(r"Local\UltraAccessories.Update.Work");
 /// The start of Windows is busy enough.
 const FIRST: Duration = Duration::from_secs(if cfg!(debug_assertions) { 15 } else { 120 });
 /// Between two looks at the clock. The computer may have slept in the meantime.
@@ -32,9 +32,9 @@ const DAY: u64 = 22 * 3600;
 /// How long the new version is watched for a crash.
 const TRIAL: Duration = Duration::from_secs(12);
 
-struct Held(HANDLE);
+pub struct Held(HANDLE);
 impl Held {
-    fn take(name: PCWSTR, wait: Duration) -> Option<Held> {
+    pub fn take(name: PCWSTR, wait: Duration) -> Option<Held> {
         let h = unsafe { CreateMutexW(None, false, name) }.ok()?;
         let r = unsafe { WaitForSingleObject(h, wait.as_millis() as u32) };
         // Abandoned: the one before crashed.
@@ -153,22 +153,22 @@ fn log(s: &str) {
         let _ = writeln!(f, "{} {s}", env!("CARGO_PKG_VERSION"));
     }
 }
-fn old(me: &Path) -> PathBuf {
+pub fn old(me: &Path) -> PathBuf {
     me.with_extension("old.exe")
 }
-fn bad(me: &Path) -> PathBuf {
+pub fn bad(me: &Path) -> PathBuf {
     me.with_extension("bad.exe")
 }
 fn same(a: &str, b: &Path) -> bool {
     a.eq_ignore_ascii_case(b.to_string_lossy().trim_start_matches(r"\\?\"))
 }
 /// The other processes of this file. The service of the VPN runs from a copy and stays.
-fn parts(exe: &Path) -> Vec<(u32, Process)> {
+pub fn parts(exe: &Path) -> Vec<(u32, Process)> {
     let me = std::process::id();
     older::all().into_iter().filter(|(pid, _, name)| *pid != me && name.to_lowercase().ends_with(".exe")).filter_map(|(pid, _, _)| Process::open(pid).filter(|p| same(&p.exe(), exe)).map(|p| (pid, p))).collect()
 }
 /// Files are being copied, unpacked or sent.
-fn busy(all: &[(u32, Process)]) -> bool {
+pub fn busy(all: &[(u32, Process)]) -> bool {
     let carry: Vec<_> = all.iter().filter(|(_, p)| p.command().is_some_and(|c| older::runs(&c, &["--files", "--drop", "--archive", "--empty-bin"]))).collect();
     let before: Vec<_> = carry.iter().map(|(_, p)| p.work()).collect();
     if carry.is_empty() {
@@ -189,7 +189,7 @@ unsafe extern "system" fn shut(h: HWND, to: LPARAM) -> BOOL {
     true.into()
 }
 /// Asks all parts to end. The bar and the others put back what they changed in Windows first.
-fn close(exe: &Path, wait: Duration) -> bool {
+pub fn close(exe: &Path, wait: Duration) -> bool {
     stop();
     let _ = os::stop();
     os::close_parts();
@@ -215,11 +215,11 @@ fn close(exe: &Path, wait: Duration) -> bool {
         sleep(Duration::from_millis(150));
     }
 }
-fn run(exe: &Path, how: &str) -> std::io::Result<std::process::Child> {
+pub fn run(exe: &Path, how: &str) -> std::io::Result<std::process::Child> {
     std::process::Command::new(exe).arg(how).spawn()
 }
 /// A scanner may hold a new file for a moment.
-fn patient(f: impl Fn() -> std::io::Result<()>) -> std::io::Result<()> {
+pub fn patient(f: impl Fn() -> std::io::Result<()>) -> std::io::Result<()> {
     let start = Instant::now();
     loop {
         match f() {

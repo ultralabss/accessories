@@ -25,6 +25,7 @@
 //! - `--settings`: settings window
 //! - `--setup`: the first setup. It opens by itself before the first start, and until it is finished nothing else runs
 //! - `--autostart`: everything, as Windows starts it at sign-in; `--updated` and `--resume` the same after an update
+//! - `--uninstall`: the settings where it is asked; `--uninstall --now [--undo] [--all]` does it, see `uninstall.rs`
 //! - `--update --background`, `--now` or `--install`: new versions of this program, see `install.rs`
 #![windows_subsystem = "windows"]
 
@@ -44,6 +45,8 @@ mod update;
 mod install;
 #[cfg(windows)]
 mod older;
+#[cfg(windows)]
+mod uninstall;
 #[cfg(all(windows, target_env = "gnu"))]
 mod webview2;
 
@@ -111,6 +114,8 @@ fn main() {
         #[cfg(windows)]
         Some("--update") => install::main(&std::env::args().skip(2).collect::<Vec<_>>()),
         #[cfg(windows)]
+        Some("--uninstall") => uninstall::main(&std::env::args().skip(2).collect::<Vec<_>>()),
+        #[cfg(windows)]
         Some("--island") => island(),
         #[cfg(windows)]
         how => {
@@ -120,6 +125,7 @@ fn main() {
             // A settings window left open by an older version would come up instead of the new one.
             os::close_settings();
             os::refresh_autostart();
+            uninstall::enter();
             // This computer gets its name and key for others once; a new user's setup has done it already.
             if ultra_drop::device::look().id.is_empty() {
                 std::thread::spawn(|| {

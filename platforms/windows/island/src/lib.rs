@@ -2762,6 +2762,10 @@ fn run() -> Result<()> {
 }
 
 /// Runs until the end; true when the user chose to quit in the menu.
+/// Microphones that were muted from the island can be heard again. For the uninstaller.
+pub fn unmute() {
+    micmute::give_back();
+}
 pub fn main() -> bool {
     std::panic::set_hook(Box::new(|p| log(&format!("crash: {p}"))));
     if let Err(e) = run() {

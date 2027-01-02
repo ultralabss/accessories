@@ -114,6 +114,18 @@ fn update_install() -> Result<(), String> {
     crate::start("--update --install").map_err(|e| e.to_string())
 }
 
+/// Closes everything and takes the program out of Windows; `undo` gives back what the optimization changed, `all`
+/// deletes what the user has here.
+#[tauri::command]
+fn uninstall(undo: bool, all: bool) -> Result<(), String> {
+    crate::start(&["--uninstall --now", if undo { " --undo" } else { "" }, if all { " --all" } else { "" }].concat()).map_err(|e| e.to_string())
+}
+/// How many switches of the optimization can be given back.
+#[tauri::command(async)]
+fn uninstall_changed() -> usize {
+    ultra_optimize::state().map_or(0, |s| s.changed)
+}
+
 #[tauri::command]
 fn set_running(on: bool) -> Result<(), String> {
     config::set(&cfg(), &[("island".into(), if on { "1" } else { "0" }.into())]).map_err(|e| e.to_string())?;
@@ -452,7 +464,7 @@ fn run(context: tauri::Context) {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![state, set, update_state, update_look, update_install, set_running, finish_setup, open_setup, quit, set_autostart, hotkey_free, headset_report, discord_state, discord_link, open_data, open_files, system_read, system_set, system_open, empty_bin, visit, open_drop, reopen, open_widgets, open_saver, open_dictate, dictate_state, dictate_remove, shot_take, shot_slovak, shot_add_slovak, viewer_ask, text_ask, rename_device, look, licenses, optimize_state, optimize_set, optimize_basic, optimize_undo, optimize_remove_app, optimize_restore_app, optimize_index, optimize_rebuild_index, optimize_startup, optimize_set_startup, optimize_sleep, optimize_awake, optimize_onedrive, optimize_onedrive_back, optimize_onedrive_stop, account_sign_in, account_cancel, account_refresh, account_rename, account_remove, account_sign_out, lock_state, lock_programs, lock_add, lock_remove, lock_turn, lock_again, lock_hello, lock_pin, modes_state, modes_now, modes_save, modes_reset, modes_turn])
+        .invoke_handler(tauri::generate_handler![state, set, update_state, update_look, update_install, uninstall, uninstall_changed, set_running, finish_setup, open_setup, quit, set_autostart, hotkey_free, headset_report, discord_state, discord_link, open_data, open_files, system_read, system_set, system_open, empty_bin, visit, open_drop, reopen, open_widgets, open_saver, open_dictate, dictate_state, dictate_remove, shot_take, shot_slovak, shot_add_slovak, viewer_ask, text_ask, rename_device, look, licenses, optimize_state, optimize_set, optimize_basic, optimize_undo, optimize_remove_app, optimize_restore_app, optimize_index, optimize_rebuild_index, optimize_startup, optimize_set_startup, optimize_sleep, optimize_awake, optimize_onedrive, optimize_onedrive_back, optimize_onedrive_stop, account_sign_in, account_cancel, account_refresh, account_rename, account_remove, account_sign_out, lock_state, lock_programs, lock_add, lock_remove, lock_turn, lock_again, lock_hello, lock_pin, modes_state, modes_now, modes_save, modes_reset, modes_turn])
         .run(context)
         .expect("the window could not start");
 }

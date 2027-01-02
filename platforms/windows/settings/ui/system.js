@@ -517,6 +517,7 @@
   /** Opens a page asked for from outside: its own name, or an address of Windows' Settings. */
   function visit(to) {
     // Both sides have a page `look` and `about`; an address of Windows means Windows.
+    if (to === "uninstall" && state) return askUninstall();
     const p = to?.startsWith("ms-settings:") ? ["sys_", ""].map(s => s + FROM[to.slice(12).toLowerCase()]).find(p => Object.hasOwn(PAGES, p)) : [to, "sys_" + to].find(p => Object.hasOwn(PAGES, p));
     if (p && state) go(p);
   }
