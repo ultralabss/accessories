@@ -63,11 +63,12 @@ found on this computer. Nothing turns on by itself until the user says so.
 - **Which is on** (`model.rs`, `Turn`): what the user turned on wins; otherwise the latest of the reasons that hold (time, an open
   program, a game, a shared screen), and when it is gone the one before. Turning a mode off by hand refuses the reasons that
   hold just then until they have been gone once.
-- **Notifications** (`quiet.rs`): Do Not Disturb of Windows through `QuietHoursSettings`, which is not documented and may go with any
-  update; `quiet=failed` says that it did not work. Programs that come through are added to Windows' own priority list and
-  taken out again. What was there before is noted first (`modes.quiet.json`) and put back at the end, after a crash at the next start. If
-  the user turns Do Not Disturb off in Windows, the mode ends. Programs that draw their own bubbles are not reached; putting
-  them away is what helps.
+- **Notifications** (`quiet.rs`): the bubble and the sound of each quiet program are turned off with the values `ShowBanner` and `SoundFile`
+  that Windows' own settings use (`HKCU\...\Notifications\Settings`). Windows follows at once and keeps the notifications in its
+  list. Every 5 s programs that have just come are added. What was there before is noted first (`modes.banners.json`) and put back at the
+  end, after a crash at the next start; what the user has changed meanwhile stays. Alarms of Windows always come. Do Not Disturb itself is not
+  touched: on Windows 26100 every order to its undocumented server `QuietHoursSettings` crashed the notification service.
+  `quiet=failed` says that the registry refused. Programs that draw their own bubbles are not reached; putting them away is what helps.
 - **Put away** (`hush.rs`): their windows are minimized once and their sound sessions muted. A program the user brings back is left
   alone until the mode ends.
 - **Also**: the PC stays awake, the dark look of Windows, programs that open with the mode.
@@ -93,7 +94,7 @@ of LPARAM, for the minutes in the high word (0 until it is turned off).
 ## Files
 
 `helpers.log` and `helpers.old.log`: what was done, with names of programs only. `keyboards.txt`: programs and their layouts.
-`modes.json`: the modes. `mode.txt`: the one that is on. `modes.kept.json`, `modes.quiet.json`, `modes.muted.txt`: what to put back.
+`modes.json`: the modes. `mode.txt`: the one that is on. `modes.kept.json`, `modes.banners.json`, `modes.muted.txt`: what to put back.
 `session.txt`, `session.last.txt`: programs, folders and documents that were open, never sent anywhere.
 
 ## Tests
@@ -103,5 +104,5 @@ the feature `poll` asks for them instead. Under Wine the return of the keyboard 
 there with Notepad; downloads of one and of several parts were, but not the bin, which Wine does not have; documents, folders and programs from the Store were not, Wine does not tell them. Monitors, sound
 devices, `keys_app`, `keys_clean` and the actions of the corners need a real Windows and have not been tried there yet.
 
-Of the modes only the rules in `model.rs` are tested. Do Not Disturb, muting, games and the dark look need a real Windows;
-`cargo test --lib -- --ignored there_and_back` switches Do Not Disturb on and back there.
+That notifications stay quiet is checked on a real Windows by `tests/toast.ps1`, run for each pull request. Muting, games and the dark look
+of a mode have only been tried in parts under Wine.
