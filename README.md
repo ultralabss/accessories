@@ -19,6 +19,7 @@ The result is one file, `target/release/UltraAccessories.exe`. How to build it o
 
 | Folder | Content |
 | --- | --- |
+| `web` | the website accessories.ultralabs.app (static, three.js, nginx in Docker) |
 | `platforms/windows/island` | Ultra Island, a Dynamic Island for Windows 11 (Rust, prototype) |
 | `platforms/windows/settings` | the settings window and the single exe with all parts (Rust, Tauri 2) |
 | `platforms/windows/optimize` | reversible switches for Copilot, telemetry, ads and background work (Rust library) |

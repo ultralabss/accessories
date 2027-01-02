@@ -1,0 +1,57 @@
+/* Nova. Lengths inside are those of the drawing, 1536 wide. */
+.nova { display: block; width: 180px; --gx: 0; --gy: 0; }
+.nova.only-head { width: 120px; }
+.nova svg { display: block; width: 100%; overflow: visible; }
+.nova path, .nova ellipse, .nova circle { stroke: #34163c; stroke-width: 17; stroke-linecap: round; stroke-linejoin: round; }
+.nova .n { stroke: none; }
+.nova .l { fill: none; stroke-width: 14; }
+.nova .w { fill: none; stroke-width: 9; }
+.nova g { transform-box: view-box; }
+.nova .n-lid { stroke: none; transform: translateY(-40px); }
+.nova .n-glad { opacity: 0; stroke-width: 19; }
+
+.nova .n-all { transform-origin: 780px 1300px; animation: nova-breathe 3.4s ease-in-out infinite; }
+.nova .n-head { transform-origin: 850px 860px; animation: nova-nod 5.2s ease-in-out infinite; }
+.nova .n-tail { transform-origin: 540px 1240px; animation: nova-wag 2.6s ease-in-out infinite; }
+.nova .n-whiskers { transform-origin: 900px 620px; animation: nova-sniff 4.4s ease-in-out infinite; }
+.nova .n-lid { animation: nova-blink 5.6s 1s infinite; }
+.nova .n-gaze { transition: transform .35s cubic-bezier(.3, .1, .2, 1); animation: nova-look 7s ease-in-out infinite; }
+.nova.sees .n-gaze { animation: none; transform: translate(calc(var(--gx) * 20px - 6px), calc(var(--gy) * 17px)); }
+.nova .n-left { transform-origin: 660px 960px; }
+.nova .n-right, .nova .n-shoulder { transform-origin: 1018px 945px; }
+
+@keyframes nova-breathe { 50% { transform: scale(1.012, .985); } }
+@keyframes nova-nod { 0%, 100% { transform: rotate(-.8deg); } 50% { transform: rotate(1.6deg) translateY(5px); } }
+@keyframes nova-wag { 0%, 100% { transform: rotate(-3deg); } 50% { transform: rotate(7deg); } }
+@keyframes nova-sniff { 0%, 82%, 100% { transform: none; } 86%, 94% { transform: scaleY(1.06); } 90% { transform: scaleY(.95); } }
+@keyframes nova-blink { 0%, 94%, 100% { transform: translateY(-40px); } 96.5%, 97.5% { transform: translateY(240px); } }
+@keyframes nova-look { 0%, 30%, 100% { transform: none; } 36%, 56% { transform: translate(-24px, 6px); } 62%, 88% { transform: translate(8px, -14px); } }
+
+/* Waves with the paw on the right, then rests a little. */
+.nova.hello .n-right { animation: nova-wave 3.6s .7s cubic-bezier(.45, 0, .3, 1) infinite; }
+@keyframes nova-wave { 0%, 62%, 100% { transform: none; } 9% { transform: translate(6px, -8px) rotate(32deg); } 19% { transform: translate(6px, -8px) rotate(8deg); } 29% { transform: translate(6px, -8px) rotate(34deg); } 39% { transform: translate(6px, -8px) rotate(10deg); } 49% { transform: translate(6px, -8px) rotate(30deg); } }
+.nova.hello .n-head { animation-name: nova-tilt; animation-duration: 3.6s; animation-delay: .7s; }
+@keyframes nova-tilt { 0%, 66%, 100% { transform: none; } 12%, 48% { transform: rotate(-3.5deg); } }
+
+/* Crouches, jumps with closed happy eyes, lands softly. */
+.nova.cheer .n-all { animation: nova-jump 1.7s .25s cubic-bezier(.4, 0, .4, 1) infinite; }
+.nova.cheer .n-ground { transform-origin: 710px 1305px; animation: nova-shade 1.7s .25s cubic-bezier(.4, 0, .4, 1) infinite; }
+.nova.cheer .n-left { animation: nova-up-l 1.7s .25s ease-in-out infinite; }
+.nova.cheer .n-right { animation: nova-up-r 1.7s .25s ease-in-out infinite; }
+.nova.cheer .n-tail { animation-duration: .6s; }
+.nova.cheer .n-lid { animation: nova-shut 1.7s .25s infinite; }
+.nova.cheer .n-glad { animation: nova-glad 1.7s .25s infinite; }
+@keyframes nova-jump { 0%, 62%, 100% { transform: none; } 12% { transform: scale(1.06, .9); } 32% { transform: translateY(-120px) scale(.97, 1.04); } 50% { transform: scale(1.05, .93); } }
+@keyframes nova-shade { 0%, 62%, 100% { transform: none; opacity: 1; } 32% { transform: scaleX(.7); opacity: .5; } }
+@keyframes nova-up-l { 0%, 12%, 60%, 100% { transform: none; } 32% { transform: translate(-40px, -30px) rotate(-24deg); } }
+@keyframes nova-up-r { 0%, 12%, 60%, 100% { transform: none; } 32% { transform: translate(6px, -8px) rotate(26deg); } }
+@keyframes nova-shut { 0%, 12%, 60%, 100% { transform: translateY(-40px); } 18%, 52% { transform: translateY(240px); } }
+@keyframes nova-glad { 0%, 16%, 54%, 100% { opacity: 0; } 19%, 51% { opacity: 1; } }
+
+/* Puzzled: closed mouth, brows up, head to the side. */
+.nova.lost .n-open, .nova.shy .n-open { opacity: 0; }
+.nova.lost .n-brows { transform: translateY(-18px); }
+.nova.lost .n-head { animation: nova-puzzled 4.5s ease-in-out infinite; }
+@keyframes nova-puzzled { 0%, 100% { transform: rotate(-6deg); } 45%, 55% { transform: rotate(7deg); } }
+
+/* A visit at the edge of the window: slowly half in, a look, then the rest. Away in one quick move. */
