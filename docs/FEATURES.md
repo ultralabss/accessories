@@ -23,7 +23,7 @@ Kto funkciu dokončí alebo zmení, upraví tu jej riadok. Číslo verzie dopĺ�
 | Oznámenia v islande (Notifications in the island) | Správy z appiek sa ukážu v islande; keď zdieľaš obrazovku, bez textu. | island, Čo island ukazuje | v61 | nie | |
 | Texty piesní (Lyrics) | Dva riadky textu pod prehrávačom idú spolu s hudbou. | island, dá sa vypnúť | v60 | nie | text nie je ku každej piesni, treba internet, berú sa z lrclib.net |
 | Prehľad v islande (Island overview) | Hudba, VPN, batérie, mikrofón, zdieľanie a hovor na jednom malom mieste. | island | v60 | nie | |
-| Šetrič obrazovky s textom piesne (Lyrics screen saver) | Keď hrá hudba a nikto nie je pri počítači, obrazovku zaplnia veľké slová piesne vo farbách obalu. | Nastavenia › Šetrič obrazovky | pripravuje sa | nie | nie je to zamykacia obrazovka Windowsu; text nie je ku každej piesni, slová v riadku sa rozsvecujú odhadom |
+| Šetrič obrazovky s textom piesne (Lyrics screen saver) | Keď hrá hudba a nikto nie je pri počítači, obrazovku zaplnia veľké slová piesne vo farbách obalu. | Nastavenia › Šetrič obrazovky | v62 | nie | nie je to zamykacia obrazovka Windowsu; text nie je ku každej piesni, slová v riadku sa rozsvecujú odhadom |
 | Alt v islande (Hold Alt) | Podržíš Alt a stránku islandu vyberieš len pohybom myši. | island | v60 | nie | |
 | Stránky ako bublinky (Pages as bubbles) | Ostatné stránky islandu čakajú ako sklenené bublinky po jeho stranách. | island | v60 | nie | |
 
