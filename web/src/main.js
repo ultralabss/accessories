@@ -6,6 +6,9 @@ const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
 const spot = $("#nova");
 if (spot) spot.append(nova(spot.dataset.mood ?? "hello"));
 
+const form = $(".talk form");
+if (form) import("./contact.js").then(m => m.start(form));
+
 const canvas = $("#stage");
 if (canvas) {
   const scenes = $$(".deck > .s"), last = scenes.length - 1, day = $(".day");

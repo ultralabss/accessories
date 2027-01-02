@@ -11,7 +11,8 @@ npm run build   # dist/
 
 | Where | What |
 | --- | --- |
-| `content/` | every text, always `[English, Slovak]`: `deck` (scenes), `features` (the list, from `docs/FEATURES.md`), `page`, `legal` (privacy and terms) |
+| `content/` | every text, always `[English, Slovak]`: `deck` (scenes), `features` (the list, from `docs/FEATURES.md`), `page`, `contact`, `legal` (privacy and terms) |
+| `contact/` | the small service behind the contact page; `choices.mjs` is what both of them know |
 | `src/shots.mjs` | where the camera stands in each scene, what the monitor plays, the colour of the light |
 | `src/stage.js` | the desk: light baked into three pictures (monitor, strip, room), mixed live with the colour of the playing video |
 | `src/main.js` | the island of the page, paging, the list |
@@ -38,3 +39,24 @@ Permissions-Policy "camera=(), microphone=(), geolocation=()"
 ```
 
 `'wasm-unsafe-eval'` is for the decoder of the 3D model. `/img/og.jpg` has to be reachable by link preview bots (Discord, Slack), so do not put a bot challenge in front of it.
+
+### Contact
+
+`/contact/` asks what it is and where it is, takes a description and up to four pictures, and posts them to `/api/contact`. A second container turns that into one formatted e-mail. It stores nothing and logs only the number and kind of a message.
+
+```sh
+docker build -t ultra-accessories-contact web/contact
+docker run --rm -p 127.0.0.1:3519:3519 --env-file .env ultra-accessories-contact
+```
+
+Port 3519, health check `GET /healthz`. The proxy sends `/api/contact` of the same host there, allows a body of 15 MB and **sets `X-Real-IP` to the address of the visitor, overwriting what came in**: the limit of five messages an hour per person depends on it.
+
+| Variable | |
+| --- | --- |
+| `SMTP_HOST`, `SMTP_USER`, `SMTP_PASS` | the mail account that sends, needed |
+| `SMTP_PORT` | 587 (STARTTLS, default) or 465 |
+| `MAIL_FROM` | the sender, an address this account may use, needed |
+| `MAIL_TO` | where messages arrive, default `hello@ultra-labs.eu` |
+| `ORIGIN` | the only site that may post, default `https://accessories.ultralabs.app` |
+
+`npm test` in `contact/` tests it. Until it runs, the page says that sending failed and shows the mail address. While developing, `npm run dev` passes `/api/contact` on to port 3519.

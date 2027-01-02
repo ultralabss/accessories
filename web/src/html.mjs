@@ -2,6 +2,9 @@ import { deck } from "../content/deck.mjs";
 import { features, states } from "../content/features.mjs";
 import { ideas, t } from "../content/page.mjs";
 import { privacy, terms, updated } from "../content/legal.mjs";
+import { c } from "../content/contact.mjs";
+import { KINDS, LIMITS, PLACES } from "../contact/choices.mjs";
+import { ICONS } from "./icons.mjs";
 import { shots } from "./shots.mjs";
 import { demo } from "./demos.mjs";
 
@@ -20,6 +23,8 @@ const SYMBOLS = `<svg hidden width="0" height="0"><defs>
 <symbol id="gh" viewBox="0 0 16 16"><path fill="currentColor" d="M8 .2a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38l-.01-1.49c-2.23.48-2.7-.94-2.7-.94-.36-.93-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.71 1.22 1.87.87 2.33.66.07-.52.28-.87.5-1.07-1.77-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.01.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48l-.01 2.2c0 .21.15.46.55.38A8 8 0 0 0 8 .2"/></symbol>
 </defs></svg>`;
 
+const line = (id, cls = "") => `<svg class="line ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[id]}</svg>`;
+const MAIL = "hello@ultra-labs.eu";
 const url = (l, p = "") => (l === "en" ? "/" : "/sk/") + p;
 function shell(l, files, { title, desc, path, cls, body, lost }) {
   const T = k => t[k][LANGS.indexOf(l)];
@@ -63,7 +68,7 @@ ${body(T)}
 }
 const foot = (l, T) => `<footer>
   <a class="labs" href="${LABS}">${T("by")}</a>
-  <nav><a href="${url(l, "privacy/")}">${T("privacy")}</a><a href="${url(l, "terms/")}">${T("terms")}</a><a href="${GH}">GitHub</a><a href="${GH}/issues">${T("report")}</a></nav>
+  <nav><a href="${url(l, "privacy/")}">${T("privacy")}</a><a href="${url(l, "terms/")}">${T("terms")}</a><a href="${GH}">GitHub</a><a href="${url(l, "contact/")}">${T("contact")}</a></nav>
   <p>${words(T("marks"))}</p>
 </footer>`;
 
@@ -93,7 +98,7 @@ function home(l, files) {
 <header class="isle"><div class="box">
   <button class="row" aria-expanded="false" aria-controls="menu"><img src="/img/logo-64.png" width="26" height="26" alt=""><span class="now" data-home="Ultra Accessories"><span>Ultra Accessories</span></span><svg class="ring" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="9" pathLength="100"/></svg><span class="sr">${T("menu")}</span></button>
   <nav id="menu" inert><ol>${shots.map(s => `<li><a href="#${s.id}">${esc(deck[s.id].nav[n])}</a></li>`).join("")}<li><a href="#all">${T("all")}</a></li></ol>
-    <p><a href="${url(LANGS[1 - n])}" hreflang="${LANGS[1 - n]}" lang="${LANGS[1 - n]}">${T("other")}</a><a href="${GH}">GitHub</a><button class="move" data-play="${T("play")}" data-pause="${T("pause")}">${T("pause")}</button></p></nav>
+    <p><a href="${url(LANGS[1 - n])}" hreflang="${LANGS[1 - n]}" lang="${LANGS[1 - n]}">${T("other")}</a><a href="${url(l, "contact/")}">${T("contact")}</a><a href="${GH}">GitHub</a><button class="move" data-play="${T("play")}" data-pause="${T("pause")}">${T("pause")}</button></p></nav>
 </div></header>
 <main>
 <div class="deck">${shots.map(section).join("\n")}</div>
@@ -103,7 +108,7 @@ function home(l, files) {
   <div class="tools"><label>${icon("find")}<span class="sr">${T("find")}</span><input type="search" placeholder="${T("find")}" autocomplete="off" spellcheck="false"></label>
     <div class="picks" role="group"><button aria-pressed="true" data-s="">${T("every")} <b>${all.length}</b></button>${Object.entries(states).map(([s, w]) => `<button aria-pressed="false" class="state ${s}" data-s="${s}">${icon(s)}${esc(w[n])} <b>${count(s)}</b></button>`).join("")}</div></div>
   <div class="list">${features.map(f => `<section class="cat"><h3>${x(f.name)}</h3><ul>${f.list.map(row).join("")}</ul></section>`).join("")}</div>
-  <p class="none" hidden>${words(T("none"))} <a href="${GH}/issues">${T("suggest")}</a></p>
+  <p class="none" hidden>${words(T("none"))} <a href="${url(l, "contact/")}#idea">${T("suggest")}</a></p>
 </section>
 <section id="ideas"><header><h2>${words(T("ideasTitle"))}</h2><p>${words(T("ideasText"))}</p></header>
   <ul class="ideas">${ideas.map(([id, a, b]) => `<li class="idea"><div class="demo d-${id}" aria-hidden="true">${demo(id, n)}</div><h3>${x(a)}</h3><p>${x(b)}</p></li>`).join("")}</ul></section>
@@ -125,17 +130,44 @@ ${doc.parts.map(p => `<section${p.id ? ` id="${p.id}"` : ""}><h2>${esc(p.h[n])}<
 <div class="day">${foot(l, T)}</div>` });
 }
 
+function contact(l, files) {
+  const n = LANGS.indexOf(l), w = a => words(a[n]), a = x => esc(x[n]);
+  for (const [have, all] of [[c.kind.list, KINDS], [c.place.list, PLACES]]) if (Object.keys(all).sort().join() !== Object.keys(have).sort().join()) throw Error("contact: the page and the service know different choices");
+  const chips = (name, list) => `<div class="chips">${Object.entries(list).map(([k, v]) => `<label><input type="radio" name="${name}" value="${k}"><span>${w(v)}</span></label>`).join("")}</div>`;
+  const step = (id, ask, inside, go = "") => `<section class="step" data-step="${id}" aria-labelledby="ask-${id}"><h1 id="ask-${id}" tabindex="-1">${w(ask)}</h1>${inside}${go}</section>`;
+  const next = `<p class="onward"><button type="button" class="btn" data-next>${w(c.next)}</button></p>`;
+  const quiet = `<button type="button" class="btn quiet" data-next>${w(c.next)}</button>`; // only for keys and screen readers: a click on a choice goes on by itself
+  const data = { hints: Object.fromEntries(Object.entries(c.words.hints).map(([k, v]) => [k, v[n]])), few: c.words.few[n], full: c.words.full[n], bad: c.words.bad[n], remove: c.words.remove[n], email: c.end.bad[n], hint: c.end.hint[n], needed: c.end.hintNeeded[n], errors: Object.fromEntries(Object.entries(c.errors).map(([k, v]) => [k, v[n]])), mail: MAIL, answer: c.done.answer[n], silent: c.done.silent[n], sending: c.sending[n], send: c.send[n], limits: LIMITS };
+  return shell(l, files, { title: `${c.title[n]} · Ultra Accessories`, desc: c.desc[n], path: "contact/", cls: "text contact", body: T => `<header class="bar"><a href="${url(l)}"><img src="/img/logo-64.png" width="28" height="28" alt="">Ultra Accessories</a><a href="${url(LANGS[1 - n], "contact/")}" lang="${LANGS[1 - n]}" hreflang="${LANGS[1 - n]}">${T("other")}</a></header>
+<main class="talk"><noscript><p class="lead">${w(c.nojs)} <a href="mailto:${MAIL}">${MAIL}</a>.</p></noscript>
+<form novalidate data-words="${esc(JSON.stringify(data))}">
+<div class="trail"><button type="button" class="back" data-back>${line("back")}${w(c.back)}</button><ol aria-label="${a(c.change)}"></ol><span class="dots" aria-hidden="true"><i></i></span></div>
+<div class="steps">
+${step("kind", c.kind.ask, `<div class="kinds">${Object.entries(c.kind.list).map(([k, [x, y]]) => `<label data-kind="${k}"><input type="radio" name="kind" value="${k}"><span>${line(k)}<b>${w(x)}</b><small>${w(y)}</small></span></label>`).join("")}</div>`, quiet)}
+${step("place", c.place.ask, `<div class="places">${Object.entries(c.place.list).map(([k, x]) => `<label><input type="radio" name="place" value="${k}"><span>${line(k === "other" ? "elsewhere" : k)}<b>${w(x)}</b></span></label>`).join("")}</div>`, quiet)}
+${step("more", c.more.ask, `<fieldset><legend>${w(c.more.often)}</legend>${chips("often", c.more.oftens)}</fieldset><fieldset><legend>${w(c.more.system)}</legend>${chips("system", c.more.systems)}</fieldset><label class="field"><span>${w(c.more.version)}</span><input name="version" maxlength="40" autocomplete="off" placeholder="${a(c.more.versionHint)}"></label>`, next)}
+${step("words", c.words.ask, `<label class="field"><span>${w(c.words.label)}</span><textarea name="text" rows="6" maxlength="${LIMITS.text}" aria-describedby="e-text"></textarea></label><p class="wrong" id="e-text" role="alert"></p>
+<div class="shots"><label class="drop"><input type="file" accept="image/*" multiple>${line("camera")}<span><b>${w(c.words.drop)}</b><small>${w(c.words.dropHint)}</small></span></label><ul></ul></div><p class="wrong" id="e-pictures" role="alert"></p>`, next)}
+${step("end", c.end.ask, `<label class="field"><span>${w(c.end.email)}</span><input name="email" type="email" inputmode="email" autocomplete="email" maxlength="254" spellcheck="false" aria-describedby="e-email h-email"></label><p class="small" id="h-email"></p><p class="wrong" id="e-email" role="alert"></p>
+<label class="sr" aria-hidden="true">Website<input name="website" tabindex="-1" autocomplete="off"></label>
+<p class="onward"><button type="submit" class="btn"><span>${w(c.send)}</span></button></p><p class="wrong" id="e-send" role="alert"></p><p class="small">${w(c.end.note)} <a href="${url(l, "privacy/")}#contact">${w(c.end.privacy)}</a>.</p>`)}
+${step("done", c.done.ask, `<div id="nova" data-mood="cheer"></div><p class="lead">${w(c.done.text)} <b class="number"></b>.</p><p class="small" data-after></p><p class="small" data-preview hidden>${w(c.done.preview)}</p><p class="onward"><a class="btn" href="${url(l)}">${w(c.done.home)}</a><button type="button" class="btn light" data-again>${w(c.done.again)}</button></p>`)}
+</div></form></main>
+<div class="day">${foot(l, T)}</div>` });
+}
+
 export function pages(files) {
   const o = {};
   for (const l of LANGS) {
     const d = l === "en" ? "" : "sk/";
     o[d + "index.html"] = home(l, files);
     o[d + "privacy/index.html"] = legal(l, files, privacy, "privacy/");
+    o[d + "contact/index.html"] = contact(l, files);
     o[d + "terms/index.html"] = legal(l, files, terms, "terms/");
   }
   o["404.html"] = shell("en", files, { title: "404 · Ultra Accessories", desc: t.lost[0], path: "", cls: "text lost", lost: true, body: () => `<main class="read"><div id="nova" data-mood="lost"></div><h1>${t.lost[0]}</h1><p lang="sk">${t.lost[1]}</p><p><a class="btn" href="/">${t.home[0]}</a></p></main>` });
   o["robots.txt"] = `User-agent: *\nAllow: /\nSitemap: ${SITE}/sitemap.xml\n`;
-  o["sitemap.xml"] = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">\n${["", "privacy/", "terms/"].flatMap(p => LANGS.map(l => `<url><loc>${SITE}${url(l, p)}</loc>${LANGS.map(m => `<xhtml:link rel="alternate" hreflang="${m}" href="${SITE}${url(m, p)}"/>`).join("")}</url>`)).join("\n")}\n</urlset>\n`;
+  o["sitemap.xml"] = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">\n${["", "contact/", "privacy/", "terms/"].flatMap(p => LANGS.map(l => `<url><loc>${SITE}${url(l, p)}</loc>${LANGS.map(m => `<xhtml:link rel="alternate" hreflang="${m}" href="${SITE}${url(m, p)}"/>`).join("")}</url>`)).join("\n")}\n</urlset>\n`;
   o["site.webmanifest"] = JSON.stringify({ name: "Ultra Accessories", short_name: "Accessories", description: t.desc[0], start_url: "/", display: "browser", background_color: "#07050f", theme_color: "#07050f", icons: [192, 512].map(s => ({ src: `/img/icon-${s}.png`, sizes: `${s}x${s}`, type: "image/png" })) });
   return o;
 }
