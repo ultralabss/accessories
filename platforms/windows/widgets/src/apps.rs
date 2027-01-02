@@ -192,6 +192,24 @@ pub fn region(country: &str) -> &'static str {
         _ => "eu",
     }
 }
+/// The same for League of Legends, whose servers are named otherwise.
+pub fn shard(country: &str) -> &'static str {
+    match country {
+        "US" | "CA" => "na1",
+        "BR" => "br1",
+        "MX" | "CR" | "PA" | "GT" | "HN" | "SV" | "NI" | "DO" | "CO" | "VE" | "EC" => "la1",
+        "AR" | "CL" | "PE" | "UY" | "PY" | "BO" => "la2",
+        "KR" => "kr",
+        "JP" => "jp1",
+        "AU" | "NZ" => "oc1",
+        "SG" | "MY" | "TH" | "PH" | "ID" => "sg2",
+        "VN" => "vn2",
+        "TW" | "HK" | "MO" => "tw2",
+        "TR" => "tr1",
+        "SK" | "CZ" | "PL" | "HU" | "RO" | "BG" | "GR" | "HR" | "SI" | "RS" | "BA" | "MK" | "ME" | "AL" | "XK" | "EE" | "LV" | "LT" | "FI" | "SE" | "NO" | "DK" | "IS" | "CY" => "eun1",
+        _ => "euw1",
+    }
+}
 /// What is written on the status page, `None` if this is no such thing.
 pub fn status(b: &[u8], sk: bool) -> Option<Value> {
     let v: Value = serde_json::from_slice(b).ok()?;
@@ -220,6 +238,87 @@ pub fn status(b: &[u8], sk: bool) -> Option<Value> {
     let look = |n: i32| match n { 1 => ("clock", "blue"), 2 => ("triangle-alert", "yellow"), _ => ("triangle-alert", "red") };
     let list: Vec<_> = all.iter().map(|(n, s)| json!({"title": s, "icon": look(*n).0, "tone": look(*n).1})).collect();
     Some(json!({"text": text, "tone": tone, "list": list}))
+}
+
+// --- one game of Steam: what its makers wrote, and how many play it now
+
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Posts {
+    pub players: Option<u64>,
+    /// When, in seconds since 1970, and the title.
+    pub list: Vec<(i64, String)>,
+}
+pub fn players(b: &[u8]) -> Option<u64> {
+    let v: Value = serde_json::from_slice(b).ok()?;
+    v["response"]["player_count"].as_u64()
+}
+pub fn posts(b: &[u8]) -> Option<Vec<(i64, String)>> {
+    let v: Value = serde_json::from_slice(b).ok()?;
+    let all = v["appnews"]["newsitems"].as_array()?;
+    Some(all.iter().filter_map(|n| Some((n["date"].as_i64()?, n["title"].as_str()?.trim().to_string()))).filter(|n| !n.1.is_empty()).take(5).collect())
+}
+/// `1234567` as `1 234 567` or `1,234,567`.
+fn many(n: u64, sk: bool) -> String {
+    let s = n.to_string();
+    let mut out = String::new();
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i) % 3 == 0 {
+            out.push(if sk { '\u{a0}' } else { ',' });
+        }
+        out.push(c);
+    }
+    out
+}
+/// `game`: the one running or played last; `None` without Steam or games. `posts` is `None` while
+/// they are looked for, `Some(None)` when Steam did not answer.
+pub fn steam_game(game: Option<&Game>, running: bool, posts: Option<Option<&Posts>>, cover: String, now: i64, sk: bool) -> Value {
+    let t = |a: &'static str, b: &'static str| if sk { a } else { b };
+    let Some(g) = game else { return json!({"some": false, "note": t("Keď si zahráš hru zo Steamu, uvidíš tu jej novinky.", "Play a game from Steam to see its news here.")}) };
+    let ago = |at: i64| match (now - at).max(0) / 86_400 {
+        0 => t("dnes", "today").to_string(),
+        1 => t("včera", "yesterday").into(),
+        n if n < 30 => if sk { format!("pred {n} dňami") } else { format!("{n} days ago") },
+        n if n < 60 => t("pred mesiacom", "a month ago").into(),
+        n if n < 365 => if sk { format!("pred {} mesiacmi", n / 30) } else { format!("{} months ago", n / 30) },
+        _ => t("pred viac ako rokom", "over a year ago").into(),
+    };
+    let p = posts.flatten();
+    let list: Vec<_> = p.iter().flat_map(|p| &p.list).map(|(at, s)| json!({"title": s, "when": ago(*at)})).collect();
+    let note = match posts {
+        None => t("Zisťujem novinky…", "Looking for news…"),
+        Some(None) => t("Steam teraz neodpovedá.", "Steam does not answer right now."),
+        _ if list.is_empty() => t("Táto hra nemá žiadne novinky.", "This game has no news."),
+        _ => "",
+    };
+    let players = p.and_then(|p| p.players).map(|n| many(n, sk)).unwrap_or_default();
+    json!({"some": true, "id": g.id.to_string(), "name": g.name, "wide": cover, "playing": running, "players": players, "list": list, "note": note})
+}
+
+// --- the words of a song
+
+/// `lines`: `None` while they are looked for, `Some(None)` when there are none.
+pub fn lyrics(on: bool, lines: Option<Option<&[(f64, String)]>>, at: f64, sk: bool) -> Value {
+    let t = |a: &'static str, b: &'static str| if sk { a } else { b };
+    let note = |s: &str| json!({"some": false, "note": s, "list": []});
+    let all = match (on, lines) {
+        (false, _) => return note(t("Texty piesní sú v nastaveniach vypnuté.", "Lyrics are turned off in the settings.")),
+        (_, None) => return note(t("Hľadám text…", "Looking for the lyrics…")),
+        (_, Some(None)) => return note(t("K tejto skladbe text nie je.", "There are no lyrics for this song.")),
+        (_, Some(Some(l))) => l,
+    };
+    // How many have begun; the last of them is sung now.
+    let n = all.partition_point(|l| l.0 <= at) as i64;
+    let line = |k: i64| match k {
+        -1 => "♪",
+        k if k < -1 => "",
+        k => all.get(k as usize).map_or("", |l| if l.1.trim().is_empty() { "♪" } else { l.1.trim() }),
+    };
+    let list: Vec<_> = (n - 3..n + 4).map(|k| json!({"text": line(k), "now": k == n - 1, "tone": match k - (n - 1) { 0 => "primary", -1 | 1 => "shade-55", _ => "shade-35" }})).collect();
+    json!({"some": true, "note": "", "before": line(n - 2), "now": line(n - 1), "next": line(n), "after": line(n + 1), "list": list})
+}
+/// Seconds until the next line.
+pub fn next_line(lines: &[(f64, String)], at: f64) -> Option<f64> {
+    lines.get(lines.partition_point(|l| l.0 <= at)).map(|l| l.0 - at)
 }
 
 // --- music
@@ -292,6 +391,28 @@ mod tests {
         assert_eq!(s(vec![], vec![e("incident_severity", "info", "windows")], false), s(vec![], vec![], false));
         assert!(status(b"<html>", true).is_none() && status(b"{}", true).is_none());
         assert_eq!((region("SK"), region("US"), region("JP")), ("eu", "na", "ap"));
+    }
+    #[test]
+    fn one_game() {
+        let n = posts(br#"{"appnews":{"appid":1,"newsitems":[{"gid":"5","title":" Patch ","date":1000},{"title":""}]}}"#).unwrap();
+        assert_eq!((n.clone(), players(br#"{"response":{"player_count":1234567,"result":1}}"#), posts(b"{}")), (vec![(1000, "Patch".into())], Some(1_234_567), None));
+        let g = Game { id: 7, name: "G".into(), ..Default::default() };
+        let p = Posts { players: Some(1_234_567), list: n };
+        let v = steam_game(Some(&g), true, Some(Some(&p)), String::new(), 1000 + 3 * 86_400, true);
+        assert_eq!((v["players"].as_str(), v["list"][0]["when"].as_str(), v["note"].as_str()), (Some("1\u{a0}234\u{a0}567"), Some("pred 3 dňami"), Some("")));
+        assert_eq!((many(999, false), many(1000, false)), ("999".into(), "1,000".into()));
+        assert!(steam_game(None, false, None, String::new(), 0, false)["some"] == false && steam_game(Some(&g), false, None, String::new(), 0, false)["list"][0].is_null());
+        assert_eq!((shard("SK"), shard("DE"), shard("US")), ("eun1", "euw1", "na1"));
+    }
+    #[test]
+    fn words_of_a_song() {
+        let l = [(2.0, "one".to_string()), (4.0, String::new()), (6.5, "three".into())];
+        let v = |at| lyrics(true, Some(Some(&l)), at, false);
+        assert_eq!((v(0.0)["now"].as_str(), v(0.0)["next"].as_str(), v(0.0)["before"].as_str()), (Some("♪"), Some("one"), Some("")));
+        assert_eq!((v(3.0)["now"].as_str(), v(5.0)["now"].as_str(), v(9.0)["now"].as_str(), v(9.0)["next"].as_str()), (Some("one"), Some("♪"), Some("three"), Some("")));
+        assert_eq!((v(3.0)["list"].as_array().unwrap().len(), v(3.0)["list"][2]["now"].as_bool()), (7, Some(true)));
+        assert_eq!((next_line(&l, 5.0), next_line(&l, 7.0)), (Some(1.5), None));
+        assert!(lyrics(false, None, 0.0, true)["some"] == false && lyrics(true, Some(None), 0.0, true)["some"] == false);
     }
     #[test]
     fn a_song() {

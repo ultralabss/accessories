@@ -55,6 +55,10 @@ Kto funkciu dokončí alebo zmení, upraví tu jej riadok. Číslo verzie dopĺ�
 | Widgety (Widgets) | Počasie, hodiny, kalendár a vyťaženie počítača priamo na ploche. | plocha, Dock a lišta › Widgety | v38 | nie | |
 | Pripomienky na ploche (Reminders widget) | Krátky zoznam úloh priamo na ploche, odškrtneš ich kliknutím. | plocha, Widgety | v52 | nie | |
 | Čas pri obrazovke (Screen time) | Widget ukáže, koľko času dnes tráviš v ktorých appkách. Údaje ostávajú v počítači. | plocha, Widgety | v52 | nie | |
+| Text piesne na ploche (Lyrics widget) | Slová práve hranej piesne priamo na ploche, riadok po riadku. | plocha, Widgety | v67 | nie | |
+| Novinky hry zo Steamu (Game news widget) | Novinky hry, ktorú práve hráš, a koľko ľudí ju hrá s tebou. | plocha, Widgety | v67 | nie | |
+| Hranie za týždeň (Play time widget) | Koľko hodín si za posledných sedem dní hral a čo. Údaje ostávajú v počítači. | plocha, Widgety | v67 | nie | |
+| League of Legends na ploche (League widget) | Stav serverov, dnešný odohraný čas a tlačidlo Hrať. | plocha, Widgety | v67 | nie | |
 | Prepínanie appiek (App switcher) | Alt + Tab ukáže jednu ikonku na appku, naposledy použitú ako prvú; v nastaveniach sa dá vybrať z troch vzhľadov: ikonky, náhľady okien a otáčavý 3D valec s náhľadmi cez celú obrazovku (od v66). | Prepínanie appiek | v43 | nie | v38 až v42 na skutočnom Windowse nefungovalo; v hrách, na celej obrazovke, pri spustenom Valorante alebo League of Legends a pri programoch správcu ostáva Alt + Tab z Windowsu; netvrdiť, že nesleduje klávesnicu |
 | Voľné ikony na ploche (Free desktop icons) | Ikony dáš kamkoľvek alebo ich necháš samé zoradiť. | Dock a lišta › Ikony na ploche | v12 | nie | |
 

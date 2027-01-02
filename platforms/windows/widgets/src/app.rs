@@ -11,7 +11,7 @@ use crate::{
     home,
     layer,
     layout::Op,
-    live,
+    live::{self, Riot},
     media,
     paint::{self, Plate, Studio, MARGIN, SWING},
     panel::{Gallery, Key, List, Menu, Screen},
@@ -375,7 +375,12 @@ impl Widget {
     /// Needs to know which program is in front.
     fn watches(&self) -> bool {
         let u = self.uses();
-        u.contains("screen") || u.contains("valorant")
+        ["screen", "valorant", "league", "games"].iter().any(|s| u.contains(*s))
+    }
+    /// Something in it moves on with the song.
+    fn sings(&self) -> bool {
+        let u = self.uses();
+        u.contains("music") || u.contains("lyrics")
     }
     /// What can be pressed at a place inside, in dips.
     fn button(&self, at: (f32, f32)) -> Option<usize> {
@@ -487,6 +492,7 @@ impl App {
         self.sk = language(&self.cfg.lang);
         self.defs = defs::all(self.sk).into_iter().map(Rc::new).collect();
         self.src.setup(self.sk, self.cfg.place);
+        live::WORDS.store(self.cfg.lyrics, std::sync::atomic::Ordering::Relaxed);
         let mut anim = BOOL(1);
         let _ = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut anim as *mut _ as _), Default::default()) };
         self.still = !anim.as_bool();
@@ -700,6 +706,9 @@ impl App {
             needs.clear();
         }
         let watch = self.lit && self.quit.is_none() && self.widgets.iter().any(|w| !w.leaving && w.watches());
+        if watch && self.widgets.iter().any(|w| !w.leaving && w.uses().contains("games")) {
+            screen::begin_games();
+        }
         self.src.want(&needs, watch);
         if !self.lit {
             return;
@@ -888,15 +897,18 @@ impl App {
     // --- when to look
 
     fn clock(&self) {
-        let seconds = self.lit && self.widgets.iter().any(|w| !w.hidden && !w.leaving && (w.ticks || self.src.plays() && w.uses().contains("music")));
+        let seconds = self.lit && self.widgets.iter().any(|w| !w.hidden && !w.leaving && (w.ticks || self.src.plays() && w.sings()));
         // A little late, so that the new second has surely begun.
-        self.timer(CLOCK, sources::next(!seconds) + 15);
+        let next = sources::next(!seconds) + 15;
+        // The next line of a song comes when it is sung.
+        let line = if self.lit && self.widgets.iter().any(|w| !w.hidden && !w.leaving && w.uses().contains("lyrics")) { self.src.line() } else { None };
+        self.timer(CLOCK, line.map_or(next, |l| next.min(l + 5)));
     }
     fn tick(&mut self) {
         self.check();
         let m = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() }.wMinute;
         if self.minute == m {
-            return self.refresh(|w| w.ticks || w.uses().contains("music"));
+            return self.refresh(|w| w.ticks || w.sings());
         }
         self.minute = m;
         // A slide show changes the picture without telling anybody.
@@ -1142,8 +1154,14 @@ impl App {
                     let _ = std::env::current_exe().and_then(|e| std::process::Command::new(e).args(["--settings", "island_shows"]).spawn());
                 }
             }
-            "valorant.play" => live::play(),
-            "valorant.status" => open(&format!("https://status.riotgames.com/valorant?region={}&locale=en_US", live::place())),
+            "valorant.play" => live::play(Riot::Valorant),
+            "valorant.status" => open(&format!("https://status.riotgames.com/valorant?region={}&locale=en_US", live::place(Riot::Valorant))),
+            "league.play" => live::play(Riot::League),
+            "league.status" => open(&format!("https://status.riotgames.com/lol?region={}&locale=en_US", live::place(Riot::League))),
+            "steam.news" => {
+                let id = live::POSTS.lock().unwrap().as_ref().map(|p| p.0);
+                open(&id.map_or("steam://open/games".into(), |id| format!("https://store.steampowered.com/news/app/{id}")));
+            }
             "steam.open" => open("steam://open/games"),
             "steam.play" => {
                 let known = live::STEAM.lock().unwrap().as_ref().and_then(|s| s.0.as_ref().map(|g| g.iter().any(|g| g.id.to_string() == with)));
@@ -1486,6 +1504,9 @@ impl App {
         if was && self.quit.is_none() && !self.widgets.iter().any(|w| !w.leaving && w.watches()) {
             self.refresh(|_| false);
             screen::forget();
+        }
+        if self.quit.is_none() && self.widgets[n].uses().contains("games") && !self.widgets.iter().any(|w| !w.leaving && w.uses().contains("games")) {
+            screen::forget_games();
         }
     }
     fn resize(&mut self, n: usize, size: Size) {

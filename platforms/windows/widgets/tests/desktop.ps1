@@ -74,7 +74,7 @@ $dir = "$env:APPDATA\Ultra Accessories"
 New-Item -ItemType Directory -Force $dir | Out-Null
 "lang=sk`nisland=1`nbar=1`ndock=1`nwidgets=1`nweather=0" | Set-Content -Encoding ascii "$dir\island.cfg"
 $w = @(); $id = 1
-foreach ($k in "discord", "valorant", "steam", "music", "unread") {
+foreach ($k in "discord", "valorant", "steam", "music", "unread", "league", "steam-news", "games", "lyrics") {
   $w += @{ id = $id; widget = $k; size = "medium"; monitor = "\\.\DISPLAY1"; from = "left"; x = 10 + 352 * (($id - 1) % 3); y = 60 + 176 * [math]::Floor(($id - 1) / 3); options = @{} }; $id++
 }
 @{ version = 1; widgets = $w } | ConvertTo-Json -Depth 5 | Set-Content -Encoding ascii "$dir\widgets.json"
@@ -108,7 +108,7 @@ try {
   "dock: {0} {1} {2} {3}" -f ($r -band 0xffff), (($r -shr 16) -band 0xffff), (($r -shr 32) -band 0xffff), (($r -shr 48) -band 0xffff)
   Grab "1-desktop"
   "on the desktop: $([U]::Inside()), loose: $([U]::Loose())"
-  if ([U]::Inside() -ne 5 -or [U]::Loose()) { throw "the widgets are not a part of the desktop" }
+  if ([U]::Inside() -ne 9 -or [U]::Loose()) { throw "the widgets are not a part of the desktop" }
   Seen "at the start"
   Start-Process $Exe "--widgets --gallery"
   Film "2-open" 60
@@ -126,7 +126,7 @@ try {
   Film "6-close" 30
   Wait-For "the gallery to go" { [U]::FindWindow("UltraWidgetPanel", [NullString]::Value) -eq [IntPtr]::Zero } 10
   Start-Sleep 1; Grab "7-closed"
-  if ((Get-Content "$dir\widgets.json" -Raw | ConvertFrom-Json).widgets.Count -ne 6) { throw "the widget was not put on the desktop" }
+  if ((Get-Content "$dir\widgets.json" -Raw | ConvertFrom-Json).widgets.Count -ne 10) { throw "the widget was not put on the desktop" }
   # It belongs to the desktop: whoever goes back to a program does not see it any more.
   function Panel { [U]::FindWindow("UltraWidgetPanel", [NullString]::Value) -ne [IntPtr]::Zero }
   function Click($x, $y) { [U]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 200; [U]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60; [U]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero) }
@@ -169,7 +169,7 @@ try {
   $q = New-Object U+R; [U]::GetWindowRect($n, [ref]$q) | Out-Null
   if ([U]::At(($q.L + 100), ($q.T + 60)) -ne $n) { throw "something lies over the program" }
   if ([U]::GetForegroundWindow() -ne $n) { throw "the program came back but is not the active one" }
-  if ([U]::Inside() -ne 6 -or [U]::Loose()) { throw "not all widgets are a part of the desktop: $([U]::Inside()), loose $([U]::Loose())" }
+  if ([U]::Inside() -ne 10 -or [U]::Loose()) { throw "not all widgets are a part of the desktop: $([U]::Inside()), loose $([U]::Loose())" }
   # A click on a widget is none on the empty desktop.
   $x = 392; $y = 376
   [U]::SetWindowPos($n, [IntPtr]::Zero, 20, 420, 0, 0, 0x15) | Out-Null; Start-Sleep 1
@@ -190,7 +190,7 @@ try {
   if ($env:CI) {
     Stop-Process -Name explorer -Force; Start-Sleep 5
     if (!(Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer }
-    Wait-For "the widgets after Explorer's restart" { [U]::Inside() -eq 6 -and ![U]::Loose() } 40
+    Wait-For "the widgets after Explorer's restart" { [U]::Inside() -eq 10 -and ![U]::Loose() } 40
     Start-Sleep 3; Grab "94-explorer"; Seen "after Explorer's restart"
   }
   foreach ($p in $run) { if ($p.HasExited) { throw "a part has ended: $($p.ExitCode)" } }

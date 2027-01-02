@@ -45,6 +45,16 @@ jobs:
             "$r maintenances=$($v.maintenances.Count) incidents=$($v.incidents.Count)"
             foreach ($e in @($v.maintenances) + @($v.incidents)) { "  $($e.maintenance_status) $($e.incident_severity) [$($e.platforms -join ',')] $($e.created_at) $($e.archive_at) $(($e.titles | Where-Object locale -eq en_US).content)" }
           }
+      - name: What Steam, Riot and LRCLIB answer without a key
+        if: always()
+        run: |
+          $n = Invoke-RestMethod "https://api.steampowered.com/ISteamNews/GetNewsForApp/v2/?count=5&maxlength=1&feeds=steam_community_announcements&appid=730"
+          $n.appnews.newsitems | ForEach-Object { "news $($_.date) $($_.title)" }
+          "players $((Invoke-RestMethod 'https://api.steampowered.com/ISteamUserStats/GetNumberOfCurrentPlayers/v1/?appid=730').response.player_count)"
+          foreach ($r in "eun1", "euw1", "na1", "br1", "la1", "la2", "kr", "jp1", "oc1", "sg2", "vn2", "tw2", "tr1") {
+            try { $v = Invoke-RestMethod "https://lol.secure.dyn.riotcdn.net/channels/public/x/status/$r.json"; "$r $($v.name) maintenances=$($v.maintenances.Count) incidents=$($v.incidents.Count)" } catch { "$r failed: $_" }
+          }
+          if (!$n.appnews.newsitems) { throw "no news" }
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -65,7 +65,8 @@ instead of the margin. `press`: what a click on this part does, see below. `side
 
 `press` makes a button of an element, `click` of the whole widget. Both take one of the names above for `click` or
 `discord.open`, `discord.connect`, `discord.mute`, `discord.deafen`, `discord.leave`, `valorant.play`, `valorant.status`,
-`steam.open`, `steam.play:{item.id}`, `music.toggle`, `music.previous`, `music.next`, `unread.open:{item.key}`. The name
+`steam.open`, `steam.play:{item.id}`, `music.toggle`, `music.previous`, `music.next`, `unread.open:{item.key}`,
+`steam.news`, `league.play`, `league.status`. The name
 has to be written out, only what follows the colon may be a value, and the program checks that it is in its own list.
 
 Colours: `primary`, `secondary`, `faint`, `track`, `accent`, `on-accent`, `blue`, `orange`, `aqua`, `yellow`, `magenta`, `green`,
@@ -88,6 +89,10 @@ Colours: `primary`, `secondary`, `faint`, `track`, `accent`, `on-accent`, `blue`
 | `discord` | `in` (a call), `name`, `time`, `mute`, `deaf`, `count`, `more3` `more4` `more6` (`+2` past so many), `people` [`name`, `icon`, `speaks`, `state` (an icon)], `unread`; without a call `note` and one of `open`, `connect`, `setup` |
 | `valorant` | `text`, `tone` (state of the servers), `list` [`title`, `icon`, `tone`], `installed`, `today` (time played) |
 | `steam` | `list` [`id`, `name`, `tall`, `wide` (pictures), `time`, `hours`, `playing`], `note` |
+| `steamgame` | `some`, `id`, `name`, `wide` (picture), `playing`, `players` (playing now, in words), `list` [`title`, `when`], `note`: news of the game played last |
+| `league` | as `valorant` |
+| `games` | `week`, `today` (time), `bars` (seven, 0 to 1, today last), `days` [`name`, `tone`], `list` [`name`, `icon`, `time`, `short`, `share`], `note` |
+| `lyrics` | `some`, `before`, `now`, `next`, `after`, `list` [`text`, `now`, `tone`] (seven lines, the third is sung now), `note` |
 | `music` | `some`, `title`, `artist`, `playing`, `cover`, `timed`, `share` (0 to 1), `at`, `left`, `note` |
 | `unread` | `ready`, `some`, `total`, `list` [`name`, `key`, `icon`, `count`], `note` |
 | `battery` | `present`, `level`, `charging`, `tone`, `state`, `left` |

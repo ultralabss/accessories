@@ -1,10 +1,10 @@
 //! Where the widgets of other programs get their values: notes on the disk, the media service of
 //! Windows, our island, and Riot's public status page. Nothing touches a game or its processes.
-use crate::{apps::{self, Game}, gfx, links, log, paint::PICTURES, screen};
+use crate::{apps::{self, Game}, gfx, links, log, lyrics, paint::PICTURES, screen};
 use serde_json::Value;
 use std::{
     path::{Path, PathBuf},
-    sync::{atomic::{AtomicU32, Ordering}, Mutex},
+    sync::{atomic::{AtomicBool, AtomicU32, Ordering}, Mutex},
     time::{Duration, Instant, SystemTime},
 };
 use windows::{
@@ -212,23 +212,92 @@ pub fn steam() -> impl FnMut() -> (Duration, bool) {
     }
 }
 
-// --- Valorant
+/// The game that runs or was played last, and whether it runs.
+fn latest() -> Option<(Game, bool)> {
+    let s = STEAM.lock().unwrap();
+    let (games, running) = s.as_ref()?;
+    let g = games.as_ref()?;
+    g.iter().find(|g| g.id == *running).or(g.iter().find(|g| g.last > 0)).map(|g| (g.clone(), g.id == *running))
+}
+/// Of which game, and what Steam said about it; `None` when it did not answer.
+pub static POSTS: Mutex<Option<(u32, Option<apps::Posts>)>> = Mutex::new(None);
+/// Steam tells both to everybody, without an account or a key. It learns only which game is meant.
+pub fn posts() -> impl FnMut() -> (Duration, bool) {
+    let mut last: Option<(u32, Instant)> = None;
+    move || {
+        let wait = Duration::from_secs(3);
+        let Some((g, _)) = latest() else { return (wait, false) };
+        if last.is_some_and(|(id, at)| id == g.id && at.elapsed() < Duration::from_secs(600)) {
+            return (Duration::from_secs(15), false);
+        }
+        let get = |s: &str| links::download(&format!("https://api.steampowered.com/{s}appid={}", g.id));
+        let news = get("ISteamNews/GetNewsForApp/v2/?count=5&maxlength=1&feeds=steam_community_announcements&");
+        // For a game that Steam does not count there is an answer without a number.
+        let players = get("ISteamUserStats/GetNumberOfCurrentPlayers/v1/?").ok().and_then(|b| apps::players(&b));
+        if let Err(e) = &news {
+            log(&format!("news of a game: {:?}", e.code()));
+        }
+        let list = news.ok().and_then(|b| apps::posts(&b));
+        let new = list.map(|list| apps::Posts { players, list });
+        last = Some((g.id, Instant::now() - Duration::from_secs(if new.is_none() { 480 } else { 0 })));
+        let mut old = POSTS.lock().unwrap();
+        // A short outage keeps what was there.
+        if new.is_none() && old.as_ref().is_some_and(|o| o.0 == g.id && o.1.is_some()) {
+            return (Duration::from_secs(15), false);
+        }
+        let new = Some((g.id, new));
+        let other = *old != new;
+        *old = new;
+        (Duration::from_secs(15), other)
+    }
+}
+pub fn steam_game(now: i64, sk: bool) -> Value {
+    if STEAM.lock().unwrap().is_none() {
+        return Value::Null;
+    }
+    let g = latest();
+    let p = POSTS.lock().unwrap();
+    let p = p.as_ref().filter(|p| g.as_ref().is_some_and(|g| g.0.id == p.0));
+    let pic = g.as_ref().map(|g| cover(g.0.id, true)).unwrap_or_default();
+    apps::steam_game(g.as_ref().map(|g| &g.0), g.as_ref().is_some_and(|g| g.1), p.map(|p| p.1.as_ref()), pic, now, sk)
+}
+
+// --- Valorant and League of Legends
 
 /// What Riot's page for everybody said last, `None` before; the second is whether it failed.
-pub static RIOT: Mutex<(Option<Vec<u8>>, bool)> = Mutex::new((None, false));
-pub fn place() -> &'static str {
+pub type Said = Mutex<(Option<Vec<u8>>, bool)>;
+pub static RIOT: Said = Mutex::new((None, false));
+pub static LEAGUE: Said = Mutex::new((None, false));
+#[derive(Clone, Copy, PartialEq)]
+pub enum Riot {
+    Valorant,
+    League,
+}
+impl Riot {
+    fn product(self) -> &'static str {
+        if self == Riot::League { "league_of_legends" } else { "valorant" }
+    }
+    fn host(self) -> &'static str {
+        if self == Riot::League { "lol" } else { "valorant" }
+    }
+    pub fn said(self) -> &'static Said {
+        if self == Riot::League { &LEAGUE } else { &RIOT }
+    }
+}
+pub fn place(g: Riot) -> &'static str {
     let mut b = [0u16; 8];
     let n = unsafe { GetUserDefaultGeoName(&mut b) }.max(1) as usize;
-    apps::region(&String::from_utf16_lossy(&b[..n - 1]))
+    let country = String::from_utf16_lossy(&b[..n - 1]);
+    if g == Riot::League { apps::shard(&country) } else { apps::region(&country) }
 }
-pub fn riot() -> impl FnMut() -> (Duration, bool) {
+pub fn riot(g: Riot) -> impl FnMut() -> (Duration, bool) {
     move || {
-        let r = links::download(&format!("https://valorant.secure.dyn.riotcdn.net/channels/public/x/status/{}.json", place()));
+        let r = links::download(&format!("https://{}.secure.dyn.riotcdn.net/channels/public/x/status/{}.json", g.host(), place(g)));
         let good = r.as_ref().is_ok_and(|b| apps::status(b, false).is_some());
         if !good {
-            log(&format!("status of Valorant: {:?}", r.as_ref().err().map(|e| e.code())));
+            log(&format!("status of {}: {:?}", g.host(), r.as_ref().err().map(|e| e.code())));
         }
-        let mut old = RIOT.lock().unwrap();
+        let mut old = g.said().lock().unwrap();
         // A short outage of the page keeps what it said before.
         let new = if good { (r.ok(), false) } else { (old.0.take(), true) };
         let other = *old != new || !good;
@@ -236,21 +305,21 @@ pub fn riot() -> impl FnMut() -> (Duration, bool) {
         (Duration::from_secs(if good { 600 } else { 120 }), other)
     }
 }
-fn client() -> Option<PathBuf> {
+fn client(g: Riot) -> Option<PathBuf> {
     let p = PathBuf::from(std::env::var_os("PROGRAMDATA")?).join("Riot Games");
     // The launcher may be there for another game alone.
-    p.join("Metadata").join("valorant.live").is_dir().then_some(())?;
+    p.join("Metadata").join(format!("{}.live", g.product())).is_dir().then_some(())?;
     let v: Value = serde_json::from_slice(&std::fs::read(p.join("RiotClientInstalls.json")).ok()?).ok()?;
     ["rc_default", "rc_live"].iter().find_map(|k| v[*k].as_str()).map(PathBuf::from).filter(|p| p.is_file() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")))
 }
-pub fn installed() -> bool {
-    client().is_some()
+pub fn installed(g: Riot) -> bool {
+    client(g).is_some()
 }
 /// The same as the shortcut on the desktop does.
-pub fn play() {
-    if let Some(c) = client() {
-        if let Err(e) = std::process::Command::new(c).args(["--launch-product=valorant", "--launch-patchline=live"]).spawn() {
-            log(&format!("Valorant: {e}"));
+pub fn play(g: Riot) {
+    if let Some(c) = client(g) {
+        if let Err(e) = std::process::Command::new(c).args([&format!("--launch-product={}", g.product()), "--launch-patchline=live"]).spawn() {
+            log(&format!("{}: {e}", g.product()));
         }
     }
 }
@@ -268,4 +337,31 @@ pub fn song(slot: &crate::media::Slot, sk: bool) -> Value {
         put("cover:", p.map(|p| (format!("cover:{key}"), p)), |_| false);
     }
     apps::music(Some(apps::Song { title: &m.title, artist: &m.artist, playing: m.playing, at: m.now(), long: m.duration }), there(format!("cover:{key}")), sk)
+}
+
+// --- the words of a song, from the same collection as in the island
+
+/// `lyrics` of the settings.
+pub static WORDS: AtomicBool = AtomicBool::new(true);
+/// The song asked for last.
+static ASKED: Mutex<Option<(String, String, Instant)>> = Mutex::new(None);
+pub fn words(hwnd: HWND, msg: u32, slot: &crate::media::Slot, sk: bool) -> Value {
+    let on = WORDS.load(Ordering::Relaxed);
+    let Some(m) = slot.lock().unwrap().clone() else { return serde_json::json!({"some": false, "list": []}) };
+    let found = lyrics::known(&m.title, &m.artist);
+    if on && found.is_none() && !m.title.is_empty() {
+        let mut asked = ASKED.lock().unwrap();
+        // After a failure once more, but not at once.
+        if !asked.as_ref().is_some_and(|a| a.0 == m.title && a.1 == m.artist && a.2.elapsed() < Duration::from_secs(90)) {
+            *asked = Some((m.title.clone(), m.artist.clone(), Instant::now()));
+            lyrics::find(hwnd, msg, m.title.clone(), m.artist.clone(), m.duration);
+        }
+    }
+    apps::lyrics(on, found.as_ref().map(|f| f.as_ref().map(|l| l.as_slice())), m.now(), sk)
+}
+/// Milliseconds until the next line, while the song runs.
+pub fn next_line(slot: &crate::media::Slot) -> Option<u32> {
+    let m = slot.lock().unwrap().clone().filter(|m| m.playing && WORDS.load(Ordering::Relaxed))?;
+    let l = lyrics::known(&m.title, &m.artist)??;
+    apps::next_line(&l, m.now()).map(|s| (s * 1000.0) as u32)
 }

@@ -1,0 +1,406 @@
+{
+ "format": 1,
+ "id": "steam-news",
+ "name": {
+  "en": "Game news",
+  "sk": "Novinky hry"
+ },
+ "note": {
+  "en": "News of the Steam game you played last, and how many play it now",
+  "sk": "Novinky hry zo Steamu, ktorú hráš naposledy, a koľko ľudí ju práve hrá"
+ },
+ "icon": "gamepad",
+ "click": "steam.news",
+ "sizes": {
+  "small": {
+   "stack": [
+    {
+     "column": [
+      {
+       "picture": "{steamgame.wide}",
+       "size": 58,
+       "cover": true,
+       "round": 8,
+       "width": 124,
+       "height": 58
+      },
+      {
+       "space": true,
+       "height": 7
+      },
+      {
+       "row": [
+        {
+         "fill": "green",
+         "round": 4,
+         "width": 8,
+         "height": 8,
+         "space": true
+        },
+        {
+         "text": {
+          "en": "{steamgame.players} playing",
+          "sk": "{steamgame.players} hráčov"
+         },
+         "size": 11.5,
+         "weight": 600,
+         "grow": 1
+        }
+       ],
+       "gap": 7,
+       "height": 18,
+       "when": "steamgame.players"
+      },
+      {
+       "space": true
+      },
+      {
+       "text": "{steamgame.list.0.title}",
+       "size": 12.5,
+       "weight": 600,
+       "lines": 2,
+       "when": "steamgame.list"
+      },
+      {
+       "text": "{steamgame.note}",
+       "size": 11.5,
+       "weight": 500,
+       "color": "secondary",
+       "lines": 2,
+       "when": "steamgame.note"
+      }
+     ],
+     "when": "steamgame.some"
+    },
+    {
+     "column": [
+      {
+       "row": [
+        {
+         "icon": "gamepad",
+         "size": 15.5,
+         "color": "#7cc4f5"
+        },
+        {
+         "text": {
+          "en": "Game news",
+          "sk": "Novinky hry"
+         },
+         "size": 13,
+         "weight": 700,
+         "color": "#7cc4f5",
+         "grow": 1
+        }
+       ],
+       "gap": 6,
+       "height": 22
+      },
+      {
+       "space": true,
+       "height": 4
+      },
+      {
+       "text": {
+        "en": "{steamgame.note|or:Looking for games…}",
+        "sk": "{steamgame.note|or:Hľadám hry…}"
+       },
+       "size": 12.5,
+       "weight": 500,
+       "color": "secondary",
+       "lines": 4
+      }
+     ],
+     "when": "steamgame.some|not"
+    }
+   ]
+  },
+  "medium": {
+   "stack": [
+    {
+     "row": [
+      {
+       "column": [
+        {
+         "picture": "{steamgame.wide}",
+         "size": 56,
+         "cover": true,
+         "round": 8,
+         "width": 120,
+         "height": 56
+        },
+        {
+         "space": true,
+         "height": 8
+        },
+        {
+         "text": "{steamgame.name}",
+         "size": 13,
+         "weight": 700
+        },
+        {
+         "space": true
+        },
+        {
+         "row": [
+          {
+           "fill": "green",
+           "round": 4,
+           "width": 8,
+           "height": 8,
+           "space": true
+          },
+          {
+           "text": {
+            "en": "{steamgame.players} playing",
+            "sk": "{steamgame.players} hráčov"
+           },
+           "size": 11.5,
+           "weight": 600,
+           "grow": 1
+          }
+         ],
+         "gap": 7,
+         "height": 18,
+         "when": "steamgame.players"
+        }
+       ],
+       "width": 120
+      },
+      {
+       "column": [
+        {
+         "column": [
+          {
+           "column": [
+            {
+             "text": "{item.title}",
+             "size": 12.5,
+             "weight": 600,
+             "lines": 2
+            },
+            {
+             "text": "{item.when}",
+             "size": 11.5,
+             "weight": 500,
+             "color": "secondary"
+            }
+           ],
+           "gap": 1
+          }
+         ],
+         "each": "steamgame.list",
+         "take": 2,
+         "gap": 9
+        },
+        {
+         "text": "{steamgame.note}",
+         "size": 12.5,
+         "weight": 500,
+         "color": "secondary",
+         "lines": 3,
+         "when": "steamgame.note"
+        },
+        {
+         "space": true
+        }
+       ],
+       "grow": 1
+      }
+     ],
+     "gap": 16,
+     "when": "steamgame.some"
+    },
+    {
+     "column": [
+      {
+       "row": [
+        {
+         "icon": "gamepad",
+         "size": 17,
+         "color": "#7cc4f5"
+        },
+        {
+         "text": {
+          "en": "Game news",
+          "sk": "Novinky hry"
+         },
+         "size": 14.5,
+         "weight": 700,
+         "color": "#7cc4f5",
+         "grow": 1
+        }
+       ],
+       "gap": 6,
+       "height": 22
+      },
+      {
+       "space": true,
+       "height": 4
+      },
+      {
+       "text": {
+        "en": "{steamgame.note|or:Looking for games…}",
+        "sk": "{steamgame.note|or:Hľadám hry…}"
+       },
+       "size": 12.5,
+       "weight": 500,
+       "color": "secondary",
+       "lines": 4
+      }
+     ],
+     "when": "steamgame.some|not"
+    }
+   ]
+  },
+  "large": {
+   "stack": [
+    {
+     "column": [
+      {
+       "picture": "{steamgame.wide}",
+       "size": 130,
+       "cover": true,
+       "round": 12,
+       "width": 300,
+       "height": 130
+      },
+      {
+       "space": true,
+       "height": 10
+      },
+      {
+       "row": [
+        {
+         "text": "{steamgame.name}",
+         "size": 16,
+         "weight": 700,
+         "grow": 1
+        },
+        {
+         "row": [
+          {
+           "fill": "green",
+           "round": 4,
+           "width": 8,
+           "height": 8,
+           "space": true
+          },
+          {
+           "text": {
+            "en": "{steamgame.players} playing",
+            "sk": "{steamgame.players} hráčov"
+           },
+           "size": 12,
+           "weight": 600,
+           "grow": 1
+          }
+         ],
+         "gap": 7,
+         "height": 18,
+         "when": "steamgame.players",
+         "width": 124
+        }
+       ],
+       "gap": 10,
+       "height": 24
+      },
+      {
+       "space": true,
+       "height": 8
+      },
+      {
+       "fill": "shade-18",
+       "height": 1,
+       "space": true,
+       "edge": true
+      },
+      {
+       "space": true,
+       "height": 10
+      },
+      {
+       "column": [
+        {
+         "row": [
+          {
+           "text": "{item.title}",
+           "size": 13,
+           "weight": 600,
+           "lines": 1,
+           "grow": 1
+          },
+          {
+           "text": "{item.when}",
+           "size": 11.5,
+           "weight": 500,
+           "color": "secondary",
+           "align": "right",
+           "width": 92
+          }
+         ],
+         "gap": 10,
+         "height": 24
+        }
+       ],
+       "each": "steamgame.list",
+       "take": 4,
+       "gap": 4
+      },
+      {
+       "text": "{steamgame.note}",
+       "size": 13,
+       "weight": 500,
+       "color": "secondary",
+       "lines": 2,
+       "when": "steamgame.note"
+      },
+      {
+       "space": true
+      }
+     ],
+     "when": "steamgame.some"
+    },
+    {
+     "column": [
+      {
+       "row": [
+        {
+         "icon": "gamepad",
+         "size": 19.5,
+         "color": "#7cc4f5"
+        },
+        {
+         "text": {
+          "en": "Game news",
+          "sk": "Novinky hry"
+         },
+         "size": 17,
+         "weight": 700,
+         "color": "#7cc4f5",
+         "grow": 1
+        }
+       ],
+       "gap": 6,
+       "height": 22
+      },
+      {
+       "space": true,
+       "height": 4
+      },
+      {
+       "text": {
+        "en": "{steamgame.note|or:Looking for games…}",
+        "sk": "{steamgame.note|or:Hľadám hry…}"
+       },
+       "size": 12.5,
+       "weight": 500,
+       "color": "secondary",
+       "lines": 4
+      }
+     ],
+     "when": "steamgame.some|not"
+    }
+   ]
+  }
+ }
+}
