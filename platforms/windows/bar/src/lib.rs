@@ -4236,6 +4236,8 @@ impl App {
                 let v = if self.cfg.full { self.slid_in(self.dock_show.x) } else { draw::View::around(k, from) };
                 let k = v.k;
                 let shape = Shape { rect: [v.x + r[0] * k, v.y + r[1] * k, r[2] * k, r[3] * k], r: self.round() * k, attached: false, alpha: self.dock_show.x, tint: 0.0 };
+                let more = dock::bulge(&self.cells, &lens, &stand).filter(|_| self.cfg.curve && !self.lend.bare);
+                let more = more.map(|b| ([v.x + b.rect[0] * k, v.y + b.rect[1] * k, b.rect[2] * k, b.rect[3] * k], b.r * k, b.blend * k));
                 // The gallery draws the glass just now.
                 let shape = if self.lend.bare { Shape { rect: [-900.0, -900.0, 2.0, 2.0], ..shape } } else { shape };
                 let gone = self.lend.away.x.clamp(0.0, 1.0);
@@ -4244,7 +4246,7 @@ impl App {
                     Hold::Cell { i, moved: true, .. } => Some((i, self.pointer)),
                     _ => None,
                 };
-                self.dock.frame(shape, glass, sync, |ink, light| {
+                self.dock.frame_with(shape, more, glass, sync, |ink, light| {
                     ink.view(v);
                     dock::draw(&self.dock, ink, &dock::Scene { cells: &self.cells, lens: &lens, stand, icons: &self.icons, drag, alpha: 1.0 - gone }, light);
                 })
