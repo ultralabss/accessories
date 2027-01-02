@@ -59,6 +59,9 @@ windows need into `ui/kit.js`.
 Updates and the account need a server that does not exist yet: until `account_ready` in the state
 is true the setup shows no signing in. Of updates it only stores `updates`.
 
+The step Discord only chooses what is shown. During the first setup the island does not run, so Discord cannot be asked
+yet; the page says so and keeps the Application ID for later. Opened again with the island running, it connects at once.
+
 ## Nova, the mascot
 
 `nova(mood, head)` in `ui/nova.js` returns her as an inline SVG: moods `hello`, `wait`, `cheer`, `shy`, `lost`; `head` for the
@@ -102,6 +105,7 @@ message `UltraAccessories.SettingsChanged`; the others then reread the file.
 | `opens` | `active` (what is going on: call, then music), `overview`: the page the island opens with |
 | `steps` | `icons`, `bubbles`: how the island's other pages are reached |
 | `lyrics`, `call` | `1`, `0`: lyrics on the music page (from lrclib.net), the call from Discord |
+| `island_notify`, `discord_notify` | `1`, `0`: notifications of Windows in the island; those from Discord, only with the first |
 | `discord_app` | empty, or the number of the app the user made at Discord (17 to 20 digits). How the connection goes is in `discord.txt`, line `state`; the registered message `UltraAccessories.Discord` to `UltraIslandInput` connects (WPARAM 1) or ends it (2) |
 | `sounds` | `glass`, `soft`, `off`; the island plays a sample when it changes |
 | `hover` | `1`, `0` (opens only with a click); no effect with `visibility=edge` |

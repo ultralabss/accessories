@@ -11,6 +11,7 @@ Object.assign(TEXT, {
   dc_ok: ["Prepojený", "Connected"],
   dc_denied: ["Povolenie bolo zamietnuté", "Declined in Discord"],
   dc_error: ["Prepojenie sa nepodarilo", "Could not connect"],
+  dc_later: ["Dokončíš to po nastavení", "You finish it after the setup"],
   dc_off: ["Island je vypnutý", "The island is off"],
   dc_wait: ["Zisťujem stav", "Checking"],
   dc_link: ["Prepojiť", "Connect"],
@@ -29,7 +30,9 @@ Object.assign(TEXT, {
   const SITE = "https://discord.com/developers/applications", REDIRECT = "http://127.0.0.1/callback";
   /** What the island says; null until the program has answered, empty while the island says nothing. */
   let at = null, steps = false;
-  const shownNow = () => page === "island_shows" && val("call") === "1";
+  // The first setup has a step for it, the settings a page.
+  const here = () => typeof STEPS === "undefined" ? page === "island_shows" : step().id === "discord";
+  const shownNow = () => here() && val("call") === "1";
   async function ask() {
     const now = await backend.call("discord_state").catch(() => "");
     if (now === at) return;
@@ -64,7 +67,7 @@ Object.assign(TEXT, {
     if (val("call") !== "1") return [];
     if (at === null) ask();
     const known = ["closed", "ask", "waiting", "ok", "denied", "error"];
-    const now = !val("discord_app") ? "noapp" : !state.running ? "off" : known.includes(at) ? at : "wait";
+    const now = !val("discord_app") ? "noapp" : state.setup ? "later" : !state.running ? "off" : known.includes(at) ? at : "wait";
     const button = (text, f, ...more) => el("button", { class: "btn", "data-id": "dc-" + text, onclick: f, ...more[0] }, tr(text));
     const rows = [el("div", { class: "row sub", "data-id": "discord" }, el("div", { class: "l", role: "status" }, tr("dc_" + now)),
       ["ask", "denied", "error"].includes(now) ? button("dc_link", () => link(true)) : now === "ok" ? button("dc_unlink", () => link(false)) : null,
