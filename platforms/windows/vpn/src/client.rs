@@ -146,6 +146,11 @@ pub fn uninstall() {
     job(Do::Uninstall);
 }
 
+/// The same for the uninstaller, which waits for it. `Ok` also where there is nothing to remove.
+pub fn uninstall_now() -> Result<(), Trouble> {
+    if installed() || service(SERVICE_QUERY_STATUS).ok().flatten().is_some() { elevate("remove") } else { Ok(()) }
+}
+
 struct Worker {
     /// Open as long as the tunnel should live.
     pipe: Option<File>,

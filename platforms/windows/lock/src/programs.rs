@@ -57,6 +57,17 @@ fn process_id(p: HANDLE) -> Option<String> {
     let (mut b, mut n) = ([0u16; 512], 512);
     (unsafe { f(p, &mut n, b.as_mut_ptr()) } == 0).then(|| String::from_utf16_lossy(&b[..n.saturating_sub(1) as usize]))
 }
+/// Key of the program a process belongs to.
+pub fn of_process(pid: u32) -> Option<String> {
+    unsafe {
+        let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let (mut b, mut n) = ([0u16; 1024], 1024);
+        let exe = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(b.as_mut_ptr()), &mut n).map(|_| String::from_utf16_lossy(&b[..n as usize])).unwrap_or_default();
+        let id = process_id(p);
+        let _ = CloseHandle(p);
+        model::key(id.as_deref(), &exe)
+    }
+}
 /// Key and exe of the program behind a window. The process is only asked for its name.
 pub fn of_window(h: HWND) -> Option<(String, String)> {
     unsafe {
@@ -171,6 +182,14 @@ fn sta<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> std::thread
         f()
     })
     .join()
+}
+/// A game by where it lies or by the anticheat beside it.
+pub fn is_game(exe: &str) -> bool {
+    model::key(None, exe).is_some_and(|k| never(&k, exe) == Some(Never::Game))
+}
+/// The list without icons, which is quicker.
+pub fn names() -> Vec<Program> {
+    sta(collect).unwrap_or_default()
 }
 pub fn list() -> Vec<Program> {
     sta(|| {

@@ -1,0 +1,400 @@
+{
+ "format": 1,
+ "id": "valorant",
+ "name": "Valorant",
+ "note": {
+  "en": "State of the servers, time played today, a button to play",
+  "sk": "Stav serverov, dnešný odohraný čas a tlačidlo Hrať"
+ },
+ "icon": "crosshair",
+ "click": "valorant.status",
+ "sizes": {
+  "small": {
+   "column": [
+    {
+     "row": [
+      {
+       "icon": "crosshair",
+       "size": 15.5,
+       "color": "#ff5f6d"
+      },
+      {
+       "text": "VALORANT",
+       "size": 13,
+       "weight": 700,
+       "color": "#ff5f6d",
+       "grow": 1
+      }
+     ],
+     "gap": 6,
+     "height": 22
+    },
+    {
+     "space": true,
+     "height": 3
+    },
+    {
+     "row": [
+      {
+       "fill": "{valorant.tone|or:secondary}",
+       "round": 4,
+       "width": 8,
+       "height": 8,
+       "space": true
+      },
+      {
+       "text": {
+        "en": "{valorant.text|or:Looking up…}",
+        "sk": "{valorant.text|or:Zisťujem…}"
+       },
+       "size": 12,
+       "weight": 600,
+       "grow": 1
+      }
+     ],
+     "gap": 8,
+     "height": 20
+    },
+    {
+     "space": true
+    },
+    {
+     "text": "{valorant.today|or:0 min}",
+     "size": 20,
+     "weight": 600
+    },
+    {
+     "text": {
+      "en": "played today",
+      "sk": "dnes odohrané"
+     },
+     "size": 11.5,
+     "weight": 500,
+     "color": "secondary"
+    },
+    {
+     "space": true,
+     "height": 8
+    },
+    {
+     "row": [
+      {
+       "space": true
+      },
+      {
+       "icon": "play",
+       "size": 15,
+       "color": "#ffffff",
+       "full": true
+      },
+      {
+       "text": {
+        "en": "Play",
+        "sk": "Hrať"
+       },
+       "size": 12.5,
+       "weight": 600,
+       "color": "#ffffff"
+      },
+      {
+       "space": true
+      }
+     ],
+     "gap": 7,
+     "height": 30,
+     "fill": "#e8434f",
+     "round": 15.0,
+     "press": "valorant.play",
+     "when": "valorant.installed"
+    }
+   ]
+  },
+  "medium": {
+   "row": [
+    {
+     "column": [
+      {
+       "row": [
+        {
+         "icon": "crosshair",
+         "size": 17.0,
+         "color": "#ff5f6d"
+        },
+        {
+         "text": "VALORANT",
+         "size": 14.5,
+         "weight": 700,
+         "color": "#ff5f6d",
+         "grow": 1
+        }
+       ],
+       "gap": 6,
+       "height": 22
+      },
+      {
+       "space": true,
+       "height": 5
+      },
+      {
+       "row": [
+        {
+         "fill": "{valorant.tone|or:secondary}",
+         "round": 4,
+         "width": 8,
+         "height": 8,
+         "space": true
+        },
+        {
+         "text": {
+          "en": "{valorant.text|or:Looking up…}",
+          "sk": "{valorant.text|or:Zisťujem…}"
+         },
+         "size": 13,
+         "weight": 600,
+         "grow": 1
+        }
+       ],
+       "gap": 8,
+       "height": 20
+      },
+      {
+       "space": true,
+       "height": 6
+      },
+      {
+       "column": [
+        {
+         "row": [
+          {
+           "icon": "{item.icon}",
+           "size": 15,
+           "color": "{item.tone}",
+           "height": 17
+          },
+          {
+           "text": "{item.title}",
+           "size": 12.5,
+           "weight": 500,
+           "lines": 3,
+           "grow": 1
+          }
+         ],
+         "gap": 9,
+         "valign": "top"
+        }
+       ],
+       "each": "valorant.list",
+       "take": 1,
+       "gap": 10
+      },
+      {
+       "space": true
+      }
+     ],
+     "grow": 1
+    },
+    {
+     "column": [
+      {
+       "text": "{valorant.today|or:0 min}",
+       "size": 18,
+       "weight": 600
+      },
+      {
+       "text": {
+        "en": "played today",
+        "sk": "dnes odohrané"
+       },
+       "size": 11.5,
+       "weight": 500,
+       "color": "secondary"
+      },
+      {
+       "space": true
+      },
+      {
+       "row": [
+        {
+         "space": true
+        },
+        {
+         "icon": "play",
+         "size": 15,
+         "color": "#ffffff",
+         "full": true
+        },
+        {
+         "text": {
+          "en": "Play",
+          "sk": "Hrať"
+         },
+         "size": 12.5,
+         "weight": 600,
+         "color": "#ffffff"
+        },
+        {
+         "space": true
+        }
+       ],
+       "gap": 7,
+       "height": 34,
+       "fill": "#e8434f",
+       "round": 17.0,
+       "press": "valorant.play",
+       "when": "valorant.installed"
+      }
+     ],
+     "width": 118,
+     "edge": true,
+     "side": true,
+     "pad": [
+      16,
+      16
+     ]
+    }
+   ],
+   "gap": 14
+  },
+  "large": {
+   "column": [
+    {
+     "row": [
+      {
+       "icon": "crosshair",
+       "size": 19.5,
+       "color": "#ff5f6d"
+      },
+      {
+       "text": "VALORANT",
+       "size": 17,
+       "weight": 700,
+       "color": "#ff5f6d",
+       "grow": 1
+      }
+     ],
+     "gap": 6,
+     "height": 22
+    },
+    {
+     "space": true,
+     "height": 14
+    },
+    {
+     "text": "{valorant.today|or:0 min}",
+     "size": 40,
+     "weight": 300,
+     "height": 48
+    },
+    {
+     "text": {
+      "en": "played today",
+      "sk": "dnes odohrané"
+     },
+     "size": 13,
+     "weight": 500,
+     "color": "secondary"
+    },
+    {
+     "space": true,
+     "height": 14
+    },
+    {
+     "fill": "shade-18",
+     "height": 1,
+     "space": true,
+     "edge": true
+    },
+    {
+     "space": true,
+     "height": 12
+    },
+    {
+     "row": [
+      {
+       "fill": "{valorant.tone|or:secondary}",
+       "round": 4,
+       "width": 8,
+       "height": 8,
+       "space": true
+      },
+      {
+       "text": {
+        "en": "{valorant.text|or:Looking up…}",
+        "sk": "{valorant.text|or:Zisťujem…}"
+       },
+       "size": 14,
+       "weight": 600,
+       "grow": 1
+      }
+     ],
+     "gap": 8,
+     "height": 20
+    },
+    {
+     "space": true,
+     "height": 8
+    },
+    {
+     "column": [
+      {
+       "row": [
+        {
+         "icon": "{item.icon}",
+         "size": 15,
+         "color": "{item.tone}",
+         "height": 17
+        },
+        {
+         "text": "{item.title}",
+         "size": 12.5,
+         "weight": 500,
+         "lines": 2,
+         "grow": 1
+        }
+       ],
+       "gap": 9,
+       "valign": "top"
+      }
+     ],
+     "each": "valorant.list",
+     "take": 3,
+     "gap": 10
+    },
+    {
+     "space": true
+    },
+    {
+     "row": [
+      {
+       "space": true
+      },
+      {
+       "icon": "play",
+       "size": 15,
+       "color": "#ffffff",
+       "full": true
+      },
+      {
+       "text": {
+        "en": "Play",
+        "sk": "Hrať"
+       },
+       "size": 12.5,
+       "weight": 600,
+       "color": "#ffffff"
+      },
+      {
+       "space": true
+      }
+     ],
+     "gap": 7,
+     "height": 38,
+     "fill": "#e8434f",
+     "round": 19.0,
+     "press": "valorant.play",
+     "when": "valorant.installed"
+    }
+   ]
+  }
+ }
+}

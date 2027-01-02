@@ -10,17 +10,17 @@ use windows::{
     },
 };
 
-struct Process(HANDLE);
+pub struct Process(HANDLE);
 impl Drop for Process {
     fn drop(&mut self) {
         let _ = unsafe { CloseHandle(self.0) };
     }
 }
 impl Process {
-    fn open(pid: u32) -> Option<Process> {
+    pub fn open(pid: u32) -> Option<Process> {
         unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE, false, pid) }.ok().map(Process)
     }
-    fn exe(&self) -> String {
+    pub fn exe(&self) -> String {
         let (mut b, mut n) = ([0u16; 1024], 1024);
         match unsafe { QueryFullProcessImageNameW(self.0, PROCESS_NAME_WIN32, PWSTR(b.as_mut_ptr()), &mut n) } {
             Ok(()) => String::from_utf16_lossy(&b[..n as usize]),
@@ -28,7 +28,7 @@ impl Process {
         }
     }
     /// How it was started. `None` if Windows does not tell.
-    fn command(&self) -> Option<String> {
+    pub fn command(&self) -> Option<String> {
         #[link(name = "ntdll")]
         extern "system" {
             fn NtQueryInformationProcess(p: HANDLE, what: u32, to: *mut core::ffi::c_void, size: u32, got: *mut u32) -> i32;
@@ -46,12 +46,12 @@ impl Process {
         Some(String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(text, len) }))
     }
     /// What it has read and written so far, in bytes, and how often it went to the drive.
-    fn work(&self) -> Option<(u64, u64)> {
+    pub fn work(&self) -> Option<(u64, u64)> {
         let mut c = IO_COUNTERS::default();
         unsafe { GetProcessIoCounters(self.0, &mut c) }.ok()?;
         Some((c.ReadTransferCount + c.WriteTransferCount, c.ReadOperationCount + c.WriteOperationCount + c.OtherOperationCount))
     }
-    fn ended(&self, wait: u32) -> bool {
+    pub fn ended(&self, wait: u32) -> bool {
         unsafe { WaitForSingleObject(self.0, wait) == WAIT_OBJECT_0 }
     }
 }
@@ -66,14 +66,17 @@ fn other(exe: &str, me: &Path) -> bool {
     let it = name(exe);
     (it == name(me) || it.starts_with("ultraaccessories") && it.ends_with(".exe")) && !exe.eq_ignore_ascii_case(me)
 }
-/// Whether a command line is that of the file manager.
-fn files(command: &str) -> bool {
+/// Whether a command line starts one of these parts.
+pub fn runs(command: &str, parts: &[&str]) -> bool {
     let c = command.trim_start();
     let rest = match c.strip_prefix('"') {
         Some(r) => r.split_once('"').map_or("", |x| x.1),
         None => c.split_once(' ').map_or("", |x| x.1),
     };
-    rest.split_whitespace().next().is_some_and(|a| a.trim_matches('"') == "--files")
+    rest.split_whitespace().next().is_some_and(|a| parts.contains(&a.trim_matches('"')))
+}
+fn files(command: &str) -> bool {
+    runs(command, &["--files"])
 }
 /// Between two looks two seconds apart: a copy moves far more than a window at rest, many small files touch the drive often.
 fn calm(a: (u64, u64), b: (u64, u64)) -> bool {
@@ -97,22 +100,26 @@ fn windows() -> Vec<(isize, u32)> {
     let _ = unsafe { EnumWindows(Some(each), LPARAM(&mut v as *mut _ as isize)) };
     v
 }
-/// Whether a process of ours works for `pid`: archives are packed and unpacked by one of their own.
-fn helped(pid: u32) -> bool {
+/// Every process: its number, that of the one that started it, and the name of its file. Empty if Windows does not tell.
+pub fn all() -> Vec<(u32, u32, String)> {
+    let mut v = vec![];
     unsafe {
-        // Without an answer nothing is closed.
-        let Ok(s) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).map(Process) else { return true };
+        let Ok(s) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).map(Process) else { return v };
         let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
         let mut more = Process32FirstW(s.0, &mut e).is_ok();
         while more {
             let n = e.szExeFile.iter().position(|c| *c == 0).unwrap_or(e.szExeFile.len());
-            if e.th32ParentProcessID == pid && String::from_utf16_lossy(&e.szExeFile[..n]).to_lowercase().starts_with("ultraaccessories") {
-                return true;
-            }
+            v.push((e.th32ProcessID, e.th32ParentProcessID, String::from_utf16_lossy(&e.szExeFile[..n])));
             more = Process32NextW(s.0, &mut e).is_ok();
         }
     }
-    false
+    v
+}
+/// Whether a process of ours works for `pid`: archives are packed and unpacked by one of their own.
+fn helped(pid: u32) -> bool {
+    let all = all();
+    // Without an answer nothing is closed.
+    all.is_empty() || all.iter().any(|(_, by, name)| *by == pid && name.to_lowercase().starts_with("ultraaccessories"))
 }
 
 /// Closes the file manager of another version once it does nothing, and calls `open` for one of this version.

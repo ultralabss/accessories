@@ -1,0 +1,59 @@
+name: Release
+on: workflow_dispatch
+permissions: {}
+concurrency: release
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    defaults:
+      run:
+        working-directory: platforms/windows/settings
+    steps:
+      # No cache here: what is released is built only from what is in the repository.
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: version
+        run: echo "version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)" >> "$GITHUB_OUTPUT"
+      - run: |
+          sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64
+          rustup target add x86_64-pc-windows-gnu
+          cargo build --release --locked --target x86_64-pc-windows-gnu
+      - uses: actions/upload-artifact@v4
+        with:
+          name: exe
+          path: platforms/windows/settings/target/x86_64-pc-windows-gnu/release/UltraAccessories.exe
+          if-no-files-found: error
+  # The key is only in this job, which runs nothing that was downloaded.
+  sign:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: exe
+          path: out
+      - env:
+          UPDATE_KEY: ${{ secrets.UPDATE_KEY }}
+          VERSION: ${{ needs.build.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          key=$(mktemp)
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$UPDATE_KEY" > "$key"
+          news=platforms/windows/settings/news.json
+          scripts/sign-update.sh out/UltraAccessories.exe "$VERSION" "$news" "$key" out/update.txt
+          jq -r '(.sk[] | "- " + .), "", (.en[] | "- " + .)' "$news" > out/notes.md
+          gh release create "v$VERSION" out/UltraAccessories.exe out/update.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Ultra Accessories ${VERSION%.0.0}" --notes-file out/notes.md --draft

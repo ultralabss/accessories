@@ -13,7 +13,8 @@ one program; nothing of it runs in the background. Pictures and their text stay 
 | `--shot --read <path>` | the text of a picture into the clipboard |
 
 Started by the shortcut and Print Screen (`helpers/src/shot.rs`), the tile in the control center (`bar/src/apps.rs`) and
-the settings page (`settings/ui/shots.js`). Win + Shift + S stays with Windows. Keys (`shot…`) are in `../settings/README.md`.
+the settings page (`settings/ui/shots.js`). Win + Shift + S is taken from Windows by a
+keyboard hook in the helpers (`shot_win`) and given back when it is off, over a full-screen program and while a Riot game runs. Keys (`shot…`) are in `../settings/README.md`.
 
 A finished picture goes to the clipboard and a file, then to the island with `WM_COPYDATA` (`island/src/news.rs`): `0x5501`
 a path, `0x5502` copied text, `0x5503` no text found. The island answers 1, or 2 when it is hidden by a full-screen game.

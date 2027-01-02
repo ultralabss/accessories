@@ -89,8 +89,10 @@ pub enum Do {
     Group(usize),
     /// Groups or the alphabet.
     Sort,
-    /// Shows what else the power button has.
-    Unfold,
+    /// The menu of the power button, a restart in so many minutes, and none after all.
+    Leave,
+    RestartIn(u32),
+    KeepOn,
 }
 impl Do {
     /// Ends or deletes something, so it wants to be asked for twice.
@@ -577,7 +579,7 @@ pub struct Look<'a> {
     pub shown: f32,
 }
 
-fn ink_color(light: f32) -> [f32; 3] {
+pub fn ink_color(light: f32) -> [f32; 3] {
     let v = 1.0 - 0.94 * light;
     [v, v, v + 0.01 * light]
 }

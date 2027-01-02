@@ -1,0 +1,294 @@
+{
+ "format": 1,
+ "id": "steam",
+ "name": "Steam",
+ "note": {
+  "en": "Games played last, a click starts them",
+  "sk": "Naposledy hrané hry, kliknutím ich spustíš"
+ },
+ "icon": "gamepad",
+ "click": "steam.open",
+ "sizes": {
+  "small": {
+   "stack": [
+    {
+     "column": [
+      {
+       "picture": "{steam.list.0.wide}",
+       "size": 58,
+       "cover": true,
+       "round": 8,
+       "width": 124,
+       "height": 58
+      },
+      {
+       "space": true
+      },
+      {
+       "text": "{steam.list.0.name}",
+       "size": 13.5,
+       "weight": 700
+      },
+      {
+       "text": "{steam.list.0.time}",
+       "size": 11.5,
+       "weight": 500,
+       "color": "{steam.list.0.playing|then:green|or:secondary}",
+       "lines": 2
+      }
+     ],
+     "press": "steam.play:{steam.list.0.id}",
+     "when": "steam.list"
+    },
+    {
+     "column": [
+      {
+       "row": [
+        {
+         "icon": "gamepad",
+         "size": 16.0,
+         "color": "#7cc4f5"
+        },
+        {
+         "text": "Steam",
+         "size": 13.5,
+         "weight": 700,
+         "color": "#7cc4f5",
+         "grow": 1
+        }
+       ],
+       "gap": 6,
+       "height": 22
+      },
+      {
+       "space": true,
+       "height": 4
+      },
+      {
+       "text": {
+        "en": "{steam.note|or:Looking for games…}",
+        "sk": "{steam.note|or:Hľadám hry…}"
+       },
+       "size": 12.5,
+       "weight": 500,
+       "color": "secondary",
+       "lines": 3,
+       "when": "steam.list|not"
+      }
+     ],
+     "when": "steam.list|not"
+    }
+   ]
+  },
+  "medium": {
+   "stack": [
+    {
+     "row": [
+      {
+       "column": [
+        {
+         "picture": "{item.tall}",
+         "size": 99,
+         "cover": true,
+         "round": 8,
+         "width": 66,
+         "height": 99
+        },
+        {
+         "text": "{item.name}",
+         "size": 11,
+         "weight": 600,
+         "align": "center",
+         "height": 18
+        }
+       ],
+       "gap": 7,
+       "width": 66,
+       "press": "steam.play:{item.id}"
+      }
+     ],
+     "each": "steam.list",
+     "take": 4,
+     "gap": 12,
+     "when": "steam.list"
+    },
+    {
+     "column": [
+      {
+       "row": [
+        {
+         "icon": "gamepad",
+         "size": 17.0,
+         "color": "#7cc4f5"
+        },
+        {
+         "text": "Steam",
+         "size": 14.5,
+         "weight": 700,
+         "color": "#7cc4f5",
+         "grow": 1
+        }
+       ],
+       "gap": 6,
+       "height": 22
+      },
+      {
+       "space": true,
+       "height": 4
+      },
+      {
+       "text": {
+        "en": "{steam.note|or:Looking for games…}",
+        "sk": "{steam.note|or:Hľadám hry…}"
+       },
+       "size": 12.5,
+       "weight": 500,
+       "color": "secondary",
+       "lines": 3,
+       "when": "steam.list|not"
+      }
+     ],
+     "when": "steam.list|not"
+    }
+   ]
+  },
+  "large": {
+   "stack": [
+    {
+     "column": [
+      {
+       "picture": "{steam.list.0.wide}",
+       "size": 130,
+       "cover": true,
+       "round": 12,
+       "width": 300,
+       "height": 130
+      },
+      {
+       "space": true,
+       "height": 10
+      },
+      {
+       "row": [
+        {
+         "column": [
+          {
+           "text": "{steam.list.0.name}",
+           "size": 16,
+           "weight": 700
+          },
+          {
+           "text": "{steam.list.0.time}",
+           "size": 12,
+           "weight": 500,
+           "color": "{steam.list.0.playing|then:green|or:secondary}"
+          }
+         ],
+         "grow": 1
+        },
+        {
+         "stack": [
+          {
+           "icon": "play",
+           "size": 19.0,
+           "color": "#ffffff",
+           "full": true,
+           "align": "center",
+           "valign": "center"
+          }
+         ],
+         "width": 38,
+         "height": 38,
+         "fill": "#2f7fd6",
+         "round": 19.0,
+         "press": "steam.play:{steam.list.0.id}"
+        }
+       ],
+       "gap": 10,
+       "height": 40
+      },
+      {
+       "space": true,
+       "height": 12
+      },
+      {
+       "column": [
+        {
+         "row": [
+          {
+           "picture": "{item.tall}",
+           "size": 34,
+           "cover": true,
+           "round": 5,
+           "width": 26,
+           "height": 34
+          },
+          {
+           "text": "{item.name}",
+           "size": 13,
+           "weight": 600,
+           "grow": 1
+          },
+          {
+           "text": "{item.hours}",
+           "size": 12,
+           "weight": 500,
+           "color": "secondary"
+          }
+         ],
+         "gap": 11,
+         "height": 34,
+         "press": "steam.play:{item.id}",
+         "round": 6
+        }
+       ],
+       "each": "steam.list",
+       "skip": 1,
+       "take": 3,
+       "gap": 5
+      }
+     ],
+     "when": "steam.list"
+    },
+    {
+     "column": [
+      {
+       "row": [
+        {
+         "icon": "gamepad",
+         "size": 19.5,
+         "color": "#7cc4f5"
+        },
+        {
+         "text": "Steam",
+         "size": 17,
+         "weight": 700,
+         "color": "#7cc4f5",
+         "grow": 1
+        }
+       ],
+       "gap": 6,
+       "height": 22
+      },
+      {
+       "space": true,
+       "height": 4
+      },
+      {
+       "text": {
+        "en": "{steam.note|or:Looking for games…}",
+        "sk": "{steam.note|or:Hľadám hry…}"
+       },
+       "size": 12.5,
+       "weight": 500,
+       "color": "secondary",
+       "lines": 3,
+       "when": "steam.list|not"
+      }
+     ],
+     "when": "steam.list|not"
+    }
+   ]
+  }
+ }
+}

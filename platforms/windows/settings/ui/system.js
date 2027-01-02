@@ -386,8 +386,8 @@
   function notify(d) {
     return [
       card(flip("notify", "on", "sysToasts", d.on, (d, v) => { d.on = v; }),
-        d.on ? flip("notify", "sound", "sysToastSound", d.sound, (d, v) => { d.sound = v; }) : null,
-        d.on ? flip("notify", "locked", "sysToastLock", d.locked, (d, v) => { d.locked = v; }) : null),
+        ...under(d.on ? flip("notify", "sound", "sysToastSound", d.sound, (d, v) => { d.sound = v; }) : null,
+        d.on ? flip("notify", "locked", "sysToastLock", d.locked, (d, v) => { d.locked = v; }) : null)),
       ...(d.on ? [head("sysToastApps", "sysToastAppsNote"), card(...(d.apps.length ? d.apps.map(a => appRow("notify", "app", a, d => d.apps)) : [plain("sysNobody", tr("sysNobody"))]))] : []),
     ];
   }
@@ -450,8 +450,8 @@
       const using = s.seen.filter(a => a.using).map(a => a.name).join(", ");
       return [head(title), card(
         s.locked ? row(on, tr(on), tr("sysLocked"), toggle(tr(on), false, () => {}, true)) : flip("privacy", k + "_on", on, s.on, (d, v) => { d[k].on = v; }),
-        s.on ? row("sysClassic-" + k, tr("sysClassic"), seen ? `${tr("sysClassicNote")} ${seen}.` : null, using ? el("span", { class: "v cut" }, `${tr("sysUsing")}: ${using}`) : null, toggle(tr("sysClassic"), s.classic, v => put("privacy", k + "_classic", v, d => { d[k].classic = v; }))) : null,
-        ...(s.on ? s.apps.map(a => appRow("privacy", k + "_app", a, d => d[k].apps)) : []))];
+        ...under(s.on ? row("sysClassic-" + k, tr("sysClassic"), seen ? `${tr("sysClassicNote")} ${seen}.` : null, using ? el("span", { class: "v cut" }, `${tr("sysUsing")}: ${using}`) : null, toggle(tr("sysClassic"), s.classic, v => put("privacy", k + "_classic", v, d => { d[k].classic = v; }))) : null,
+        ...(s.on ? s.apps.map(a => appRow("privacy", k + "_app", a, d => d[k].apps)) : [])))];
     };
     return [...part("camera", "sysCamera", "sysCameraOn"), ...part("mic", "sysMic", "sysMicOn"), card(out("sysPrivacyMore", "ms-settings:privacy"))];
   }
@@ -517,6 +517,7 @@
   /** Opens a page asked for from outside: its own name, or an address of Windows' Settings. */
   function visit(to) {
     // Both sides have a page `look` and `about`; an address of Windows means Windows.
+    if (to === "uninstall" && state) return askUninstall();
     const p = to?.startsWith("ms-settings:") ? ["sys_", ""].map(s => s + FROM[to.slice(12).toLowerCase()]).find(p => Object.hasOwn(PAGES, p)) : [to, "sys_" + to].find(p => Object.hasOwn(PAGES, p));
     if (p && state) go(p);
   }

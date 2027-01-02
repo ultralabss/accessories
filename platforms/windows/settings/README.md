@@ -14,13 +14,18 @@ libraries from the neighbouring folders. Each part runs as its own process of th
 | `--frames` | corners and buttons of other programs' windows; `--frames --restore` resets them by hand |
 | `--files [where]` | the file manager, only while a window of it is open, see `../files` |
 | `--view <path>` | a picture or video, only while a window of it is open, see `../viewer` |
+| `--text [paths]` | the text editor, one process and window for all files, see `../text` |
 | `--helpers` | small fixes of how Windows behaves; `--helpers --restore` gives back by hand what they changed, see `../helpers` |
 | `--archive` | opens or makes one archive for the file manager or the helpers; the job comes on its input, see `../archive` |
 | `--shot [area, window, screen or text]` | takes a picture of the screen; `--shot --edit <path>` marks one up, `--pin <path>` keeps it over other windows, see `../shots` |
 | `--empty-bin` | asks, then empties the Recycle Bin of the user and shows the progress, see `../trash` |
+| `--saver` | words of the song over the whole screen; ends where it is off, `--saver --now` shows it at once, see `../saver` |
 | `--dictate` | typing by voice; ends where it is off, see `../dictate` |
 | `--drop [files]` | sends files to devices nearby; `--drop --background` waits hidden for others and ends where it is off, see `../drop` |
 | `--lock` | keeps chosen programs locked, ends at once where none is; `--lock --ask confirm`, `pin` or `hello` asks one question for the settings, see `../lock` |
+| `--update --background`, `--now` or `--install` | looks for new versions once a day, once, or installs the one that is here, see "Updates" |
+| `--uninstall` | asks in the settings; `--uninstall --now` with `--undo`, `--all`, `--quiet` does it, see "Uninstalling" |
+| `--updated`, `--resume` | everything, started by an installation; opens About |
 | `--settings [page]` | the settings window, only while it is open; `page` is a page of `ui/app.js` or `ui/system.js` such as `sys_sound`, or an address of Windows such as `ms-settings:sound` |
 | `--setup` | the first setup, see below |
 | `--autostart` | everything, as Windows starts it at sign-in |
@@ -55,8 +60,48 @@ The page changes the same keys as the settings window, at once. `finish_setup` t
 with Windows and starts everything. A new part that is on by default belongs into its steps (`ui/setup.js`), and what both
 windows need into `ui/kit.js`.
 
-Updates and the account need a server that does not exist yet: until `account_ready` in the state
-is true the setup shows no signing in. Of updates it only stores `updates`.
+The account needs a server that does not exist yet: until `account_ready` in the state is true the setup shows no
+signing in. Of updates it only stores `updates`.
+
+## Updates
+
+`src/update.rs` asks and downloads, `src/install.rs` changes the program, `ui/update.js` shows both on the page About. How
+a version gets out is in `../../../docs/RELEASE.md`.
+
+- The newest release on GitHub has a file `update.txt`: a signature (Ed25519) and below it the version, address, size,
+  SHA-256 and what is new. A build trusts only the keys in `update.keys`; without any it does not ask at all. Older
+  versions are refused, also signed ones.
+- With `updates=1` a process waits in the background, asks two minutes after the start and then once a day, downloads, and
+  says it in the island. It installs nothing by itself. No account and nothing about the user or the computer is sent.
+- Installing checks the file again, then asks all parts to close, as Quit does. Nothing is ended by force: while Files or
+  uDrop still copy, or a window does not close, it gives up and everything comes back.
+- The new exe takes the place of the old one, so shortcuts and the start with Windows still fit. In a folder named after
+  the version (`v52`) it goes to the next one beside it (`v53`) and the old one stays.
+- If the new version crashes in its first twelve seconds, the old one returns and that version is not offered again.
+- Settings are in `%APPDATA%` and are not touched; with `setup=done` the first setup does not open.
+- What is downloaded and `state.json` lie in `%LOCALAPPDATA%\Ultra Accessories\update`.
+
+A debug build takes a public key from `ULTRA_UPDATE_KEY` and the files from the folder `ULTRA_UPDATE_FROM` instead of
+GitHub. With it `tests/install.mjs` installs an update, lets a version crash and uninstalls on the real Windows of GitHub
+Actions. The download from GitHub was not tried yet.
+
+## Uninstalling
+
+The program is one file without an installer, so it takes itself out of Windows (`src/uninstall.rs`). Every start enters it
+among the installed apps of Windows; from there, and from the end of the page About (`ui/uninstall.js`), it is asked first.
+
+- All parts close as for an update and put Windows back; nothing is ended by force. If one does not close, or the user
+  refuses the administrator rights the VPN service needs to go, everything comes back and nothing is removed.
+- It then runs `--restore` of the bar, desktop, frames and helpers once more, for what a crash may have left, and gives
+  back microphones muted from the island, the types of files, the start with Windows and our keys in the registry.
+- Changes of the optimization are undone unless switched off; what cannot be undone keeps its notes, so a later
+  installation can still do it. Apps that were removed and folders moved out of OneDrive stay as they are.
+- Settings and data stay unless the user chooses to delete them. Downloads, caches and `lock.dat` always go.
+- A part that changes something in Windows or keeps something outside `Ultra Accessories` in `%APPDATA%` and
+  `%LOCALAPPDATA%` has to be added there.
+
+The step Discord only chooses what is shown. During the first setup the island does not run, so Discord cannot be asked
+yet; the page says so and keeps the Application ID for later. Opened again with the island running, it connects at once.
 
 ## Nova, the mascot
 
@@ -97,7 +142,12 @@ message `UltraAccessories.SettingsChanged`; the others then reread the file.
 | `placement` | `floating`, `attached` (to the top edge of the monitor) |
 | `visibility` | `always`, `edge` (hidden until the mouse reaches the top edge) |
 | `lang` | `auto`, `sk`, `en` |
-| `music`, `volume`, `power`, `headset`, `mic`, `sharing`, `vpn` | `1`, `0`: what the island shows |
+| `music`, `volume`, `power`, `headset`, `mic`, `sharing` | `1`, `0`: what the island shows |
+| `opens` | `active` (what is going on: call, then music), `overview`: the page the island opens with |
+| `steps` | `icons`, `bubbles`: how the island's other pages are reached |
+| `lyrics`, `call` | `1`, `0`: lyrics on the music page (from lrclib.net), the call from Discord |
+| `island_notify`, `discord_notify` | `1`, `0`: notifications of Windows in the island; those from Discord, only with the first |
+| `discord_app` | empty, or the number of the app the user made at Discord (17 to 20 digits). How the connection goes is in `discord.txt`, line `state`; the registered message `UltraAccessories.Discord` to `UltraIslandInput` connects (WPARAM 1) or ends it (2) |
 | `sounds` | `glass`, `soft`, `off`; the island plays a sample when it changes |
 | `hover` | `1`, `0` (opens only with a click); no effect with `visibility=edge` |
 | `fullscreen_hide` | `1`, `0`: the island, dock and bar hide while a program fills the screen |
@@ -129,7 +179,9 @@ message `UltraAccessories.SettingsChanged`; the others then reread the file.
 | `files` | `1`, `0`: the dock, bar and search open folders in our file manager (`--files <folder>`), or in Explorer |
 | `tasks` | `1`, `0`: the dock opens our Task Manager (`--tasks`), or the one of Windows |
 | `viewer` | `1`, `0`: pictures and videos open in our viewer (`--view <path>`) from the file manager, dock, search and island. Whoever changes it calls `ultra_viewer::defaults::enter` or `leave(false)`, as `set` does |
+| `text` | `1`, `0`: texts open in our editor (`--text <path>`) from the file manager, dock, search and island. Whoever changes it calls `ultra_text::defaults::enter` or `leave(false)`, as `set` does |
 | `shot` | `1`, `0`: our screenshots by the shortcut and the tile, or the tool of Windows |
+| `shot_win` | `1`, `0`: Win+Shift+S opens ours; the helpers take it from Windows, see `../helpers` |
 | `shot_hotkey` | `Win+Shift+A`, empty (none) or a shortcut as in `shelf_hotkey` |
 | `shot_print` | `0`, `1`: Print Screen starts it too; the helpers take it from Windows and give it back |
 | `shot_save` | `1`, `0`: into the folder Screenshots, or only the clipboard and a day in our own folder |
@@ -165,14 +217,18 @@ message `UltraAccessories.SettingsChanged`; the others then reread the file.
 | `keys_app` | `0`, `1`: every program remembers its keyboard layout |
 | `keys_fixed` | `0`, `1`: Alt + Shift and Ctrl + Shift do not change the layout |
 | `keys_clean` | `0`, `1`: layouts missing in Windows' list are removed |
+| `mode_hotkey` | empty (none) or a shortcut as in `shelf_hotkey`: turns the last mode on or the present one off. The modes are in `modes.json`, see `../helpers` |
 | `corner_tl`, `corner_tr`, `corner_bl`, `corner_br` | `none`, `desktop`, `windows`, `search`, `lock`, `off` (the screen) |
+| `saver` | `0`, `1`: words of the song over the whole screen while nobody is here. After setting `1` start `--saver`; `0` ends it |
+| `saver_after` | `3`, minutes without the user, 1 to 60 |
+| `saver_awake` | `0`, `1`: while it is shown and the computer is plugged in, Windows leaves the screen on |
 | `dictate` | `0`, `1`: typing by voice. After setting `1` start `--dictate`, which downloads the model; `0` ends it |
 | `dictate_key` | `Win+Shift+D`, empty (none) or a shortcut as in `shelf_hotkey` |
 | `widgets` | `1`, `0`: widgets on the desktop. After setting `1` start `--widgets`; `0` ends it. Which there are is in `widgets.json` |
 | `settings_theme` | `auto`, `light`, `dark`: this window only |
 | `accent` | `windows` (the Windows accent color), `blue`, `purple`, `pink`, `red`, `orange`, `yellow`, `green`, `gray`: what is switched on in all parts |
 | `island` | `1`, `0`: Dynamic Island starts with the others |
-| `updates` | `1`, `0`: the user wants updates. Nothing reads it yet |
+| `updates` | `1`, `0`: new versions are looked for and downloaded, see "Updates" |
 | `mascot` | `1`, `0`: Nova peeks into the settings window now and then |
 | `setup` | the step the first setup has reached, `done` when it is finished; see below |
 

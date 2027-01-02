@@ -63,6 +63,13 @@ pub fn set(on: bool) -> Option<bool> {
     }
     muted()
 }
+/// Unmutes only what was muted here.
+pub fn give_back() {
+    if !note().is_empty() {
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        set(false);
+    }
+}
 pub fn toggle() -> Option<bool> {
     set(!muted()?)
 }

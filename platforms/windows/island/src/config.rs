@@ -30,8 +30,6 @@ pub struct Config {
     /// Who uses the microphone, and whether the screen is shared.
     pub mic: bool,
     pub sharing: bool,
-    /// Whether a VPN is connected.
-    pub vpn: bool,
     /// Opens on hover; otherwise only on click.
     pub hover: bool,
     pub fullscreen_hide: bool,
@@ -39,6 +37,18 @@ pub struct Config {
     pub attached: bool,
     /// Hidden until the pointer reaches the top edge.
     pub edge: bool,
+    /// Opens on the overview instead of what is going on.
+    pub overview: bool,
+    /// The other pages float beside the open one instead of icons above it.
+    pub bubbles: bool,
+    /// Looked up on the internet when the page of the music is open.
+    pub lyrics: bool,
+    /// The call in Discord, and the number of the app of Discord it is read with.
+    pub call: bool,
+    pub discord: String,
+    /// New notifications of Windows, and those of Discord among them.
+    pub notify: bool,
+    pub notify_discord: bool,
     pub hotkey: String,
     /// `None` is silent; alarms ring anyway.
     pub sounds: Option<Kit>,
@@ -80,11 +90,17 @@ impl Config {
             headset: on("headset"),
             mic: on("mic"),
             sharing: on("sharing"),
-            vpn: on("vpn"),
             hover: on("hover"),
             fullscreen_hide: on("fullscreen_hide"),
             attached: get("placement") == Some("attached"),
             edge: get("visibility") == Some("edge"),
+            overview: get("opens") == Some("overview"),
+            bubbles: get("steps") == Some("bubbles"),
+            lyrics: on("lyrics"),
+            call: on("call"),
+            discord: get("discord_app").filter(|v| (15..=22).contains(&v.len()) && v.bytes().all(|b| b.is_ascii_digit())).unwrap_or("").into(),
+            notify: on("island_notify"),
+            notify_discord: on("discord_notify"),
             hotkey: get("shelf_hotkey").unwrap_or(DEFAULT_HOTKEY).into(),
             sounds: Kit::parse(get("sounds")),
             alarms,

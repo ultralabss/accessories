@@ -5,6 +5,8 @@
 const mascot = mood => span(`mascot m-${mood}`, nova(mood));
 
 let at = 0, device = null, autostart = null, busy = false;
+/** Whether this build looks for new versions; one without a signing key, or older than that, does not. */
+let updating = false;
 /** Signing in happens in the browser; meanwhile it can be called off or left behind. Without a server there is nothing to press. */
 let signing = false;
 async function signIn() {
@@ -16,7 +18,7 @@ async function signIn() {
     if (device?.trim()) await backend.call("rename_device", { name: device.trim() });
     await backend.call("account_sign_in");
   } catch (e) {
-    if (e !== "cancelled") toast(tr(["offline", "denied", "time", "full"].includes(e) ? "s_sign_" + e : "s_sign_failed"));
+    if (e !== "cancelled") toast(tr(["offline", "denied", "time", "full", "taken"].includes(e) ? "s_sign_" + e : "s_sign_failed"));
   }
   signing = false;
   last = "";
@@ -53,8 +55,11 @@ async function setIsland(on) {
   if (!state.setup) setTimeout(reload, 900);
 }
 
+const madeBy = () => el("button", { class: "made", "data-id": "made", title: tr("s_madeSite"), onclick: () => backend.call("system_open", { link: "https://ultra-labs.eu" }).catch(e => toast(String(e))) },
+  gem(), el("span", {}, tr("s_made"), " ", el("b", {}, "Ultra Labs")), svg(10, '<path d="M3 7 7 3M3.6 3H7v3.4"/>'));
+
 const STEPS = [
-  { id: "welcome", body: () => [card(either("lang", "lang", [["auto", tr("auto")], ["sk", "Slovenčina"], ["en", "English"]]))] },
+  { id: "welcome", body: () => [card(either("lang", "lang", [["auto", tr("auto")], ["sk", "Slovenčina"], ["en", "English"]])), madeBy()] },
   { id: "style", body: () => [card(big("looks", null, Object.keys(LOOKS).map(l => [l, el("span", { class: "pic whole " + l }, el("i"), el("b", {}, ...DOCK.map(c => el("u", { style: `background:${c}` })))), tr("look_" + l)]), look(), l => change("set", { values: Object.entries(LOOKS[l]) })))] },
   { id: "look", body: () => [
     card(big("s_material", "style", ["glass", "solid"].map(k => [k, span("pic", islandPicture(k)), tr(k)])), big("s_theme", "settings_theme", ["light", "dark", "auto"].map(t => [t, desktop(t), tr(t)]))),
@@ -66,8 +71,14 @@ const STEPS = [
       either("visibility", "visibility", [["always", tr("always")], ["edge", tr("edge")]], "edgeNote"),
       val("visibility") === "edge" ? null : flag("hover", "hover", "hoverNote"),
       either("sounds", "sounds", [["glass", tr("soundGlass")], ["soft", tr("soundSoft")], ["off", tr("soundOff")]], "soundsNote")),
-    ...(state.running ? [card(...flags(["music", "music"], ["volume", "volume"], ["power", "power"], ["headset", "headset", "headsetNote"]))] : []),
+    ...(state.running ? [card(...flags(["music", "music"], ["island_notify", "s_notify"], ["volume", "volume"], ["power", "power"], ["headset", "headset", "headsetNote"]))] : []),
   ] },
+  { id: "discord", body: () => state.running ? [
+    card(flag("call", "s_call", "s_callNote"),
+      // Discord's notifications come with all the others, so they need those on as well.
+      row("discord_notify", tr("s_dcNotify"), tr("s_dcNotifyNote"), toggle(tr("s_dcNotify"), val("discord_notify") === "1" && val("island_notify") === "1", on => change("set", { values: on ? [["island_notify", "1"], ["discord_notify", "1"]] : [["discord_notify", "0"]] })))),
+    ...(val("call") === "1" ? [card(el("div", { class: "row note", "data-id": "dcWhy" }, tr(state.setup ? "s_dcLater" : "s_dcWhy")), ...discordRows())] : []),
+  ] : [card(el("div", { class: "row note", "data-id": "none" }, tr("s_dcNone")))] },
   { id: "bar", body: () => [
     lead("bar", "bar",
       row("bar_place", tr("bar_place"), null, menu("bar_place", tr("bar_place"), [["corner", tr("corner")], ...(state.running ? [["island", tr("nextIsland")]] : []), ...(val("dock") === "1" ? [["dock", tr("nextDock")]] : [])], place())),
@@ -113,7 +124,7 @@ const STEPS = [
       feature("optimize", "gauge", "s_optimize", "s_optimizeText", span("v", tr("s_later")))),
   ] },
   { id: "updates", mood: "wait", body: () => [
-    lead("updates", "s_wantUpdates", el("div", { class: "row note", "data-id": "wantNote" }, tr("s_wantNote"))),
+    lead("updates", "s_wantUpdates", el("div", { class: "row note", "data-id": "wantNote" }, tr(updating ? "s_wantNow" : "s_wantNote"))),
     accountCard(),
   ] },
   { id: "done", mood: "cheer", body: () => [
@@ -241,6 +252,7 @@ addEventListener("keydown", e => {
   if (e.key === "Enter" && !e.target.closest("button, input, select")) { e.preventDefault(); $("foot").querySelector(".next").click(); }
 });
 
+Promise.resolve().then(() => backend.call("update_state")).then(u => { updating = !!u?.possible; if (state) render(); }).catch(() => {});
 backend.call("state").then(s => {
   state = s;
   last = JSON.stringify(s);

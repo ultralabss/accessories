@@ -10,6 +10,7 @@
 //! - `--switch`: Alt+Tab with one icon for each program
 //! - `--files [place or folder]`, `--files --select <path>`: file manager, only while a window of it is open
 //! - `--view <path>`: a picture or video, only while a window of it is open
+//! - `--text [files]`: text files in tabs, only while its window is open
 //! - `--helpers`: small fixes of how Windows behaves
 //! - `--archive`: opens or makes one archive for the file manager or the helpers, then ends; the job comes on its input
 //! - `--empty-bin`: asks and empties the Recycle Bin, then ends
@@ -18,16 +19,20 @@
 //! - `--shot`: takes a picture of the screen, `--shot --edit <path>` marks one up; ends with its windows
 //! - `--lock`: keeps chosen programs locked, and ends at once where none is; `--lock --ask …` asks one question
 //! - `--dictate`: typing by voice; ends at once where it is off,
+//! - `--saver [--now]`: words of the song that plays over the whole screen while nobody is here; ends at once where it is off
 //! - `--widgets [--gallery]`: widgets on the desktop, and the window where they are added; ends at once where
 //!   they are switched off
 //! - `--settings`: settings window
 //! - `--setup`: the first setup. It opens by itself before the first start, and until it is finished nothing else runs
-//! - `--autostart`: everything, as Windows starts it at sign-in
+//! - `--autostart`: everything, as Windows starts it at sign-in; `--updated` and `--resume` the same after an update
+//! - `--uninstall`: the settings where it is asked; `--uninstall --now [--undo] [--all]` does it, see `uninstall.rs`
+//! - `--update --background`, `--now` or `--install`: new versions of this program, see `install.rs`
 #![windows_subsystem = "windows"]
 
 mod config;
 mod account;
 mod lock;
+mod modes;
 #[cfg(windows)]
 #[path = "windows.rs"]
 mod os;
@@ -35,8 +40,13 @@ mod os;
 #[path = "stub.rs"]
 mod os;
 mod settings;
+mod update;
+#[cfg(windows)]
+mod install;
 #[cfg(windows)]
 mod older;
+#[cfg(windows)]
+mod uninstall;
 #[cfg(all(windows, target_env = "gnu"))]
 mod webview2;
 
@@ -84,6 +94,8 @@ fn main() {
         #[cfg(windows)]
         Some("--view") => ultra_viewer::main(|| os::webview().then(|| tauri::generate_context!("../viewer/tauri.conf.json")), &std::env::args().skip(2).collect::<Vec<_>>()),
         #[cfg(windows)]
+        Some("--text") => ultra_text::main(|| os::webview().then(|| tauri::generate_context!("../text/tauri.conf.json")), &std::env::args().skip(2).collect::<Vec<_>>()),
+        #[cfg(windows)]
         Some("--shot") => ultra_shots::main(|| os::webview().then(|| tauri::generate_context!("../shots/tauri.conf.json")), &std::env::args().skip(2).collect::<Vec<_>>()),
         #[cfg(windows)]
         Some("--empty-bin") => ultra_trash::main(&std::env::args().skip(2).collect::<Vec<_>>()),
@@ -96,7 +108,13 @@ fn main() {
         #[cfg(windows)]
         Some("--lock") => std::process::exit(ultra_lock::main(&std::env::args().skip(2).collect::<Vec<_>>())),
         #[cfg(windows)]
+        Some("--saver") => ultra_saver::main(&std::env::args().skip(2).collect::<Vec<_>>()),
+        #[cfg(windows)]
         Some("--widgets") => ultra_widgets::main(&["--widgets"], &std::env::args().skip(2).collect::<Vec<_>>()),
+        #[cfg(windows)]
+        Some("--update") => install::main(&std::env::args().skip(2).collect::<Vec<_>>()),
+        #[cfg(windows)]
+        Some("--uninstall") => uninstall::main(&std::env::args().skip(2).collect::<Vec<_>>()),
         #[cfg(windows)]
         Some("--island") => island(),
         #[cfg(windows)]
@@ -107,6 +125,7 @@ fn main() {
             // A settings window left open by an older version would come up instead of the new one.
             os::close_settings();
             os::refresh_autostart();
+            uninstall::enter();
             // This computer gets its name and key for others once; a new user's setup has done it already.
             if ultra_drop::device::look().id.is_empty() {
                 std::thread::spawn(|| {
@@ -115,8 +134,11 @@ fn main() {
                     }
                 });
             }
-            // Windows learns where this version is, for pictures and videos the user has given to us.
-            std::thread::spawn(|| os::viewer(ultra_viewer::on()));
+            // Windows learns where this version is, for pictures, videos and texts the user has given to us.
+            std::thread::spawn(|| {
+                os::viewer(ultra_viewer::on());
+                os::text(ultra_text::on());
+            });
             // Before the bar takes its strip and Windows moves icons out of it.
             ultra_desktop::remember();
             // First, so that locked programs that start with Windows are not open for long.
@@ -130,11 +152,17 @@ fn main() {
             let _ = start("--drop --background");
             let _ = start("--widgets");
             let _ = start("--dictate");
+            let _ = start("--saver");
+            let _ = start("--update --background");
+            // The installation was asked for in the settings, so they come back and say what is new.
+            if matches!(how, Some("--updated" | "--resume")) {
+                let _ = start("--settings about");
+            }
             // Files left open by the version before give way to this one.
             let older = std::thread::spawn(|| older::replace(|| drop(start("--files home"))));
             if settings::on("island") {
                 island();
-            } else if how != Some("--autostart") && !settings::on("bar") && !settings::on("dock") {
+            } else if !matches!(how, Some("--autostart" | "--updated" | "--resume")) && !settings::on("bar") && !settings::on("dock") {
                 // Nothing of ours is on the screen, so this is the way back to the settings.
                 settings::main();
             } else {

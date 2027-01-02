@@ -43,6 +43,8 @@ pub enum Fail {
     /// Nobody finished signing in.
     Time,
     Cancelled,
+    /// This device belongs to another account.
+    Taken,
     /// The account has as many devices as it can.
     Full,
     /// The server ended it; signing in again helps.
@@ -78,6 +80,16 @@ struct Endpoints {
     token_endpoint: String,
     #[serde(default)]
     revocation_endpoint: Option<String>,
+    #[serde(default)]
+    prompt_values_supported: Option<Vec<String>>,
+}
+impl Endpoints {
+    /// The browser may still be signed in with another account, so the server is asked to let the user
+    /// choose. If it lists the words it knows, only by one of them; ours lists none and knows both.
+    fn choice(&self) -> Option<&'static str> {
+        let known = |w: &&str| self.prompt_values_supported.as_ref().is_none_or(|l| l.iter().any(|p| p == w));
+        ["select_account", "login"].into_iter().find(known)
+    }
 }
 #[derive(Deserialize)]
 struct Tokens {
@@ -111,7 +123,9 @@ static TOKEN: Mutex<Option<(String, String, Instant)>> = Mutex::new(None);
 
 pub struct Link {
     pub dir: PathBuf,
+    /// Who signs in, and where the devices of accounts are.
     pub issuer: String,
+    pub api: String,
 }
 impl Link {
     // What is kept
@@ -162,6 +176,14 @@ impl Link {
             s => Err(odd(what, s)),
         }
     }
+    /// The devices' server wraps what it says: `{"s": "ok", "d": what we want, "t"}`.
+    fn inside<T: serde::de::DeserializeOwned>(&self, what: &str, a: Answer) -> Result<T> {
+        #[derive(Deserialize)]
+        struct Wrapped<T> {
+            d: T,
+        }
+        self.json::<Wrapped<T>>(what, a).map(|w| w.d)
+    }
     fn tokens(&self, e: &Endpoints, form: &[(&str, &str)]) -> Result<Tokens> {
         let body = form.iter().map(|(k, v)| format!("{k}={}", encode(v))).collect::<Vec<_>>().join("&");
         let a = self.send("POST", &e.token_endpoint, vec!["Content-Type: application/x-www-form-urlencoded".into(), "Accept: application/json".into()], body.into_bytes())?;
@@ -195,9 +217,9 @@ impl Link {
         let good = t.expires_in.unwrap_or(0).saturating_sub(60).min(3600);
         *TOKEN.lock().unwrap() = Some((s.id.clone(), t.access_token.clone(), Instant::now() + Duration::from_secs(good)));
     }
-    /// A request about devices, which live beside the token endpoint. Tried again with a new token once.
+    /// A request about devices, at a server of their own. Tried again with a new token once.
     fn devices(&self, e: &Endpoints, s: &mut Session, method: &str, path: &str, more: Vec<String>, body: Option<Value>) -> Result<Answer> {
-        let url = format!("{}/me/devices{path}", web::origin(&e.token_endpoint).ok_or(Fail::Server)?);
+        let url = format!("{}/me/computers{path}", self.api.trim_end_matches('/'));
         for fresh in [false, true] {
             let mut h = more.clone();
             h.push(format!("Authorization: Bearer {}", self.token(e, s, fresh)?));
@@ -223,7 +245,8 @@ impl Link {
         let back = format!("http://127.0.0.1:{port}{CALLBACK}");
         let (state, verifier) = (base64(&tls::random::<32>(), true), base64(&tls::random::<32>(), true));
         let challenge = base64(ring::digest::digest(&ring::digest::SHA256, verifier.as_bytes()).as_ref(), true);
-        let ask = [("response_type", "code"), ("client_id", CLIENT), ("redirect_uri", &back), ("scope", SCOPES), ("state", &state), ("code_challenge", &challenge), ("code_challenge_method", "S256")];
+        let mut ask = vec![("response_type", "code"), ("client_id", CLIENT), ("redirect_uri", &back), ("scope", SCOPES), ("state", &state), ("code_challenge", &challenge), ("code_challenge_method", "S256")];
+        ask.extend(e.choice().map(|p| ("prompt", p)));
         let ask = ask.iter().map(|(k, v)| format!("{k}={}", encode(v))).collect::<Vec<_>>().join("&");
         let join = if e.authorization_endpoint.contains('?') { '&' } else { '?' };
         if !open(&format!("{}{join}{ask}", e.authorization_endpoint)) {
@@ -240,15 +263,19 @@ impl Link {
         let r = self.register(&e, &mut s).and_then(|_| self.list(&e, &mut s));
         if r.is_err() {
             // Nobody would use this one again.
-            if let Some(u) = e.revocation_endpoint.as_ref().filter(|u| web::origin(u) == web::origin(&e.token_endpoint)) {
-                let _ = self.send("POST", u, vec!["Content-Type: application/x-www-form-urlencoded".into()], format!("token={}&token_type_hint=refresh_token&client_id={CLIENT}", encode(&s.refresh)).into_bytes());
-            }
+            self.revoke(&e, &s);
             match old {
                 Some(o) => self.keep(&o)?,
                 None => self.drop_all(),
             }
         }
         r?.ok_or(Fail::Server)
+    }
+    /// Ends a sign-in on the server, if it can be reached.
+    fn revoke(&self, e: &Endpoints, s: &Session) {
+        if let Some(u) = e.revocation_endpoint.as_ref().filter(|u| web::origin(u) == web::origin(&e.token_endpoint)) {
+            let _ = self.send("POST", u, vec!["Content-Type: application/x-www-form-urlencoded".into()], format!("token={}&token_type_hint=refresh_token&client_id={CLIENT}", encode(&s.refresh)).into_bytes());
+        }
     }
     fn register(&self, e: &Endpoints, s: &mut Session) -> Result<()> {
         let (d, me) = device::open(&self.dir).map_err(|e| odd("device", e))?;
@@ -257,15 +284,18 @@ impl Link {
             challenge: String,
         }
         let a = self.devices(e, s, "POST", "/challenge", vec![], Some(json!({})))?;
-        let c: Challenge = self.json("challenge", a)?;
-        let p = me.prove(&c.challenge).map_err(|e| odd("proof", e))?;
-        let a = self.devices(e, s, "POST", "", vec![], Some(json!({ "certificate": p.certificate, "signature": p.signature, "challenge": c.challenge, "name": d.name, "kind": d.kind })))?;
+        let c: Challenge = self.inside("challenge", a)?;
+        let p = raw(&c.challenge).ok_or("a challenge of another form".into()).and_then(|b| me.prove(&b)).map_err(|e| odd("proof", e))?;
+        let a = self.devices(e, s, "POST", "", vec![], Some(json!({ "certificate": p.certificate, "signature": p.signature, "challenge": c.challenge, "name": fit(&d.name), "kind": if d.kind == Kind::Laptop { Kind::Laptop } else { Kind::Desktop } })))?;
         match a.status {
             200 | 201 => {
                 (s.device, s.name, s.etag) = (d.id, d.name, None);
                 Ok(())
             }
-            409 => Err(Fail::Full),
+            409 => {
+                let v: Value = serde_json::from_slice(&a.body).unwrap_or_default();
+                Err(if v["d"] == "device_conflict" { Fail::Taken } else { Fail::Full })
+            }
             500.. | 429 => Err(Fail::Offline),
             n => Err(odd("register", n)),
         }
@@ -277,7 +307,11 @@ impl Link {
             let path = format!("/{}", s.device);
             let r = self.endpoints().and_then(|e| self.devices(&e, &mut s, "DELETE", &path, vec![], None));
             if !matches!(&r, Ok(a) if matches!(a.status, 200 | 204 | 404)) && !matches!(r, Err(Fail::SignedOut)) {
-                crate::log("account: signed out only on this computer");
+                crate::log("account: this computer stays in the account's list");
+                // The sign-in itself can end even when the devices' server does not answer.
+                if let Ok(e) = self.endpoints() {
+                    self.revoke(&e, &s);
+                }
             }
         }
         self.drop_all();
@@ -292,11 +326,11 @@ impl Link {
         let Some(mut s) = self.session() else { return Ok(None) };
         let e = self.endpoints()?;
         let d = device::open(&self.dir).map_err(|e| odd("device", e))?.0;
-        if d.id != s.device {
+        if !d.id.eq_ignore_ascii_case(&s.device) {
             // The key was lost and this is a new device.
             self.register(&e, &mut s)?;
         } else if d.name != s.name {
-            let a = self.devices(&e, &mut s, "PATCH", &format!("/{}", d.id), vec![], Some(json!({ "name": d.name })))?;
+            let a = self.devices(&e, &mut s, "PATCH", &format!("/{}", d.id), vec![], Some(json!({ "name": fit(&d.name) })))?;
             if a.status < 300 {
                 (s.name, s.etag) = (d.name, None);
             }
@@ -313,7 +347,7 @@ impl Link {
         }
         // Goes back into a header.
         let etag = a.etag.clone().filter(|t| t.bytes().all(|b| b.is_ascii_graphic() || b == b' '));
-        let l: List = self.json("list", a)?;
+        let l: List = self.inside("list", a)?;
         let Some(me) = l.devices.iter().find(|d| d.id.eq_ignore_ascii_case(&s.device)) else {
             // Somebody took this computer off.
             self.drop_all();
@@ -330,7 +364,7 @@ impl Link {
             picture = l.picture.as_deref().and_then(|u| self.picture(u));
         }
         (s.etag, s.picture) = (etag, l.picture.filter(|_| picture.is_some()));
-        let own = |d: Listed| Own { current: d.id.eq_ignore_ascii_case(&s.device), id: d.id.to_uppercase(), name: shown(&d.name, 60), kind: d.kind, seen: d.last_seen_at };
+        let own = |d: Listed| Own { current: d.id.eq_ignore_ascii_case(&s.device), id: d.id, name: shown(&d.name, 60), kind: d.kind, seen: d.last_seen_at };
         let account = Account { name: shown(&l.name.unwrap_or_default(), 80), picture, devices: l.devices.into_iter().map(own).collect() };
         self.keep(s)?;
         super::write(&self.dir, &account).map_err(|e| odd("account", e))?;
@@ -346,7 +380,7 @@ impl Link {
     }
     /// Another name for a device of the account, this one included.
     pub fn rename(&self, id: &str, name: &str) -> Result<Option<Account>> {
-        let name = shown(name, 40);
+        let name = fit(name);
         if self.session().is_some_and(|s| s.device.eq_ignore_ascii_case(id)) {
             device::rename_in(&self.dir, &name).map_err(|e| odd("name", e))?;
             return self.refresh();
@@ -379,6 +413,15 @@ impl Link {
     }
 }
 
+/// A name that the server takes: 1 to 40 characters, no angle brackets.
+fn fit(name: &str) -> String {
+    let n = shown(&name.replace(['<', '>'], ""), 40);
+    if n.is_empty() { "PC".into() } else { n }
+}
+/// The 32 bytes of a challenge, which are what is signed.
+fn raw(s: &str) -> Option<Vec<u8>> {
+    tls::unbase64(s).filter(|b| b.len() == 32)
+}
 /// The code that the browser brings back. Anything else that calls here is sent away.
 fn wait(listener: TcpListener, state: &str, issuer: &str, stop: &AtomicBool, sk: bool) -> Result<String> {
     listener.set_nonblocking(true).map_err(|e| odd("listen", e))?;

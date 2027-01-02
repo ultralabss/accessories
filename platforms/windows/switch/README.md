@@ -47,7 +47,7 @@ Letting go of Alt, Enter or a click goes to what is chosen. An Alt+Tab shorter t
 
 - `keys.rs`: asks for Alt+Tab with `RegisterHotKey`. Windows 11 refuses it, as Explorer has it already (seen on a real PC, version 42).
 - `tap.rs`: then a low level keyboard hook, as in PowerToys, takes the Tab while Alt is held and presses a key without a meaning, which is our hotkey. The user allowed this on 2026-12-30 on one condition: **never with Valorant**. It looks at nothing but Tab, keeps nothing and is loaded into no other program. Ctrl+Alt+Tab and Win+Tab stay with Windows.
-- Hook and hotkeys are gone as long as a program fills its monitor (`fullscreen.rs`), while a program of Riot is in front, and as long as Valorant or League of Legends runs at all, also in the background (`Judge::game_runs`, looked at every two seconds). There Alt+Tab is that of Windows. This also means videos in full screen, remote desktops and virtual machines.
+- Hook and hotkeys are gone as long as a program fills its monitor (`fullscreen.rs`), while a program of Riot is in front, and as long as Valorant or League of Legends runs at all, also in the background (`judge.rs`, looked at every two seconds). There Alt+Tab is that of Windows. This also means videos in full screen, remote desktops and virtual machines.
 - Windows does not tell a program without administrator rights about keys while a program with them is in front; there the switcher of Windows comes.
 - The box takes the keyboard while it is open. That is how it learns that Alt was let go, and why the program behind it does not open its menu.
 - `order.rs`: which program was used last. It is learned from the changes of the window in front; after a start the order on the screen counts.

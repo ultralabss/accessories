@@ -1,14 +1,15 @@
-//! Windows 11 keeps Alt+Tab for itself and refuses `RegisterHotKey` for it. Then a low level
-//! keyboard hook takes the Tab away while Alt is held, and presses a key without a meaning in its
-//! place, which is our hotkey: so everything else works as with a hotkey, and Windows lets our box
-//! take the keyboard.
+//! Windows 11 keeps Alt+Tab and Win+Shift+S for itself and refuses `RegisterHotKey` for them. Then a
+//! low level keyboard hook takes the Tab (or S) away while the others are held, and presses a key
+//! without a meaning in its place, which is our hotkey: so everything else works as with a hotkey,
+//! and Windows lets our window take the keyboard. Shared with `../../helpers`, one in a process.
 //!
-//! The hook is there only while Alt+Tab is ours. `keys::Judge` decides that: never while a program
+//! The hook is there only while the keys are ours. `judge.rs` decides that: never while a program
 //! fills the screen, and not at all as long as a game with an anticheat runs. It lives on a thread
-//! of its own, looks at nothing but Tab, keeps nothing, and is loaded into no other program.
+//! of its own, looks at nothing but that one key, keeps nothing, and is loaded into no other program.
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     mpsc::channel,
+    OnceLock,
 };
 use windows::Win32::{
     Foundation::*,
@@ -16,30 +17,52 @@ use windows::Win32::{
     UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
 };
 
+/// What is taken from Windows, and what comes in its place.
+#[derive(Clone, Copy)]
+pub struct Chord {
+    pub key: VIRTUAL_KEY,
+    /// Held with it, and no others.
+    pub modifiers: HOT_KEY_MODIFIERS,
+    /// May be held too.
+    pub either: HOT_KEY_MODIFIERS,
+    /// A key without a meaning, registered as a hotkey with the same modifiers.
+    pub signal: VIRTUAL_KEY,
+    /// Again and again while the key is held.
+    pub repeat: bool,
+}
+static CHORD: OnceLock<Chord> = OnceLock::new();
+
 /// Belongs to no key; the search and the page Behaviour have others.
+#[allow(dead_code)]
 pub const SIGNAL: VIRTUAL_KEY = VIRTUAL_KEY(0x9a);
 const WM_RENEW: u32 = WM_APP + 1;
 
-/// Tab was taken, so its release is too.
+/// The key was taken, so its release is too.
 static TAKEN: AtomicBool = AtomicBool::new(false);
 
 fn held(k: VIRTUAL_KEY) -> bool {
     unsafe { GetAsyncKeyState(k.0 as i32) < 0 }
 }
-/// Ctrl+Alt+Tab, AltGr and shortcuts with the Windows key stay with Windows.
-fn ours(key: u32, alt: bool, ctrl: bool, win: bool) -> bool {
-    key == VK_TAB.0 as u32 && alt && !ctrl && !win
+/// Anything else held with it, as in Ctrl+Alt+Tab or with AltGr, leaves the key to Windows.
+fn ours(c: &Chord, now: HOT_KEY_MODIFIERS) -> bool {
+    now.0 & !c.either.0 == c.modifiers.0
+}
+fn modifiers(alt: bool) -> HOT_KEY_MODIFIERS {
+    let on = |yes: bool, m: HOT_KEY_MODIFIERS| if yes { m } else { HOT_KEY_MODIFIERS(0) };
+    on(alt || held(VK_MENU), MOD_ALT) | on(held(VK_CONTROL), MOD_CONTROL) | on(held(VK_SHIFT), MOD_SHIFT) | on(held(VK_LWIN) || held(VK_RWIN), MOD_WIN)
 }
 
 extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     if code == HC_ACTION as i32 {
         let k = unsafe { &*(l.0 as *const KBDLLHOOKSTRUCT) };
-        if k.vkCode == VK_TAB.0 as u32 {
+        if let Some(c) = CHORD.get().filter(|c| k.vkCode == c.key.0 as u32) {
             if k.flags.0 & LLKHF_UP.0 != 0 {
                 if TAKEN.swap(false, Ordering::Relaxed) {
                     return LRESULT(1);
                 }
-            } else if ours(k.vkCode, k.flags.0 & LLKHF_ALTDOWN.0 != 0 || held(VK_MENU), held(VK_CONTROL), held(VK_LWIN) || held(VK_RWIN)) && signal() {
+            } else if !c.repeat && TAKEN.load(Ordering::Relaxed) {
+                return LRESULT(1);
+            } else if ours(c, modifiers(k.flags.0 & LLKHF_ALTDOWN.0 != 0)) && signal(c.signal) {
                 TAKEN.store(true, Ordering::Relaxed);
                 return LRESULT(1);
             }
@@ -47,9 +70,9 @@ extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     }
     unsafe { CallNextHookEx(None, code, w, l) }
 }
-/// False when it could not be pressed; the Tab then goes on to Windows.
-fn signal() -> bool {
-    let one = |up| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: SIGNAL, dwFlags: if up { KEYEVENTF_KEYUP } else { Default::default() }, ..Default::default() } } };
+/// False when it could not be pressed; the key then goes on to Windows.
+fn signal(key: VIRTUAL_KEY) -> bool {
+    let one = |up| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: key, dwFlags: if up { KEYEVENTF_KEYUP } else { Default::default() }, ..Default::default() } } };
     unsafe { SendInput(&[one(false), one(true)], size_of::<INPUT>() as i32) == 2 }
 }
 
@@ -59,7 +82,9 @@ pub struct Tap {
     done: Option<std::thread::JoinHandle<()>>,
 }
 impl Tap {
-    pub fn start() -> windows::core::Result<Tap> {
+    /// The first chord stays for as long as the program runs.
+    pub fn start(chord: Chord) -> windows::core::Result<Tap> {
+        let _ = CHORD.set(chord);
         let (tx, rx) = channel();
         let done = std::thread::spawn(move || unsafe {
             // Every key waits for this thread, so nothing else is done on it.
@@ -109,9 +134,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_alt_and_tab() {
-        let tab = VK_TAB.0 as u32;
-        assert!(ours(tab, true, false, false));
-        assert!(!ours(tab, false, false, false) && !ours(tab, true, true, false) && !ours(tab, true, false, true) && !ours(0x41, true, false, false));
+    fn only_with_its_modifiers() {
+        let tab = Chord { key: VK_TAB, modifiers: MOD_ALT, either: MOD_SHIFT, signal: SIGNAL, repeat: true };
+        assert!(ours(&tab, MOD_ALT) && ours(&tab, MOD_ALT | MOD_SHIFT));
+        assert!(!ours(&tab, MOD_SHIFT) && !ours(&tab, MOD_ALT | MOD_CONTROL) && !ours(&tab, MOD_ALT | MOD_WIN));
+        let s = Chord { key: VK_S, modifiers: MOD_WIN | MOD_SHIFT, either: HOT_KEY_MODIFIERS(0), signal: SIGNAL, repeat: false };
+        assert!(ours(&s, MOD_WIN | MOD_SHIFT));
+        assert!(!ours(&s, MOD_WIN) && !ours(&s, MOD_SHIFT) && !ours(&s, HOT_KEY_MODIFIERS(0)) && !ours(&s, MOD_WIN | MOD_SHIFT | MOD_CONTROL));
     }
 }

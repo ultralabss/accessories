@@ -1,5 +1,5 @@
 //! The settings window. It is a process of its own and runs only while it is open.
-use crate::{account::*, config, lock::*, os};
+use crate::{account::*, config, lock::*, modes::*, os};
 use std::{collections::BTreeMap, path::PathBuf};
 use tauri::{Emitter, Manager, WebviewWindow};
 
@@ -17,6 +17,11 @@ pub fn setup_ahead() -> bool {
 /// A switch that is on unless it was turned off.
 pub fn on(key: &str) -> bool {
     config::read(&cfg()).map_or(true, |t| config::parse(&t).get(key).is_none_or(|v| v != "0"))
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn value(key: &str) -> Option<String> {
+    config::parse(&config::read(&cfg()).ok()?).remove(key)
 }
 
 #[derive(serde::Serialize)]
@@ -40,6 +45,7 @@ struct State {
     account_ready: bool,
     /// Types of pictures and videos: `ext`, `video`, and `ours` if Windows opens them with us.
     viewer_types: Vec<serde_json::Value>,
+    text_types: Vec<serde_json::Value>,
 }
 
 #[tauri::command]
@@ -61,6 +67,7 @@ fn state() -> Result<State, String> {
         account: os::account(),
         account_ready: ready(),
         viewer_types: os::viewer_types(),
+        text_types: os::text_types(),
     })
 }
 
@@ -74,7 +81,49 @@ fn set(values: Vec<(String, String)>) -> Result<(), String> {
     if let Some((_, v)) = values.iter().find(|(k, _)| k == "viewer") {
         os::viewer(v == "1");
     }
+    #[cfg(windows)]
+    if let Some((_, v)) = values.iter().find(|(k, _)| k == "updates") {
+        if v == "0" {
+            crate::install::stop();
+        } else if !setup_ahead() {
+            let _ = crate::start("--update --background");
+        }
+    }
+    if let Some((_, v)) = values.iter().find(|(k, _)| k == "text") {
+        os::text(v == "1");
+    }
     Ok(())
+}
+
+#[tauri::command(async)]
+fn update_state() -> crate::update::State {
+    #[cfg(windows)]
+    let working = crate::install::working();
+    #[cfg(not(windows))]
+    let working = false;
+    crate::update::state(working)
+}
+/// Asks for a newer version and downloads it, also while updates are off.
+#[tauri::command]
+fn update_look() -> Result<(), String> {
+    crate::start("--update --now").map_err(|e| e.to_string())
+}
+/// Closes everything, this window too, and starts the new version.
+#[tauri::command]
+fn update_install() -> Result<(), String> {
+    crate::start("--update --install").map_err(|e| e.to_string())
+}
+
+/// Closes everything and takes the program out of Windows; `undo` gives back what the optimization changed, `all`
+/// deletes what the user has here.
+#[tauri::command]
+fn uninstall(undo: bool, all: bool) -> Result<(), String> {
+    crate::start(&["--uninstall --now", if undo { " --undo" } else { "" }, if all { " --all" } else { "" }].concat()).map_err(|e| e.to_string())
+}
+/// How many switches of the optimization can be given back.
+#[tauri::command(async)]
+fn uninstall_changed() -> usize {
+    ultra_optimize::state().map_or(0, |s| s.changed)
 }
 
 #[tauri::command]
@@ -135,6 +184,20 @@ fn headset_report() -> Result<String, String> {
     config::read(&data_dir().join("headset-report.txt")).map_err(|e| e.to_string())
 }
 
+/// How the connection to Discord goes, as the island says in `discord.txt`; empty without the island, when the file is old.
+#[tauri::command]
+fn discord_state() -> String {
+    if !os::running() {
+        return String::new();
+    }
+    config::parse(&config::read(&data_dir().join("discord.txt")).unwrap_or_default()).remove("state").unwrap_or_default()
+}
+/// Asks the island to connect to Discord, or to forget it.
+#[tauri::command]
+fn discord_link(on: bool) -> Result<(), String> {
+    os::discord(on)
+}
+
 /// False when Windows or another program already uses the shortcut.
 #[tauri::command]
 fn hotkey_free(keys: String) -> bool {
@@ -179,6 +242,12 @@ fn open_widgets(gallery: bool) -> Result<(), String> {
         c.arg("--gallery");
     }
     c.spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// The screen saver: waits for its time, or is shown `now`.
+#[tauri::command]
+fn open_saver(now: bool) -> Result<(), String> {
+    crate::start(if now { "--saver --now" } else { "--saver" }).map_err(|e| e.to_string())
 }
 
 /// Starts the dictation; it downloads what it needs. A running one makes way for the new one.
@@ -272,6 +341,10 @@ fn visit() -> Option<String> {
 fn viewer_ask() -> Result<(), String> {
     os::viewer_ask()
 }
+#[tauri::command(async)]
+fn text_ask() -> Result<(), String> {
+    os::text_ask()
+}
 
 /// The backdrop behind the sidebar follows the theme of the page.
 #[tauri::command]
@@ -288,8 +361,8 @@ fn look(window: WebviewWindow, theme: String, dark: bool) -> Result<(), String> 
 /// Texts that must be shipped with the program.
 #[tauri::command]
 fn licenses() -> String {
-    let ours = concat!(include_str!("../../optimize/THIRD-PARTY.md"), "\n", include_str!("../../dictate/THIRD-PARTY.md"), "\n## Lucide\n\nhttps://lucide.dev\n\n", include_str!("../../bar/assets/LUCIDE.txt"), "\n## MET Norway\n\nWeather data from MET Norway, CC BY 4.0, https://api.met.no\n\n## Inter\n\nhttps://github.com/rsms/inter\n\n", include_str!("../ui/font/LICENSE.txt"),
-        "\n## League Gothic\n\n", include_str!("../../widgets/assets/LEAGUE-GOTHIC.txt"), "\n## GeoNames\n\nNames and places of towns from GeoNames, https://www.geonames.org, CC BY 4.0, https://creativecommons.org/licenses/by/4.0/, shortened. Taken from all-the-cities by Zeke Sikelianos, MIT License.\n\n## systray-util\n\nThe way to the tray icons follows systray-util by glzr-io, https://github.com/glzr-io/zebar, MIT License.\n");
+    let ours = concat!(include_str!("../../optimize/THIRD-PARTY.md"), "\n", include_str!("../../dictate/THIRD-PARTY.md"), "\n", include_str!("../../text/THIRD-PARTY.md"), "\n## Lucide\n\nhttps://lucide.dev\n\n", include_str!("../../bar/assets/LUCIDE.txt"), "\n## MET Norway\n\nWeather data from MET Norway, CC BY 4.0, https://api.met.no\n\n## Inter\n\nhttps://github.com/rsms/inter\n\n", include_str!("../ui/font/LICENSE.txt"),
+        "\n## Outfit\n\n", include_str!("../../saver/assets/OUTFIT.txt"), "\n## League Gothic\n\n", include_str!("../../widgets/assets/LEAGUE-GOTHIC.txt"), "\n## GeoNames\n\nNames and places of towns from GeoNames, https://www.geonames.org, CC BY 4.0, https://creativecommons.org/licenses/by/4.0/, shortened. Taken from all-the-cities by Zeke Sikelianos, MIT License.\n\n## systray-util\n\nThe way to the tray icons follows systray-util by glzr-io, https://github.com/glzr-io/zebar, MIT License.\n");
     format!("{ours}\n## WireGuardNT\n\nhttps://git.zx2c4.com/wireguard-nt/\n\n{}\n{}", ultra_vpn::LICENSE, include_str!("../CRATES.md"))
 }
 
@@ -391,7 +464,7 @@ fn run(context: tauri::Context) {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![state, set, set_running, finish_setup, open_setup, quit, set_autostart, hotkey_free, headset_report, open_data, open_files, system_read, system_set, system_open, empty_bin, visit, open_drop, reopen, open_widgets, open_dictate, dictate_state, dictate_remove, shot_take, shot_slovak, shot_add_slovak, viewer_ask, rename_device, look, licenses, optimize_state, optimize_set, optimize_basic, optimize_undo, optimize_remove_app, optimize_restore_app, optimize_index, optimize_rebuild_index, optimize_startup, optimize_set_startup, optimize_sleep, optimize_awake, optimize_onedrive, optimize_onedrive_back, optimize_onedrive_stop, account_sign_in, account_cancel, account_refresh, account_rename, account_remove, account_sign_out, lock_state, lock_programs, lock_add, lock_remove, lock_turn, lock_again, lock_hello, lock_pin])
+        .invoke_handler(tauri::generate_handler![state, set, update_state, update_look, update_install, uninstall, uninstall_changed, set_running, finish_setup, open_setup, quit, set_autostart, hotkey_free, headset_report, discord_state, discord_link, open_data, open_files, system_read, system_set, system_open, empty_bin, visit, open_drop, reopen, open_widgets, open_saver, open_dictate, dictate_state, dictate_remove, shot_take, shot_slovak, shot_add_slovak, viewer_ask, text_ask, rename_device, look, licenses, optimize_state, optimize_set, optimize_basic, optimize_undo, optimize_remove_app, optimize_restore_app, optimize_index, optimize_rebuild_index, optimize_startup, optimize_set_startup, optimize_sleep, optimize_awake, optimize_onedrive, optimize_onedrive_back, optimize_onedrive_stop, account_sign_in, account_cancel, account_refresh, account_rename, account_remove, account_sign_out, lock_state, lock_programs, lock_add, lock_remove, lock_turn, lock_again, lock_hello, lock_pin, modes_state, modes_now, modes_save, modes_reset, modes_turn])
         .run(context)
         .expect("the window could not start");
 }

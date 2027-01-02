@@ -55,6 +55,19 @@ pub fn data(sk: bool) -> Value {
         "screen": {"ready": true, "total": "5 h 42 min", "note": "", "hours": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.3, 0.75, 0.9, 0.6, 0.2, 0.0, 0.55, 0.85, 0.7, 0.35, 0.0, 0.2, 0.3, 0.0, 0.0, 0.0, 0.0],
             "apps": [{"name": t("Prehliadač", "Browser"), "icon": "sample:globe:#3b82f6", "time": "2 h 10 min", "short": "2 h", "share": 1.0}, {"name": t("Editor", "Editor"), "icon": "sample:code:#7c5cf0", "time": "1 h 35 min", "short": "1 h", "share": 0.73}, {"name": t("Správy", "Messages"), "icon": "sample:message-circle:#30c148", "time": "52 min", "short": "52 min", "share": 0.4}, {"name": t("Hudba", "Music"), "icon": "sample:music:#e85c97", "time": "38 min", "short": "38 min", "share": 0.29}]},
         "reminders": {"open": 3, "note": "", "list": [{"text": t("Zavolať mame", "Call mum")}, {"text": t("Kúpiť mlieko", "Buy milk")}, {"text": t("Poslať faktúru", "Send the invoice")}]},
+        "discord": {"in": true, "name": t("Večerná partia", "Evening squad"), "time": "24 min", "mute": false, "deaf": false, "count": 4, "more3": "+1", "more4": "", "more6": "", "unread": 3, "people": [
+            {"name": "Nina", "icon": "sample:user:#e85c97", "speaks": true, "state": ""}, {"name": "Tomáš", "icon": "sample:user:#3b82f6", "speaks": false, "state": "mic-off"},
+            {"name": "Leo", "icon": "sample:user:#f0883e", "speaks": false, "state": ""}, {"name": "Ema", "icon": "sample:user:#30c148", "speaks": false, "state": "headphones-off"}]},
+        "valorant": {"text": t("Servery bežia", "Servers are up"), "tone": "green", "list": [{"title": t("V stredu ráno bude údržba.", "Maintenance on Wednesday morning."), "icon": "clock", "tone": "blue"}], "installed": true, "today": "1 h 25 min"},
+        "steam": {"note": "", "list": [
+            {"id": "1", "name": t("Hviezdy", "Starfall"), "tall": "sample:moon:#5b4bd6", "wide": "sample:moon:#5b4bd6", "time": t("Práve hráš", "Playing now"), "hours": "86 h", "playing": true},
+            {"id": "2", "name": t("Tichý les", "Quiet Forest"), "tall": "sample:trees:#1f8a5b", "wide": "sample:trees:#1f8a5b", "time": t("42 h, z toho 6 h za 2 týždne", "42 h, 6 h in 2 weeks"), "hours": "42 h", "playing": false},
+            {"id": "3", "name": t("Preteky", "Racing"), "tall": "sample:car:#d6453d", "wide": "sample:car:#d6453d", "time": t("19 h celkovo", "19 h in total"), "hours": "19 h", "playing": false},
+            {"id": "4", "name": t("Hrad", "The Castle"), "tall": "sample:castle:#b98524", "wide": "sample:castle:#b98524", "time": t("7,5 h celkovo", "7.5 h in total"), "hours": "7 h", "playing": false}]},
+        "music": {"some": true, "title": t("Nočná cesta", "Night Drive"), "artist": "Luna", "playing": true, "cover": "sample:music:#7c5cf0", "timed": true, "share": 0.38, "at": "1:24", "left": "-2:17"},
+        "unread": {"ready": true, "some": true, "total": 9, "note": "", "list": [
+            {"name": t("Správy", "Messages"), "key": "1", "icon": "sample:message-circle:#30c148", "count": "5"}, {"name": t("Pošta", "Mail"), "key": "2", "icon": "sample:inbox:#3b82f6", "count": "3"},
+            {"name": "Discord", "key": "3", "icon": "sample:gamepad:#5865f2", "count": "1"}, {"name": t("Kalendár", "Calendar"), "key": "4", "icon": "sample:calendar:#e5493d", "count": ""}]},
         "battery": {"present": true, "level": 0.76, "charging": true, "tone": "green", "state": t("Nabíja sa", "Charging"), "left": t("Plná o 48 min", "Full in 48 min")}
     })
 }

@@ -2,6 +2,8 @@
 /// Which files our viewer opens. Here, because the switcher uses this file too.
 #[path = "../../viewer/src/types.rs"]
 mod viewer;
+#[path = "../../text/src/types.rs"]
+mod text;
 #[path = "../../ui/own.rs"]
 pub mod own;
 use std::{
@@ -20,7 +22,7 @@ use windows::{
         Graphics::{Dwm::*, Gdi::*, Imaging::*},
         Storage::{FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL}, Packaging::Appx::GetApplicationUserModelId},
         System::{Com::{StructuredStorage::PropVariantToStringAlloc, *}, Registry::*, Threading::*},
-        UI::{Controls::{IImageList, ILD_TRANSPARENT}, Input::KeyboardAndMouse::IsWindowEnabled, Shell::{PropertiesSystem::*, *}, WindowsAndMessaging::*},
+        UI::{Controls::{IImageList, ILD_TRANSPARENT}, Input::KeyboardAndMouse::{IsWindowEnabled, SendInput, INPUT, INPUT_MOUSE}, Shell::{PropertiesSystem::*, *}, WindowsAndMessaging::*},
     },
 };
 
@@ -419,7 +421,7 @@ pub fn open(what: &str) {
     if is_explorer(what) && OWN_FILES.load(Ordering::Relaxed) {
         return files("home");
     }
-    if viewer::view(what) {
+    if viewer::view(what) || text::edit(what) {
         return;
     }
     run(what);
@@ -456,6 +458,13 @@ pub fn shot() {
     match std::env::current_exe().and_then(|e| std::process::Command::new(e).args(["--shot", "area", "--wait", "350"]).spawn()) {
         Ok(c) => drop(unsafe { windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(c.id()) }),
         Err(e) => crate::log(&format!("screenshot: {e}")),
+    }
+}
+/// A page of our settings.
+pub fn settings(page: &str) {
+    match std::env::current_exe().and_then(|e| std::process::Command::new(e).args(["--settings", page]).spawn()) {
+        Ok(c) => drop(unsafe { windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(c.id()) }),
+        Err(e) => crate::log(&format!("settings: {e}")),
     }
 }
 /// A folder, in our file manager or the Explorer.
@@ -537,9 +546,17 @@ pub fn activate(h: isize) {
         let p = GetLastActivePopup(h);
         let to = if !IsWindowEnabled(h).as_bool() && IsWindowVisible(p).as_bool() { p } else { h };
         if !SetForegroundWindow(to).as_bool() {
-            crate::log(&format!("Windows keeps {} in front of {}, asked the other way", program(GetForegroundWindow().0 as isize), program(to.0 as isize)));
-            // What Alt+Tab does.
-            SwitchToThisWindow(to, true);
+            let (front, app) = (program(GetForegroundWindow().0 as isize), program(to.0 as isize));
+            // Only the program that had the last input may do this, and a click on the desktop was
+            // not ours. A movement of the mouse by nothing makes it ours. Not near Riot's games.
+            let riot = [&front, &app].iter().any(|p| [r"\riot games\", "vanguard", "valorant"].iter().any(|s| p.to_lowercase().contains(s)));
+            let none = INPUT { r#type: INPUT_MOUSE, ..Default::default() };
+            let ok = !riot && SendInput(&[none], size_of::<INPUT>() as i32) == 1 && SetForegroundWindow(to).as_bool();
+            crate::log(&format!("Windows keeps {front} in front of {app}, {}", if ok { "asked again" } else { "asked the other way" }));
+            if !ok {
+                // What Alt+Tab does.
+                SwitchToThisWindow(to, true);
+            }
         }
     }
 }

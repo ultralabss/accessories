@@ -68,7 +68,7 @@ pub fn screen(r: RECT) -> Option<Vec<u8>> {
 }
 
 /// Glass over a picture of what was there when it opened. It is open only for a moment, so nothing
-/// is taken from the screen again and again, except once when it is picked up.
+/// is taken from the screen again and again.
 pub struct Pane {
     pub hwnd: HWND,
     pub area: RECT,
@@ -76,51 +76,37 @@ pub struct Pane {
     pub ink: Ink,
     pub light: f32,
     glass: bool,
-    /// What lies behind it, and while it is moved, behind every place it can come to.
-    back: Vec<u8>,
-    all: Option<Picture>,
 }
 impl Pane {
     pub fn new(hwnd: HWND, area: RECT, s: f32, glass: bool) -> Result<Pane> {
         let (w, h) = (area.right - area.left, area.bottom - area.top);
-        let mut ink = Ink::new(Gfx::new(Target::Offscreen, w as u32, h as u32)?, s);
-        let (mut light, mut back) = (0.0, vec![]);
         let n = |i| unsafe { GetSystemMetrics(i) };
         let (l, t) = (n(SM_XVIRTUALSCREEN), n(SM_YVIRTUALSCREEN));
         // Past the edge of the screen there would only be black.
         let out = area.left < l || area.top < t || area.right > l + n(SM_CXVIRTUALSCREEN) || area.bottom > t + n(SM_CYVIRTUALSCREEN);
-        let there = || if out { Picture::screen(area, &[]).map(|p| p.cut(area.left, area.top, w, h)) } else { screen(area) };
-        if let Some(px) = glass.then(there).flatten() {
-            light = brightness(&px, w as usize, w as usize, h as usize, 0.0);
-            ink.g.set_background(&px);
-            back = px;
-        }
-        Ok(Pane { hwnd, area, s, ink, light, glass, back, all: None })
+        let there = || if out { Picture::screen().map(|p| p.cut(area.left, area.top, w, h)) } else { screen(area) };
+        Pane::over(hwnd, area, s, glass, glass.then(there).flatten())
     }
-    pub fn lift(&mut self) {
-        if !self.back.is_empty() {
-            self.all = Picture::screen(self.area, &self.back);
-        }
+    /// Over a picture as large as `area`.
+    pub fn over(hwnd: HWND, area: RECT, s: f32, glass: bool, back: Option<Vec<u8>>) -> Result<Pane> {
+        let (w, h) = (area.right - area.left, area.bottom - area.top);
+        let mut p = Pane { hwnd, area, s, ink: Ink::new(Gfx::new(Target::Offscreen, w as u32, h as u32)?, s), light: 0.0, glass };
+        p.behind(back);
+        Ok(p)
     }
-    pub fn rest(&mut self) {
-        self.all = None;
-    }
-    /// The picture follows with the next frame.
-    pub fn go(&mut self, x: i32, y: i32) {
-        let (w, h) = (self.area.right - self.area.left, self.area.bottom - self.area.top);
-        self.area = RECT { left: x, top: y, right: x + w, bottom: y + h };
-        if let Some(p) = &self.all {
-            self.back = p.cut(x, y, w, h);
-            self.light = brightness(&self.back, w as usize, w as usize, h as usize, self.light);
-            self.ink.g.set_background(&self.back);
+    pub fn behind(&mut self, back: Option<Vec<u8>>) {
+        if let Some(px) = back.filter(|_| self.glass) {
+            let (w, h) = (self.area.right - self.area.left, self.area.bottom - self.area.top);
+            self.light = brightness(&px, w as usize, w as usize, h as usize, 0.0);
+            self.ink.g.set_background(&px);
         }
     }
     /// The colour of letters on it.
     pub fn text(&self) -> [f32; 3] {
         if self.light > 0.5 { [0.0; 3] } else { WHITE }
     }
-    pub fn frame(&self, p: Shape, alpha: f32, draw: impl FnOnce(&Ink)) -> Result<()> {
-        self.ink.g.frame(consts(p, self.s, self.glass as u8 as f32, self.light), false, |_| draw(&self.ink))?;
+    pub fn frame(&self, p: Shape, alpha: f32, light: f32, draw: impl FnOnce(&Ink)) -> Result<()> {
+        self.ink.g.frame(consts(p, self.s, self.glass as u8 as f32, light), false, |_| draw(&self.ink))?;
         let px = self.ink.g.read_back()?;
         push(self.hwnd, (self.area.left, self.area.top), (self.ink.g.w as i32, self.ink.g.h as i32), &px, alpha);
         Ok(())

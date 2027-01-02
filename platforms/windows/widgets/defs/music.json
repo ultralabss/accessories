@@ -1,0 +1,418 @@
+{
+ "format": 1,
+ "id": "music",
+ "name": {
+  "en": "Music",
+  "sk": "Hudba"
+ },
+ "note": {
+  "en": "What is playing in any player, with its buttons",
+  "sk": "Čo práve hrá v ktoromkoľvek prehrávači, aj s ovládaním"
+ },
+ "icon": "music",
+ "sizes": {
+  "small": {
+   "stack": [
+    {
+     "column": [
+      {
+       "row": [
+        {
+         "picture": "{music.cover}",
+         "size": 60,
+         "cover": true,
+         "round": 10,
+         "width": 60,
+         "height": 60
+        },
+        {
+         "space": true
+        },
+        {
+         "stack": [
+          {
+           "icon": "{music.playing|then:pause|or:play}",
+           "size": 19.0,
+           "full": true,
+           "align": "center",
+           "valign": "center"
+          }
+         ],
+         "width": 38,
+         "height": 38,
+         "fill": "shade-14",
+         "round": 19.0,
+         "press": "music.toggle"
+        }
+       ],
+       "height": 60
+      },
+      {
+       "space": true
+      },
+      {
+       "text": "{music.title}",
+       "size": 13.5,
+       "weight": 700
+      },
+      {
+       "text": "{music.artist}",
+       "size": 12,
+       "weight": 500,
+       "color": "secondary"
+      },
+      {
+       "space": true,
+       "height": 8
+      },
+      {
+       "bar": "music.share",
+       "thick": 4,
+       "color": "primary",
+       "when": "music.timed"
+      }
+     ],
+     "when": "music.some"
+    },
+    {
+     "column": [
+      {
+       "icon": "music",
+       "size": 28,
+       "color": "shade-45"
+      },
+      {
+       "space": true
+      },
+      {
+       "text": {
+        "en": "{music.note|or:Nothing is playing.}",
+        "sk": "{music.note|or:Nič nehrá.}"
+       },
+       "size": 13,
+       "weight": 500,
+       "color": "secondary",
+       "lines": 2
+      }
+     ],
+     "when": "music.some|not"
+    }
+   ]
+  },
+  "medium": {
+   "stack": [
+    {
+     "row": [
+      {
+       "picture": "{music.cover}",
+       "size": 124,
+       "cover": true,
+       "round": 12,
+       "width": 124,
+       "height": 124
+      },
+      {
+       "column": [
+        {
+         "text": "{music.title}",
+         "size": 15,
+         "weight": 700
+        },
+        {
+         "text": "{music.artist}",
+         "size": 12.5,
+         "weight": 500,
+         "color": "secondary"
+        },
+        {
+         "space": true
+        },
+        {
+         "row": [
+          {
+           "stack": [
+            {
+             "icon": "skip-back",
+             "size": 18.0,
+             "align": "center",
+             "valign": "center"
+            }
+           ],
+           "width": 36,
+           "height": 36,
+           "fill": "shade-1",
+           "round": 18.0,
+           "press": "music.previous"
+          },
+          {
+           "space": true
+          },
+          {
+           "stack": [
+            {
+             "icon": "{music.playing|then:pause|or:play}",
+             "size": 21.0,
+             "full": true,
+             "align": "center",
+             "valign": "center"
+            }
+           ],
+           "width": 42,
+           "height": 42,
+           "fill": "shade-14",
+           "round": 21.0,
+           "press": "music.toggle"
+          },
+          {
+           "space": true
+          },
+          {
+           "stack": [
+            {
+             "icon": "skip-forward",
+             "size": 18.0,
+             "align": "center",
+             "valign": "center"
+            }
+           ],
+           "width": 36,
+           "height": 36,
+           "fill": "shade-1",
+           "round": 18.0,
+           "press": "music.next"
+          }
+         ],
+         "height": 42
+        },
+        {
+         "space": true
+        },
+        {
+         "bar": "music.share",
+         "thick": 4,
+         "color": "primary",
+         "when": "music.timed"
+        },
+        {
+         "space": true,
+         "height": 4
+        },
+        {
+         "row": [
+          {
+           "text": "{music.at}",
+           "size": 11,
+           "weight": 500,
+           "color": "secondary"
+          },
+          {
+           "space": true
+          },
+          {
+           "text": "{music.left}",
+           "size": 11,
+           "weight": 500,
+           "color": "secondary"
+          }
+         ],
+         "height": 15,
+         "when": "music.timed"
+        }
+       ],
+       "grow": 1
+      }
+     ],
+     "gap": 16,
+     "when": "music.some"
+    },
+    {
+     "column": [
+      {
+       "icon": "music",
+       "size": 30,
+       "color": "shade-45"
+      },
+      {
+       "space": true
+      },
+      {
+       "text": {
+        "en": "{music.note|or:Nothing is playing.}",
+        "sk": "{music.note|or:Nič nehrá.}"
+       },
+       "size": 13,
+       "weight": 500,
+       "color": "secondary",
+       "lines": 2
+      }
+     ],
+     "when": "music.some|not"
+    }
+   ]
+  },
+  "large": {
+   "stack": [
+    {
+     "column": [
+      {
+       "row": [
+        {
+         "space": true
+        },
+        {
+         "picture": "{music.cover}",
+         "size": 148,
+         "cover": true,
+         "round": 14,
+         "width": 148,
+         "height": 148
+        },
+        {
+         "space": true
+        }
+       ],
+       "height": 148
+      },
+      {
+       "space": true,
+       "height": 12
+      },
+      {
+       "text": "{music.title}",
+       "size": 17,
+       "weight": 700,
+       "align": "center"
+      },
+      {
+       "text": "{music.artist}",
+       "size": 13,
+       "weight": 500,
+       "color": "secondary",
+       "align": "center"
+      },
+      {
+       "space": true
+      },
+      {
+       "bar": "music.share",
+       "thick": 4,
+       "color": "primary",
+       "when": "music.timed"
+      },
+      {
+       "space": true,
+       "height": 4
+      },
+      {
+       "row": [
+        {
+         "text": "{music.at}",
+         "size": 11,
+         "weight": 500,
+         "color": "secondary"
+        },
+        {
+         "space": true
+        },
+        {
+         "text": "{music.left}",
+         "size": 11,
+         "weight": 500,
+         "color": "secondary"
+        }
+       ],
+       "height": 15,
+       "when": "music.timed"
+      },
+      {
+       "space": true,
+       "height": 2
+      },
+      {
+       "row": [
+        {
+         "space": true
+        },
+        {
+         "stack": [
+          {
+           "icon": "skip-back",
+           "size": 20.0,
+           "align": "center",
+           "valign": "center"
+          }
+         ],
+         "width": 40,
+         "height": 40,
+         "fill": "shade-1",
+         "round": 20.0,
+         "press": "music.previous"
+        },
+        {
+         "stack": [
+          {
+           "icon": "{music.playing|then:pause|or:play}",
+           "size": 24.0,
+           "full": true,
+           "align": "center",
+           "valign": "center"
+          }
+         ],
+         "width": 48,
+         "height": 48,
+         "fill": "shade-14",
+         "round": 24.0,
+         "press": "music.toggle"
+        },
+        {
+         "stack": [
+          {
+           "icon": "skip-forward",
+           "size": 20.0,
+           "align": "center",
+           "valign": "center"
+          }
+         ],
+         "width": 40,
+         "height": 40,
+         "fill": "shade-1",
+         "round": 20.0,
+         "press": "music.next"
+        },
+        {
+         "space": true
+        }
+       ],
+       "gap": 18,
+       "height": 48
+      }
+     ],
+     "when": "music.some"
+    },
+    {
+     "column": [
+      {
+       "icon": "music",
+       "size": 40,
+       "color": "shade-45"
+      },
+      {
+       "space": true
+      },
+      {
+       "text": {
+        "en": "{music.note|or:Nothing is playing.}",
+        "sk": "{music.note|or:Nič nehrá.}"
+       },
+       "size": 13,
+       "weight": 500,
+       "color": "secondary",
+       "lines": 2
+      }
+     ],
+     "when": "music.some|not"
+    }
+   ]
+  }
+ }
+}
