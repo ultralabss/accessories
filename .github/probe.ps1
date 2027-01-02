@@ -1,9 +1,16 @@
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-Add-Type -ReferencedAssemblies System.Drawing.Common, System.Drawing.Primitives, System.Windows.Forms, System.Console, System.ComponentModel.Primitives, System.Collections @"
-using System; using System.Runtime.InteropServices; using System.Drawing;
+Add-Type @"
+using System; using System.Runtime.InteropServices; 
 public class Q {
   [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct WC { public uint style; public IntPtr proc; public int a, b; public IntPtr inst, icon, cur, br; public string menu, name; }
   [DllImport("kernel32")] static extern void Sleep(uint n);
+  struct MSG { public IntPtr h; public uint m; public IntPtr w, l; public uint t; public P p; public uint q; }
+  struct BI { public int size, w, h; public short planes, bits; public int a, b, c, d, e, f; }
+  [DllImport("user32")] static extern bool PeekMessageW(out MSG m, IntPtr h, uint a, uint b, uint r);
+  [DllImport("user32")] static extern IntPtr DispatchMessageW(ref MSG m);
+  [DllImport("user32")] static extern IntPtr GetDC(IntPtr h);
+  [DllImport("gdi32")] static extern uint GetPixel(IntPtr d, int x, int y);
+  [DllImport("gdi32")] static extern IntPtr CreateDIBSection(IntPtr d, ref BI b, uint u, out IntPtr px, IntPtr s, uint o);
   delegate IntPtr WP(IntPtr h, uint m, IntPtr w, IntPtr l);
   public struct P { public int X, Y; }
   [StructLayout(LayoutKind.Sequential, Pack = 1)] struct BF { public byte op, fl, a, f; }
@@ -29,14 +36,15 @@ public class Q {
   static WP keep = (h, m, w, l) => DefWindowProcW(h, m, w, l);
   static string Cls(IntPtr h) { var b = new System.Text.StringBuilder(64); GetClassNameW(h, b, 64); return b.ToString(); }
   static void Tree(IntPtr h, int d) { if (d > 4) return; Console.WriteLine(new string(' ', d * 2) + Cls(h) + " style " + GetWindowLongW(h, -16).ToString("x") + " ex " + GetWindowLongW(h, -20).ToString("x") + " visible " + IsWindowVisible(h)); for (var c = GetWindow(h, 5); c != IntPtr.Zero; c = GetWindow(c, 2)) Tree(c, d + 1); }
-  static void Pump(int ms) { var t = System.Diagnostics.Stopwatch.StartNew(); while (t.ElapsedMilliseconds < ms) { System.Windows.Forms.Application.DoEvents(); Sleep(10); } }
+  static void Pump(int ms) { int t = Environment.TickCount; while (Environment.TickCount - t < ms) { MSG m; while (PeekMessageW(out m, IntPtr.Zero, 0, 0, 1)) DispatchMessageW(ref m); Sleep(10); } }
   static string Ulw(IntPtr h, int x, int y) {
-    var b = new Bitmap(200, 100, System.Drawing.Imaging.PixelFormat.Format32bppPArgb); using (var g = Graphics.FromImage(b)) g.Clear(Color.FromArgb(255, 255, 0, 255));
-    var dc = CreateCompatibleDC(IntPtr.Zero); SelectObject(dc, b.GetHbitmap(Color.FromArgb(0)));
+    var bi = new BI { size = 40, w = 200, h = 100, planes = 1, bits = 32 }; IntPtr px;
+    var dc = CreateCompatibleDC(IntPtr.Zero); SelectObject(dc, CreateDIBSection(dc, ref bi, 0, out px, IntPtr.Zero, 0));
+    for (int i = 0; i < 20000; i++) Marshal.WriteInt32(px, i * 4, unchecked((int)0xffff00ff));
     P at; at.X = x; at.Y = y; P s; s.X = 200; s.Y = 100; var z = new P(); var f = new BF { a = 255, f = 1 };
     return UpdateLayeredWindow(h, IntPtr.Zero, ref at, ref s, dc, ref z, 0, ref f, 2) ? "ok" : "error " + Marshal.GetLastWin32Error();
   }
-  static string Pixel(int x, int y) { using (var b = new Bitmap(1, 1)) { using (var g = Graphics.FromImage(b)) g.CopyFromScreen(x, y, 0, 0, b.Size); return b.GetPixel(0, 0).Name; } }
+  static string Pixel(int x, int y) { return GetPixel(GetDC(IntPtr.Zero), x, y).ToString("x6"); }
   public static void Run() {
     SetProcessDPIAware();
     var c = new WC { proc = Marshal.GetFunctionPointerForDelegate(keep), br = CreateSolidBrush(0xff00ff), name = "ProbeW" }; RegisterClassW(ref c);
