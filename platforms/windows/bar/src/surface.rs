@@ -163,6 +163,20 @@ impl Surface {
         ink.g.frame(consts(p, self.s, glass, light), sync, |_| draw(ink, light))
     }
 
+    /// Like `frame`, with another piece that melts into the shape: rectangle, corners and how far
+    /// the two flow into each other.
+    #[allow(dead_code)]
+    pub fn frame_with(&self, p: Shape, more: Option<([f32; 4], f32, f32)>, glass: f32, sync: bool, draw: impl FnOnce(&Ink, f32)) -> Result<()> {
+        let Some(ink) = &self.ink else { return Ok(()) };
+        let (light, s) = (self.light.x * glass, self.s);
+        let mut c = consts(p, s, glass, light);
+        if let Some(([x, y, w, h], r, blend)) = more {
+            (c.c2, c.h2) = ([(x + w / 2.0) * s, (y + h / 2.0) * s], [w / 2.0 * s, h / 2.0 * s]);
+            (c.r2, c.blend) = (r.min(w / 2.0).min(h / 2.0) * s, blend * s);
+        }
+        ink.g.frame(c, sync, |_| draw(ink, light))
+    }
+
     /// Loose pieces of glass over a blur; with `boxed` 1 the box `p` like in `frame`.
     #[allow(dead_code)]
     pub fn frame_tiles(&self, p: Shape, glass: f32, boxed: f32, list: &[Tile], sync: bool, draw: impl FnOnce(&Ink, f32)) -> Result<()> {

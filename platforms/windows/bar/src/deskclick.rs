@@ -56,6 +56,12 @@ fn on_icon(h: HWND) -> bool {
     ask(LVM_GETSELECTEDCOUNT) != Some(0) || ask(LVM_GETHOTITEM).is_none_or(|i| i >= 0)
 }
 
+/// The same, and the clear window on which others fly (`fly.rs`).
+fn open_at(p: POINT) -> Option<HWND> {
+    let h = unsafe { WindowFromPoint(p) };
+    if crate::fly::clear_at(h, p) { Some(h) } else { desktop_at(p) }
+}
+
 fn look(owner: HWND, msg: u32) {
     let key = |k: VIRTUAL_KEY| unsafe { GetAsyncKeyState(k.0 as i32) };
     let mut last: Option<Instant> = None;
@@ -67,14 +73,14 @@ fn look(owner: HWND, msg: u32) {
         let mut press: Option<POINT> = None;
         let mut held = key(VK_LBUTTON) < 0;
         if held {
-            press = Some(here()).filter(|p| desktop_at(*p).is_some());
+            press = Some(here()).filter(|p| open_at(*p).is_some());
         }
         while ON.load(Ordering::Relaxed) || press.is_some() {
             std::thread::sleep(Duration::from_millis(20));
             let k = key(VK_LBUTTON);
             let (down, was) = (k < 0, k & 1 != 0);
             if !held && (down || was) {
-                press = Some(here()).filter(|p| desktop_at(*p).is_some());
+                press = Some(here()).filter(|p| open_at(*p).is_some());
             }
             held = down;
             if down {
@@ -85,13 +91,13 @@ fn look(owner: HWND, msg: u32) {
             let far = |a: i32, b: i32, k| (a - b).abs() > unsafe { GetSystemMetrics(k) }.max(4);
             let with = [VK_CONTROL, VK_SHIFT, VK_MENU, VK_RBUTTON].iter().any(|k| key(*k) < 0);
             // The second half of a double click is none of its own.
-            let again = last.is_some_and(|t| t.elapsed() < Duration::from_millis(350));
+            let again = last.is_some_and(|t| t.elapsed() < Duration::from_millis(250));
             if with || again || far(p.x, from.x, SM_CXDRAG) || far(p.y, from.y, SM_CYDRAG) {
                 continue;
             }
             // The list lets go of its icons only after the click.
             std::thread::sleep(Duration::from_millis(80));
-            if desktop_at(from).is_some_and(|h| !on_icon(h)) {
+            if open_at(from).is_some_and(|h| !on_icon(h)) {
                 last = Some(Instant::now());
                 let at = (from.x as u16 as u32 | (from.y as u16 as u32) << 16) as isize;
                 let _ = unsafe { PostMessageW(Some(owner), msg, WPARAM(0), LPARAM(at)) };

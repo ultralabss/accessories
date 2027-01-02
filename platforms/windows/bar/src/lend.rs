@@ -5,14 +5,14 @@
 //! The registered message `UltraAccessories.DockGallery` to `UltraBarInput`, `lParam` the gallery:
 //! 0 where the glass is at rest (x, y, width, height, 16 bits each; 0 when no dock is in sight),
 //! 1 its corners in pixels and its edge (from bit 16: 0 bottom, 1 left, 2 right; bit 18: bright glass), 2 our window, 3 the
-//! gallery lies there from now on, 4 it is on its way back, 5 it has landed.
+//! gallery lies there from now on, 4 it is on its way back, 5 it has landed. We send it 6: it is to go back now.
 use crate::{config::Edge, draw::Spring};
 use std::cell::Cell;
 use windows::{
     core::w,
     Win32::{
-        Foundation::{HWND, RECT},
-        UI::WindowsAndMessaging::{IsWindow, RegisterWindowMessageW},
+        Foundation::{HWND, LPARAM, RECT, WPARAM},
+        UI::WindowsAndMessaging::{IsWindow, PostMessageW, RegisterWindowMessageW},
     },
 };
 
@@ -47,6 +47,11 @@ fn pack(r: RECT) -> u64 {
     [r.left, r.top, r.right - r.left, r.bottom - r.top].iter().enumerate().map(|(n, v)| (*v as u16 as u64) << (16 * n)).sum()
 }
 
+/// Asks the gallery to turn into the dock again.
+pub fn recall(who: isize) {
+    let _ = unsafe { PostMessageW(Some(HWND(who as _)), message(), WPARAM(6), LPARAM(0)) };
+}
+
 pub struct Lend {
     /// The gallery, and whether the place of the dock is its own.
     who: isize,
@@ -63,6 +68,10 @@ impl Lend {
     /// The place of the dock belongs to the gallery.
     pub fn out(&self) -> bool {
         self.out
+    }
+    /// The gallery, until it has landed.
+    pub fn guest(&self) -> Option<isize> {
+        self.bare.then_some(self.who)
     }
     /// True when something has changed.
     pub fn tell(&mut self, what: usize, who: isize) -> bool {

@@ -16,6 +16,10 @@ public class U {
   [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint a, uint b, IntPtr c, uint f);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
   [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr p, IntPtr after, string c, string t);
+  // How many windows of the bar have a size; that of the dock for the mouse has none while it is lent.
+  public static int Sized() { int n = 0; R r; for (IntPtr h = IntPtr.Zero; (h = FindWindowEx(IntPtr.Zero, h, "UltraBar", null)) != IntPtr.Zero;) { GetWindowRect(h, out r); if (r.Ri - r.L > 100) n++; } return n; }
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   public struct P { public int X, Y; }
   [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(P p);
@@ -117,8 +121,19 @@ try {
   if (![U]::IsIconic($n)) { throw "the click did not clear the desktop" }
   Start-Process $Exe "--widgets --gallery"; Start-Sleep 3
   if (!(Panel)) { throw "no gallery on the cleared desktop" }
+  # First the gallery turns into the dock, then the windows fly.
   Click 1600 250
-  Wait-For "the gallery to go after a click" { !(Panel) } 5
+  $t = [Diagnostics.Stopwatch]::StartNew(); $dock = 0; $gone = 0; $fly = 0; $there = 0; $sized = [U]::Sized()
+  while ($t.ElapsedMilliseconds -lt 5000 -and !($gone -and $there)) {
+    if (!$dock -and [U]::Sized() -gt $sized) { $dock = $t.ElapsedMilliseconds }
+    if (!$gone -and !(Panel)) { $gone = $t.ElapsedMilliseconds }
+    if (!$fly -and [U]::IsWindowVisible([U]::FindWindow("UltraBarThumb", [NullString]::Value))) { $fly = $t.ElapsedMilliseconds }
+    if (!$there -and ![U]::IsIconic($n)) { $there = $t.ElapsedMilliseconds }
+    Start-Sleep -Milliseconds 5
+  }
+  "after the click: dock takes its place $dock ms, gallery gone $gone ms, windows fly $fly ms, program back $there ms"
+  if (!$gone) { Grab "failed"; throw "the gallery did not go after a click" }
+  if (!$dock -or !$there -or $there -lt $dock) { throw "the program was back before the dock" }
   Start-Sleep 1; Grab "92-back"
   if ([U]::IsIconic($n)) { throw "the click did not bring the program back" }
   # And the widgets are behind it again.
