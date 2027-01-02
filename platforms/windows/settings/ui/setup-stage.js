@@ -12,6 +12,8 @@ const LINE = {
   photo: '<rect x="2" y="3" width="12" height="10" rx="2.2"/><circle cx="5.6" cy="6.4" r="1.2"/><path d="m3 12 3.6-3.4 2 1.8 2.6-2.9L14 10.6"/>',
   phone: '<rect x="4.6" y="1.8" width="6.8" height="12.4" rx="1.8"/><path d="M7.2 12h1.6"/>',
   mic: '<rect x="6.2" y="2.4" width="3.6" height="6.8" rx="1.8"/><path d="M4 7.6a4 4 0 0 0 8 0M8 11.6v2"/>',
+  call: '<path class="f" d="M4.3 2.2c.5-.3 1.1-.1 1.4.4l1 1.8c.3.5.2 1-.2 1.4l-.8.8c.7 1.5 1.8 2.6 3.3 3.3l.8-.8c.4-.4 1-.5 1.4-.2l1.8 1c.5.3.7.9.4 1.4-.6 1.2-1.6 2-2.9 1.9C6.4 12.8 3 9.3 2.6 5.1 2.5 3.8 3.2 2.8 4.3 2.2z"/>',
+  chat: '<path class="f" d="M8 2.6c3.3 0 5.8 2.1 5.8 4.9S11.3 12.4 8 12.4c-.6 0-1.2-.1-1.7-.2L3.4 13.6l.5-2.4C2.8 10.3 2.2 9 2.2 7.5 2.2 4.7 4.7 2.6 8 2.6z"/>',
   sun: '<circle cx="8" cy="8" r="2.4"/><path d="M8 2.6v.6M8 12.8v.6M2.6 8h.6M12.8 8h.6M4.2 4.2l.4.4M11.4 11.4l.4.4M11.8 4.2l-.4.4M4.6 11.4l-.4.4"/>',
   sound: '<path d="M3 6.4v3.2h2l2.8 2.2V4.2L5 6.4zM10.4 6a3 3 0 0 1 0 4M12 4.4a5.2 5.2 0 0 1 0 7.2"/>',
   bolt: '<path class="f" d="M9 1.8 3.6 9h3.6L6.6 14.2 12.4 7H8.8z"/>',
@@ -43,7 +45,11 @@ let beat = 0, over = false;
 function islandNow() {
   // A page of the settings shows what it is about.
   if (typeof liveIsland === "function") return liveIsland();
-  const all = [["music", "music"], ["music", "big"], ["volume", "volume"], ["power", "power"]].filter(([k, s]) => val(k) === "1" && (s !== "big" || val("hover") === "1" || val("visibility") === "edge"));
+  if (step().id === "discord") {
+    const talk = [["call", "talk"], ["discord_notify", "note"]].filter(([k]) => val(k) === "1" && (k === "call" || val("island_notify") === "1"));
+    if (talk.length) return talk[beat % talk.length][1];
+  }
+  const all = [["music", "music"], ["music", "big"], ["island_notify", "note"], ["volume", "volume"], ["power", "power"]].filter(([k, s]) => val(k) === "1" && (s !== "big" || val("hover") === "1" || val("visibility") === "edge"));
   if (over && val("music") === "1") return "big";
   return (step().id === "island" ? all[beat % all.length] : all[0])?.[1] ?? "idle";
 }
@@ -51,12 +57,14 @@ function islandStage() {
   const art = () => el("i", { class: "art" });
   const bars = () => span("bars", ...[10, 16, 12, 18, 9].map(h => el("u", { style: `height:${h}px` })));
   // With "on mouse approach" it hides in every other beat.
-  const away = $("stage") && val("visibility") === "edge" && !over && (step().id !== "island" || beat % 3 === 2);
+  const away = $("stage") && val("visibility") === "edge" && !over && step().id !== "discord" && (step().id !== "island" || beat % 3 === 2);
   return el("div", { class: `isle ${val("placement")}${state.running ? "" : " gone"}${away ? " away" : ""}`, "data-id": "isle", "data-now": islandNow() },
     span("v-music", art(), "Midnight City", bars()),
     span("v-big", span("top", art(), span("names", el("b", {}, "Midnight City"), "M83"), bars()), span("time", el("u")), span("keys", line("back"), line("pause"), line("next"))),
     span("v-volume", line("sound"), span("meter", el("u")), "64"),
     span("v-power", line("bolt", "green"), tr("s_charge"), el("b", {}, "82 %")),
+    span("v-talk", line("call", "green"), span("heads", ...["#ff9f0a", "#5e5ce6", "#30b0c7"].map(c => el("i", { style: `--c:${c}` }))), bars()),
+    span("v-note", span("from", line("chat")), span("names", el("b", {}, tr("s_dcWho")), tr("s_dcSays"))),
     ...(typeof liveIsland === "function" ? liveParts() : []), span("v-idle"));
 }
 
@@ -113,7 +121,7 @@ function dockStage() {
 
 /** How wide the two bubbles beside the island are: whole, or as wide as the island leaves them. */
 const fit = {};
-const ISLE = { music: 156, big: 292, volume: 196, power: 186, idle: 84 };
+const ISLE = { music: 156, big: 292, volume: 196, power: 186, talk: 150, note: 214, idle: 84 };
 function makeRoom() {
   const box = $("stage"), isle = box.querySelector(".isle");
   const wide = isle.matches(".gone, .away") ? 0 : ISLE[isle.dataset.now] ?? 0;
@@ -197,4 +205,4 @@ $("stage").addEventListener("pointermove", e => {
 });
 $("stage").addEventListener("pointerleave", () => { swell(null); if (over) { over = false; drawStage(); } });
 }
-setInterval(() => { if ($("stage") && state && !over && step().id === "island" && document.visibilityState === "visible") { beat++; drawStage(); } }, 2600);
+setInterval(() => { if ($("stage") && state && !over && ["island", "discord"].includes(step().id) && document.visibilityState === "visible") { beat++; drawStage(); } }, 2600);

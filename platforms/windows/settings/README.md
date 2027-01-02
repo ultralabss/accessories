@@ -59,6 +59,9 @@ windows need into `ui/kit.js`.
 Updates and the account need a server that does not exist yet: until `account_ready` in the state
 is true the setup shows no signing in. Of updates it only stores `updates`.
 
+The step Discord only chooses what is shown. During the first setup the island does not run, so Discord cannot be asked
+yet; the page says so and keeps the Application ID for later. Opened again with the island running, it connects at once.
+
 ## Nova, the mascot
 
 `nova(mood, head)` in `ui/nova.js` returns her as an inline SVG: moods `hello`, `wait`, `cheer`, `shy`, `lost`; `head` for the
