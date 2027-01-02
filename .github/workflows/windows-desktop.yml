@@ -29,7 +29,8 @@ jobs:
         run: |
           foreach ($r in "eu", "na", "ap", "kr", "br", "latam") {
             $v = Invoke-RestMethod "https://valorant.secure.dyn.riotcdn.net/channels/public/x/status/$r.json"
-            "$r $($v.id) maintenances=$($v.maintenances.Count) incidents=$($v.incidents.Count) $(($v | ConvertTo-Json -Depth 9 -Compress).Substring(0, 300))"
+            "$r maintenances=$($v.maintenances.Count) incidents=$($v.incidents.Count)"
+            foreach ($e in @($v.maintenances) + @($v.incidents)) { "  $($e.maintenance_status) $($e.incident_severity) [$($e.platforms -join ',')] $($e.created_at) $($e.archive_at) $(($e.titles | Where-Object locale -eq en_US).content)" }
           }
       - uses: actions/upload-artifact@v4
         if: always()

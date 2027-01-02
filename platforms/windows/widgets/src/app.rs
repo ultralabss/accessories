@@ -1094,7 +1094,7 @@ impl App {
                 }
             }
             "valorant.play" => live::play(),
-            "valorant.status" => open(&format!("https://status.riotgames.com/valorant?region={}&locale={}", live::place(), if self.sk { "cs_CZ" } else { "en_US" })),
+            "valorant.status" => open(&format!("https://status.riotgames.com/valorant?region={}&locale=en_US", live::place())),
             "steam.open" => open("steam://open/games"),
             "steam.play" => {
                 let known = live::STEAM.lock().unwrap().as_ref().and_then(|s| s.0.as_ref().map(|g| g.iter().any(|g| g.id.to_string() == with)));

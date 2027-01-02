@@ -54,22 +54,22 @@ $run = @()
 try {
   $run += Start-Process $Exe "--island" -PassThru
   $run += Start-Process $Exe "--bar" -PassThru
-  Wait-For "bar" { [U]::FindWindow("UltraBarInput", $null) -ne [IntPtr]::Zero }
+  Wait-For "bar" { [U]::FindWindow("UltraBarInput", [NullString]::Value) -ne [IntPtr]::Zero }
   Start-Sleep 6
   $run += Start-Process $Exe "--widgets" -PassThru
-  Wait-For "widgets" { [U]::FindWindow("UltraWidgets", $null) -ne [IntPtr]::Zero }
+  Wait-For "widgets" { [U]::FindWindow("UltraWidgets", [NullString]::Value) -ne [IntPtr]::Zero }
   Start-Sleep 8
   $ask = [U]::RegisterWindowMessage("UltraAccessories.DockGallery")
-  $bar = [U]::FindWindow("UltraBarInput", $null)
+  $bar = [U]::FindWindow("UltraBarInput", [NullString]::Value)
   $r = [U]::SendMessage($bar, $ask, [IntPtr]0, [IntPtr]0).ToInt64()
   "dock: {0} {1} {2} {3}" -f ($r -band 0xffff), (($r -shr 16) -band 0xffff), (($r -shr 32) -band 0xffff), (($r -shr 48) -band 0xffff)
   Grab "1-desktop"
   Start-Process $Exe "--widgets --gallery"
   Film "2-open" 30
   Start-Sleep 1; Grab "3-gallery"
-  if ([U]::FindWindow("UltraWidgetPanel", $null) -eq [IntPtr]::Zero) { throw "no gallery" }
+  if ([U]::FindWindow("UltraWidgetPanel", [NullString]::Value) -eq [IntPtr]::Zero) { throw "no gallery" }
   # One widget is pulled to the desktop; the gallery goes and comes again.
-  $q = New-Object U+R; [U]::GetWindowRect([U]::FindWindow("UltraWidgetPanel", $null), [ref]$q) | Out-Null
+  $q = New-Object U+R; [U]::GetWindowRect([U]::FindWindow("UltraWidgetPanel", [NullString]::Value), [ref]$q) | Out-Null
   "gallery: $($q.L) $($q.T) $($q.Ri) $($q.B)"
   $x = $q.L + 330; $y = $q.T + 170
   [U]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 300; [U]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 100
@@ -78,12 +78,25 @@ try {
   Start-Sleep 2; Grab "5-back"
   [U]::keybd_event(27, 0, 0, [UIntPtr]::Zero); [U]::keybd_event(27, 0, 2, [UIntPtr]::Zero)
   Film "6-close" 24
-  Wait-For "the gallery to go" { [U]::FindWindow("UltraWidgetPanel", $null) -eq [IntPtr]::Zero } 10
+  Wait-For "the gallery to go" { [U]::FindWindow("UltraWidgetPanel", [NullString]::Value) -eq [IntPtr]::Zero } 10
   Start-Sleep 1; Grab "7-closed"
   if ((Get-Content "$dir\widgets.json" -Raw | ConvertFrom-Json).widgets.Count -ne 6) { throw "the widget was not put on the desktop" }
   foreach ($p in $run) { if ($p.HasExited) { throw "a part has ended: $($p.ExitCode)" } }
 } finally {
   foreach ($p in $run) { if (!$p.HasExited) { $p.Kill() } }
   Copy-Item "$dir\*.log", "$dir\*.txt", "$dir\widgets.json" $Out -ErrorAction SilentlyContinue
+  # Small copies go into the log, where they can be seen without the artifact.
+  function Show($files, $wide, $high, $across, $name) {
+    if (!$files) { return }
+    $rows = [math]::Ceiling($files.Count / $across)
+    $i = New-Object System.Drawing.Bitmap ($wide * $across), ($high * $rows); $g = [System.Drawing.Graphics]::FromImage($i); $g.InterpolationMode = "HighQualityBicubic"
+    for ($k = 0; $k -lt $files.Count; $k++) { $f = [System.Drawing.Image]::FromFile($files[$k].FullName); $g.DrawImage($f, ($k % $across) * $wide, [math]::Floor($k / $across) * $high, $wide, $high); $f.Dispose() }
+    $m = New-Object System.IO.MemoryStream; $i.Save($m, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+    "PICTURE $name"; [Convert]::ToBase64String($m.ToArray()) -split "(.{4000})" | Where-Object { $_ }; "END"
+  }
+  Show @(Get-ChildItem "$Out\*.png" | Sort-Object Name) 960 540 2 "still"
+  Show @(Get-ChildItem "$Out\2-open*.jpg" | Sort-Object Name | Select-Object -First 16) 480 270 4 "open"
+  Show @(Get-ChildItem "$Out\6-close*.jpg" | Sort-Object Name | Select-Object -First 16) 480 270 4 "close"
+  Get-ChildItem "$Out\*.jpg" | ForEach-Object Name | Join-String -Separator " "
   Get-ChildItem "$dir\*.log" | ForEach-Object { "--- $($_.Name)"; Get-Content $_ -Tail 40 }
 }
