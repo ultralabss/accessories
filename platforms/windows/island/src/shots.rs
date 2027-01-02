@@ -74,11 +74,6 @@ pub fn run(dir: &str) -> Result<()> {
             ("mic-tip", Mode::Compact, true, false),
             ("att-mic-tip-share", Mode::Compact, false, false),
             ("share", Mode::Compact, false, false),
-            ("vpn", Mode::Compact, false, false),
-            ("vpn-mic-hs", Mode::Compact, true, false),
-            ("vpn-half", Mode::Compact, true, false),
-            ("vpn-vtip", Mode::Compact, true, false),
-            ("vpn-vtip-share", Mode::Compact, true, false),
             ("peek-music", Mode::Compact, true, false),
             ("peek-share", Mode::Compact, true, false),
             ("att-peek", Mode::Compact, false, false),
@@ -89,7 +84,7 @@ pub fn run(dir: &str) -> Result<()> {
             ("muted-main", Mode::Main, true, false),
             ("muted-system", Mode::System, true, false),
             ("offer", Mode::Offer, true, false),
-            ("offer-vpn-mic", Mode::Offer, true, false),
+            ("offer-mic", Mode::Offer, true, false),
             ("shot", Mode::Shot, true, false),
             ("shot-tall", Mode::Shot, true, false),
             ("note", Mode::Note, true, false),
@@ -99,20 +94,20 @@ pub fn run(dir: &str) -> Result<()> {
             ("leave-idle", Mode::Compact, false, false),
             ("leave-music", Mode::Compact, true, false),
             ("leave-share", Mode::Compact, true, false),
-            ("leave-share-mic-hs-vpn", Mode::Compact, true, true),
+            ("leave-share-mic-hs", Mode::Compact, true, true),
             ("leave-long-share", Mode::Compact, false, false),
             ("leave-long-off", Mode::Compact, true, false),
             ("leave-nap", Mode::Compact, false, false),
             ("leave-long-main-mic", Mode::Main, true, false),
             ("leave-share-system", Mode::System, true, false),
             ("share-timer", Mode::Compact, true, true),
-            ("att-vpn-share-mic", Mode::Compact, true, false),
-            ("vpn-share-mic-main", Mode::Main, true, false),
-            ("many-vpn-mic", Mode::Main, true, false),
-            ("many-vpn-mic-half", Mode::Main, true, false),
-            ("many-vpn-mic-end", Mode::Main, false, false),
+            ("att-share-mic", Mode::Compact, true, false),
+            ("share-mic-main", Mode::Main, true, false),
+            ("many-mic", Mode::Main, true, false),
+            ("many-mic-half", Mode::Main, true, false),
+            ("many-mic-end", Mode::Main, false, false),
             ("solo-mic", Mode::Main, true, false),
-            ("system-vpn-mic", Mode::System, true, false),
+            ("system-mic", Mode::System, true, false),
             ("share-mic-on", Mode::Compact, true, true),
             ("share-mic-on-main", Mode::Main, true, false),
             ("song", Mode::Music, true, false),
@@ -122,10 +117,10 @@ pub fn run(dir: &str) -> Result<()> {
             ("call-crowd", Mode::Call, true, false),
             ("call-new-mic", Mode::Call, true, false),
             ("call-rest", Mode::Compact, true, false),
-            ("call-crowd-share-mic-hs-vpn", Mode::Compact, true, true),
-            ("att-call-vpn-mic-hs", Mode::Compact, true, false),
-            ("att-vpn-mic-hs-idle", Mode::Compact, false, false),
-            ("dev3-call-vpn-mic-focus-share", Mode::Main, true, false),
+            ("call-crowd-share-mic-hs", Mode::Compact, true, true),
+            ("att-call-mic-hs", Mode::Compact, true, false),
+            ("att-mic-hs-idle", Mode::Compact, false, false),
+            ("dev3-call-mic-focus-share", Mode::Main, true, false),
             ("call-pick", Mode::Pick, true, false),
             ("call-orbs", Mode::Call, true, false),
             ("song-words-orbs", Mode::Music, true, false),
@@ -133,11 +128,11 @@ pub fn run(dir: &str) -> Result<()> {
             ("call-zones", Mode::Call, true, false),
             ("call-files-zones-orbs", Mode::Files, true, false),
             ("focus", Mode::Focus, true, false),
-            ("toast-vpn-mic-hs", Mode::Toast, true, false),
+            ("toast-mic-hs", Mode::Toast, true, false),
             ("toast-open", Mode::Toast, true, false),
             ("toast-short", Mode::Toast, true, false),
             ("toast-private-share", Mode::Toast, true, false),
-            ("track-vpn-mic-hs", Mode::Track, true, false),
+            ("track-mic-hs", Mode::Track, true, false),
         ];
         for (name, mode, m, t) in cases {
             d.media = m.then(|| media.clone());
@@ -202,12 +197,6 @@ pub fn run(dir: &str) -> Result<()> {
             d.voice = name.contains("mic-on") as u8 as f32;
             (d.tip, d.sharing) = (name.contains("tip"), name.contains("share"));
             d.tip_w = tip_width(&g, &d);
-            d.vpn = if name.contains("vpn") { if name.contains("vtip") || name.starts_with("many") { vec!["ultralabs-mgmt".into(), "Domov".into()] } else { vec!["Praca".into()] } } else { vec![] };
-            d.vpn_time = d.vpn.iter().enumerate().map(|(i, _)| ["23 h 48 min", "12 min"][i].into()).collect();
-            d.vpn_turn = if name == "many-vpn-mic-end" { 1.0 } else { 0.0 };
-            d.vpn_tip = name.contains("vtip");
-            d.tip &= !d.vpn_tip;
-            d.vpn_tip_w = vpn_tip_width(&g, &d);
             for (style, glass) in [("glass", 1.0), ("solid", 0.0)] {
                 d.glass = glass > 0.5;
                 let (sw, sh, r) = size(mode, &d);
@@ -219,7 +208,7 @@ pub fn run(dir: &str) -> Result<()> {
                     Mode::Files => Some(Action::RemoveFile(1)),
                     _ => None,
                 };
-                draw_island(&g, &d, Look { scale, w: sw, h: sh, r, glass, light, tint, attach: name.starts_with("att") as u8 as f32, away: name.contains("peek") as u8 as f32, peek: name.contains("peek") as u8 as f32, press: 0.0, spread: match name { "pick-a" => 15.0, "pick-b" => 40.0, "pick-c" => 75.0, _ if mode == Mode::Pick => 100.0, _ => 0.0 }, lit: [0.0, 0.0, (mode == Mode::Pick) as u8 as f32, 0.0, 0.0], orbs: { let mut o = [[0.0; 3]; MOST]; orbs(mode, &d).into_iter().for_each(|(p, c)| o[place_of(p)] = [c.0, c.1, 100.0]); o }, zones: d.zones as u8 as f32, split: match name { "hs-a" => 25.0, "hs-b" => 50.0, "hs-c" => 75.0, _ if side(mode, &d) => 100.0, _ => 0.0 }, side: [side_size(&d).0, side_size(&d).1], tip: d.tip as u8 as f32, left_split: match name { "vpn-half" => 40.0, _ if left(mode, &d) => 100.0, _ => 0.0 }, left: [left_size(&d).0, left_size(&d).1], left_tip: d.vpn_tip as u8 as f32, pour: (d.sharing || d.leave.is_some()) as u8 as f32, warm: !d.sharing as u8 as f32, art: [a[0] - sw / 2.0, a[1], a[2], a[3]], mode, prev: mode, fade: 1.0, hot }, true)?;
+                draw_island(&g, &d, Look { scale, w: sw, h: sh, r, glass, light, tint, attach: name.starts_with("att") as u8 as f32, away: name.contains("peek") as u8 as f32, peek: name.contains("peek") as u8 as f32, press: 0.0, spread: match name { "pick-a" => 15.0, "pick-b" => 40.0, "pick-c" => 75.0, _ if mode == Mode::Pick => 100.0, _ => 0.0 }, lit: [0.0, 0.0, (mode == Mode::Pick) as u8 as f32, 0.0, 0.0], orbs: { let mut o = [[0.0; 3]; MOST]; orbs(mode, &d).into_iter().for_each(|(p, c)| o[place_of(p)] = [c.0, c.1, 100.0]); o }, zones: d.zones as u8 as f32, split: match name { "hs-a" => 25.0, "hs-b" => 50.0, "hs-c" => 75.0, _ if side(mode, &d) => 100.0, _ => 0.0 }, side: [side_size(&d).0, side_size(&d).1], tip: d.tip as u8 as f32, pour: (d.sharing || d.leave.is_some()) as u8 as f32, warm: !d.sharing as u8 as f32, art: [a[0] - sw / 2.0, a[1], a[2], a[3]], mode, prev: mode, fade: 1.0, hot }, true)?;
                 save(&g, &px, &format!("{dir}/out-{bg}-{style}-{name}.ppm"))?;
             }
         }

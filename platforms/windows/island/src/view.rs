@@ -44,7 +44,7 @@ pub enum Mode {
     Ring,
     /// A mode of silence was turned on or off.
     Focus,
-    /// What goes on, in small: music, a call, VPNs, connected devices.
+    /// What goes on, in small: music, a call, connected devices.
     Main,
     /// Who is in the call and who speaks.
     Call,
@@ -224,14 +224,6 @@ pub struct Model {
     pub roll: f32,
     /// The screen is shared.
     pub sharing: bool,
-    /// Connected VPNs, shown by a small island on the left, with the same as above.
-    pub vpn: Vec<String>,
-    /// How long each of them is connected; empty when nobody knows.
-    pub vpn_time: Vec<String>,
-    /// The one whose turn it is on the page, with a fraction while the next one comes.
-    pub vpn_turn: f32,
-    pub vpn_tip: bool,
-    pub vpn_tip_w: f32,
     /// Everything connected that has a battery.
     pub devices: Vec<Device>,
     pub shelf: Shelf,
@@ -290,7 +282,7 @@ pub const ZONES: f32 = WIDE - 56.0;
 
 /// Whether something stands beside the icons of the pages.
 fn marked(m: Mode, d: &Model) -> bool {
-    d.leave.is_some() || m != Mode::Main && (d.sharing || !d.vpn.is_empty() || mic_on(d) && !on_call(m, d))
+    d.leave.is_some() || m != Mode::Main && (d.sharing || mic_on(d) && !on_call(m, d))
 }
 fn on_call(m: Mode, d: &Model) -> bool {
     m == Mode::Call && d.call.is_some()
@@ -311,7 +303,6 @@ enum Cell<'a> {
     Watch,
     Share,
     Mic,
-    Vpn,
     Focus,
     /// Name, level, whether it charges, and what it is.
     Battery(&'a str, u8, bool, Kind),
@@ -343,9 +334,6 @@ fn cells(d: &Model) -> Vec<Cell<'_>> {
     }
     if mic_on(d) {
         v.push(Cell::Mic);
-    }
-    if !d.vpn.is_empty() {
-        v.push(Cell::Vpn);
     }
     if d.focus.is_some() {
         v.push(Cell::Focus);
@@ -380,7 +368,7 @@ fn cell_action(c: &Cell) -> Option<Action> {
         Cell::Timer | Cell::Watch => Some(Action::Open(Mode::Clock)),
         Cell::Mic => Some(Action::Mute),
         Cell::Focus => Some(Action::FocusOff),
-        Cell::Share | Cell::Vpn | Cell::Battery(..) => None,
+        Cell::Share | Cell::Battery(..) => None,
     }
 }
 /// How far these lines can move.
@@ -446,9 +434,9 @@ pub fn size(m: Mode, d: &Model) -> (f32, f32, f32) {
     }
 }
 
-/// Parts of the resting island from the left: VPN, shared screen, planned restart, call, music or
-/// time, and the microphone with the headphones. The outer two are here only when it is attached.
-fn strip(d: &Model) -> [f32; 6] {
+/// Parts of the resting island from the left: shared screen, planned restart, call, music or
+/// time, and the microphone with the headphones. The last is here only when it is attached.
+fn strip(d: &Model) -> [f32; 5] {
     let main = match (d.media.is_some(), d.timer.is_some() || d.stopwatch.is_some(), d.battery.is_some()) {
         // Beside a note only the cover and what moves next to it.
         (true, true, _) if tight(d) => 126.0,
@@ -459,16 +447,15 @@ fn strip(d: &Model) -> [f32; 6] {
         (_, _, true) => 146.0,
         _ => 92.0,
     };
-    let vpn = if d.attached && !d.vpn.is_empty() { 62.0 } else { 0.0 };
     let side = if d.attached && (d.headset.is_some() || mic_on(d)) { side_width(d) } else { 0.0 };
-    [vpn, share_width(d), leave_width(d), call_width(d), main, side]
+    [share_width(d), leave_width(d), call_width(d), main, side]
 }
 fn strip_at(d: &Model, part: usize) -> f32 {
     strip(d)[..part].iter().sum()
 }
 /// Whether the pointer is over the microphone of an attached resting island.
 pub fn on_strip_mic(m: Mode, d: &Model, x: f32) -> bool {
-    let at = strip_at(d, 5);
+    let at = strip_at(d, 4);
     m == Mode::Compact && d.attached && mic_on(d) && (at..at + 34.0).contains(&x)
 }
 /// So many of the others in the call are shown in the resting island.
@@ -510,14 +497,14 @@ pub fn pointed(m: Mode, d: &Model, x: f32) -> Option<Mode> {
     }
     let in_part = |p: usize| (strip_at(d, p)..strip_at(d, p + 1)).contains(&x);
     match () {
-        _ if in_part(3) => Some(Mode::Call),
-        _ if in_part(4) => Some(if d.media.is_some() { Mode::Music } else { Mode::Main }),
+        _ if in_part(2) => Some(Mode::Call),
+        _ if in_part(3) => Some(if d.media.is_some() { Mode::Music } else { Mode::Main }),
         _ => None,
     }
 }
 /// Whether the pointer is over the planned restart in the resting island.
 pub fn on_leave(m: Mode, d: &Model, x: f32) -> bool {
-    m == Mode::Compact && d.leave.is_some() && (strip_at(d, 2)..strip_at(d, 3)).contains(&x)
+    m == Mode::Compact && d.leave.is_some() && (strip_at(d, 1)..strip_at(d, 2)).contains(&x)
 }
 fn leave_name(d: &Model) -> &str {
     match d.leave {
@@ -588,20 +575,6 @@ fn aside(m: Mode) -> bool {
     matches!(m, Mode::Offer | Mode::Leave | Mode::Shot | Mode::Note)
 }
 
-/// Whether the small island for VPNs is out on the left.
-pub fn left(m: Mode, d: &Model) -> bool {
-    !d.attached && !expanded(m) && !aside(m) && !d.vpn.is_empty()
-}
-pub fn left_size(d: &Model) -> (f32, f32) {
-    if d.vpn_tip && !d.vpn.is_empty() { (d.vpn_tip_w, list_height(&d.vpn)) } else { (62.0, SIDE_H) }
-}
-fn vpn_title(d: &Model) -> &str {
-    d.t("VPN je pripojená", "VPN connected")
-}
-pub fn vpn_tip_width(g: &Gfx, d: &Model) -> f32 {
-    let time = d.vpn_time.iter().take(ROWS).map(|t| g.text_width(t, 12.0, 500)).fold(0.0, f32::max);
-    list_width(g, vpn_title(d), &d.vpn) + if time > 0.0 { time + 14.0 } else { 0.0 }
-}
 fn list_height(all: &[String]) -> f32 {
     SIDE_H + 6.0 + ROW * all.len().min(ROWS) as f32
 }
@@ -644,7 +617,7 @@ pub fn side(m: Mode, d: &Model) -> bool {
 pub fn art_rect(m: Mode, d: &Model) -> Option<[f32; 4]> {
     d.media.as_ref()?;
     match m {
-        Mode::Compact => Some([strip_at(d, 4) + 6.0, 6.0, 20.0, 6.0]),
+        Mode::Compact => Some([strip_at(d, 3) + 6.0, 6.0, 20.0, 6.0]),
         Mode::Track => Some([9.0, 9.0, 38.0, 12.0]),
         Mode::Main => Some([18.0, head(m, d) + HEADING + 4.0, 24.0, 7.0]),
         Mode::Music => Some([18.0, head(m, d) + 6.0, 44.0, 12.0]),
@@ -1023,41 +996,20 @@ impl Pen<'_> {
         }
         Pen { a: self.a * (1.0 - tip * 2.5).max(0.0), ..*self }.headset(w - 12.0, SIDE_H / 2.0, 12.0, d);
         if mic {
-            self.list(w, tip, tip_title(d), &d.mic, &[]);
+            self.list(w, tip, tip_title(d), &d.mic);
             let p = Pen { a: self.a * ((tip - 0.4) / 0.6).max(0.0), ..*self };
             p.text(tip_hint(d), [35.0, SIDE_H - 3.0 + ROW * d.mic.len().min(ROWS) as f32, w - 46.0, ROW], 11.5, 500, -1, 0.6);
         }
     }
 
-    fn list(&self, w: f32, tip: f32, title: &str, all: &[String], times: &[String]) {
+    fn list(&self, w: f32, tip: f32, title: &str, all: &[String]) {
         let p = Pen { a: self.a * ((tip - 0.4) / 0.6).max(0.0), ..*self };
         if p.a > 0.0 {
             p.text(title, [35.0, 0.0, w - 46.0, SIDE_H], 11.5, 500, -1, 0.7);
             for (i, n) in all.iter().take(ROWS).enumerate() {
-                let y = SIDE_H - 3.0 + ROW * i as f32;
-                let time = times.get(i).filter(|t| !t.is_empty());
-                let room = time.map_or(0.0, |t| self.g.text_width(t, 12.0, 500) + 12.0);
-                p.text(n, [35.0, y, w - 46.0 - room, ROW], 12.5, 600, -1, 1.0);
-                if let Some(t) = time {
-                    p.text(t, [w - 12.0 - room, y, room, ROW], 12.0, 500, 1, 0.7);
-                }
+                p.text(n, [35.0, SIDE_H - 3.0 + ROW * i as f32, w - 46.0, ROW], 12.5, 600, -1, 1.0);
             }
         }
-    }
-
-    fn lock(&self, (x, y): (f32, f32)) {
-        self.fill([x - 5.2, y - 1.4, 10.4, 7.8], 2.2, self.accent(GREEN), 1.0);
-        self.arc((x, y - 2.4), 3.3, 0.75, 0.5, 1.5, self.accent(GREEN), 1.0);
-        for s in [-1.0, 1.0] {
-            self.fill([x + s * 3.3 - 0.75, y - 2.6, 1.5, 2.0], 0.0, self.accent(GREEN), 1.0);
-        }
-    }
-
-    /// The small island on the left, as above.
-    pub fn small_left(&self, w: f32, tip: f32, d: &Model) {
-        self.lock((18.0, SIDE_H / 2.0));
-        Pen { a: self.a * (1.0 - tip * 2.5).max(0.0), ..*self }.text("VPN", [28.0, 0.0, 30.0, SIDE_H], 12.0, 600, -1, 1.0);
-        self.list(w, tip, vpn_title(d), &d.vpn, &d.vpn_time);
     }
 
     /// What a page shows beside the icons of all pages.
@@ -1076,10 +1028,6 @@ impl Pen<'_> {
         }
         if d.sharing {
             self.screen((-at, 12.0));
-        }
-        if !d.vpn.is_empty() {
-            // Apart from the pages, in the corner of the island.
-            self.icon(LOCK, (29.0 - size(m, d).0 / 2.0, 13.5), 12.5, 1.5, false, self.accent(GREEN), 1.0);
         }
     }
 
@@ -1240,27 +1188,6 @@ impl Pen<'_> {
                     let room = right - x - if d.mic_muted { p.g.text_width(muted, 12.0, 500) + 9.0 } else { 0.0 };
                     let names = if d.mic.is_empty() { d.t("Mikrofón", "Microphone").into() } else { some(p.g, &d.mic, room) };
                     both(&p, &names, muted);
-                }
-                Cell::Vpn => {
-                    p.lock((cx, cy - 1.0));
-                    if d.vpn.len() > 1 {
-                        let b = [cx + 3.0, cy - 13.0, 12.0, 12.0];
-                        p.fill(b, 6.0, p.accent(GREEN), 1.0);
-                        p.g.text(&d.vpn.len().to_string(), p.at(b), 8.5, 700, 0, mix([0.02, 0.12, 0.05], [1.0; 3], p.light), p.a);
-                    }
-                    // The one before leaves upwards while the next one comes from below.
-                    let (now, part) = (d.vpn_turn.floor(), d.vpn_turn.fract());
-                    for (which, dy, a) in [(now, -7.0 * part, 1.0 - part * 2.0), (now + 1.0, 7.0 * (1.0 - part), part * 2.0 - 1.0)] {
-                        let p = Pen { a: p.a * a.max(0.0), y: p.y + dy, ..p };
-                        let i = which as usize % d.vpn.len();
-                        if p.a > 0.0 {
-                            let time = d.vpn_time.get(i).map_or("", |t| t);
-                            // Beside a long name whole hours are enough.
-                            let wide = p.g.text_width(&d.vpn[i], 12.5, 600) + p.g.text_width(time, 12.0, 500) + 9.0 > right - x;
-                            let short = time.find(" h ").filter(|_| wide).map_or(time, |n| &time[..n + 2]);
-                            both(&p, &d.vpn[i], short);
-                        }
-                    }
                 }
                 Cell::Focus => {
                     let f = d.focus.clone().unwrap_or_default();
@@ -1584,14 +1511,8 @@ impl Pen<'_> {
             Mode::Pick => {}
             Mode::Compact => {
                 let line = |x: f32| self.fill([x, 8.0, 1.0, h - 16.0], 0.5, self.ink(), 0.17);
-                let [vpn, share, leave, call, main, side] = strip(d);
+                let [share, leave, call, main, side] = strip(d);
                 let mut x = 0.0;
-                if vpn > 0.0 {
-                    self.lock((18.0, h / 2.0));
-                    self.text("VPN", [28.0, 0.0, 30.0, h], 12.0, 600, -1, 1.0);
-                    x += vpn;
-                    line(x);
-                }
                 if d.sharing {
                     self.screen((x + 21.0, h / 2.0));
                     self.text(d.t("Zdieľaš obrazovku", "Sharing screen"), [x + 36.0, 0.0, share - 40.0, h], 13.0, 600, -1, 1.0);
@@ -1947,12 +1868,12 @@ mod tests {
     #[test]
     fn buttons_of_a_screenshot_stay_apart() {
         for (sk, send) in [(true, true), (true, false), (false, true), (false, false)] {
-            let mut d = Model { sk, glass: true, headset: Some((50, false)), vpn: vec!["a".into()], ..Default::default() };
+            let mut d = Model { sk, glass: true, headset: Some((50, false)), ..Default::default() };
             d.shot = Some(Shot { path: "a".into(), size: String::new(), px: (400, 20, vec![]), bmp: None, send });
             let (w, h, _) = size(Mode::Shot, &d);
             let all = buttons(Mode::Shot, &d);
             assert_eq!(all.iter().any(|b| b.0 == Action::ShotSend), send);
-            assert!(!side(Mode::Shot, &d) && !left(Mode::Shot, &d));
+            assert!(!side(Mode::Shot, &d));
             for (n, (a, r)) in all.iter().enumerate() {
                 assert!(r[0] >= 8.0 && r[1] >= 8.0 && r[0] + r[2] <= w - 8.0 && r[1] + r[3] <= h - 8.0, "{a:?}");
                 assert!(all[..n].iter().all(|(_, q)| r[0] >= q[0] + q[2] || q[0] >= r[0] + r[2] || r[1] >= q[1] + q[3] || q[1] >= r[1] + r[3]), "{a:?}");
@@ -1972,7 +1893,7 @@ mod tests {
         assert_eq!(pointed(Mode::Compact, &d, 20.0), None);
         (d.call, d.sharing) = (called(true), true);
         let at = |p: usize| strip_at(&d, p) + 10.0;
-        assert_eq!([1, 3, 4].map(|p| pointed(Mode::Compact, &d, at(p))), [None, Some(Mode::Call), Some(Mode::Music)]);
+        assert_eq!([0, 2, 3].map(|p| pointed(Mode::Compact, &d, at(p))), [None, Some(Mode::Call), Some(Mode::Music)]);
         assert_eq!(pointed(Mode::Track, &d, at(3)), None);
     }
 
@@ -1995,7 +1916,7 @@ mod tests {
 
     #[test]
     fn buttons_of_the_pages_are_inside_and_apart() {
-        let mut d = Model { media: Some(Media { duration: 100.0, ..Default::default() }), call: called(true), mic: vec!["Discord".into()], vpn: vec!["a".into()], sharing: true, timer: Some((5.0, 9.0)), battery: Some((50, false)), ..Default::default() };
+        let mut d = Model { media: Some(Media { duration: 100.0, ..Default::default() }), call: called(true), mic: vec!["Discord".into()], sharing: true, timer: Some((5.0, 9.0)), battery: Some((50, false)), ..Default::default() };
         for known in [true, false] {
             d.call = called(known);
             for m in [Mode::Main, Mode::Call, Mode::Music, Mode::System, Mode::Files, Mode::Clock] {
@@ -2016,14 +1937,14 @@ mod tests {
 
     #[test]
     fn attached_it_is_one_piece() {
-        let mut d = Model { headset: Some((84, false)), mic: vec!["Discord".into()], vpn: vec!["a".into()], ..Default::default() };
+        let mut d = Model { headset: Some((84, false)), mic: vec!["Discord".into()], ..Default::default() };
         let w = size(Mode::Compact, &d).0;
-        assert!(side(Mode::Compact, &d) && left(Mode::Compact, &d));
+        assert!(side(Mode::Compact, &d));
         d.attached = true;
-        assert!(!side(Mode::Compact, &d) && !left(Mode::Compact, &d));
-        let at = w + 62.0 + 18.0;
+        assert!(!side(Mode::Compact, &d));
+        let at = w + 18.0;
         assert!(on_strip_mic(Mode::Compact, &d, at) && !on_strip_mic(Mode::Compact, &d, at - 30.0));
-        assert_eq!(size(Mode::Compact, &d).0, w + 62.0 + side_size(&d).0);
+        assert_eq!(size(Mode::Compact, &d).0, w + side_size(&d).0);
     }
 
     #[test]
