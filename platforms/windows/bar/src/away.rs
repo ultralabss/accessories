@@ -2,7 +2,7 @@
 //! dock, Esc, and going to any program bring every window back, that program on top. Windows itself
 //! minimizes and restores them, so none can get lost if we end meanwhile; `fly.rs` shows them
 //! leave and come.
-use crate::{apps, fly::{self, Fly}};
+use crate::{apps, lend, fly::{self, Fly}};
 use std::time::{Duration, Instant};
 use windows::{
     core::*,
@@ -12,6 +12,9 @@ use windows::{
         UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
     },
 };
+
+/// The gallery has this long to become the dock before the windows come back.
+const GALLERY: Duration = Duration::from_millis(300);
 
 #[derive(Clone, Copy)]
 struct Gone {
@@ -36,6 +39,10 @@ pub struct Away {
     other: Option<Instant>,
     /// Places and order are checked once the windows are back, at most a few times.
     back: Option<(Vec<Gone>, Instant, u32)>,
+    /// The gallery of widgets in the place of the dock. It turns into the dock again first, and the
+    /// windows follow once it has, or at this time; with the program to end up on top.
+    pub guest: Option<isize>,
+    soon: Option<(Instant, Option<isize>)>,
     /// When they were called back.
     called: Option<Instant>,
     /// The pictures on their way, and when they are to go after the windows are back.
@@ -158,6 +165,18 @@ impl Away {
     }
 
     pub fn bring_back(&mut self, top: Option<isize>) {
+        if self.soon.is_some() {
+            return;
+        }
+        if let (Some(g), true) = (self.guest, self.active()) {
+            lend::recall(g);
+            self.soon = Some((Instant::now() + GALLERY, top));
+            return;
+        }
+        self.come(top);
+    }
+    fn come(&mut self, top: Option<isize>) {
+        self.soon = None;
         // Called back at once, some may not even have left.
         let early = self.fly.is_some() && self.since.is_some_and(|t| t.elapsed() < Duration::from_millis(500));
         (self.since, self.top) = (None, top);
@@ -180,7 +199,7 @@ impl Away {
     pub fn end(&mut self) {
         self.fly = None;
         if self.active() {
-            self.bring_back(None);
+            self.come(None);
         } else if let Some((list, ..)) = self.back.take() {
             for g in list.iter().rev().filter(|g| alive(g.h) && iconic(g.h)) {
                 apps::show(HWND(g.h as _), if g.zoomed { SW_SHOWMAXIMIZED } else { SW_SHOWNOACTIVATE });
@@ -190,7 +209,7 @@ impl Away {
 
     /// Time until the next `step`, if something is under way.
     pub fn wait(&self, now: Instant) -> Option<Duration> {
-        let key = self.since.map(|_| Duration::from_millis(50));
+        let key = self.since.map(|_| Duration::from_millis(if self.soon.is_some() { 10 } else { 50 }));
         self.back.as_ref().map(|b| b.1).or(self.land).map(|t| t.saturating_duration_since(now) + Duration::from_millis(1)).or(key)
     }
 
@@ -198,7 +217,11 @@ impl Away {
         if self.land.is_some_and(|t| now >= t) {
             (self.land, self.fly) = (None, None);
         }
-        if let Some(t) = self.since {
+        if let Some((t, top)) = self.soon {
+            if self.guest.is_none() || now >= t || !self.active() {
+                self.come(top);
+            }
+        } else if let Some(t) = self.since {
             self.gone.retain(|g| alive(g.h));
             if self.again && now - t > Duration::from_millis(400) {
                 self.again = false;
