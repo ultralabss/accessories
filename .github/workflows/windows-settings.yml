@@ -65,9 +65,5 @@ jobs:
           workspaces: platforms/windows/helpers
           cache-on-failure: true
       - run: cargo test --lib --locked --no-run
-      - run: cargo test --lib --locked -- --ignored --nocapture pace
-        timeout-minutes: 3
-      - if: always()
-        run: |
-          Get-WinEvent -FilterHashtable @{LogName='Application'; Id=1000,1001} -MaxEvents 6 | ForEach-Object { "$($_.TimeCreated) $($_.Message)" }
-          Get-WinEvent -FilterHashtable @{LogName='System'; Id=7031,7034,10010} -MaxEvents 12 | ForEach-Object { "$($_.TimeCreated) $($_.Message)" }
+      - timeout-minutes: 5
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tests/toast.ps1
