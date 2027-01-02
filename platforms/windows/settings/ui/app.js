@@ -173,13 +173,14 @@ const PAGES = {
     gap: true,
     color: "#007aff",
     icon: '<rect class="f" x="1.5" y="4.6" width="13" height="6.8" rx="3.4"/>',
-    finds: ["show", "placement", "visibility", "hover", "sounds"],
+    finds: ["show", "placement", "visibility", "hover", "opens", "steps", "sounds"],
     body: () => [
       card(
         el("div", { class: "hero" + (state.running ? "" : " off"), "aria-hidden": "true" }, islandPicture(val("style"), val("placement"))),
         row("show", tr("show"), null, toggle(tr("show"), state.running, running)),
       ),
       card(pictures("placement", "placement", ["floating", "attached"].map(p => [p, el("span", { class: "pic" }, islandPicture(val("style"), p)), tr(p)])), row("visibility", tr("visibility"), tr("edgeNote"), segments("visibility", tr("visibility"), [["always", tr("always")], ["edge", tr("edge")]])), val("visibility") === "edge" ? null : flag("hover", "hover", "hoverNote")),
+      card(row("opens", tr("opens"), null, segments("opens", tr("opens"), [["active", tr("opensActive")], ["overview", tr("opensOverview")]])), row("steps", tr("steps"), tr("stepsNote"), segments("steps", tr("steps"), [["icons", tr("stepsIcons")], ["bubbles", tr("stepsBubbles")]]))),
       card(link("island_shows")),
       card(row("sounds", tr("sounds"), tr("soundsNote"), segments("sounds", tr("sounds"), [["glass", tr("soundGlass")], ["soft", tr("soundSoft")], ["off", tr("soundOff")]]))),
     ],
@@ -188,8 +189,8 @@ const PAGES = {
     parent: "island",
     color: "#ff375f",
     icon: '<path d="M6 11.6V4l6.4-1.4v7.6"/><circle class="f" cx="4.6" cy="11.6" r="1.6"/><circle class="f" cx="11" cy="10.2" r="1.6"/>',
-    finds: ["music", "volume", "power", "headset", "mic", "sharing", "vpn"],
-    body: () => [card(flag("music", "music", "musicNote"), flag("volume", "volume", "volumeNote"), flag("power", "power", "powerNote"), flag("headset", "headset", "headsetNote"), ...headsetRows(), flag("mic", "mic", "micNote"), flag("sharing", "sharing", "sharingNote"), flag("vpn", "vpn", "vpnNote"))],
+    finds: ["music", "lyrics", "call", "volume", "power", "headset", "mic", "sharing", "vpn"],
+    body: () => [card(flag("music", "music", "musicNote"), val("music") === "1" ? flag("lyrics", "lyrics", "lyricsNote") : null, flag("call", "call", "callNote"), ...discordRows(), flag("volume", "volume", "volumeNote"), flag("power", "power", "powerNote"), flag("headset", "headset", "headsetNote"), ...headsetRows(), flag("mic", "mic", "micNote"), flag("sharing", "sharing", "sharingNote"), flag("vpn", "vpn", "vpnNote"))],
   },
   desk: {
     color: "#34c759",

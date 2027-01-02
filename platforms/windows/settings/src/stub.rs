@@ -11,6 +11,9 @@ pub fn running() -> bool {
 pub fn stop() -> Result<(), String> {
     Ok(())
 }
+pub fn discord(_: bool) -> Result<(), String> {
+    Ok(())
+}
 pub fn autostart() -> bool {
     false
 }

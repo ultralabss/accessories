@@ -118,6 +118,12 @@ pub fn close_parts() {
     }
 }
 
+/// Connects the island to Discord, or ends it.
+pub fn discord(on: bool) -> Result<(), String> {
+    let h = window().ok_or("the island is off")?;
+    unsafe { PostMessageW(Some(h), RegisterWindowMessageW(w!("UltraAccessories.Discord")), WPARAM(if on { 1 } else { 2 }), LPARAM(0)) }.map_err(|e| e.message())
+}
+
 /// Asks the helpers how much from before the restart is not open; `open` makes them open it.
 pub fn reopen(open: bool) -> usize {
     unsafe {
