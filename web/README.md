@@ -19,6 +19,8 @@ npm run build   # dist/
 | `src/demos.*` | the small looping pictures of the ideas |
 | `public/media/` | loops from the real drawing code of the app, with made-up data; `-s` is the small size for phones |
 
+`public/riot.txt` proves to Riot that the site is ours (for the Valorant statistics). Leave it there.
+
 When a feature changes, change `content/features.mjs` too. Only what `docs/FEATURES.md` marks as confirmed may have the state `ok`.
 
 Without a graphics card, or with one that is only software, the page shows the same videos flat. With reduced motion nothing plays and the wheel scrolls as usual. `?soft` forces the desk, for tests.
