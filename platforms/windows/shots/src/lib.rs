@@ -5,6 +5,7 @@ mod card;
 mod config;
 mod paint;
 mod pick;
+mod track;
 mod words;
 
 #[cfg(windows)]
@@ -60,6 +61,8 @@ mod surface;
 #[cfg(windows)]
 mod app;
 #[cfg(windows)]
+mod encode;
+#[cfg(windows)]
 mod ocr;
 #[cfg(windows)]
 mod output;
@@ -70,9 +73,15 @@ mod pics;
 #[cfg(windows)]
 mod pin;
 #[cfg(windows)]
+mod record;
+#[cfg(windows)]
 mod screen;
 #[cfg(all(windows, feature = "shots"))]
 mod shots;
+#[cfg(windows)]
+mod sound;
+#[cfg(windows)]
+mod stand;
 #[cfg(windows)]
 mod tools;
 #[cfg(windows)]
