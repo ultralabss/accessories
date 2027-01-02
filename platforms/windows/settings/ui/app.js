@@ -189,8 +189,8 @@ const PAGES = {
     parent: "island",
     color: "#ff375f",
     icon: '<path d="M6 11.6V4l6.4-1.4v7.6"/><circle class="f" cx="4.6" cy="11.6" r="1.6"/><circle class="f" cx="11" cy="10.2" r="1.6"/>',
-    finds: ["music", "lyrics", "call", "volume", "power", "headset", "mic", "sharing", "vpn"],
-    body: () => [card(flag("music", "music", "musicNote"), ...(val("music") === "1" ? under(flag("lyrics", "lyrics", "lyricsNote")) : []), flag("call", "call", "callNote"), ...under(...discordRows()), flag("volume", "volume", "volumeNote"), flag("power", "power", "powerNote"), flag("headset", "headset", "headsetNote"), ...under(...headsetRows()), flag("mic", "mic", "micNote"), flag("sharing", "sharing", "sharingNote"), flag("vpn", "vpn", "vpnNote"))],
+    finds: ["music", "lyrics", "call", "island_notify", "discord_notify", "volume", "power", "headset", "mic", "sharing", "vpn"],
+    body: () => [card(flag("music", "music", "musicNote"), ...(val("music") === "1" ? under(flag("lyrics", "lyrics", "lyricsNote")) : []), flag("call", "call", "callNote"), ...under(...discordRows()), flag("island_notify", "island_notify", "island_notifyNote"), ...(val("island_notify") === "1" ? under(flag("discord_notify", "discord_notify")) : []), flag("volume", "volume", "volumeNote"), flag("power", "power", "powerNote"), flag("headset", "headset", "headsetNote"), ...under(...headsetRows()), flag("mic", "mic", "micNote"), flag("sharing", "sharing", "sharingNote"), flag("vpn", "vpn", "vpnNote"))],
   },
   desk: {
     color: "#34c759",
