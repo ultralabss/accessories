@@ -51,7 +51,9 @@ pub struct Consts {
     pub blend3: f32,
     /// 1 when only a strip of it is in sight, which needs hardly any shadow.
     pub low: f32,
-    pub rest: f32,
+    /// Corner radius of up to five more shapes, 0 when there are none; centre and half size of each.
+    pub round: f32,
+    pub more: [[f32; 4]; 5],
 }
 
 /// Controls of glass, noted by `Gfx::piece` while the contents are drawn; the third buffer.

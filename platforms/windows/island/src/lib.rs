@@ -6,6 +6,12 @@ mod viewer;
 mod text;
 mod capture;
 mod config;
+mod discord;
+mod icons;
+mod lyrics;
+#[path = "../../drop/src/account/web.rs"]
+#[allow(dead_code)]
+mod web;
 mod files;
 mod fullscreen;
 mod gfx;
@@ -68,6 +74,8 @@ const WM_HEADSET: u32 = WM_APP + 8;
 const WM_LOAD: u32 = WM_APP + 9;
 const WM_PRIVACY: u32 = WM_APP + 10;
 const WM_SHOT: u32 = WM_APP + 11;
+const WM_DISCORD: u32 = WM_APP + 12;
+const WM_LYRICS: u32 = WM_APP + 13;
 
 pub fn data_dir() -> PathBuf {
     let d = PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("Ultra Accessories");
@@ -101,7 +109,7 @@ fn push(e: Event) {
 extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     if h.0 as isize == INPUT.load(Ordering::Relaxed) {
         match m {
-            WM_MOUSEMOVE | WM_MOUSELEAVE | WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_RBUTTONUP | WM_MOUSEWHEEL | WM_CAPTURECHANGED | WM_DISPLAYCHANGE | WM_DPICHANGED | WM_POWERBROADCAST | WM_TIMECHANGE | WM_HOTKEY | WM_CLIPBOARDUPDATE | WM_BACKGROUND..=WM_SHOT => {
+            WM_MOUSEMOVE | WM_MOUSELEAVE | WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_RBUTTONUP | WM_MOUSEWHEEL | WM_CAPTURECHANGED | WM_DISPLAYCHANGE | WM_DPICHANGED | WM_POWERBROADCAST | WM_TIMECHANGE | WM_HOTKEY | WM_CLIPBOARDUPDATE | WM_BACKGROUND..=WM_LYRICS => {
                 push(Event::Island(m, w, l));
                 return LRESULT((m == WM_POWERBROADCAST) as _);
             }
@@ -121,7 +129,7 @@ extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                 unsafe { PostQuitMessage(0) };
                 return LRESULT(0);
             }
-            _ if m == taskbar_created() || m == reopen() || m == leave() || m == config::changed_message() => push(Event::Island(m, w, l)),
+            _ if m == taskbar_created() || m == reopen() || m == connect() || m == focus() || m == leave() || m == config::changed_message() => push(Event::Island(m, w, l)),
             _ => {}
         }
     }
@@ -174,6 +182,33 @@ fn leave() -> u32 {
     static ID: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     *ID.get_or_init(|| unsafe { RegisterWindowMessageW(LEAVE) })
 }
+/// From the settings: 1 asks Discord whether we may see the call, 2 forgets that permission.
+fn connect() -> u32 {
+    static ID: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *ID.get_or_init(|| unsafe { RegisterWindowMessageW(w!("UltraAccessories.Discord")) })
+}
+/// The helpers keep the modes of silence and write which one is on; sent to them with 1 it ends.
+const FOCUS: PCWSTR = w!("UltraAccessories.Mode");
+const HELPERS: PCWSTR = w!("UltraHelpers");
+fn focus() -> u32 {
+    static ID: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *ID.get_or_init(|| unsafe { RegisterWindowMessageW(FOCUS) })
+}
+/// The mode that is on, and whether it wants silence.
+fn read_focus() -> Option<(view::Focus, bool)> {
+    unsafe { FindWindowW(HELPERS, None).ok()? };
+    parse_focus(&std::fs::read_to_string(data_dir().join("mode.txt")).ok()?)
+}
+fn parse_focus(s: &str) -> Option<(view::Focus, bool)> {
+    let get = |k: &str| s.trim_start_matches('\u{feff}').lines().find_map(|l| l.split_once('=').filter(|p| p.0.trim() == k).map(|p| p.1.trim()));
+    get("id").filter(|i| !i.is_empty())?;
+    let rgb = get("color").and_then(|c| u32::from_str_radix(c.strip_prefix('#')?, 16).ok()).unwrap_or(0x8e7bff);
+    let color = [rgb >> 16, rgb >> 8, rgb].map(|v| (v & 255) as f32 / 255.0);
+    Some((view::Focus { name: get("name").unwrap_or("").chars().take(60).collect(), icon: icons::of_mode(get("icon").unwrap_or("")), color }, get("silent") == Some("1")))
+}
+/// 1 while the screen is shared, for the mode that is meant for it.
+const SHARING: PCWSTR = w!("UltraAccessories.Sharing");
+
 /// From here on it cannot be overlooked.
 const SOON: f32 = 60.0;
 
@@ -338,7 +373,22 @@ struct App {
     /// 0 one island .. 100 a part for every page
     spread: Spring,
     /// How much each part is lit under the pointer.
-    lit: [Spring; 3],
+    lit: [Spring; view::MOST],
+    /// Pages that float beside the open one: where, and how big (0 none .. 100).
+    orbs: [[Spring; 3]; view::MOST],
+    /// 1 while Alt divides the island into zones.
+    zones: Spring,
+    /// Alt was up since the island has opened.
+    alt: bool,
+    discord: discord::Control,
+    /// The channel of the call and since when.
+    call: Option<(String, Instant)>,
+    /// The song whose words were looked for, and the line that is sung.
+    asked: (String, String),
+    line: Option<usize>,
+    /// The mode that is on wants no sounds.
+    silent: bool,
+    shares: bool,
 
     expanded: Option<Mode>,
     transient: Option<(Mode, Instant)>,
@@ -398,6 +448,7 @@ impl App {
         headset::start(input, WM_HEADSET);
         system::start(input, WM_LOAD);
         privacy::start(input, WM_PRIVACY);
+        let discord = discord::start(input, WM_DISCORD, discord_app(&cfg));
         let shelf = Shelf::new(input, WM_THUMB, cfg.hotkey.clone());
         let mut anim = BOOL(1);
         let _ = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut anim as *mut _ as _), Default::default()) };
@@ -405,7 +456,7 @@ impl App {
             render,
             input,
             gfx,
-            d: Model { sk: slovak(), time, date, battery: battery(), headset: None, offer: 0, leave: None, shot: None, note: String::new(), mic: vec![], mic_muted: false, voice: 0.0, tip: false, tip_w: 0.0, roll: 0.0, sharing: false, vpn: vec![], vpn_time: vec![], vpn_turn: 0.0, vpn_tip: false, vpn_tip_w: 0.0, devices: vec![], shelf, volume, muted, media: None, art: None, bars: [0.0; 5], timer: None, glass, stopwatch: None, load: Default::default(), alarms: cfg.alarms.clone(), setting: (7, 0), ring: String::new() },
+            d: Model { sk: slovak(), time, date, battery: battery(), glass, attached: cfg.attached, bubbles: cfg.bubbles, shelf, volume, muted, alarms: cfg.alarms.clone(), setting: (7, 0), word_turn: 1.0, ..Default::default() },
             cfg,
             clipboard: None,
             stopwatch: None,
@@ -466,7 +517,16 @@ impl App {
             turns: None,
             told: 0,
             spread: Spring::at(0.0),
-            lit: [Spring::at(0.0); 3],
+            lit: [Spring::at(0.0); view::MOST],
+            orbs: [[Spring::at(0.0); 3]; view::MOST],
+            zones: Spring::at(0.0),
+            alt: false,
+            discord,
+            call: None,
+            asked: Default::default(),
+            line: None,
+            silent: false,
+            shares: false,
             expanded: None,
             transient: None,
             offer: None,
@@ -495,6 +555,9 @@ impl App {
             last: Instant::now(),
         };
         app.apply_style();
+        app.take_focus(false);
+        #[cfg(feature = "shots")]
+        app.take_media();
         app.retarget();
         app.register_hotkey();
         app.tray(NIM_ADD);
@@ -559,13 +622,13 @@ config::set("style", if glass { "glass" } else { "solid" });
         set_language(&new.lang);
         self.d.sk = slovak();
         (self.d.time, self.d.date) = local_time();
-        self.d.alarms = new.alarms;
+        self.d.alarms = new.alarms.clone();
         if new.glass != old.glass {
             self.d.glass = new.glass;
             self.apply_style();
         }
         if new.hotkey != old.hotkey {
-            self.d.shelf.hotkey = new.hotkey;
+            self.d.shelf.hotkey = new.hotkey.clone();
             self.register_hotkey();
         }
         if new.music != old.music {
@@ -579,6 +642,14 @@ config::set("style", if glass { "glass" } else { "solid" });
         }
         if new.sounds != old.sounds {
             self.play(Sound::Charge);
+        }
+        (self.d.attached, self.d.bubbles) = (new.attached, new.bubbles);
+        if (new.call, &new.discord) != (old.call, &old.discord) {
+            if new.discord.is_empty() && !old.discord.is_empty() {
+                self.discord.send(discord::Cmd::Forget);
+            }
+            self.discord.send(discord::Cmd::App(discord_app(&new)));
+            self.take_call();
         }
         self.check_screen(true);
         self.retarget();
@@ -831,7 +902,7 @@ config::set("style", if glass { "glass" } else { "solid" });
 
     fn play(&self, s: Sound) {
         // Never over an alarm, nor into a game that hides the island.
-        if let Some(kit) = self.cfg.sounds.filter(|_| !self.ringing && !self.hidden()) {
+        if let Some(kit) = self.cfg.sounds.filter(|_| !self.ringing && !self.silent && !self.hidden()) {
             sound::play(kit, s, false);
         }
     }
@@ -881,10 +952,12 @@ config::set("style", if glass { "glass" } else { "solid" });
         if let Some(s) = &mut self.d.shot {
             s.bmp = None;
         }
+        self.d.call.iter_mut().flat_map(|c| &mut c.people).for_each(|p| p.bmp = None);
         self.d.shelf.forget_bitmaps();
         self.gfx.release();
         self.gfx = Gfx::new(Target::Window(self.render), (self.area.right - self.area.left) as u32, (self.area.bottom - self.area.top) as u32)?;
         self.load_art();
+        self.load_faces();
         if let Some(s) = &mut self.d.shot {
             s.bmp = self.gfx.bitmap(s.px.0, s.px.1, &s.px.2).ok();
         }
@@ -894,6 +967,116 @@ config::set("style", if glass { "glass" } else { "solid" });
 
     fn load_art(&mut self) {
         self.d.art = self.d.media.as_ref().and_then(|m| m.art.as_ref()).and_then(|a| self.gfx.decode(a, 192).ok());
+    }
+
+    fn load_faces(&mut self) {
+        for p in self.d.call.iter_mut().flat_map(|c| &mut c.people).filter(|p| p.bmp.is_none() && !p.avatar.is_empty()) {
+            p.bmp = discord::face(&p.id, &p.avatar).and_then(|f| self.gfx.bitmap(f.0, f.1, &f.2).ok());
+        }
+    }
+
+    /// The call as Discord tells it or, without its permission, that it uses the microphone.
+    fn take_call(&mut self) {
+        let (state, voice) = discord::now();
+        let now = Instant::now();
+        let was = self.d.call.take();
+        let uses = self.d.mic.iter().any(|n| n.starts_with("Discord"));
+        self.d.call = match voice.filter(|v| v.channel.is_some()) {
+            _ if !self.cfg.call => None,
+            Some(v) => {
+                let id = v.channel.unwrap_or_default();
+                if self.call.as_ref().is_none_or(|c| c.0 != id) {
+                    self.call = Some((id, now));
+                }
+                let mut old: Vec<view::Face> = was.map_or(vec![], |c| c.people);
+                let people: Vec<view::Face> = v
+                    .people
+                    .into_iter()
+                    .map(|p| {
+                        // Its picture and light stay with a person.
+                        let was = old.iter().position(|o| o.id == p.id).map(|i| old.swap_remove(i)).unwrap_or_default();
+                        let bmp = was.bmp.filter(|_| was.avatar == p.avatar);
+                        view::Face { me: p.id == v.me, id: p.id, name: p.name, avatar: p.avatar, bmp, speaks: p.speaks, glow: was.glow, mute: p.mute, deaf: p.deaf }
+                    })
+                    .collect();
+                let name = if v.name.is_empty() { people.iter().filter(|p| !p.me).take(3).map(|p| p.name.as_str()).collect::<Vec<_>>().join(", ") } else { v.name };
+                Some(view::Call { name, people, mute: v.mute, deaf: v.deaf, known: true, ..Default::default() })
+            }
+            None if uses && state != discord::State::Ok => {
+                let ask = matches!(state, discord::State::Ask | discord::State::Denied | discord::State::Error | discord::State::Waiting);
+                Some(view::Call { ask, waiting: state == discord::State::Waiting, ..Default::default() })
+            }
+            None => None,
+        };
+        if !self.d.call.as_ref().is_some_and(|c| c.known) {
+            self.call = None;
+        }
+        self.time_call(now);
+        self.load_faces();
+        self.retarget();
+    }
+    fn time_call(&mut self, now: Instant) {
+        if let (Some(c), Some((_, since))) = (&mut self.d.call, &self.call) {
+            let secs = (now - *since).as_secs_f32().floor();
+            self.dirty |= secs != c.secs && matches!(self.mode, Mode::Call | Mode::Main);
+            c.secs = secs;
+        }
+    }
+
+    /// A mode of silence was turned on or off; `news` says so.
+    fn take_focus(&mut self, news: bool) {
+        let new = read_focus();
+        self.silent = new.as_ref().is_some_and(|f| f.1);
+        let new = new.map(|f| f.0);
+        let old = std::mem::replace(&mut self.d.focus, new.clone());
+        let name = |f: &Option<view::Focus>| f.as_ref().map(|f| f.name.clone());
+        if news && name(&old) != name(&new) {
+            self.d.focus_news = match (new, old) {
+                (Some(f), _) => Some((f, true)),
+                (None, f) => f.map(|f| (f, false)),
+            };
+            self.transient = self.transient.filter(|t| t.0 != Mode::Focus);
+            self.flash(Mode::Focus, 2.5);
+        }
+        self.retarget();
+    }
+
+    /// Finds the words of the song while its page is open, and the line that is sung now. Returns
+    /// when the next one comes.
+    fn follow_words(&mut self) -> Option<Duration> {
+        let m = self.d.media.as_ref().filter(|_| self.cfg.lyrics)?;
+        let lines = lyrics::known(&m.title, &m.artist);
+        if self.mode != Mode::Music {
+            return None;
+        }
+        if lines.is_none() && (&self.asked.0, &self.asked.1) != (&m.title, &m.artist) {
+            self.asked = (m.title.clone(), m.artist.clone());
+            lyrics::find(self.input, WM_LYRICS, m.title.clone(), m.artist.clone(), m.duration);
+        }
+        let lines = lines.flatten();
+        let Some(lines) = lines else {
+            if self.d.words.take().is_some() {
+                self.line = None;
+                self.retarget();
+            }
+            return None;
+        };
+        // A little ahead, as the change takes a moment.
+        let at = m.now() + 0.2;
+        let n = lines.partition_point(|l| l.0 <= at);
+        let text = |i: Option<usize>| i.and_then(|i| lines.get(i)).map_or(String::new(), |l| l.1.clone());
+        let words = [text(n.checked_sub(2)), text(n.checked_sub(1)), text(Some(n))];
+        if self.d.words.as_ref() != Some(&words) {
+            let next = self.d.words.is_some() && self.line.is_some_and(|l| n == l + 1);
+            self.d.word_turn = if next && !self.reduced { 0.0 } else { 1.0 };
+            self.line = Some(n);
+            let first = self.d.words.replace(words).is_none();
+            self.dirty = true;
+            if first {
+                self.retarget();
+            }
+        }
+        lines.get(n).filter(|_| self.d.media.as_ref().is_some_and(|m| m.playing)).map(|l| Duration::from_secs_f64((l.0 - at).clamp(0.01, 60.0)))
     }
 
     /// Distance of the content from the top of the screen.
@@ -971,6 +1154,10 @@ config::set("style", if glass { "glass" } else { "solid" });
 
     /// Aims all springs and the invisible input window at the current state.
     fn retarget(&mut self) {
+        // The open page may have lost what it was about.
+        if self.expanded == Some(Mode::Call) && self.d.call.is_none() || self.expanded == Some(Mode::Music) && self.d.media.is_none() {
+            self.expanded = Some(Mode::Main);
+        }
         let m = self.wanted();
         if m != self.mode {
             // From any page, so that the numbers are there before the user gets to them.
@@ -980,6 +1167,7 @@ config::set("style", if glass { "glass" } else { "solid" });
             self.fade = 0.0;
         }
         self.roll.to = if view::expanded(m) { self.roll.to.min(view::roll_max(&self.d)) } else { 0.0 };
+        self.d.roll = self.d.roll.min(view::roll_max(&self.d));
         let (w, h, r) = view::size(m, &self.d);
         for (s, to) in self.size.iter_mut().zip([w, h, r]) {
             s.to = to;
@@ -991,6 +1179,21 @@ config::set("style", if glass { "glass" } else { "solid" });
                 if snap { *s = Spring::at(to) } else { s.to = to }
             }
         }
+        let orbs = view::orbs(m, &self.d);
+        for (i, o) in self.orbs.iter_mut().enumerate() {
+            match orbs.iter().find(|(p, _)| view::place_of(*p) == i) {
+                Some((_, (x, y))) => {
+                    if o[2].x <= 0.0 {
+                        // It comes out of the end of the island it will float beside.
+                        (o[0], o[1]) = (Spring::at(x.signum() * (self.size[0].x / 2.0 - view::ORB)), Spring::at(*y));
+                    }
+                    (o[0].to, o[1].to, o[2].to) = (*x, *y, 100.0);
+                }
+                // And goes back into it.
+                None => (o[0].to, o[2].to) = (o[0].to.signum() * (w / 2.0 - view::ORB), 0.0),
+            }
+        }
+        self.zones.to = (self.d.zones && view::expanded(m)) as u8 as f32;
         let side = view::side(m, &self.d);
         let left = view::left(m, &self.d);
         (self.d.tip, self.d.vpn_tip) = (self.on_side(), self.on_left());
@@ -1031,10 +1234,12 @@ config::set("style", if glass { "glass" } else { "solid" });
         // While the island is away, only a thin strip of the edge listens for the pointer.
         let (s, cx) = (self.scale, (self.area.left + self.area.right) as f32 / 2.0);
         let hw = if self.cfg.edge && m == Mode::Compact { w.max(240.0) } else { w };
+        // Pages that float beside it.
+        let far = |way: f32| orbs.iter().map(|(_, c)| c.0 * way + view::ORB / 2.0).fold(0.0, f32::max);
         let deep = h.max(self.side_top() + if side { side_h } else { 0.0 }.max(if left { left_h } else { 0.0 }));
         let hh = if self.shown() { ((self.top() + deep) * s) as i32 } else { (1.5 * s).ceil() as i32 };
-        let right = if side { (w / 2.0 + side_gap(self.attach.to) + side_w).max(hw / 2.0) } else { hw / 2.0 };
-        let before = if left { (w / 2.0 + side_gap(self.attach.to) + left_w).max(hw / 2.0) } else { hw / 2.0 };
+        let right = if side { (w / 2.0 + side_gap(self.attach.to) + side_w).max(hw / 2.0) } else { (hw / 2.0).max(far(1.0)) };
+        let before = if left { (w / 2.0 + side_gap(self.attach.to) + left_w).max(hw / 2.0) } else { (hw / 2.0).max(far(-1.0)) };
         unsafe {
             let _ = SetWindowPos(self.input, Some(HWND_TOPMOST), (cx - before * s) as i32, self.area.top, ((before + right) * s) as i32, hh, SWP_NOACTIVATE);
         }
@@ -1058,6 +1263,16 @@ config::set("style", if glass { "glass" } else { "solid" });
 
     fn take_privacy(&mut self) {
         let new = privacy::latest();
+        if self.shares != !new.share.is_empty() {
+            self.shares = !self.shares;
+            unsafe {
+                if self.shares {
+                    let _ = SetPropW(self.input, SHARING, Some(HANDLE(1 as _)));
+                } else {
+                    let _ = RemovePropW(self.input, SHARING);
+                }
+            }
+        }
         let sharing = self.cfg.sharing && !new.share.is_empty();
         let started = sharing && !self.d.sharing;
         self.d.sharing = sharing;
@@ -1069,7 +1284,7 @@ config::set("style", if glass { "glass" } else { "solid" });
         self.d.vpn = self.vpn.iter().map(|v| v.0.clone()).collect();
         self.time_vpn();
         self.pids = new.pids;
-        self.retarget();
+        self.take_call();
         if (started || turned) && self.waits() {
             // One that waits behind the edge comes to say it.
             self.flash(Mode::Compact, 3.0);
@@ -1146,7 +1361,14 @@ config::set("style", if glass { "glass" } else { "solid" });
     fn expand(&mut self) {
         self.transient = None;
         self.hover_since = None;
-        self.expanded = Some(Mode::Main);
+        self.alt = false;
+        // What goes on right now, unless the overview is wanted every time.
+        self.expanded = Some(match &self.d {
+            _ if self.cfg.overview => Mode::Main,
+            d if d.call.as_ref().is_some_and(|c| c.known) => Mode::Call,
+            d if d.media.as_ref().is_some_and(|m| m.playing) => Mode::Music,
+            _ => Mode::Main,
+        });
         let from = view::size(self.mode, &self.d).0;
         self.retarget();
         // The pointer keeps its place although the island is sized anew.
@@ -1162,11 +1384,8 @@ config::set("style", if glass { "glass" } else { "solid" });
         self.aim();
     }
 
-    /// Changes the page; the pointer keeps its place although the island is sized anew.
     fn go(&mut self, m: Mode) {
-        let from = view::size(self.mode, &self.d).0;
         self.act(Action::Page(m));
-        self.pointer.0 += (view::size(self.mode, &self.d).0 - from) / 2.0;
     }
 
     /// Lights the part under the pointer.
@@ -1186,7 +1405,7 @@ config::set("style", if glass { "glass" } else { "solid" });
             return;
         }
         let at = view::part_at(&self.d, self.pointer).filter(|_| chosen && self.mode == Mode::Pick);
-        self.go(at.map_or(from, |i| view::PAGES[i]));
+        self.go(at.and_then(|i| view::pages(&self.d).get(i).copied()).unwrap_or(from));
         // The pointer can now be beside the smaller island, which should not close it at once.
         self.hold = Some(Instant::now() + Duration::from_secs(2));
         self.hover_since = None;
@@ -1195,6 +1414,42 @@ config::set("style", if glass { "glass" } else { "solid" });
         if self.hover {
             self.track();
         }
+    }
+
+    /// While Alt is held, every page has an equally wide zone and the pointer chooses. It has to be
+    /// pressed after the island has opened, as it may be held for something else. Returns whether
+    /// to look again soon.
+    fn follow_alt(&mut self, now: Instant) -> bool {
+        let can = self.expanded.is_some_and(|m| m != Mode::Pick) && view::expanded(self.mode) && self.dots.is_none() && !self.hidden();
+        let down = can && unsafe { GetAsyncKeyState(VK_MENU.0 as i32) } < 0;
+        if !down && self.d.zones {
+            self.d.zones = false;
+            // The pointer may be outside by now.
+            self.hover_since = (!self.hover).then_some(now);
+            self.retarget();
+        }
+        if !can || !(self.hover || self.d.zones) {
+            return false;
+        }
+        self.alt |= !down;
+        if down && self.alt {
+            let mut p = POINT::default();
+            let _ = unsafe { GetCursorPos(&mut p) };
+            let x = (p.x as f32 - (self.area.left + self.area.right) as f32 / 2.0) / self.scale;
+            let to = view::zone_at(&self.d, x);
+            if !self.d.zones {
+                self.d.zones = true;
+                // Without another key the program in front would open its menu when Alt is let go.
+                let key = |f| INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(0xE8), dwFlags: f, ..Default::default() } };
+                let keys = [KEYBD_EVENT_FLAGS(0), KEYEVENTF_KEYUP].map(|f| windows::Win32::UI::Input::KeyboardAndMouse::INPUT { r#type: INPUT_KEYBOARD, Anonymous: key(f) });
+                unsafe { SendInput(&keys, size_of_val(&keys[0]) as i32) };
+                self.retarget();
+            }
+            if view::page_of(self.mode) != to {
+                self.go(to);
+            }
+        }
+        true
     }
 
     /// Asks to be told when the pointer leaves.
@@ -1220,7 +1475,7 @@ config::set("style", if glass { "glass" } else { "solid" });
             Action::Toggle => Cmd::Toggle,
             Action::Seek => {
                 let Some(m) = &mut self.d.media else { return };
-                m.position = ((self.pointer.0 - 66.0) / 248.0).clamp(0.0, 1.0) as f64 * m.duration;
+                m.position = ((self.pointer.0 - view::SEEK.0) / view::SEEK.1).clamp(0.0, 1.0) as f64 * m.duration;
                 m.stamp = media::unix_like_now();
                 self.dirty = true;
                 Cmd::Seek(m.position)
@@ -1243,6 +1498,41 @@ config::set("style", if glass { "glass" } else { "solid" });
             }
             Action::File(_) | Action::AllFiles => return,
             Action::Mute => return privacy::toggle_mute(),
+            Action::CallMute | Action::CallDeaf | Action::CallLeave => {
+                let Some(c) = &mut self.d.call else { return };
+                self.dirty = true;
+                // Discord confirms it a moment later.
+                return self.discord.send(match a {
+                    Action::CallMute if c.deaf => {
+                        // As in Discord itself: speaking again means hearing again.
+                        (c.deaf, c.mute) = (false, false);
+                        self.discord.send(discord::Cmd::Deaf(false));
+                        discord::Cmd::Mute(false)
+                    }
+                    Action::CallMute => {
+                        c.mute = !c.mute;
+                        discord::Cmd::Mute(c.mute)
+                    }
+                    Action::CallDeaf => {
+                        c.deaf = !c.deaf;
+                        discord::Cmd::Deaf(c.deaf)
+                    }
+                    _ => discord::Cmd::Leave,
+                });
+            }
+            Action::CallSetup => {
+                if self.d.call.as_ref().is_some_and(|c| c.ask) {
+                    return self.discord.send(discord::Cmd::Connect);
+                }
+                return open_settings();
+            }
+            Action::FocusOff => {
+                if !tell(HELPERS, None, FOCUS, 1) {
+                    self.d.focus = None;
+                    self.retarget();
+                }
+                return;
+            }
             Action::LeaveOpen => return self.show_leave(6.0),
             Action::LeaveLater | Action::LeaveCancel => {
                 let what = if a == Action::LeaveCancel { 1 } else { 2 };
@@ -1319,12 +1609,16 @@ config::set("style", if glass { "glass" } else { "solid" });
                 self.d.alarms.remove(i);
                 return self.save_alarms();
             }
-            Action::Page(p) => {
+            Action::Page(p) | Action::Open(p) => {
                 if p == Mode::Files {
                     self.d.shelf.refresh();
                 }
+                let from = view::size(self.mode, &self.d).0;
                 self.expanded = Some(p);
-                return self.retarget();
+                self.retarget();
+                // The pointer keeps its place although the island is sized anew.
+                self.pointer.0 += (view::size(self.mode, &self.d).0 - from) / 2.0;
+                return;
             }
         };
         let _ = self.media_tx.send(cmd);
@@ -1492,7 +1786,7 @@ config::set("style", if glass { "glass" } else { "solid" });
                     let _ = unsafe { ReleaseCapture() };
                     self.track();
                 }
-                if self.expanded.is_none() && self.on_side() {
+                if self.expanded.is_none() && (self.on_side() || view::on_strip_mic(self.mode, &self.d, self.pointer.0)) {
                     privacy::toggle_mute();
                 } else if self.expanded.is_none() {
                     if matches!(self.mode, Mode::Offer | Mode::Leave | Mode::Shot) {
@@ -1522,11 +1816,12 @@ config::set("style", if glass { "glass" } else { "solid" });
                 } else if self.mode == Mode::Files && self.d.shelf.items.len() > shelf::SHOWN && self.pointer.1 > 40.0 {
                     self.d.shelf.scroll(-step);
                     self.dirty = true;
-                } else if view::on_list(self.mode, self.pointer) && view::roll_max(&self.d) > 0.0 {
+                } else if view::on_list(self.mode, &self.d, self.pointer) && view::roll_max(&self.d) > 0.0 {
                     self.roll.to = (self.roll.to - step as f32).clamp(0.0, view::roll_max(&self.d));
                     self.dirty = true;
-                } else if let Some(i) = view::PAGES.iter().position(|p| *p == self.mode) {
-                    self.act(Action::Page(view::PAGES[(i as i32 - step).clamp(0, view::PAGES.len() as i32 - 1) as usize]));
+                } else if let Some(i) = view::pages(&self.d).iter().position(|p| *p == self.mode) {
+                    let all = view::pages(&self.d);
+                    self.act(Action::Page(all[(i as i32 - step).clamp(0, all.len() as i32 - 1) as usize]));
                 }
             }
             WM_RBUTTONUP if self.on_side() && self.mic_menu() => {}
@@ -1593,6 +1888,8 @@ config::set("style", if glass { "glass" } else { "solid" });
                 self.voice.to = l.0 as f32 / 100.0;
                 self.dirty |= view::mic_on(&self.d);
             }
+            WM_DISCORD => self.take_call(),
+            WM_LYRICS => self.dirty = true,
             WM_HOTKEY => self.stash(),
             WM_CLIPBOARDUPDATE => self.clipboard = Some(Instant::now()),
             WM_VOLUME => {
@@ -1638,6 +1935,8 @@ config::set("style", if glass { "glass" } else { "solid" });
                 let end = Instant::now() + Duration::from_secs(w.0.min(7 * 86_400) as u64);
                 self.set_leave((w.0 > 0 && (1..=3).contains(&l.0)).then_some((end, l.0 as u8, from)));
             }
+            _ if m == connect() => self.discord.send(if w.0 == 2 { discord::Cmd::Forget } else { discord::Cmd::Connect }),
+            _ if m == focus() => self.take_focus(true),
             _ if m == reopen() => {
                 self.d.offer = w.0.min(999);
                 self.offer = (w.0 > 0).then(|| Instant::now() + OFFER);
@@ -1654,6 +1953,15 @@ config::set("style", if glass { "glass" } else { "solid" });
 
     fn take_media(&mut self) {
         let new = self.media_slot.lock().unwrap().clone().filter(|_| self.cfg.music);
+        #[cfg(feature = "shots")]
+        let new = std::env::var("ULTRA_TEST_MEDIA").ok().map(|t| {
+            static SINCE: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+            let stamp = *SINCE.get_or_init(|| {
+                lyrics::pretend(&t, "Aurora Lane");
+                media::unix_like_now()
+            });
+            media::Media { title: t, artist: "Aurora Lane".into(), playing: true, duration: 214.0, stamp, ..Default::default() }
+        }).or(new);
         let title = |m: &Option<media::Media>| m.as_ref().map(|m| (m.title.clone(), m.artist.clone()));
         let changed = title(&new) != title(&self.d.media);
         let first = self.d.media.is_none();
@@ -1708,12 +2016,7 @@ config::set("style", if glass { "glass" } else { "solid" });
                 6 => config::set("sounds", sound::Kit::name(Some(sound::Kit::Glass))),
                 7 => config::set("sounds", sound::Kit::name(Some(sound::Kit::Soft))),
                 8 => config::set("sounds", sound::Kit::name(None)),
-                5 if whole => {
-                    if let Err(e) = std::process::Command::new(&exe).arg("--settings").spawn() {
-                        log(&format!("settings window: {e}"));
-                    }
-                }
-                5 => settings.iter().for_each(|p| files::open(p)),
+                5 => open_settings(),
                 _ => {}
             }
         }
@@ -1803,6 +2106,9 @@ config::set("style", if glass { "glass" } else { "solid" });
         }
         self.check_under(news == Some(true), now);
         self.step_slide(now)?;
+        let alt = self.follow_alt(now);
+        self.time_call(now);
+        let words_in = self.follow_words();
         if self.dots.is_some_and(|(_, t)| now - t >= HOLD) {
             self.split_pages();
         }
@@ -1834,7 +2140,7 @@ config::set("style", if glass { "glass" } else { "solid" });
                     } else {
                         self.expand();
                     }
-                } else if !self.hover && self.hold.is_none() {
+                } else if !self.hover && self.hold.is_none() && !self.d.zones {
                     self.expanded = None;
                     self.retarget();
                 }
@@ -1874,10 +2180,13 @@ config::set("style", if glass { "glass" } else { "solid" });
             for s in self.side.iter_mut().chain(&mut self.left) {
                 moving |= s.step(dt, 330.0, 27.0);
             }
+            for o in &mut self.orbs {
+                moving |= o[0].step(dt, 260.0, 24.0) | o[1].step(dt, 260.0, 24.0) | o[2].step(dt, 260.0, 27.0);
+            }
             for s in &mut self.art {
                 moving |= s.step(dt, 330.0, 30.0);
             }
-            for s in [&mut self.glass, &mut self.light, &mut self.tint, &mut self.attach, &mut self.away, &mut self.peek, &mut self.tip, &mut self.left_tip, &mut self.roll, &mut self.voice, &mut self.pour, &mut self.warm].into_iter().chain(&mut self.lit) {
+            for s in [&mut self.glass, &mut self.light, &mut self.tint, &mut self.attach, &mut self.away, &mut self.peek, &mut self.tip, &mut self.left_tip, &mut self.roll, &mut self.voice, &mut self.pour, &mut self.warm, &mut self.zones].into_iter().chain(&mut self.lit) {
                 // Unit range, so settle on a finer threshold than sizes do.
                 let d = (s.to - s.x) * (1.0 - (-dt * 11.0).exp());
                 s.x += d;
@@ -1886,6 +2195,20 @@ config::set("style", if glass { "glass" } else { "solid" });
         }
         if self.fade < 1.0 {
             self.fade = if self.reduced { 1.0 } else { (self.fade + dt / 0.30).min(1.0) };
+            moving = true;
+        }
+
+        // Who speaks lights up at once and goes out slowly.
+        for p in self.d.call.iter_mut().flat_map(|c| &mut c.people) {
+            let to = p.speaks as u8 as f32;
+            if p.glow != to {
+                let d = (to - p.glow) * (1.0 - (-dt * if p.speaks { 22.0 } else { 8.0 }).exp());
+                p.glow = if (to - p.glow).abs() < 0.01 || self.reduced { to } else { p.glow + d };
+                moving = true;
+            }
+        }
+        if self.d.word_turn < 1.0 {
+            self.d.word_turn = (self.d.word_turn + dt / 0.32).min(1.0);
             moving = true;
         }
 
@@ -1966,7 +2289,7 @@ config::set("style", if glass { "glass" } else { "solid" });
         if playing && self.bars_visible() && !hidden {
             wait = Duration::from_millis(if self.reduced { 500 } else { 33 });
         }
-        if self.mode == Mode::Main && playing && !hidden {
+        if self.mode == Mode::Music && playing && !hidden {
             wait = wait.min(Duration::from_millis(500));
             self.dirty = true;
         }
@@ -1980,6 +2303,15 @@ config::set("style", if glass { "glass" } else { "solid" });
         }
         if let Some(t) = self.leave_out {
             wait = wait.min(t.saturating_duration_since(now));
+        }
+        if let Some(t) = words_in.filter(|_| !hidden) {
+            wait = wait.min(t);
+        }
+        if let Some((_, since)) = self.call.as_ref().filter(|_| !hidden && matches!(self.mode, Mode::Call | Mode::Main)) {
+            wait = wait.min(Duration::from_millis(1005 - (now - *since).subsec_millis() as u64));
+        }
+        if alt {
+            wait = wait.min(Duration::from_millis(30));
         }
         if let Some(t) = turn_in.filter(|_| !hidden) {
             wait = wait.min(t);
@@ -2037,10 +2369,29 @@ config::set("style", if glass { "glass" } else { "solid" });
         draw_island(
             &self.gfx,
             &self.d,
-            Look { scale: self.scale, w, h, r, glass: self.glass.x, light: self.light.x * self.glass.x, tint: self.tint.x, attach: self.attach.x, away: self.away.x, peek: self.peek.x, press: self.press.x, split: self.split.x, side: self.side.map(|s| s.x), tip: self.tip.x, left_split: self.left_split.x, left: self.left.map(|s| s.x), left_tip: self.left_tip.x, pour: self.pour.x, warm: self.warm.x, spread: self.spread.x, lit: self.lit.map(|s| s.x), art: self.art.map(|s| s.x), mode: self.mode, prev: self.prev, fade: self.fade, hot },
+            Look { scale: self.scale, w, h, r, glass: self.glass.x, light: self.light.x * self.glass.x, tint: self.tint.x, attach: self.attach.x, away: self.away.x, peek: self.peek.x, press: self.press.x, split: self.split.x, side: self.side.map(|s| s.x), tip: self.tip.x, left_split: self.left_split.x, left: self.left.map(|s| s.x), left_tip: self.left_tip.x, pour: self.pour.x, warm: self.warm.x, spread: self.spread.x, lit: self.lit.map(|s| s.x), orbs: self.orbs.map(|o| o.map(|s| s.x)), zones: self.zones.x, art: self.art.map(|s| s.x), mode: self.mode, prev: self.prev, fade: self.fade, hot },
             true,
         )
     }
+}
+
+/// The combined program carries the settings window inside.
+fn open_settings() {
+    let exe = std::env::current_exe().unwrap_or_default();
+    if exe.file_name().is_some_and(|n| n.eq_ignore_ascii_case("UltraAccessories.exe")) {
+        if let Err(e) = std::process::Command::new(&exe).arg("--settings").spawn() {
+            log(&format!("settings window: {e}"));
+        }
+    } else {
+        let p = exe.with_file_name("UltraSettings.exe");
+        if p.exists() {
+            files::open(&p);
+        }
+    }
+}
+/// What the reader of Discord is given: no number while the call is turned off.
+fn discord_app(c: &Config) -> Option<String> {
+    c.call.then(|| c.discord.clone())
 }
 
 /// Holding the mouse this long on the dots splits the island; anything shorter is a click.
@@ -2056,7 +2407,10 @@ const TURNING: f32 = 0.35;
 pub struct Look {
     scale: f32,
     spread: f32,
-    lit: [f32; 3],
+    lit: [f32; view::MOST],
+    /// Where the other pages float, and how big they are (0 none .. 100).
+    orbs: [[f32; 3]; view::MOST],
+    zones: f32,
     split: f32,
     side: [f32; 2],
     tip: f32,
@@ -2110,11 +2464,15 @@ pub fn draw_island(gfx: &Gfx, d: &Model, k: Look, sync: bool) -> Result<()> {
     let (lsplit, [left_w, left_h]) = (k.left_split / 100.0, k.left);
     let left_x = cx - k.w / 2.0 - (left_w + side_gap(k.attach)) * lsplit;
     let lgrown = grow(lsplit);
-    // Split into pages, the middle part draws back and leaves its ends to the outer two.
+    // Split into pages, it draws back into one place and leaves the others to the other parts.
     let apart = k.spread / 100.0;
-    let part_w = (view::size(Mode::Pick, d).0 - 2.0 * side_gap(k.attach)) / 3.0;
-    let part_x = k.w / 2.0 - part_w / 2.0;
+    let all = view::pages(d);
+    let (n, mine) = (all.len() as f32, (all.len() - 1) / 2);
+    let part_w = (view::size(Mode::Pick, d).0 - (n - 1.0) * side_gap(k.attach)) / n;
+    let part_step = part_w + side_gap(k.attach);
+    let part_x = |i: usize| part_step * (i as f32 - (n - 1.0) / 2.0);
     let mid_w = k.w + (part_w - k.w) * apart;
+    let mid_x = part_x(mine) * apart;
     // The strip that stays over a window has a colour of its own, seen on dark and on light ones.
     let low = (k.peek * k.away).clamp(0.0, 1.0);
     let hue: [f32; 3] = std::array::from_fn(|i| [0.46, 0.47, 0.52][i] + (view::PURPLE[i] + (view::AMBER[i] - view::PURPLE[i]) * k.warm - [0.46, 0.47, 0.52][i]) * k.pour);
@@ -2127,7 +2485,7 @@ pub fn draw_island(gfx: &Gfx, d: &Model, k: Look, sync: bool) -> Result<()> {
         h3: [left_w / 2.0 * s * zoom * lgrown, (left_h + up) / 2.0 * s * zoom * lgrown],
         r3: view::SIDE_H / 2.0 * s * zoom * lgrown,
         blend3: neck(lsplit),
-        c: [cx * s, (pivot + (y + (k.h - up) / 2.0 - pivot) * zoom) * s],
+        c: [(cx + mid_x * zoom) * s, (pivot + (y + (k.h - up) / 2.0 - pivot) * zoom) * s],
         h: [mid_w / 2.0 * s * zoom, (k.h + up) / 2.0 * s * zoom],
         fillet: k.attach * (1.0 - k.away) * 9.0 * s,
         r: k.r.min(k.h / 2.0).min(k.w / 2.0) * s * zoom,
@@ -2140,11 +2498,20 @@ pub fn draw_island(gfx: &Gfx, d: &Model, k: Look, sync: bool) -> Result<()> {
         ..Default::default()
     };
     if apart > 0.01 {
-        c.mirror = 1.0;
-        c.c2 = [(cx + part_x * zoom) * s, c.c[1]];
-        c.h2 = [part_w / 2.0 * s * zoom, c.h[1]];
-        c.r2 = c.r;
+        for (i, o) in (0..all.len()).filter(|i| *i != mine).zip(&mut c.more) {
+            *o = [(cx + part_x(i) * zoom) * s, c.c[1], part_w / 2.0 * s * zoom, c.h[1]];
+        }
+        c.round = c.r;
         c.blend = 24.0 * (apart * (1.0 - apart)).max(0.0) * s;
+    } else if k.orbs.iter().any(|o| o[2] > 1.0) {
+        let mut on_way = 0.0f32;
+        for (o, [x, oy, big]) in c.more.iter_mut().zip(k.orbs).filter(|(_, o)| o[2] > 1.0) {
+            let half = view::ORB / 2.0 * (0.5 + 0.5 * big / 100.0).min(1.1) * s * zoom;
+            *o = [(cx + x * zoom) * s, (pivot + (y + oy - pivot) * zoom) * s, half, half];
+            on_way = on_way.max(1.0 - big / 100.0);
+        }
+        c.round = view::ORB * s;
+        c.blend = (2.0 + 20.0 * on_way.clamp(0.0, 1.0)) * s;
     }
     gfx.frame(c, sync, |g| {
         g.zoom(s, zoom, (cx, pivot));
@@ -2164,20 +2531,32 @@ pub fn draw_island(gfx: &Gfx, d: &Model, k: Look, sync: bool) -> Result<()> {
         let row = |a: f32| Pen { g, x: cx, y, a, light };
         let a = weight(&|m| m == Mode::Pick);
         if a > 0.0 {
-            row(a).parts(part_x, part_w, d, k.lit);
+            row(a).parts(part_step, part_w, d, &k.lit);
         }
         let a = weight(&view::expanded);
         if a > 0.0 {
-            // The dots ride on the parts.
-            let step = 16.0 + (part_x - 16.0) * apart;
-            row(a).dots(step, std::array::from_fn(|i| {
-                let on = |m: Mode| if m == Mode::Pick { k.lit[i] } else { (m == view::PAGES[i]) as u8 as f32 };
+            let lit: Vec<f32> = all.iter().enumerate().map(|(i, p)| {
+                let on = |m: Mode| if m == Mode::Pick { k.lit[i] } else { (view::page_of(m) == *p) as u8 as f32 };
                 on(k.prev) + (on(k.mode) - on(k.prev)) * k.fade
-            }));
-            row(a * (1.0 - apart * 4.0).max(0.0)).marks({
-                let on = |m: Mode| (m == Mode::Main) as u8 as f32;
-                on(k.prev) + (on(k.mode) - on(k.prev)) * k.fade
-            }, d);
+            }).collect();
+            // Without the row the other pages float beside the island.
+            let rows = if d.bubbles { k.zones } else { 1.0 } * (1.0 - apart * 4.0).max(0.0);
+            let step = view::STEP + (view::ZONES / n - view::STEP) * k.zones;
+            row(a * rows).icons(step, k.zones, d, &lit, k.hot);
+            let rest = (1.0 - apart * 4.0).max(0.0) * (1.0 - k.zones * 2.0).max(0.0);
+            if k.prev != k.mode && view::expanded(k.prev) {
+                row(out * rest).marks(k.prev, d);
+                row(inn * rest).marks(k.mode, d);
+            } else {
+                row(a * rest).marks(k.mode, d);
+            }
+        }
+        for p in [Mode::Main, Mode::Call, Mode::Music, Mode::System, Mode::Files] {
+            let [x, oy, big] = k.orbs[view::place_of(p)];
+            let a = ((big - 45.0) / 45.0).clamp(0.0, 1.0);
+            if a > 0.0 {
+                Pen { g, x: cx, y, a, light }.orb(p, (x, oy), d, k.hot == Some(Action::Page(p)));
+            }
         }
         let (from, to) = (view::art_rect(k.prev, d).is_some(), view::art_rect(k.mode, d).is_some());
         let a = match (from, to) {
@@ -2330,4 +2709,16 @@ pub fn main() -> bool {
         unsafe { MessageBoxW(None, &m, w!("Ultra Island"), MB_ICONERROR) };
     }
     QUIT.load(Ordering::Relaxed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mode_of_silence_from_the_helpers() {
+        let (f, silent) = parse_focus("\u{feff}id=work\r\nname=Práca\r\nicon=briefcase\r\ncolor=#ff8000\r\nuntil=0\r\nsilent=1\r\n").unwrap();
+        assert!(silent && f.name == "Práca" && f.icon == icons::of_mode("briefcase") && f.color[0] == 1.0 && f.color[2] == 0.0);
+        assert!(parse_focus("id=\nname=\n").is_none() && parse_focus("").is_none());
+    }
 }

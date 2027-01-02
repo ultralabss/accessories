@@ -29,7 +29,12 @@ From Linux: install `gcc-mingw-w64-x86-64`, then
 - Planned restart: the search keeps the time and restarts, the island counts down. Registered message `UltraAccessories.Leave`: to `UltraIslandInput` with the seconds left in WPARAM (0: nothing planned) and 1 restart, 2 shut down, 3 sleep in LPARAM; back to `UltraSearch` 0 to ask, 1 to cancel, 2 for 5 minutes more. Amber glass, purple when the screen is shared as well. The buttons come out on a click and for the last minute; without the window of the search the countdown goes away
 - `under.rs` whether a framed window lies under the island or its bubbles (asked every 300 ms; it has to stay there for 600 ms, and not while the `UltraBarStill` of the dock covers windows that come back from the desktop), and the call from the edge: the pointer has to stay at the very top for half a second without a click. While the island is tucked away its input window is hidden, so every click goes to the program. News such as charging or a timer still slides out for a few seconds
 - `vpn.rs` connected VPNs, from the network adapters that are up. Ours counts once `HKCU\Software\Ultra Accessories\VPN` holds its name in `Connected`; one of the WireGuard program counts when it is switched on. The time is the age of the adapter's address (within 2 s of the tunnel's start on a real PC); if the address is set anew, it starts again
-- `shots.rs` renders all states to files: `cargo run --features shots -- <folder>` (needs `dark.png`, `light.png`, `photo.png`)
+- `discord.rs` the call in Discord over its local RPC (named pipe `discord-ipc-N`, only if `Discord.exe` or its PTB or Canary build serves it): people, who speaks, mute, deafen, leave. See "Call in Discord"
+- `lyrics.rs` words with times from lrclib.net. It is asked with title, artist and length, once per song and only when the page of the music is opened; `lyrics=0` turns it off. Nothing is stored on the disk
+- `icons.rs` outline icons from Lucide (ISC, `../bar/assets/LUCIDE.txt`)
+- Modes of silence: the helpers write `%APPDATA%\Ultra Accessories\mode.txt` and post the registered message `UltraAccessories.Mode` to `UltraIslandInput`. The island says it for 2.5 s, shows the mode on the overview (a click posts the same message with 1 to `UltraHelpers`, which turns it off) and with `silent=1` plays nothing but alarms and timers. The file counts only while the window `UltraHelpers` exists
+- The property `UltraAccessories.Sharing` of `UltraIslandInput` is 1 while the screen is shared, whatever the setting `sharing` says
+- `shots.rs` renders all states to files: `cargo run --features shots -- <folder> [dark|light|photo]` (needs `dark.png`, `light.png`, `photo.png`)
 
 ## Settings
 
@@ -47,6 +52,11 @@ After a change, broadcast the registered window message `UltraAccessories.Settin
 | `mic` | `1`, `0` (microphone in the small island while a program uses it) |
 | `sharing` | `1`, `0` (purple glass and a note while the screen is shared) |
 | `vpn` | `1`, `0` (small island on the left while a VPN is connected) |
+| `opens` | `active` (a call, then playing music, otherwise the overview), `overview` |
+| `steps` | `icons` (of all pages, above the open one), `bubbles` (the other pages float beside it) |
+| `lyrics` | `1`, `0` |
+| `call` | `1`, `0` |
+| `discord_app` | Application ID of the user's own app at Discord, digits; empty: no connection, and the stored permission is dropped |
 | `hover` | `1`, `0` (opens only on click); with `visibility=edge` it always opens only on click |
 | `fullscreen_hide` | `1`, `0` |
 | `shelf_hotkey` | `Win+Shift+Z`; empty turns it off |
@@ -59,15 +69,27 @@ The crate is a library (`ultra_island::main()` returns true when the user quit i
 
 ## Pages
 
-1. Music, or the time when nothing plays, beside batteries of connected devices. The clock button opens timer, stopwatch and alarms.
-2. Load and temperatures.
-3. Files. It opens by itself when files are dragged to the middle of the top edge.
+1. Overview: time, music in one line, and a small line for everything else that goes on (call, timer, shared screen, microphone, VPNs, mode of silence, batteries). The clock button opens timer, stopwatch and alarms.
+2. Call, while there is one.
+3. Music, while something plays or is paused: the player and two lines of the words.
+4. Load and temperatures.
+5. Files. It opens by itself when files are dragged to the middle of the top edge.
 
 The graphics card reports its temperature the way Task Manager shows it. Windows has no sensor for the processor: the island uses the thermal zones of the board, and only those whose value moves, so on many desktops it shows none. A real reading needs a kernel driver.
 
 AirPods and Beats: the level comes from their Bluetooth broadcast while the same model is connected to the computer. Not tested on real ones yet.
 
-The wheel, a click on a dot, or holding the mouse on the dots changes the page. Held, the dots move apart and the island splits into one part per page (`Mode::Pick`); the page under the pointer opens when the mouse is let go. Letting go far below keeps the page.
+Attached to the top edge, the resting island and its small ones are one piece with faint dividers; a click on the microphone in it still mutes.
+
+The wheel, a click on an icon, or holding the mouse on the icons changes the page. Alt pressed after the island has opened divides it into equally wide zones, one per page, and the pointer chooses while it is held; an unassigned key (0xE8) is sent once so that the program in front does not open its menu. Held with the mouse, the icons move apart and the island splits into one part per page (`Mode::Pick`); the page under the pointer opens when the mouse is let go. Letting go far below keeps the page.
+
+## Call in Discord
+
+Discord lets a program read and control a call only when its app is approved by Discord, or when the user owns that app or is one of its up to 50 testers ([RPC](https://docs.discord.com/developers/topics/rpc)). Until ours is approved, each user makes an app of their own: Public Client on, redirect `http://127.0.0.1/callback`, its Application ID into the settings. There is no secret (PKCE). Discord then asks once; the permission is kept in `discord.dat`, encrypted for the account of Windows.
+
+`discord.txt` holds `state=`: `off`, `noapp`, `closed` (Discord does not run), `ask`, `waiting`, `ok`, `denied`, `error`. The registered message `UltraAccessories.Discord` to `UltraIslandInput` with 1 asks, with 2 forgets the permission.
+
+Without it the page only says that Discord uses the microphone, which it can mute for the whole system. Discord lets one program at a time hold its voice settings. Checked with a stand-in for Discord only, never with the real one.
 
 ## Headphones
 
