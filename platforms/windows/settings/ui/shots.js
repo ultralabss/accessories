@@ -58,7 +58,7 @@
       if (val("shot") !== "1") return [card(flag("shot", "shot_on", "shot_onNote"))];
       if (reads === null) ask();
       return [
-        card(flag("shot", "shot_on", "shot_onNote"), row("shot_try", tr("shot_try"), tr("shot_tryNote"), el("button", { class: "btn", onclick: () => change("shot_take") }, tr("shot_go")))),
+        card(flag("shot", "shot_on", "shot_onNote"), ...under(row("shot_try", tr("shot_try"), tr("shot_tryNote"), el("button", { class: "btn", onclick: () => change("shot_take") }, tr("shot_go"))))),
         card(hotkeyRow("shot_hotkey", "shot_hotkey", "shot_hotkeyNote"), flag("shot_print", "shot_print", "shot_printNote")),
         card(
           row("shot_after", tr("shot_after"), tr("shot_afterNote"), segments("shot_after", tr("shot_after"), [["island", tr("shot_island")], ["editor", tr("shot_editor")], ["none", tr("shot_quiet")]])),

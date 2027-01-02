@@ -11,7 +11,13 @@ use windows::{
     },
 };
 
-pub const DLL: &[u8] = include_bytes!("../wireguard/wireguard.dll");
+/// Packed, as it is a quarter of the size that way; on the disk it stands as it came.
+const PACKED: &[u8] = include_bytes!("../wireguard/wireguard.dll.xz");
+pub fn dll() -> Res<Vec<u8>> {
+    let mut d = vec![];
+    lzma_rs::xz_decompress(&mut &PACKED[..], &mut d).map_err(|e| format!("wireguard.dll: {e:?}"))?;
+    Ok(d)
+}
 
 #[repr(C, align(8))]
 #[derive(Clone, Copy)]
@@ -255,6 +261,15 @@ fn read(b: &Block, len: usize) -> Option<Traffic> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unpacks() {
+        let d = dll().unwrap();
+        assert_eq!((d.len(), &d[..2]), (1352800, &b"MZ"[..]));
+        if let Ok(f) = std::env::var("WIREGUARD_DLL") {
+            assert!(d == std::fs::read(f).unwrap());
+        }
+    }
 
     #[test]
     fn settings() {

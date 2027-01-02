@@ -23,6 +23,8 @@ cbuffer C : register(b0) {
   float r3;
   float blend3;
   float low;      // 1 when only a strip of it is in sight, which needs hardly any shadow
+  float orbr;     // px, corner radius of more shapes around it, 0 when there are none
+  float4 orb[5];  // their centre and half size
 };
 Texture2D bg : register(t0);
 Texture2D blurred : register(t1);
@@ -56,6 +58,16 @@ float sd(float2 px) {
     float e = box(px - c3, h3, r3);
     float j = max(blend3, 1e-3), w = max(j - abs(a - e), 0) / j;
     a = min(a, e) - w * w * j * 0.25;
+  }
+  if (orbr > 0.5) {
+    // They flow into the island on their way, never into each other at rest.
+    float j = max(blend, 1e-3);
+    [loop] for (int n = 0; n < 5; n++) {
+      if (orb[n].z < 0.5) continue;
+      float e = box(px - orb[n].xy, orb[n].zw, min(orbr, min(orb[n].z, orb[n].w)));
+      float w = max(j - abs(a - e), 0) / j;
+      a = min(a, e) - w * w * j * 0.25;
+    }
   }
   if (h2.x < 0.5) return a;
   float2 q = px;

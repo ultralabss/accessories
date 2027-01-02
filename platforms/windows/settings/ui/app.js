@@ -115,7 +115,7 @@ function headsetRows() {
     : el("span", { class: "v" }, h.name ? tr(known[h.state]) : "");
   const rows = [el("div", { class: "row sub", "data-id": "headsetState" }, el("div", { class: "l", title: h.name || null }, h.name || tr(known[h.state])), status,
     ask ? el("button", { class: "btn", "aria-expanded": String(!!report), onclick: () => report ? (report = "", render()) : askSupport() }, tr(report ? "hide" : "ask")) : null)];
-  if (ask && report) rows.push(el("div", { class: "row report", "data-id": "report" }, el("p", {}, tr("reportNote")), el("pre", { tabindex: "0", "aria-label": tr("ask") }, report), el("button", { class: "btn main", onclick: copyReport }, tr("copy"))));
+  if (ask && report) rows.push(el("div", { class: "row report leaf", "data-id": "report" }, el("p", {}, tr("reportNote")), el("pre", { tabindex: "0", "aria-label": tr("ask") }, report), el("button", { class: "btn main", onclick: copyReport }, tr("copy"))));
   return rows;
 }
 
@@ -189,8 +189,8 @@ const PAGES = {
     parent: "island",
     color: "#ff375f",
     icon: '<path d="M6 11.6V4l6.4-1.4v7.6"/><circle class="f" cx="4.6" cy="11.6" r="1.6"/><circle class="f" cx="11" cy="10.2" r="1.6"/>',
-    finds: ["music", "lyrics", "call", "volume", "power", "headset", "mic", "sharing", "vpn"],
-    body: () => [card(flag("music", "music", "musicNote"), val("music") === "1" ? flag("lyrics", "lyrics", "lyricsNote") : null, flag("call", "call", "callNote"), ...discordRows(), flag("volume", "volume", "volumeNote"), flag("power", "power", "powerNote"), flag("headset", "headset", "headsetNote"), ...headsetRows(), flag("mic", "mic", "micNote"), flag("sharing", "sharing", "sharingNote"), flag("vpn", "vpn", "vpnNote"))],
+    finds: ["music", "lyrics", "call", "island_notify", "discord_notify", "volume", "power", "headset", "mic", "sharing", "vpn"],
+    body: () => [card(flag("music", "music", "musicNote"), ...(val("music") === "1" ? under(flag("lyrics", "lyrics", "lyricsNote")) : []), flag("call", "call", "callNote"), ...under(...discordRows()), flag("island_notify", "island_notify", "island_notifyNote"), ...(val("island_notify") === "1" ? under(flag("discord_notify", "discord_notify")) : []), flag("volume", "volume", "volumeNote"), flag("power", "power", "powerNote"), flag("headset", "headset", "headsetNote"), ...under(...headsetRows()), flag("mic", "mic", "micNote"), flag("sharing", "sharing", "sharingNote"), flag("vpn", "vpn", "vpnNote"))],
   },
   desk: {
     color: "#34c759",
@@ -210,12 +210,12 @@ const PAGES = {
     icon: '<rect x="2" y="5.4" width="12" height="5.2" rx="2.4"/><path d="M5 8h.1M8 8h.1M11 8h.1"/>',
     finds: ["dock", "dock_pos", "dock_size", "dock_zoom", "dock_preview", "dock_desktop", "dock_look", "dock_badges", "dock_bin", "dock_downloads"],
     body: () => [
-      card(screen(), flag("dock", "dock"), ...(val("dock") === "1" ? [
+      card(screen(), flag("dock", "dock"), ...(val("dock") === "1" ? under(
         row("dock_look", tr("dock_look"), null, segments("dock_look", tr("dock_look"), [["floating", tr("floatingDock")], ["full", tr("fullDock")]])),
         row("dock_pos", tr("dock_pos"), null, menu("dock_pos", tr("dock_pos"), [["bottom", tr("bottom")], ["left", tr("left")], ["right", tr("right")]])),
         row("dock_size", tr("dock_size"), null, slider("dock_size", tr("dock_size"), 28, 80)),
         flag("dock_zoom", "dock_zoom"), flag("dock_preview", "dock_preview", "dock_previewNote"), flag("dock_desktop", "dock_desktop", "dock_desktopNote"),
-        flag("dock_badges", "dock_badges", "dock_badgesNote"), flag("dock_bin", "dock_bin"), flag("dock_downloads", "dock_downloads", "dock_downloadsNote")] : [])),
+        flag("dock_badges", "dock_badges", "dock_badgesNote"), flag("dock_bin", "dock_bin"), flag("dock_downloads", "dock_downloads", "dock_downloadsNote")) : [])),
     ],
   },
   desk_bar: {
@@ -226,15 +226,15 @@ const PAGES = {
     body: () => {
       const dates = ["ddd dd MM", "ddd d MMM", "dddd d. MMMM", "d. M. yyyy"];
       if (!dates.includes(val("bar_date"))) dates.push(val("bar_date"));
-      return [card(screen(), flag("bar", "bar", "barNote"), ...(val("bar") === "1" ? [
+      return [card(screen(), flag("bar", "bar", "barNote"), ...(val("bar") === "1" ? under(
         row("bar_place", tr("bar_place"), null, menu("bar_place", tr("bar_place"), [["corner", tr("corner")], ["island", tr("nextIsland")], ...(val("dock") === "1" ? [["dock", tr("nextDock")]] : [])], place())),
         row("bar_date", tr("bar_date"), null, menu("bar_date", tr("bar_date"), dates.map(f => [f, sampleDate(f)]))),
         flag("weather", "weather"),
         row("control_center", tr("control_center"), tr("control_centerNote"), toggle(tr("control_center"), val("control_center") === "own", on => set("control_center", on ? "own" : "windows"))),
-        val("control_center") === "own" ? row("control_look", tr("control_look"), null, segments("control_look", tr("control_look"), MAC_WINDOWS)) : null,
+        ...(val("control_center") === "own" ? under(row("control_look", tr("control_look"), null, segments("control_look", tr("control_look"), MAC_WINDOWS))) : []),
         row("tray_icons", tr("tray_icons"), tr("tray_iconsNote"), segments("tray_icons", tr("tray_icons"), [["row", tr("inRow")], ["menu", tr("inMenu")]])),
         flag("tray_menus", "tray_menus", "tray_menusNote"),
-        flag("app_menu", "app_menu", "app_menuNote")] : []))];
+        flag("app_menu", "app_menu", "app_menuNote")) : []))];
     },
   },
   desk_icons: {
@@ -243,8 +243,8 @@ const PAGES = {
     icon: '<rect x="2.6" y="2.6" width="4.4" height="4.4" rx="1.3"/><rect x="9" y="2.6" width="4.4" height="4.4" rx="1.3"/><rect x="2.6" y="9" width="4.4" height="4.4" rx="1.3"/><rect x="9" y="9" width="4.4" height="4.4" rx="1.3"/>',
     finds: ["desktop", "desktop_sort", "desktop_menu"],
     body: () => [
-      card(flag("desktop", "desktop", "desktopNote"), val("desktop") === "1" ? row("desktop_sort", tr("desktop_sort"), null, menu("desktop_sort", tr("desktop_sort"), ["", "none", "grid", "name", "kind", "opened", "added", "modified", "created", "size", "tags", "az", "za"].map(v => [v, tr("sort_" + v)]))) : null,
-        val("desktop") === "1" ? flag("desktop_menu", "desktop_menu", "desktop_menuNote") : null),
+      card(flag("desktop", "desktop", "desktopNote"), ...(val("desktop") !== "1" ? [] : under(row("desktop_sort", tr("desktop_sort"), null, menu("desktop_sort", tr("desktop_sort"), ["", "none", "grid", "name", "kind", "opened", "added", "modified", "created", "size", "tags", "az", "za"].map(v => [v, tr("sort_" + v)]))),
+        flag("desktop_menu", "desktop_menu", "desktop_menuNote")))),
     ],
   },
   widgets: {
@@ -258,7 +258,7 @@ const PAGES = {
         // Off ends them by itself.
         if (on && val("widgets") === "1") await change("open_widgets", { gallery: false });
       })),
-      val("widgets") === "1" ? row("widgets_open", tr("widgets_open"), null, el("button", { class: "btn", onclick: () => change("open_widgets", { gallery: true }) }, tr("openIt"))) : null,
+      ...(val("widgets") !== "1" ? [] : under(row("widgets_open", tr("widgets_open"), null, el("button", { class: "btn", onclick: () => change("open_widgets", { gallery: true }) }, tr("openIt"))))),
     )],
   },
   frames: {
@@ -269,8 +269,8 @@ const PAGES = {
     body: () => [
       card(flag("win_mac", "win_mac", "win_macNote")),
       ...(val("win_mac") === "1" ? [card(row("win_buttons", tr("win_buttons"), tr("win_buttonsNote"), segments("win_buttons", tr("win_buttons"), [["left", tr("left")], ["right", tr("right")], ["off", tr("soundOff")]])),
-        ...(val("win_buttons") === "left" ? [flag("win_shift", "win_shift", "win_shiftNote"), flag("win_strip", "win_strip", "win_stripNote")] : []),
-        val("win_buttons") === "off" ? null : flag("win_grow", "win_grow", "win_growNote")),
+        ...under(...(val("win_buttons") === "left" ? [flag("win_shift", "win_shift", "win_shiftNote"), flag("win_strip", "win_strip", "win_stripNote")] : []),
+          val("win_buttons") === "off" ? null : flag("win_grow", "win_grow", "win_growNote"))),
       card(flag("win_round", "win_round", "win_roundNote"))] : []),
       card(
         row("win_open", tr("win_open"), tr("win_openNote"), toggle(tr("win_open"), val("win_open") === "normal", on => set("win_open", on ? "normal" : "any"))),
@@ -284,9 +284,9 @@ const PAGES = {
     intro: true,
     body: () => [
       card(flag("switch", "switch_on", "switch_onNote"),
-        ...(val("switch") === "1" ? [
+        ...(val("switch") === "1" ? under(
           row("switch_look", tr("switch_look"), tr("switch_lookNote"), segments("switch_look", tr("switch_look"), [["icons", tr("switchIcons")], ["previews", tr("switchPreviews")]])),
-          flag("switch_windows", "switch_windows", "switch_windowsNote")] : [])),
+          flag("switch_windows", "switch_windows", "switch_windowsNote")) : [])),
     ],
   },
   find: {
@@ -315,8 +315,8 @@ const PAGES = {
       const types = state.viewer_types ?? [], ours = types.filter(t => t.ours).length;
       return [card(
         flag("viewer", "viewer_use", "viewer_useNote"),
-        val("viewer") === "1" ? row("viewer_ask", tr("viewer_ask"), tr("viewer_askNote"), types.length ? el("span", { class: "dim" }, ours === types.length ? tr("viewer_all") : tr("viewer_some").replace("%", ours).replace("%", types.length)) : null, el("button", { class: "btn", onclick: () => change("viewer_ask") }, tr("viewer_go"))) : null,
-        val("viewer") === "1" && types.length ? el("div", { class: "row chips", "data-id": "viewer_types" }, ...types.map(t => el("span", { class: t.ours ? "chip on" : "chip", "data-id": "type-" + t.ext, title: tr(t.ours ? "viewer_ours" : "viewer_other") }, t.ext.toUpperCase()))) : null,
+        ...under(val("viewer") === "1" ? row("viewer_ask", tr("viewer_ask"), tr("viewer_askNote"), types.length ? el("span", { class: "dim" }, ours === types.length ? tr("viewer_all") : tr("viewer_some").replace("%", ours).replace("%", types.length)) : null, el("button", { class: "btn", onclick: () => change("viewer_ask") }, tr("viewer_go"))) : null,
+        val("viewer") === "1" && types.length ? el("div", { class: "row chips leaf", "data-id": "viewer_types" }, ...types.map(t => el("span", { class: t.ours ? "chip on" : "chip", "data-id": "type-" + t.ext, title: tr(t.ours ? "viewer_ours" : "viewer_other") }, t.ext.toUpperCase()))) : null),
       )];
     },
   },
@@ -329,8 +329,8 @@ const PAGES = {
       const types = state.text_types ?? [], ours = types.filter(t => t.ours).length;
       return [card(
         flag("text", "text_use", "text_useNote"),
-        val("text") === "1" ? row("text_ask", tr("text_ask"), tr("text_askNote"), types.length ? el("span", { class: "dim" }, ours === types.length ? tr("text_all") : tr("text_some").replace("%", ours).replace("%", types.length)) : null, el("button", { class: "btn", onclick: () => change("text_ask") }, tr("text_go"))) : null,
-        val("text") === "1" && types.length ? el("div", { class: "row chips", "data-id": "text_types" }, ...types.map(t => el("span", { class: t.ours ? "chip on" : "chip", "data-id": "type-" + t.ext, title: tr(t.ours ? "text_ours" : "text_other") }, t.ext.toUpperCase()))) : null,
+        ...under(val("text") === "1" ? row("text_ask", tr("text_ask"), tr("text_askNote"), types.length ? el("span", { class: "dim" }, ours === types.length ? tr("text_all") : tr("text_some").replace("%", ours).replace("%", types.length)) : null, el("button", { class: "btn", onclick: () => change("text_ask") }, tr("text_go"))) : null,
+        val("text") === "1" && types.length ? el("div", { class: "row chips leaf", "data-id": "text_types" }, ...types.map(t => el("span", { class: t.ours ? "chip on" : "chip", "data-id": "type-" + t.ext, title: tr(t.ours ? "text_ours" : "text_other") }, t.ext.toUpperCase()))) : null),
       )];
     },
   },

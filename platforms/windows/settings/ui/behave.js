@@ -57,7 +57,7 @@
     intro: true,
     body: () => [
       card(flag("win_return", "win_return", "win_returnNote"), flag("focus_keep", "focus_keep", "focus_keepNote")),
-      card(flag("unzip", "unzip", "unzipNote"), ...(val("unzip") === "1" ? [flag("unzip_bin", "unzip_bin", "unzip_binNote")] : [])),
+      card(flag("unzip", "unzip", "unzipNote"), ...(val("unzip") === "1" ? under(flag("unzip_bin", "unzip_bin", "unzip_binNote")) : [])),
       card(link("behave_reopen"), link("behave_sound"), link("behave_keys"), link("behave_corners")),
     ],
   };

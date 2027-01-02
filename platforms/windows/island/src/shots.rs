@@ -4,7 +4,7 @@ use crate::{
     gfx::*,
     headset::{Device, Kind},
     media::Media,
-    shelf::{Item, Shelf},
+    shelf::Item,
     view::*,
     Look,
 };
@@ -12,14 +12,16 @@ use windows::core::Result;
 
 pub fn run(dir: &str) -> Result<()> {
     let art = std::fs::read(format!("{dir}/art.png")).ok();
-    for bg in ["dark", "light", "photo"] {
+    // Without a name of the background all of them.
+    let only = std::env::args().nth(2);
+    for bg in ["dark", "light", "photo"].into_iter().filter(|b| only.as_ref().is_none_or(|o| o == b)) {
         let data = std::fs::read(format!("{dir}/{bg}.png")).expect("background");
         let (w, h, px) = decode_pixels(&data, None)?;
         let scale = w as f32 / CANVAS.0;
         let mut g = Gfx::new(Target::Offscreen, w, h)?;
         g.set_background(&px);
         let media = Media { title: "Midnight City Lights".into(), artist: "Aurora Lane".into(), playing: true, duration: 214.0, position: 83.0, stamp: crate::media::unix_like_now(), ..Default::default() };
-        let mut d = Model { sk: true, time: "20:51".into(), date: "pondelok, 28. december".into(), battery: Some((76, false)), headset: None, offer: 0, leave: None, shot: None, note: String::new(), mic: vec![], mic_muted: false, voice: 0.0, tip: false, tip_w: 0.0, roll: 0.0, sharing: false, vpn: vec![], vpn_time: vec![], vpn_turn: 0.0, vpn_tip: false, vpn_tip_w: 0.0, devices: vec![], shelf: Shelf::default(), volume: 0.62, muted: false, media: None, art: None, bars: [0.5, 0.9, 0.65, 1.0, 0.4], timer: None, glass: true, stopwatch: None, load: crate::system::Load { cpu: 0.27, gpu: Some(0.82), cpu_temp: Some(54.0), gpu_temp: Some(78.0), ghz: Some(4.24), ram: 0.61, ram_used: 10_300_000_000, disk: 0.43, disk_free: 530_000_000_000, down: 3_400_000.0, up: 182_000.0 }, alarms: vec![], setting: (7, 0), ring: "Budík 07:00".into() };
+        let mut d = Model { sk: true, time: "20:51".into(), date: ["28.", "Dec", "2026"].map(Into::into), hms: [20, 51, 8], volume: 0.62, bars: [0.5, 0.9, 0.65, 1.0, 0.4], glass: true, load: crate::system::Load { cpu: 0.27, gpu: Some(0.82), cpu_temp: Some(54.0), gpu_temp: Some(78.0), ghz: Some(4.24), ram: 0.61, ram_used: 10_300_000_000, disk: 0.43, disk_free: 530_000_000_000, down: 3_400_000.0, up: 182_000.0 }, setting: (7, 0), ring: "Budík 07:00".into(), word_turn: 1.0, ..Default::default() };
         let cases = [
             ("idle", Mode::Compact, false, false),
             ("music", Mode::Compact, true, false),
@@ -113,6 +115,24 @@ pub fn run(dir: &str) -> Result<()> {
             ("system-vpn-mic", Mode::System, true, false),
             ("share-mic-on", Mode::Compact, true, true),
             ("share-mic-on-main", Mode::Main, true, false),
+            ("song", Mode::Music, true, false),
+            ("song-words", Mode::Music, true, false),
+            ("song-words-turn", Mode::Music, true, false),
+            ("call-page", Mode::Call, true, false),
+            ("call-crowd", Mode::Call, true, false),
+            ("call-new-mic", Mode::Call, true, false),
+            ("call-rest", Mode::Compact, true, false),
+            ("call-crowd-share-mic-hs-vpn", Mode::Compact, true, true),
+            ("att-call-vpn-mic-hs", Mode::Compact, true, false),
+            ("att-vpn-mic-hs-idle", Mode::Compact, false, false),
+            ("dev3-call-vpn-mic-focus-share", Mode::Main, true, false),
+            ("call-pick", Mode::Pick, true, false),
+            ("call-orbs", Mode::Call, true, false),
+            ("song-words-orbs", Mode::Music, true, false),
+            ("att-orbs-call-song", Mode::System, true, false),
+            ("call-zones", Mode::Call, true, false),
+            ("call-files-zones-orbs", Mode::Files, true, false),
+            ("focus", Mode::Focus, true, false),
         ];
         for (name, mode, m, t) in cases {
             d.media = m.then(|| media.clone());
@@ -120,7 +140,7 @@ pub fn run(dir: &str) -> Result<()> {
                 (m.title, m.artist) = ("Hlasová správa z chatu".into(), String::new());
             }
             let all = [("Razer Barracuda X Chroma", 84, false, Kind::Audio), ("AirPods Pro", 70, false, Kind::Audio), ("Puzdro", 15, true, Kind::Case), ("MX Master 3", 12, false, Kind::Mouse), ("Klávesnica", 55, false, Kind::Keyboard)];
-            let n = if name.starts_with("many") { 3 } else { name.strip_prefix("dev").map_or(0, |n| n.parse().unwrap()) };
+            let n = if name.starts_with("many") { 3 } else { name.strip_prefix("dev").map_or(0, |n| n[..1].parse().unwrap()) };
             d.roll = if name.ends_with("half") { 1.4 } else if name.ends_with("end") { 3.0 } else { 0.0 };
             d.devices = all[..n].iter().map(|a| Device { name: a.0.into(), level: (a.1, a.2), kind: a.3 }).collect();
             let item = |name: &str, info: &str, pic: bool| Item { path: name.into(), name: name.into(), info: info.into(), px: None, bmp: art.as_ref().filter(|_| pic).and_then(|a| g.decode(a, 128).ok()) };
@@ -155,6 +175,18 @@ pub fn run(dir: &str) -> Result<()> {
                 Shot { path: "a.png".into(), size: "1 280 × 720".into(), bmp: g.bitmap(w, h, &px).ok(), px: (w, h, px), send: name == "shot" }
             });
             d.note = if name == "note-box" { "Rozbalené\nfotky z Vianoc 2026".into() } else if name == "note" { "Faktúra č. 2026-118, Kaviareň Pod lipou".into() } else { String::new() };
+            (d.attached, d.bubbles, d.zones) = (name.starts_with("att"), name.contains("orbs"), name.contains("zones"));
+            d.words = name.contains("words").then(|| ["Mesto spí a my ideme ďalej".into(), "Svetlá nad riekou horia do rána".into(), "a nikto nevie, kam sa vraciame".into()]);
+            d.word_turn = if name.ends_with("turn") { 0.4 } else { 1.0 };
+            let mode_on = Focus { id: "focus".into(), name: "Sústredenie".into(), icon: crate::icons::of_mode("target"), color: [0.55, 0.48, 1.0] };
+            d.focus = name.contains("focus").then(|| mode_on.clone());
+            d.focus_news = Some((mode_on, true));
+            d.call = name.contains("call").then(|| {
+                let all = ["Zuzana", "Marek Kováč", "ja", "Ďuro", "Peter", "Lucia", "Tomáš", "Eva"];
+                let n = if name.contains("crowd") { 8 } else { 4 };
+                let people = all[..n].iter().enumerate().map(|(i, p)| Face { id: format!("{}", i * 7919), name: p.to_string(), me: i == 2, glow: (i == 1) as u8 as f32, speaks: i == 1, mute: i == 0, deaf: i == 3, bmp: art.as_ref().filter(|_| i == 1).and_then(|a| g.decode(a, 64).ok()), ..Default::default() }).collect();
+                Call { name: if name.contains("new") { String::new() } else { "Herňa".into() }, secs: 754.0, people, mute: name.contains("crowd"), known: !name.contains("new"), ask: true, ..Default::default() }
+            });
             d.mic_muted = name.contains("muted");
             d.voice = name.contains("mic-on") as u8 as f32;
             (d.tip, d.sharing) = (name.contains("tip"), name.contains("share"));
@@ -176,7 +208,7 @@ pub fn run(dir: &str) -> Result<()> {
                     Mode::Files => Some(Action::RemoveFile(1)),
                     _ => None,
                 };
-                draw_island(&g, &d, Look { scale, w: sw, h: sh, r, glass, light, tint, attach: name.starts_with("att") as u8 as f32, away: name.contains("peek") as u8 as f32, peek: name.contains("peek") as u8 as f32, press: 0.0, spread: match name { "pick-a" => 15.0, "pick-b" => 40.0, "pick-c" => 75.0, _ if mode == Mode::Pick => 100.0, _ => 0.0 }, lit: [0.0, 0.0, (mode == Mode::Pick) as u8 as f32], split: match name { "hs-a" => 25.0, "hs-b" => 50.0, "hs-c" => 75.0, _ if side(mode, &d) => 100.0, _ => 0.0 }, side: [side_size(&d).0, side_size(&d).1], tip: d.tip as u8 as f32, left_split: match name { "vpn-half" => 40.0, _ if left(mode, &d) => 100.0, _ => 0.0 }, left: [left_size(&d).0, left_size(&d).1], left_tip: d.vpn_tip as u8 as f32, pour: (d.sharing || d.leave.is_some()) as u8 as f32, warm: !d.sharing as u8 as f32, art: [a[0] - sw / 2.0, a[1], a[2], a[3]], mode, prev: mode, fade: 1.0, hot }, true)?;
+                draw_island(&g, &d, Look { scale, w: sw, h: sh, r, glass, light, tint, attach: name.starts_with("att") as u8 as f32, away: name.contains("peek") as u8 as f32, peek: name.contains("peek") as u8 as f32, press: 0.0, spread: match name { "pick-a" => 15.0, "pick-b" => 40.0, "pick-c" => 75.0, _ if mode == Mode::Pick => 100.0, _ => 0.0 }, lit: [0.0, 0.0, (mode == Mode::Pick) as u8 as f32, 0.0, 0.0], orbs: { let mut o = [[0.0; 3]; MOST]; orbs(mode, &d).into_iter().for_each(|(p, c)| o[place_of(p)] = [c.0, c.1, 100.0]); o }, zones: d.zones as u8 as f32, split: match name { "hs-a" => 25.0, "hs-b" => 50.0, "hs-c" => 75.0, _ if side(mode, &d) => 100.0, _ => 0.0 }, side: [side_size(&d).0, side_size(&d).1], tip: d.tip as u8 as f32, left_split: match name { "vpn-half" => 40.0, _ if left(mode, &d) => 100.0, _ => 0.0 }, left: [left_size(&d).0, left_size(&d).1], left_tip: d.vpn_tip as u8 as f32, pour: (d.sharing || d.leave.is_some()) as u8 as f32, warm: !d.sharing as u8 as f32, art: [a[0] - sw / 2.0, a[1], a[2], a[3]], mode, prev: mode, fade: 1.0, hot }, true)?;
                 save(&g, &px, &format!("{dir}/out-{bg}-{style}-{name}.ppm"))?;
             }
         }
