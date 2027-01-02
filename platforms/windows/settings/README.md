@@ -24,6 +24,7 @@ libraries from the neighbouring folders. Each part runs as its own process of th
 | `--drop [files]` | sends files to devices nearby; `--drop --background` waits hidden for others and ends where it is off, see `../drop` |
 | `--lock` | keeps chosen programs locked, ends at once where none is; `--lock --ask confirm`, `pin` or `hello` asks one question for the settings, see `../lock` |
 | `--update --background`, `--now` or `--install` | looks for new versions once a day, once, or installs the one that is here, see "Updates" |
+| `--uninstall` | asks in the settings; `--uninstall --now` with `--undo`, `--all`, `--quiet` does it, see "Uninstalling" |
 | `--updated`, `--resume` | everything, started by an installation; opens About |
 | `--settings [page]` | the settings window, only while it is open; `page` is a page of `ui/app.js` or `ui/system.js` such as `sys_sound`, or an address of Windows such as `ms-settings:sound` |
 | `--setup` | the first setup, see below |
@@ -81,8 +82,23 @@ a version gets out is in `../../../docs/RELEASE.md`.
 - What is downloaded and `state.json` lie in `%LOCALAPPDATA%\Ultra Accessories\update`.
 
 A debug build takes a public key from `ULTRA_UPDATE_KEY` and the files from the folder `ULTRA_UPDATE_FROM` instead of
-GitHub. So the change, the return after a crash and the folders were tried under Wine; the download from GitHub, WebView2
-and a real Windows were not.
+GitHub. With it `tests/install.mjs` installs an update, lets a version crash and uninstalls on the real Windows of GitHub
+Actions. The download from GitHub was not tried yet.
+
+## Uninstalling
+
+The program is one file without an installer, so it takes itself out of Windows (`src/uninstall.rs`). Every start enters it
+among the installed apps of Windows; from there, and from the end of the page About (`ui/uninstall.js`), it is asked first.
+
+- All parts close as for an update and put Windows back; nothing is ended by force. If one does not close, or the user
+  refuses the administrator rights the VPN service needs to go, everything comes back and nothing is removed.
+- It then runs `--restore` of the bar, desktop, frames and helpers once more, for what a crash may have left, and gives
+  back microphones muted from the island, the types of files, the start with Windows and our keys in the registry.
+- Changes of the optimization are undone unless switched off; what cannot be undone keeps its notes, so a later
+  installation can still do it. Apps that were removed and folders moved out of OneDrive stay as they are.
+- Settings and data stay unless the user chooses to delete them. Downloads, caches and `lock.dat` always go.
+- A part that changes something in Windows or keeps something outside `Ultra Accessories` in `%APPDATA%` and
+  `%LOCALAPPDATA%` has to be added there.
 
 The step Discord only chooses what is shown. During the first setup the island does not run, so Discord cannot be asked
 yet; the page says so and keeps the Application ID for later. Opened again with the island running, it connects at once.

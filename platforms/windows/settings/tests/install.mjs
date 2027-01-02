@@ -1,6 +1,6 @@
 // Installs an update on a real Windows with debug builds, which take a key and a folder instead of GitHub:
 //   node tests/install.mjs <UltraAccessories.exe> <the same, built as version 999.0.0>
-// It starts all parts, so run it on a computer where nothing of ours is in use.
+// Then it uninstalls one. It starts all parts, so run it on a computer where nothing of ours is in use.
 import { execFileSync, spawn } from "node:child_process";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
@@ -70,4 +70,43 @@ await run("bad", join(process.env.SystemRoot, "System32", "where.exe"), "1000.0.
   assert.equal(note.failed, "1000.0.0");
   assert(now.includes("--resume"), "the old version did not come back");
 });
+// Leaving. The registry is that of the whole account, so nothing of ours may be there before.
+const reg = (...a) => { try { return execFileSync("reg", a, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }); } catch { return ""; } };
+const traces = () => [
+  ["run", reg("query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run", "/v", "Ultra Accessories")],
+  ["apps", reg("query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Ultra Accessories")],
+  ["notes", reg("query", "HKCU\\Software\\Ultra Accessories")],
+  ["programs", reg("query", "HKCU\\Software\\RegisteredApplications", "/v", "Ultra View")],
+  ["types", reg("query", "HKCU\\Software\\Classes", "/f", "UltraAccessories", "/k").includes("UltraAccessories.") ? "there" : ""],
+  ["desktop", reg("query", "HKCU\\Software\\Classes\\DesktopBackground\\Shell", "/f", "UltraAccessories", "/k").includes("UltraAccessories.") ? "there" : ""],
+].filter(t => t[1]).map(t => t[0]);
+const SNIP = ["query", "HKCU\\Control Panel\\Keyboard", "/v", "PrintScreenKeyForSnippingEnabled"];
+for (const all of [false, true]) {
+  const root = mkdtempSync(join(tmpdir(), "ultra-leave-")), dir = join(root, "a & b %TEMP%"), exe = join(dir, "UltraAccessories.exe");
+  const APPDATA = join(root, "roaming"), LOCALAPPDATA = join(root, "local"), ours = join(APPDATA, "Ultra Accessories"), local = join(LOCALAPPDATA, "Ultra Accessories");
+  for (const d of [dir, ours, join(local, "clipboard"), join(local, "dictation")]) mkdirSync(d, { recursive: true });
+  writeFileSync(join(ours, "island.cfg"), "setup=done\nupdates=0\nshot_print=1\n");
+  writeFileSync(join(ours, "lock.dat"), "x");
+  copyFileSync(older, exe);
+  writeFileSync(join(dir, "mine.txt"), "x");
+  const env = { ...process.env, APPDATA, LOCALAPPDATA }, print = reg(...SNIP);
+  spawn(exe, ["--autostart"], { env, detached: true, stdio: "ignore" }).unref();
+  await sleep(9000);
+  const before = traces();
+  console.log("leave", { all }, "before:", before, parts(exe).length, "parts");
+  for (const t of ["apps", "notes", "programs", "types"]) assert(before.includes(t), t + " was never there");
+  const start = Date.now();
+  await new Promise(r => spawn(exe, ["--uninstall", "--now", "--undo", "--quiet", ...(all ? ["--all"] : [])], { env }).on("exit", r));
+  console.log("left in", Date.now() - start, "ms");
+  for (let i = 0; i < 40 && existsSync(exe); i++) await sleep(500);
+  assert(!existsSync(exe), "the program is still there");
+  assert.deepEqual(readdirSync(dir), ["mine.txt"]);
+  assert.deepEqual(parts(exe), []);
+  assert.deepEqual(traces(), []);
+  assert.equal(reg(...SNIP), print);
+  assert(!existsSync(join(ours, "lock.dat")) && !existsSync(join(local, "dictation")));
+  assert.equal(existsSync(join(ours, "island.cfg")), !all);
+  assert.equal(existsSync(join(local, "clipboard")), !all);
+  console.log("taskbar:", execFileSync("powershell", ["-NoProfile", "-Command", `Add-Type '[System.Runtime.InteropServices.DllImport("user32.dll",CharSet=System.Runtime.InteropServices.CharSet.Unicode)]public static extern System.IntPtr FindWindowW(string a,string b);[System.Runtime.InteropServices.DllImport("user32.dll")]public static extern bool IsWindowVisible(System.IntPtr h);' -Name U -Namespace W; $h=[W.U]::FindWindowW("Shell_TrayWnd",$null); "$($h -ne 0) $([W.U]::IsWindowVisible($h))"`], { encoding: "utf8" }).trim());
+}
 console.log("ok");
