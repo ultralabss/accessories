@@ -364,8 +364,8 @@ impl Screen {
         let d = (depth * self.s).ceil() as i32;
         match e {
             Edge::Bottom => RECT { top: self.m.bottom - d.min(height(self.m)), ..self.m },
-            Edge::Left => RECT { right: self.m.left + d, ..self.m },
-            Edge::Right => RECT { left: self.m.right - d, ..self.m },
+            Edge::Left => RECT { right: self.m.left + d.min(width(self.m)), ..self.m },
+            Edge::Right => RECT { left: self.m.right - d.min(width(self.m)), ..self.m },
         }
     }
     fn top(&self, from: f32, depth: f32) -> RECT {
@@ -868,7 +868,8 @@ impl App {
         }
         if self.cfg.dock {
             self.dock.place(sc.along(self.cfg.edge, depth), sc.s)?;
-            self.tip.surface.place(sc.along(self.cfg.edge, depth + 170.0 + if self.vertical() { 740.0 } else { 0.0 }), sc.s)?;
+            // The longest menu above the dock, or four of the widest previews beside it.
+            self.tip.surface.place(sc.along(self.cfg.edge, depth + if self.vertical() { 1220.0 } else { 260.0 }), sc.s)?;
         }
         if let Err(e) = self.desk.arrange(self.cfg.desk_glass, sc) {
             log(&format!("desktop menu: {e}"));
@@ -3033,6 +3034,9 @@ impl App {
             (9, t("Klik na plochu ukáže plochu", "Click on the desktop shows it"), c.desktop),
             (5, t("Nepúšťať okná na lištu", "Keep windows off the bar"), c.block),
             (0, "", false),
+            (11, t("Zobraziť Stiahnuté", "Show Downloads"), c.downloads),
+            (12, t("Zobraziť kôš", "Show Bin"), c.bin),
+            (0, "", false),
             (7, t("Nastavenia…", "Settings…"), false),
             (8, t("Ukončiť dock a lištu", "Quit the dock and bar"), false),
         ];
@@ -3057,6 +3061,8 @@ impl App {
         match id {
             3 => flag("dock_zoom", c.zoom),
             4 => flag("dock_preview", c.preview),
+            11 => flag("dock_downloads", c.downloads),
+            12 => flag("dock_bin", c.bin),
             9 => flag("dock_desktop", c.desktop),
             5 => flag("block", c.block),
             7 => {

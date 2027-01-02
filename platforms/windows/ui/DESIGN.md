@@ -56,6 +56,8 @@ Inter, 13 px / 1.38, letter spacing -0.006em. Title of the window 15 px / 640, h
   question may be coloured, red when it deletes.
 - **Switches and sliders**: the knob is a bubble of clear glass while held, plain otherwise.
 - **Lists to choose from**: glass, radius 16, rows 28 px with radius 10, the row under the pointer in the accent colour.
+- **Rows that depend on the one above** (the user's wish, 2027-01-02): 26 px further in, joined to it by a thin line like the
+  branches of a tree, two deep at most. `under(...)` in `../settings/ui/kit.js`; `leaf` is a row without a branch of its own.
 - **Notes**: no long descriptions; an info icon with a tooltip.
 
 ## Movement

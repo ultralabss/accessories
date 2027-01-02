@@ -89,25 +89,13 @@ opt-level = 3
 [profile.release.package.ultra-bar]
 opt-level = 3
 
-[profile.release.package.ultra-desktop]
-opt-level = 3
-
 [profile.release.package.ultra-dictate]
-opt-level = 3
-
-[profile.release.package.ultra-drop]
 opt-level = 3
 
 [profile.release.package.ultra-frames]
 opt-level = 3
 
-[profile.release.package.ultra-helpers]
-opt-level = 3
-
 [profile.release.package.ultra-island]
-opt-level = 3
-
-[profile.release.package.ultra-lock]
 opt-level = 3
 
 [profile.release.package.ultra-shots]
@@ -117,12 +105,6 @@ opt-level = 3
 opt-level = 3
 
 [profile.release.package.ultra-search]
-opt-level = 3
-
-[profile.release.package.ultra-tasks]
-opt-level = 3
-
-[profile.release.package.ultra-switch]
 opt-level = 3
 
 [profile.release.package.ultra-trash]

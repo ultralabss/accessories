@@ -69,7 +69,7 @@ Object.assign(TEXT, {
     const rows = [el("div", { class: "row sub", "data-id": "discord" }, el("div", { class: "l", role: "status" }, tr("dc_" + now)),
       ["ask", "denied", "error"].includes(now) ? button("dc_link", () => link(true)) : now === "ok" ? button("dc_unlink", () => link(false)) : null,
       button(steps ? "hide" : "dc_setup", () => { steps = !steps; render(); }, { "aria-expanded": String(steps) }))];
-    if (steps) rows.push(el("div", { class: "row report steps", "data-id": "discord_steps" }, el("p", {}, tr("dc_why")), el("ol", {},
+    if (steps) rows.push(el("div", { class: "row report steps leaf", "data-id": "discord_steps" }, el("p", {}, tr("dc_why")), el("ol", {},
       el("li", {}, tr("dc_1"), button("dc_site", () => change("system_open", { link: SITE }))),
       el("li", {}, tr("dc_2")),
       el("li", {}, tr("dc_3"), el("span", {}, el("code", {}, REDIRECT), button("copy", copy))),

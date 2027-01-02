@@ -4421,7 +4421,7 @@ dependencies = [
 
 [[package]]
 name = "ultra-island"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "serde_json",
  "windows",
@@ -4576,6 +4576,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "getrandom 0.3.4",
+ "lzma-rs",
  "serde",
  "serde_json",
  "windows",
