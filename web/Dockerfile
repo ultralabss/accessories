@@ -2,7 +2,7 @@
 # Build context = this folder (web/):
 #   docker build -t ultra-accessories-web web
 #   docker run --rm -p 127.0.0.1:3518:3518 ultra-accessories-web
-# No environment variables, no secrets, not root. Health check: GET /healthz.
+# No environment variables at run time, no secrets, not root. Build args: see README.md (wishlist). Health check: GET /healthz.
 
 # The result is plain files, so it is built on the host's own architecture and
 # only the last stage is made for the target one.
@@ -11,6 +11,10 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY . .
+# The wishlist form is in the download page only when both are given (see README.md); they are public values.
+ARG WISHLIST_API=""
+ARG TURNSTILE_SITEKEY=""
+ENV WISHLIST_API=$WISHLIST_API TURNSTILE_SITEKEY=$TURNSTILE_SITEKEY
 RUN npm run build
 
 FROM nginxinc/nginx-unprivileged:1.30-alpine-slim@sha256:5d8bb9437d74a600ec5dbf90c035451c724dc33eac8d3a71078f6f8612c345f6 AS runner

@@ -120,20 +120,23 @@ export async function makeStage(canvas, signs, calm) {
   const words = signs.map(w => w && sign(w));
   function sign(text) {
     // Red is the inside of the letters, green their outline. Nothing is blurred: the words do not glow.
-    const c = document.createElement("canvas"), x = c.getContext("2d"), px = 190;
+    // More lines are separated by "\n" and stand centred, one under the other.
+    const rows = text.split("\n"), c = document.createElement("canvas"), x = c.getContext("2d"), px = 190, lead = px * 1.02;
     const font = `700 ${px}px Fredoka`;
     x.font = font;
-    const w = x.measureText(text).width, pad = 30;
-    c.width = Math.ceil(w + pad * 2); c.height = px + pad * 2;
+    const w = Math.max(...rows.map(s => x.measureText(s).width)), pad = 30;
+    c.width = Math.ceil(w + pad * 2); c.height = Math.ceil(lead * rows.length - (lead - px) + pad * 2);
     x.fillStyle = "#000"; x.fillRect(0, 0, c.width, c.height);
-    x.font = font; x.textBaseline = "middle"; x.lineJoin = "round"; x.lineWidth = px * .03;
+    x.font = font; x.textBaseline = "middle"; x.textAlign = "center"; x.lineJoin = "round";
+    const mid = c.width / 2, at = i => pad + px / 2 + i * lead;
     // The outline is only the outer half of a stroke, so lines where the letter's own shapes overlap do not show.
-    x.lineWidth = px * .05; x.strokeStyle = "#0f0"; x.strokeText(text, pad, c.height / 2);
-    x.globalCompositeOperation = "destination-out"; x.fillStyle = "#000"; x.fillText(text, pad, c.height / 2);
-    x.globalCompositeOperation = "lighter"; x.fillStyle = "#f00"; x.fillText(text, pad, c.height / 2);
+    x.lineWidth = px * .05; x.strokeStyle = "#0f0"; rows.forEach((s, i) => x.strokeText(s, mid, at(i)));
+    x.globalCompositeOperation = "destination-out"; x.fillStyle = "#000"; rows.forEach((s, i) => x.fillText(s, mid, at(i)));
+    x.globalCompositeOperation = "lighter"; x.fillStyle = "#f00"; rows.forEach((s, i) => x.fillText(s, mid, at(i)));
     const t = new CanvasTexture(c);
     t.colorSpace = NoColorSpace; t.anisotropy = 8;
-    return { t, r: c.width / c.height, size: px / c.height };
+    // size: the part of the picture the letters take; lines: how many rows
+    return { t, r: c.width / c.height, size: (c.height - pad * 2) / c.height, lines: rows.length };
   }
 
   const films = shots.map(s => new Film(s, small));
@@ -177,8 +180,9 @@ export async function makeStage(canvas, signs, calm) {
       const top = X => P(clamp((X - P(-1, 1)[0]) / (P(1, 1)[0] - P(-1, 1)[0])) * 2 - 1, 1)[1];
       if (s.behind) {
         // Behind the monitor and far wider than the page: the screen hides the middle, the letters run off both sides.
-        const wide = 4.6, high = wide * k / word.r * word.size;
-        const c = at(x, P(0, 0)[1] + .02), a = at(x - wide / 2, 0), b = at(x + wide / 2, 0);
+        // Two rows are about three times as high as one for the same width, so the block is narrower (a row then is as tall as before).
+        const wide = word.lines > 1 ? 2.7 : 4.6, up = word.lines > 1 ? .07 : 0; // the first row stands above the monitor, the second is half behind it
+        const c = at(x, P(0, 0)[1] + .02 + up), a = at(x - wide / 2, 0), b = at(x + wide / 2, 0);
         o.sign = { x: c.x, y: c.y, w: b.x - a.x, ghost: 1 };
       } else {
         const roof = 1 - 2 * 74 / h; // the island of the page

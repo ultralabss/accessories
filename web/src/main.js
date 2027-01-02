@@ -9,6 +9,24 @@ if (spot) spot.append(nova(spot.dataset.mood ?? "hello"));
 const form = $(".talk form");
 if (form) import("./contact.js").then(m => m.start(form));
 
+// ---- The language: a click on one is remembered, so that the server does not guess by country again ----
+addEventListener("click", e => {
+  const a = e.target.closest?.("a[hreflang]"), code = a?.getAttribute("hreflang");
+  if (code && /^[a-z]{2}$/.test(code)) document.cookie = `ua-lang=${code}; Path=/; Max-Age=31536000; SameSite=Lax${location.protocol === "https:" ? "; Secure" : ""}`;
+});
+// the list of languages in the header of the plain pages closes on a click outside and on Escape (in the island it goes with the island)
+{
+  const bar = $$(".bar details.lang");
+  document.addEventListener("pointerdown", e => bar.forEach(d => { if (d.open && !d.contains(e.target)) d.open = false; }));
+  addEventListener("keydown", e => { if (e.key === "Escape") bar.forEach(d => { if (d.open) { d.open = false; $("summary", d).focus(); } }); });
+}
+
+const wish = $("#wishlist form");
+if (wish) {
+  const load = () => import("./wishlist.js").then(m => m.start(wish));
+  load();
+}
+
 const canvas = $("#stage");
 if (canvas) {
   const scenes = $$(".deck > .s"), last = scenes.length - 1, day = $(".day");
@@ -25,8 +43,10 @@ if (canvas) {
     box.style.width = w + "px"; box.parentElement.style.setProperty("--bw", w + "px"); box.style.height = (open ? 48 + menu.offsetHeight : 48) + "px";
   };
   const toggle = on => {
+    if (!on) $(".lang", menu)?.removeAttribute("open");
     row.setAttribute("aria-expanded", on); box.classList.toggle("open", on); menu.inert = !on; fit();
   };
+  $(".lang", menu)?.addEventListener("toggle", () => { fit(); if ($(".lang", menu).open) requestAnimationFrame(() => $(".lang ul", menu).scrollIntoView({ block: "nearest", behavior: still.matches ? "instant" : "smooth" })); });
   row.addEventListener("click", () => toggle(row.getAttribute("aria-expanded") !== "true"));
   addEventListener("keydown", e => { if (e.key === "Escape" && box.classList.contains("open")) { toggle(false); row.focus(); } });
   document.addEventListener("pointerdown", e => { if (!box.contains(e.target)) toggle(false); });
@@ -182,6 +202,8 @@ if (canvas) {
   const read = () => { try { return localStorage.getItem(keep); } catch { return null; } };
   const guess = () => { const u = navigator.userAgent; return /Android|iPhone|iPad/.test(u) ? "win" : /Mac/.test(u) ? "mac" : /Linux|X11/.test(u) ? "linux" : "win"; };
   const hash = location.hash.slice(1), panels = $$(".panel[data-os]");
+  // The download page opens at its top. The hash only says which system; the panels are named p-<system>, so the browser has nothing to jump to.
+  if (panels.length) { try { history.scrollRestoration = "manual"; } catch {} if (hash !== "wishlist") scrollTo(0, 0); }
   const pick = o => {
     if (!oses.includes(o)) return;
     try { localStorage.setItem(keep, o); } catch {}
