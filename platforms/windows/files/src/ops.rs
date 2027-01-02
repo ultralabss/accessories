@@ -190,6 +190,17 @@ fn keep(b: Back) {
     }
 }
 
+/// Windows reports long paths, also for one given in the short form (C:\Users\RUNNER~1).
+fn long(p: String) -> String {
+    if !p.contains('~') {
+        return p;
+    }
+    let mut b = vec![0u16; 32768];
+    match unsafe { GetLongPathNameW(&HSTRING::from(&p), Some(&mut b)) } as usize {
+        n if n > 0 && n < b.len() => String::from_utf16_lossy(&b[..n]),
+        _ => p,
+    }
+}
 fn parent(p: &str) -> String {
     Path::new(p).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()
 }
@@ -209,6 +220,7 @@ pub fn start(id: u32, kind: Kind, paths: Vec<String>, to: String, clash: String,
     let r = sta(move || {
         let steps: Vec<_> = paths
             .into_iter()
+            .map(long)
             .map(|p| match kind {
                 Kind::Copy => Step::Copy(p, to.clone()),
                 Kind::Move => Step::Move(p, to.clone(), None),
@@ -270,6 +282,25 @@ pub fn make(dir: String, wanted: String, folder: bool) -> Res<String> {
     let p = p.to_string_lossy().into_owned();
     keep(Back::Drop(vec![p.clone()]));
     Ok(p)
+}
+
+/// Moves things from where they are to where they were, making their folders again. Beside something of the same name they
+/// get another one. Gives their paths now.
+pub fn restore(id: u32, l: Vec<(String, String)>, tell: impl Fn(u32, u32, &str) + Send + 'static) -> Res<Vec<String>> {
+    let r = sta(move || {
+        for (_, was) in &l {
+            std::fs::create_dir_all(parent(was)).map_err(|e| e.to_string())?;
+        }
+        let steps: Vec<_> = l.iter().map(|(now, was)| Step::Move(now.clone(), parent(was), Some(name(was)))).collect();
+        let s = run(id, &steps, FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_RENAMEONCOLLISION, Box::new(tell))?;
+        let new = |now: &str| s.done.iter().find(|(a, b)| a.eq_ignore_ascii_case(now) && !b.is_empty()).map(|d| d.1.clone());
+        let done: Vec<_> = l.iter().filter(|(now, _)| Path::new(now).symlink_metadata().is_err()).map(|(now, was)| new(now).unwrap_or(was.clone())).collect();
+        made(done.clone());
+        result(&s)?;
+        Ok(done)
+    });
+    forget(id);
+    r
 }
 
 /// Takes the last change back. False when there is none.

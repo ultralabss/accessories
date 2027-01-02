@@ -1,0 +1,58 @@
+name: Windows files
+on:
+  pull_request:
+    paths: ["platforms/windows/files/**", "platforms/windows/trash/**", ".github/workflows/windows-files.yml"]
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  files:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: platforms/windows
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            platforms/windows/files
+            platforms/windows/trash
+          cache-on-failure: true
+      # The runner's own Recycle Bin: read, put back, delete for good. Two things stay there for the next step.
+      - name: The real bin
+        run: cargo test --locked --manifest-path files/Cargo.toml the_real_bin -- --ignored --nocapture
+      - name: Empty it with the panel
+        run: |
+          $ErrorActionPreference = "Stop"
+          $bin = (New-Object -ComObject Shell.Application).Namespace(10)
+          $names = @($bin.Items() | ForEach-Object Name)
+          "Windows sees in the bin: $($names -join ', ')"
+          if ($names.Count -lt 2) { throw "the bin should not be empty yet" }
+          $outside = Get-ChildItem $env:TEMP -Directory -Filter "ultra-files-real-bin-*" | Select-Object -First 1
+          $before = @(Get-ChildItem $outside -Recurse -File | ForEach-Object { "$($_.FullName) $($_.Length)" })
+          if ($before.Count -lt 3) { throw "nothing outside to compare" }
+          cargo build --locked --manifest-path trash/Cargo.toml
+          if ($LASTEXITCODE) { exit 1 }
+          Add-Type -Namespace U -Name W -MemberDefinition '[DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, string t); [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);'
+          $p = Start-Process trash/target/debug/UltraTrash.exe -PassThru
+          Start-Sleep 5
+          $h = [U.W]::FindWindowW([NullString]::Value, "Ultra Trash")
+          if ($h -eq [IntPtr]::Zero) { throw "no panel" }
+          if (@($bin.Items()).Count -ne $names.Count) { throw "it deleted without asking" }
+          $null = [U.W]::PostMessageW($h, 0x100, [IntPtr]13, [IntPtr]1)
+          Start-Sleep 5
+          Get-Content "$env:APPDATA/Ultra Accessories/trash.log"
+          $left = @($bin.Items() | ForEach-Object Name)
+          if (!$p.HasExited) { $p.Kill() }
+          if ($left.Count) { throw "still in the bin: $($left -join ', ')" }
+          $after = @(Get-ChildItem $outside -Recurse -File | ForEach-Object { "$($_.FullName) $($_.Length)" })
+          if (Compare-Object $before $after) { throw "something outside the bin changed" }
+          "The bin is empty, $($after.Count) files outside it are as they were."
+      - name: Everything else of the file manager
+        if: always()
+        run: cargo test --locked --manifest-path files/Cargo.toml -- --test-threads=1
