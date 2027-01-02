@@ -37,7 +37,7 @@ async function begin(exe, env) {
     if (Date.now() - start > 60000) {
       console.log(execFileSync("powershell", ["-NoProfile", "-Command", "Get-CimInstance Win32_Process -Filter \"Name like 'UltraAccessories%'\" | Format-List ProcessId, CreationDate, ExecutablePath, CommandLine"], { encoding: "utf8" }));
       const logs = join(env.APPDATA, "Ultra Accessories");
-      for (const f of [words, ...readdirSync(logs).filter(f => f.endsWith(".log")).map(f => join(logs, f))]) console.log("----", f + "\n" + readFileSync(f, "utf8").slice(-3000));
+      for (const f of [words, ...readdirSync(logs).filter(f => f.endsWith(".log")).map(f => join(logs, f))]) console.log("----", f + "\n" + readFileSync(f, "utf8").slice(-30000));
       console.log(execFileSync("powershell", ["-NoProfile", "-Command", "Get-WinEvent -FilterHashtable @{LogName='Application';StartTime=(Get-Date).AddMinutes(-3)} -ErrorAction SilentlyContinue | Where-Object Message -match 'UltraAcc' | Format-List TimeCreated, Message; (Get-Item '" + exe + "' -ErrorAction SilentlyContinue).Length; Get-MpComputerStatus -ErrorAction SilentlyContinue | Format-List RealTimeProtectionEnabled, BehaviorMonitorEnabled; Get-MpThreatDetection -ErrorAction SilentlyContinue | Format-List InitialDetectionTime, Resources"], { encoding: "utf8" }));
       assert.fail("the parts did not start, the first one " + end);
     }
@@ -54,6 +54,7 @@ async function run(name, next, version, check) {
   const cfg = join(APPDATA, "Ultra Accessories", "island.cfg");
   writeFileSync(cfg, "setup=done\nstyle=solid\ndock_size=60\nupdates=0\n");
   copyFileSync(older, exe);
+  if (existsSync("two/older.pdb")) copyFileSync("two/older.pdb", join(root, "app", "UltraAccessories.pdb"));
   release(join(root, "feed"), next, version);
   const env = { ...process.env, APPDATA, LOCALAPPDATA, ULTRA_UPDATE_KEY: key, ULTRA_UPDATE_FROM: join(root, "feed") };
   const call = (...args) => new Promise(r => spawn(exe, args, { env }).on("exit", r));

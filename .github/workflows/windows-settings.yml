@@ -86,6 +86,10 @@ jobs:
             platforms/windows/settings/shots
           retention-days: 7
   update:
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3]
     runs-on: windows-latest
     timeout-minutes: 30
     defaults:
@@ -103,6 +107,7 @@ jobs:
           cargo build --locked
           mkdir two | Out-Null
           copy target/debug/UltraAccessories.exe two/older.exe
+          copy target/debug/deps/UltraAccessories.pdb two/older.pdb
           (Get-Content Cargo.toml -Raw) -replace '(?m)^version = "[^"]+"', 'version = "999.0.0"' | Set-Content Cargo.toml -NoNewline
           cargo build
           copy target/debug/UltraAccessories.exe two/newer.exe
