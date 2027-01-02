@@ -1261,7 +1261,7 @@ impl App {
         let base = m.area[1] + m.area[3] + GAP;
         let made = self.panel().and_then(|h| {
             let g = Gallery::new(h, self.input, &m.screen(), dock, base, self.defs.clone(), self.cfg.glass, self.sk);
-            g.and_then(|g| g.draw().map(|_| g)).inspect_err(|_| hide(h))
+            g.and_then(|mut g| g.first().map(|_| g)).inspect_err(|_| hide(h))
         });
         match made {
             Ok(g) => {

@@ -286,6 +286,14 @@ impl Gallery {
         self.mark = Spring::at(self.top(0));
         self
     }
+    /// Draws all of it once before it is seen. Fonts and shaders are loaded then, and the glass
+    /// does not stop on its way.
+    pub fn first(&mut self) -> Result<()> {
+        let show = std::mem::replace(&mut self.sheet.show, Spring::at(1.0));
+        let all = self.draw();
+        self.sheet.show = show;
+        all.and_then(|_| self.draw())
+    }
     /// The dock is told only once our glass is on the screen.
     pub fn arrive(&self) {
         if let Some(d) = self.dock() {

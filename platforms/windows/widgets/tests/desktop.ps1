@@ -13,11 +13,14 @@ public class U {
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, int d, UIntPtr e);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
+  [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint a, uint b, IntPtr c, uint f);
   public struct R { public int L, T, Ri, B; }
 }
 "@
 [U]::SetProcessDPIAware() | Out-Null
 New-Item -ItemType Directory -Force $Out | Out-Null
+# Servers do without animations.
+[U]::SystemParametersInfo(0x1043, 0, [IntPtr]1, 0) | Out-Null
 try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { "resolution: $_" }
 $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
 "screen $($b.Width) x $($b.Height)"
@@ -28,12 +31,15 @@ function Grab($name) {
   $i.Save("$Out/$name.png"); $g.Dispose(); $i.Dispose()
 }
 function Film($name, $n) {
+  # Small pieces are taken faster.
+  $q = New-Object System.Drawing.Rectangle 460, 500, 1000, 580
   $all = @(); $t = [Diagnostics.Stopwatch]::StartNew()
   for ($k = 0; $k -lt $n; $k++) {
-    $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+    $i = New-Object System.Drawing.Bitmap $q.Width, $q.Height
     $g = [System.Drawing.Graphics]::FromImage($i)
-    $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size); $g.Dispose()
+    $g.CopyFromScreen($q.Location, [System.Drawing.Point]::Empty, $q.Size); $g.Dispose()
     $all += , @($i, $t.ElapsedMilliseconds)
+    Start-Sleep -Milliseconds 15
   }
   foreach ($a in $all) { $a[0].Save(("{0}/{1}-{2:d4}.jpg" -f $Out, $name, $a[1]), [System.Drawing.Imaging.ImageFormat]::Jpeg); $a[0].Dispose() }
 }
@@ -67,7 +73,7 @@ try {
   "dock: {0} {1} {2} {3}" -f ($r -band 0xffff), (($r -shr 16) -band 0xffff), (($r -shr 32) -band 0xffff), (($r -shr 48) -band 0xffff)
   Grab "1-desktop"
   Start-Process $Exe "--widgets --gallery"
-  Film "2-open" 30
+  Film "2-open" 60
   Start-Sleep 1; Grab "3-gallery"
   if ([U]::FindWindow("UltraWidgetPanel", [NullString]::Value) -eq [IntPtr]::Zero) { throw "no gallery" }
   # One widget is pulled to the desktop; the gallery goes and comes again.
@@ -79,7 +85,7 @@ try {
   Start-Sleep 1; Grab "4-in-hand"; [U]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
   Start-Sleep 2; Grab "5-back"
   [U]::keybd_event(27, 0, 0, [UIntPtr]::Zero); [U]::keybd_event(27, 0, 2, [UIntPtr]::Zero)
-  Film "6-close" 24
+  Film "6-close" 30
   Wait-For "the gallery to go" { [U]::FindWindow("UltraWidgetPanel", [NullString]::Value) -eq [IntPtr]::Zero } 10
   Start-Sleep 1; Grab "7-closed"
   if ((Get-Content "$dir\widgets.json" -Raw | ConvertFrom-Json).widgets.Count -ne 6) { throw "the widget was not put on the desktop" }
@@ -97,8 +103,8 @@ try {
     "PICTURE $name"; [Convert]::ToBase64String($m.ToArray()) -split "(.{4000})" | Where-Object { $_ }; "END"
   }
   Show @(Get-ChildItem "$Out\*.png" | Sort-Object Name) 960 540 2 "still"
-  Show @(Get-ChildItem "$Out\2-open*.jpg" | Sort-Object Name | Select-Object -Skip 12 -First 20) 480 270 4 "open" @(460, 500, 1000, 562)
-  Show @(Get-ChildItem "$Out\6-close*.jpg" | Sort-Object Name | Select-Object -First 20) 480 270 4 "close" @(460, 500, 1000, 562)
+  Show @(Get-ChildItem "$Out\2-open*.jpg" | Sort-Object Name | Select-Object -Skip 16 -First 44) 320 180 6 "open" @(0, 0, 1000, 562)
+  Show @(Get-ChildItem "$Out\6-close*.jpg" | Sort-Object Name | Select-Object -First 30) 320 180 6 "close" @(0, 0, 1000, 562)
   Get-ChildItem "$Out\*.jpg" | ForEach-Object Name | Join-String -Separator " "
   Get-ChildItem "$dir\*.log" | ForEach-Object { "--- $($_.Name)"; Get-Content $_ -Tail 40 }
 }
