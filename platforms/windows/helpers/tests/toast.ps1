@@ -4,6 +4,8 @@ Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 $null = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
 $null = [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom, ContentType = WindowsRuntime]
 $app = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
+cargo test --lib --locked -q -- --ignored wake
+Start-Sleep 8
 $start = Get-Date
 $bad = 0
 # True when the light bubble lies over the dark corner of the screen.

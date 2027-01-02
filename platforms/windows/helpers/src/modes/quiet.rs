@@ -220,6 +220,23 @@ mod tests {
         CURRENT_USER.remove_tree(AT).unwrap();
     }
 
+    /// For `tests/toast.ps1`: a fresh Windows keeps itself quiet for an hour, and then nothing could be seen. This is the order that
+    /// crashes the notification service, so never for users.
+    #[test]
+    #[ignore]
+    fn wake() {
+        use windows::Win32::System::Com::*;
+        #[interface("6bff4732-81ec-4ffb-ae67-b6c1bc29631f")]
+        unsafe trait ISettings: IUnknown {
+            unsafe fn get_UserSelectedProfile(&self, id: *mut PWSTR) -> HRESULT;
+            unsafe fn put_UserSelectedProfile(&self, id: PCWSTR) -> HRESULT;
+        }
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let s: ISettings = CoCreateInstance(&GUID::from_u128(0xf53321fa_34f8_4b7f_b9a3_361877cb94cf), None, CLSCTX_LOCAL_SERVER).unwrap();
+            s.put_UserSelectedProfile(w!("Microsoft.QuietHoursProfile.Unrestricted")).unwrap();
+        }
+    }
     /// For `tests/toast.ps1`: all are quiet for some seconds.
     #[test]
     #[ignore]
