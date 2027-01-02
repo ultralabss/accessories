@@ -132,7 +132,7 @@ extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                 unsafe { PostQuitMessage(0) };
                 return LRESULT(0);
             }
-            _ if m == taskbar_created() || m == reopen() || m == connect() || m == focus() || m == guests::message() || m == leave() || m == config::changed_message() => push(Event::Island(m, w, l)),
+            _ if m == taskbar_created() || m == reopen() || m == connect() || m == focus() || m == record() || m == guests::message() || m == leave() || m == config::changed_message() => push(Event::Island(m, w, l)),
             _ => {}
         }
     }
@@ -209,6 +209,13 @@ fn parse_focus(s: &str) -> Option<(view::Focus, bool)> {
     let color = [rgb >> 16, rgb >> 8, rgb].map(|v| (v & 255) as f32 / 255.0);
     Some((view::Focus { id, name: get("name").unwrap_or("").chars().take(60).collect(), icon: icons::of_mode(get("icon").unwrap_or("")), color }, get("silent") == Some("1")))
 }
+/// The recorder of the screen, see the README: what it does, and back what it should do.
+fn record() -> u32 {
+    static ID: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *ID.get_or_init(|| unsafe { RegisterWindowMessageW(w!("UltraAccessories.Record")) })
+}
+const RECORDER: PCWSTR = w!("UltraRecord");
+
 /// 1 while the screen is shared, for the mode that is meant for it.
 const SHARING: PCWSTR = w!("UltraAccessories.Sharing");
 
@@ -370,7 +377,7 @@ struct App {
     /// 1 while the screen is shared
     pour: Spring,
     /// 1 while only a planned restart gives the colour
-    warm: Spring,
+    hue: [Spring; 3],
     /// 0 one island .. 100 a part for every page
     spread: Spring,
     /// How much each part is lit under the pointer.
@@ -406,6 +413,8 @@ struct App {
     hover: bool,
     /// When the pointer entered or left; acted upon after a short delay.
     hover_since: Option<Instant>,
+    /// When the recorder spoke last, and how many milliseconds it had.
+    rec: Option<(Instant, u64)>,
     /// Notifications that wait, the one that is shown and until when.
     toasts: VecDeque<notify::Note>,
     toast: Option<notify::Note>,
@@ -514,7 +523,7 @@ impl App {
             roll: Spring::at(0.0),
             voice: Spring::at(0.0),
             pour: Spring::at(0.0),
-            warm: Spring::at(0.0),
+            hue: view::PURPLE.map(Spring::at),
             pids: vec![],
             told: 0,
             spread: Spring::at(0.0),
@@ -538,6 +547,7 @@ impl App {
             shot: None,
             hover: false,
             hover_since: None,
+            rec: None,
             toasts: Default::default(),
             toast: None,
             toast_end: Instant::now(),
@@ -663,11 +673,42 @@ config::set("style", if glass { "glass" } else { "solid" });
         Ok(())
     }
 
+    /// What the recorder says: running (1), paused (2) or saving (3), and for how long so far.
+    fn take_record(&mut self, new: Option<(u8, u64)>) {
+        let began = new.is_some() && self.d.rec.is_none();
+        self.rec = new.map(|(_, ms)| (Instant::now(), ms));
+        self.d.rec = new.map(|(state, ms)| view::Rec { secs: (ms / 1000) as f32, state });
+        if began {
+            // Out of the way, so that the recording begins with the small island.
+            (self.expanded, self.transient, self.shot, self.hover_since) = (None, None, None, None);
+        }
+        self.allow_toasts();
+        self.dirty = true;
+        self.retarget();
+    }
+    fn time_record(&mut self, now: Instant) {
+        let (Some((since, ms)), Some(r)) = (self.rec, &mut self.d.rec) else { return };
+        let past = now - since;
+        let secs = ((ms + if r.state == 1 { past.as_millis() as u64 } else { 0 }) / 1000) as f32;
+        let longer = (secs >= 3600.0) != (r.secs >= 3600.0);
+        if std::mem::replace(&mut r.secs, secs) == secs && r.state == 1 {
+            return;
+        }
+        self.dirty |= r.state == 1;
+        if past > Duration::from_secs(2) && unsafe { FindWindowW(RECORDER, None) }.is_err() {
+            log("record: the recorder is gone");
+            self.take_record(None);
+        } else if longer {
+            self.retarget();
+        }
+    }
+
     /// Whether notifications are looked for at all.
     fn allow_toasts(&mut self) {
-        notify::ON.store(self.cfg.notify && !self.silent, Ordering::Relaxed);
+        notify::ON.store(self.cfg.notify && !self.silent && self.rec.is_none(), Ordering::Relaxed);
         notify::DISCORD.store(self.cfg.notify_discord, Ordering::Relaxed);
-        if !self.cfg.notify {
+        // Nor should they be in a recorded video.
+        if !self.cfg.notify || self.rec.is_some() {
             self.toasts.clear();
             self.toast = None;
         }
@@ -797,7 +838,7 @@ config::set("style", if glass { "glass" } else { "solid" });
 
     /// Ends every animation at once.
     fn settle(&mut self) {
-        for s in self.size.iter_mut().chain(&mut self.art).chain([&mut self.glass, &mut self.light, &mut self.tint, &mut self.attach, &mut self.away, &mut self.peek, &mut self.press, &mut self.split, &mut self.spread, &mut self.tip, &mut self.voice, &mut self.pour, &mut self.warm, &mut self.roll]).chain(&mut self.lit).chain(&mut self.side) {
+        for s in self.size.iter_mut().chain(&mut self.art).chain([&mut self.glass, &mut self.light, &mut self.tint, &mut self.attach, &mut self.away, &mut self.peek, &mut self.press, &mut self.split, &mut self.spread, &mut self.tip, &mut self.voice, &mut self.pour, &mut self.roll]).chain(&mut self.lit).chain(&mut self.hue).chain(&mut self.side) {
             self.dirty |= s.x != s.to;
             *s = Spring::at(s.to);
         }
@@ -1172,7 +1213,7 @@ config::set("style", if glass { "glass" } else { "solid" });
             State::Called => return true,
             State::Shown => {}
         }
-        !self.waits() || self.called.is_some() || self.expanded.is_some() || self.transient.is_some() || self.offer.is_some() || self.leave_out.is_some() || self.shot.is_some() || self.toast.is_some() || self.hover || self.hover_since.is_some()
+        !self.waits() || self.called.is_some() || self.expanded.is_some() || self.transient.is_some() || self.rec.is_some() || self.offer.is_some() || self.leave_out.is_some() || self.shot.is_some() || self.toast.is_some() || self.hover || self.hover_since.is_some()
     }
 
     /// Whether it is away until something happens.
@@ -1288,12 +1329,13 @@ config::set("style", if glass { "glass" } else { "solid" });
             }
         }
         self.tip.to = self.d.tip as u8 as f32;
-        self.pour.to = (self.d.sharing || self.d.leave.is_some()) as u8 as f32;
+        let hue = view::hue(&self.d);
+        self.pour.to = hue.is_some() as u8 as f32;
         // Colourless again, it keeps the hue until it is gone.
-        if self.pour.to > 0.0 {
-            self.warm.to = !self.d.sharing as u8 as f32;
+        for (s, to) in self.hue.iter_mut().zip(hue.into_iter().flatten()) {
+            s.to = to;
             if self.pour.x == 0.0 {
-                self.warm.x = self.warm.to;
+                s.x = to;
             }
         }
         self.split.to = if side && !tucked { 100.0 } else { 0.0 };
@@ -1586,6 +1628,12 @@ config::set("style", if glass { "glass" } else { "solid" });
                 self.hover_since = None;
                 return self.retarget();
             }
+            Action::RecPause | Action::RecStop => {
+                if !tell(RECORDER, None, w!("UltraAccessories.Record"), if a == Action::RecStop { 2 } else { 1 }) {
+                    self.take_record(None);
+                }
+                return;
+            }
             Action::ToastOpen | Action::Dismiss if self.mode == Mode::Toast => {
                 if let Some(t) = self.toast.take().filter(|_| a == Action::ToastOpen) {
                     notify::open(t.id, t.aumid);
@@ -1601,7 +1649,7 @@ config::set("style", if glass { "glass" } else { "solid" });
                 self.hover_since = None;
                 return self.retarget();
             }
-            Action::ShotPicture | Action::ShotEdit | Action::ShotText | Action::ShotPin | Action::ShotSend => {
+            Action::ShotPicture | Action::ShotEdit | Action::ShotText | Action::ShotPin | Action::ShotSend | Action::ShotOpen | Action::ShotFolder => {
                 if let Some(s) = &self.d.shot {
                     let what: &[&str] = match a {
                         Action::ShotText => &["--shot", "--read"],
@@ -1609,7 +1657,11 @@ config::set("style", if glass { "glass" } else { "solid" });
                         Action::ShotSend => &["--drop"],
                         _ => &["--shot", "--edit"],
                     };
-                    news::start(what, &s.path);
+                    match a {
+                        Action::ShotOpen => files::open(&s.path),
+                        Action::ShotFolder => files::reveal(&s.path),
+                        _ => news::start(what, &s.path),
+                    }
                 }
                 self.shot = None;
                 self.hover_since = None;
@@ -1874,7 +1926,7 @@ config::set("style", if glass { "glass" } else { "solid" });
                 if self.expanded.is_none() && (self.on_side() || view::on_strip_mic(self.mode, &self.d, self.pointer.0)) {
                     privacy::toggle_mute();
                 } else if self.expanded.is_none() {
-                    if matches!(self.mode, Mode::Offer | Mode::Leave | Mode::Shot | Mode::Toast) {
+                    if matches!(self.mode, Mode::Offer | Mode::Leave | Mode::Shot | Mode::Toast) || self.mode == Mode::Compact && self.hot().is_some() {
                         // Only its buttons do something.
                         if let Some(a) = self.hot() {
                             self.act(a);
@@ -2024,6 +2076,11 @@ config::set("style", if glass { "glass" } else { "solid" });
             _ if m == connect() => self.discord.send(if w.0 == 2 { discord::Cmd::Forget } else { discord::Cmd::Connect }),
             _ if m == guests::message() => self.guest(w.0, l.0),
             _ if m == focus() => self.take_focus(true),
+            _ if m == record() => {
+                // Longer than a day is nonsense.
+                let ms = l.0.clamp(0, 86_400_000) as u64;
+                self.take_record((1..=3).contains(&w.0).then_some((w.0 as u8, ms)));
+            }
             _ if m == reopen() => {
                 self.d.offer = w.0.min(999);
                 self.offer = (w.0 > 0).then(|| Instant::now() + OFFER);
@@ -2195,6 +2252,7 @@ config::set("style", if glass { "glass" } else { "solid" });
         self.step_slide(now)?;
         let alt = self.follow_alt(now);
         self.time_call(now);
+        self.time_record(now);
         let words_in = self.follow_words();
         if self.dots.is_some_and(|(_, t)| now - t >= HOLD) {
             self.split_pages();
@@ -2218,8 +2276,8 @@ config::set("style", if glass { "glass" } else { "solid" });
             let wait = if self.hover { 0.16 } else { 0.35 };
             if (now - since).as_secs_f32() >= wait {
                 self.hover_since = None;
-                if self.on_side() {
-                    // Here it only says who listens.
+                if self.on_side() || view::on_rec(self.mode, &self.d, self.pointer.0) {
+                    // Here it only says who listens or that it records.
                 } else if self.hover && self.expanded.is_none() && !matches!(self.mode, Mode::Ring | Mode::Offer | Mode::Leave | Mode::Shot | Mode::Note | Mode::Toast) && self.cfg.hover && !self.waits() {
                     // An island that waits behind the edge only shows itself; a click opens it.
                     if view::on_leave(self.mode, &self.d, self.pointer.0) {
@@ -2273,7 +2331,7 @@ config::set("style", if glass { "glass" } else { "solid" });
             for s in &mut self.art {
                 moving |= s.step(dt, 330.0, 30.0);
             }
-            for s in [&mut self.glass, &mut self.light, &mut self.tint, &mut self.attach, &mut self.away, &mut self.peek, &mut self.tip, &mut self.roll, &mut self.voice, &mut self.pour, &mut self.warm, &mut self.zones].into_iter().chain(&mut self.lit) {
+            for s in [&mut self.glass, &mut self.light, &mut self.tint, &mut self.attach, &mut self.away, &mut self.peek, &mut self.tip, &mut self.roll, &mut self.voice, &mut self.pour, &mut self.zones].into_iter().chain(&mut self.lit).chain(&mut self.hue) {
                 // Unit range, so settle on a finer threshold than sizes do.
                 let d = (s.to - s.x) * (1.0 - (-dt * 11.0).exp());
                 s.x += d;
@@ -2446,7 +2504,7 @@ config::set("style", if glass { "glass" } else { "solid" });
         draw_island(
             &self.gfx,
             &self.d,
-            Look { scale: self.scale, w, h, r, glass: self.glass.x, light: self.light.x * self.glass.x, tint: self.tint.x, attach: self.attach.x, away: self.away.x, peek: self.peek.x, press: self.press.x, split: self.split.x, side: self.side.map(|s| s.x), tip: self.tip.x, pour: self.pour.x, warm: self.warm.x, spread: self.spread.x, lit: self.lit.map(|s| s.x), orbs: self.orbs.map(|o| o.map(|s| s.x)), zones: self.zones.x, art: self.art.map(|s| s.x), mode: self.mode, prev: self.prev, fade: self.fade, hot },
+            Look { scale: self.scale, w, h, r, glass: self.glass.x, light: self.light.x * self.glass.x, tint: self.tint.x, attach: self.attach.x, away: self.away.x, peek: self.peek.x, press: self.press.x, split: self.split.x, side: self.side.map(|s| s.x), tip: self.tip.x, pour: self.pour.x, hue: self.hue.map(|s| s.x), spread: self.spread.x, lit: self.lit.map(|s| s.x), orbs: self.orbs.map(|o| o.map(|s| s.x)), zones: self.zones.x, art: self.art.map(|s| s.x), mode: self.mode, prev: self.prev, fade: self.fade, hot },
             true,
         )
     }
@@ -2488,7 +2546,7 @@ pub struct Look {
     side: [f32; 2],
     tip: f32,
     pour: f32,
-    warm: f32,
+    hue: [f32; 3],
     attach: f32,
     away: f32,
     peek: f32,
@@ -2542,7 +2600,7 @@ pub fn draw_island(gfx: &Gfx, d: &Model, k: Look, sync: bool) -> Result<()> {
     let mid_x = part_x(mine) * apart;
     // The strip that stays over a window has a colour of its own, seen on dark and on light ones.
     let low = (k.peek * k.away).clamp(0.0, 1.0);
-    let hue: [f32; 3] = std::array::from_fn(|i| [0.46, 0.47, 0.52][i] + (view::PURPLE[i] + (view::AMBER[i] - view::PURPLE[i]) * k.warm - [0.46, 0.47, 0.52][i]) * k.pour);
+    let hue: [f32; 3] = std::array::from_fn(|i| [0.46, 0.47, 0.52][i] + (k.hue[i] - [0.46, 0.47, 0.52][i]) * k.pour);
     let mut c = Consts {
         c2: [(cx + (side_x + side_w / 2.0 - cx) * zoom) * s, (pivot + (side_y + (side_h - up) / 2.0 - pivot) * zoom) * s],
         h2: [side_w / 2.0 * s * zoom * grown, (side_h + up) / 2.0 * s * zoom * grown],

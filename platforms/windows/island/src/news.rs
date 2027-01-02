@@ -38,7 +38,7 @@ fn tell(h: isize, n: News) {
 /// Answers 1 when it will be shown, 2 when it must not be, 0 to anything else.
 pub fn take(h: HWND, l: LPARAM) -> isize {
     let d = unsafe { &*(l.0 as *const COPYDATASTRUCT) };
-    if l.0 == 0 || !(0x5501..=0x5504).contains(&d.dwData) || d.cbData > 1 << 22 || d.lpData.is_null() && d.cbData > 0 {
+    if l.0 == 0 || !(0x5501..=0x5505).contains(&d.dwData) || d.cbData > 1 << 22 || d.lpData.is_null() && d.cbData > 0 {
         return 0;
     }
     if HIDDEN.load(Ordering::Relaxed) {
@@ -52,6 +52,20 @@ pub fn take(h: HWND, l: LPARAM) -> isize {
         tell(h, News::Text(format!("{}\n{}", short(a), short(b))));
         return 1;
     }
+    // A recorded video: its path and how many seconds it is long.
+    if d.dwData == 0x5505 {
+        let (path, secs) = s.split_once('\n').unwrap_or((&s, ""));
+        let (path, secs) = (std::path::PathBuf::from(path), secs.trim().parse::<f32>().unwrap_or(0.0));
+        std::thread::spawn(move || {
+            let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+            let bytes = std::fs::metadata(&path).map_or(0, |m| m.len());
+            // Without a preview it is a dark box with the sign for a video.
+            let px = crate::files::thumbnail(&path, 224).unwrap_or_else(|_| (16, 9, [30, 30, 34, 255].repeat(144)));
+            let size = format!("{} · {}", crate::view::clock(secs), crate::shelf::human(bytes));
+            tell(h, News::Picture(Shot { path, size, px, bmp: None, send: config::on("drop"), film: true }));
+        });
+        return 1;
+    }
     if d.dwData != 0x5501 {
         tell(h, News::Text(if d.dwData == 0x5502 { short(&s) } else { String::new() }));
         return 1;
@@ -63,7 +77,7 @@ pub fn take(h: HWND, l: LPARAM) -> isize {
             Ok((px, (w, h_))) => {
                 let n = |v: u32| if v >= 1000 { format!("{} {:03}", v / 1000, v % 1000) } else { v.to_string() };
                 let send = config::on("drop");
-                tell(h, News::Picture(Shot { path: s.into(), size: format!("{} × {}", n(w), n(h_)), px, bmp: None, send }));
+                tell(h, News::Picture(Shot { path: s.into(), size: format!("{} × {}", n(w), n(h_)), px, bmp: None, send, film: false }));
             }
             Err(e) => crate::log(&format!("screenshot: {e}")),
         }

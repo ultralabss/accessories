@@ -87,6 +87,14 @@ pub fn run(dir: &str) -> Result<()> {
             ("offer-mic", Mode::Offer, true, false),
             ("shot", Mode::Shot, true, false),
             ("shot-tall", Mode::Shot, true, false),
+            ("shot-film", Mode::Shot, true, false),
+            ("rec", Mode::Compact, false, false),
+            ("rec-pause-mic-hs", Mode::Compact, true, false),
+            ("rec-share-call", Mode::Compact, true, false),
+            ("rec-save", Mode::Compact, true, false),
+            ("att-rec-mic", Mode::Compact, true, false),
+            ("rec-main", Mode::Main, true, false),
+            ("rec-system-mic", Mode::System, true, false),
             ("note", Mode::Note, true, false),
             ("note-none", Mode::Note, true, false),
             ("note-box", Mode::Note, true, false),
@@ -173,12 +181,13 @@ pub fn run(dir: &str) -> Result<()> {
                 _ => name.contains("hs").then_some((84, false)),
             };
             d.mic = if name.contains("mic") { vec!["Discord".into(), "Google Chrome".into(), "Medal".into()] } else { vec![] };
+            d.rec = name.contains("rec").then_some(Rec { secs: if name == "rec" { 1242.0 } else if name.starts_with("att") { 4242.0 } else { 42.0 }, state: if name.contains("pause") { 2 } else if name.contains("save") { 3 } else { 1 } });
             d.leave = name.starts_with("leave").then_some((if name.contains("long") { 5058.0 } else { 872.0 }, if name.contains("off") { 2 } else if name.contains("nap") { 3 } else { 1 }));
             d.offer = if name == "offer" { 5 } else { 1 };
             d.shot = name.starts_with("shot").then(|| {
                 let (w, h) = if name == "shot-tall" { (60, 200) } else { (320, 180) };
                 let px: Vec<u8> = (0..w * h).flat_map(|i| if i / w < h / 9 { [236, 230, 228, 255] } else if (i / w / 14) % 2 == 0 && i % w > w / 8 && i % w < w * 5 / 8 { [120, 112, 104, 255] } else { [252, 250, 250, 255] }).collect();
-                Shot { path: "a.png".into(), size: "1 280 × 720".into(), bmp: g.bitmap(w, h, &px).ok(), px: (w, h, px), send: name == "shot" }
+                Shot { path: "a.png".into(), size: "1 280 × 720".into(), bmp: g.bitmap(w, h, &px).ok(), px: (w, h, px), send: name != "shot-tall", film: name == "shot-film" }
             });
             d.note = if name == "note-box" { "Rozbalené\nfotky z Vianoc 2026".into() } else if name == "note" { "Faktúra č. 2026-118, Kaviareň Pod lipou".into() } else { String::new() };
             (d.attached, d.bubbles, d.zones) = (name.starts_with("att"), name.contains("orbs"), name.contains("zones"));
@@ -208,7 +217,7 @@ pub fn run(dir: &str) -> Result<()> {
                     Mode::Files => Some(Action::RemoveFile(1)),
                     _ => None,
                 };
-                draw_island(&g, &d, Look { scale, w: sw, h: sh, r, glass, light, tint, attach: name.starts_with("att") as u8 as f32, away: name.contains("peek") as u8 as f32, peek: name.contains("peek") as u8 as f32, press: 0.0, spread: match name { "pick-a" => 15.0, "pick-b" => 40.0, "pick-c" => 75.0, _ if mode == Mode::Pick => 100.0, _ => 0.0 }, lit: [0.0, 0.0, (mode == Mode::Pick) as u8 as f32, 0.0, 0.0], orbs: { let mut o = [[0.0; 3]; MOST]; orbs(mode, &d).into_iter().for_each(|(p, c)| o[place_of(p)] = [c.0, c.1, 100.0]); o }, zones: d.zones as u8 as f32, split: match name { "hs-a" => 25.0, "hs-b" => 50.0, "hs-c" => 75.0, _ if side(mode, &d) => 100.0, _ => 0.0 }, side: [side_size(&d).0, side_size(&d).1], tip: d.tip as u8 as f32, pour: (d.sharing || d.leave.is_some()) as u8 as f32, warm: !d.sharing as u8 as f32, art: [a[0] - sw / 2.0, a[1], a[2], a[3]], mode, prev: mode, fade: 1.0, hot }, true)?;
+                draw_island(&g, &d, Look { scale, w: sw, h: sh, r, glass, light, tint, attach: name.starts_with("att") as u8 as f32, away: name.contains("peek") as u8 as f32, peek: name.contains("peek") as u8 as f32, press: 0.0, spread: match name { "pick-a" => 15.0, "pick-b" => 40.0, "pick-c" => 75.0, _ if mode == Mode::Pick => 100.0, _ => 0.0 }, lit: [0.0, 0.0, (mode == Mode::Pick) as u8 as f32, 0.0, 0.0], orbs: { let mut o = [[0.0; 3]; MOST]; orbs(mode, &d).into_iter().for_each(|(p, c)| o[place_of(p)] = [c.0, c.1, 100.0]); o }, zones: d.zones as u8 as f32, split: match name { "hs-a" => 25.0, "hs-b" => 50.0, "hs-c" => 75.0, _ if side(mode, &d) => 100.0, _ => 0.0 }, side: [side_size(&d).0, side_size(&d).1], tip: d.tip as u8 as f32, pour: hue(&d).is_some() as u8 as f32, hue: hue(&d).unwrap_or(PURPLE), art: [a[0] - sw / 2.0, a[1], a[2], a[3]], mode, prev: mode, fade: 1.0, hot }, true)?;
                 save(&g, &px, &format!("{dir}/out-{bg}-{style}-{name}.ppm"))?;
             }
         }
