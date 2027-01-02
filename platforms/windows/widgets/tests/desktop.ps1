@@ -167,6 +167,11 @@ try {
     Start-Sleep 3; Grab "94-explorer"
   }
   foreach ($p in $run) { if ($p.HasExited) { throw "a part has ended: $($p.ExitCode)" } }
+  # Nothing stays on the desktop, even when the program is ended by force.
+  $run | Where-Object { !$_.HasExited } | ForEach-Object { $_.Kill() }
+  Wait-For "the desktop to be empty" { ![U]::Inside() -and ![U]::Loose() } 5
+  Start-Sleep 1; Grab "95-ended"
+  if (!(Get-Process explorer -ErrorAction SilentlyContinue)) { throw "Explorer has ended" }
 } finally {
   foreach ($p in $run) { if (!$p.HasExited) { $p.Kill() } }
   Copy-Item "$dir\*.log", "$dir\*.txt", "$dir\widgets.json" $Out -ErrorAction SilentlyContinue
