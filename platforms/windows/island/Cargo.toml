@@ -1,6 +1,6 @@
 [package]
 name = "ultra-island"
-version = "0.10.1"
+version = "0.10.2"
 edition = "2021"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/ultralabss/accessories"
@@ -19,6 +19,7 @@ shots = []
 [dependencies]
 windows = { version = "0.62", features = [
  "Devices_Bluetooth","Devices_Bluetooth_Advertisement","Wdk_Graphics_Direct3D","Win32_System_Performance","Win32_UI_Accessibility",
+ "ApplicationModel","UI_Notifications","UI_Notifications_Management","Win32_Storage_EnhancedStorage",
  "Foundation","Foundation_Collections","Media_Control","Storage_Streams",
  "Win32_Foundation","Win32_Devices_DeviceAndDriverInstallation","Win32_Devices_HumanInterfaceDevice","Win32_Devices_Properties","Win32_Storage_FileSystem","Win32_System_IO","Win32_Graphics_Gdi","Win32_Graphics_Dwm","Win32_Graphics_Dxgi","Win32_Graphics_Dxgi_Common",
  "Win32_Graphics_Direct3D","Win32_Graphics_Direct3D_Fxc","Win32_Graphics_Direct3D11",

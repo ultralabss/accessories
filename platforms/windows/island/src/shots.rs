@@ -133,6 +133,11 @@ pub fn run(dir: &str) -> Result<()> {
             ("call-zones", Mode::Call, true, false),
             ("call-files-zones-orbs", Mode::Files, true, false),
             ("focus", Mode::Focus, true, false),
+            ("toast-vpn-mic-hs", Mode::Toast, true, false),
+            ("toast-open", Mode::Toast, true, false),
+            ("toast-short", Mode::Toast, true, false),
+            ("toast-private-share", Mode::Toast, true, false),
+            ("track-vpn-mic-hs", Mode::Track, true, false),
         ];
         for (name, mode, m, t) in cases {
             d.media = m.then(|| media.clone());
@@ -149,6 +154,12 @@ pub fn run(dir: &str) -> Result<()> {
             } else {
                 vec![]
             };
+            if mode == Mode::Toast {
+                let n = crate::notify::Note { id: 1, app: "Discord".into(), aumid: "x".into(), title: "Zuzana (#herna, Ultra)".into(), body: if name == "toast-short" { "Ideš hrať?" } else { "Čau, o koľkej dnes začíname? Marek vraj príde až po deviatej, tak som myslela, že zatiaľ dáme jednu hru vo dvojici a potom sa pridá aj on s Ďurom." }.into(), icon: None, came: std::time::Instant::now() };
+                let mut t = crate::view::Toast::new(&g, &n, None, name.contains("private"), true);
+                t.open = name == "toast-open";
+                d.toast = Some(t);
+            }
             d.shelf.over = name == "files-over";
             d.shelf.hotkey = "Win+Shift+Z".into();
             d.load.gpu_temp = (name != "system2").then_some(78.0);
