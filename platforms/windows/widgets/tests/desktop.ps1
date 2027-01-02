@@ -16,6 +16,7 @@ public class U {
   [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint a, uint b, IntPtr c, uint f);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
   [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   public struct P { public int X, Y; }
   [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(P p);
   [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint f);
@@ -123,6 +124,7 @@ try {
   # And the widgets are behind it again.
   $q = New-Object U+R; [U]::GetWindowRect($n, [ref]$q) | Out-Null
   if ([U]::At(($q.L + 100), ($q.T + 60)) -ne $n) { throw "something lies over the program" }
+  if ([U]::GetForegroundWindow() -ne $n) { throw "the program came back but is not the active one" }
   foreach ($p in $run) { if ($p.HasExited) { throw "a part has ended: $($p.ExitCode)" } }
 } finally {
   foreach ($p in $run) { if (!$p.HasExited) { $p.Kill() } }
