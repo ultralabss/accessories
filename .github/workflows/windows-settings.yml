@@ -58,6 +58,9 @@ jobs:
           if ($p.HasExited) { throw "it ended by itself" }
           [System.Windows.Forms.SendKeys]::SendWait("a")
           if (!$p.WaitForExit(5000)) { throw "a key did not close it" }
+      - name: Go through the first setup
+        if: always()
+        run: node tests/setup.mjs target/release/UltraAccessories.exe shots
       - uses: actions/upload-artifact@v4
         if: always()
         with:

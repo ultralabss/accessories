@@ -39,6 +39,8 @@ pub enum Mode {
     Shot,
     /// What came of the text in it.
     Note,
+    /// A notification of Windows.
+    Toast,
     Ring,
     /// A mode of silence was turned on or off.
     Focus,
@@ -91,6 +93,7 @@ pub enum Action {
     LeaveOpen,
     LeaveLater,
     LeaveCancel,
+    ToastOpen,
     Dismiss,
     /// The small picture, which can be dragged away, and what else to do with it.
     ShotPicture,
@@ -99,6 +102,46 @@ pub enum Action {
     ShotPin,
     ShotSend,
 }
+
+/// A notification, its text cut into lines.
+pub struct Toast {
+    pub app: String,
+    pub title: String,
+    pub body: Vec<String>,
+    pub icon: Face,
+    /// The pointer is over it, which shows the whole text.
+    pub open: bool,
+    /// The screen is shared, so it only says who it is from.
+    pub private: bool,
+}
+impl Toast {
+    /// So many lines at first, and under the pointer.
+    const LINES: (usize, usize) = (2, 7);
+    const BODY: (f32, f32) = (62.0, TOAST - 62.0 - 18.0);
+
+    pub fn new(g: &Gfx, n: &crate::notify::Note, bmp: Option<ID2D1Bitmap1>, private: bool, sk: bool) -> Toast {
+        let (title, text) = match private {
+            true => (n.app.clone(), if sk { "Nové oznámenie" } else { "New notification" }.to_string()),
+            false => (n.title.clone(), n.body.clone()),
+        };
+        let mut body = vec![];
+        let mut line = String::new();
+        for word in text.split(' ').filter(|w| !w.is_empty()) {
+            let longer = if line.is_empty() { word.to_string() } else { format!("{line} {word}") };
+            if !line.is_empty() && body.len() + 1 < Self::LINES.1 && g.text_width(&longer, 12.5, 400) > Self::BODY.1 {
+                body.push(std::mem::replace(&mut line, word.into()));
+            } else {
+                line = longer;
+            }
+        }
+        body.extend(Some(line).filter(|l| !l.is_empty()));
+        Toast { app: n.app.clone(), title, body, icon: Face { id: n.app.clone(), name: n.app.clone(), bmp, ..Default::default() }, open: false, private }
+    }
+    fn lines(&self) -> usize {
+        self.body.len().min(if self.open { Self::LINES.1 } else { Self::LINES.0 })
+    }
+}
+const TOAST: f32 = 360.0;
 
 /// The last picture of the screen.
 pub struct Shot {
@@ -208,6 +251,7 @@ pub struct Model {
     pub setting: (u8, u8),
     /// Heading of the ringing state.
     pub ring: String,
+    pub toast: Option<Toast>,
     pub call: Option<Call>,
     /// The words sung before, now and next, and how far the change to them has come.
     pub words: Option<[String; 3]>,
@@ -384,6 +428,7 @@ pub fn size(m: Mode, d: &Model) -> (f32, f32, f32) {
         Mode::Offer => (if d.sk { 304.0 } else { 312.0 }, 52.0, 26.0),
         Mode::Shot => (shot_buttons(d).last().map_or(300.0, |b| b.1[0] + b.1[2] + 12.0), 92.0, 26.0),
         Mode::Note => (264.0, 48.0, 24.0),
+        Mode::Toast => (TOAST, 32.0 + d.toast.as_ref().map_or(0.0, |t| (17.0 * t.lines() as f32).max(17.0)) + 7.0, 26.0),
         Mode::Ring => (250.0, 48.0, 24.0),
         Mode::Focus => (250.0, 40.0, 20.0),
         Mode::Main => {
@@ -457,6 +502,18 @@ fn leave_width(d: &Model) -> f32 {
 /// Notes leave less room for the music.
 fn tight(d: &Model) -> bool {
     d.sharing || d.leave.is_some() || d.call.as_ref().is_some_and(|c| c.known)
+}
+/// The page of the part of the resting island that is pointed at. Only a call makes a choice of it.
+pub fn pointed(m: Mode, d: &Model, x: f32) -> Option<Mode> {
+    if m != Mode::Compact || call_width(d) == 0.0 {
+        return None;
+    }
+    let in_part = |p: usize| (strip_at(d, p)..strip_at(d, p + 1)).contains(&x);
+    match () {
+        _ if in_part(3) => Some(Mode::Call),
+        _ if in_part(4) => Some(if d.media.is_some() { Mode::Music } else { Mode::Main }),
+        _ => None,
+    }
 }
 /// Whether the pointer is over the planned restart in the resting island.
 pub fn on_leave(m: Mode, d: &Model, x: f32) -> bool {
@@ -759,6 +816,10 @@ fn inner_buttons(m: Mode, d: &Model) -> Vec<(Action, [f32; 4])> {
             v.push((Action::Reopen, [w - 126.0, 11.0, 82.0, 30.0]));
             v.push((Action::Dismiss, [w - 40.0, 12.0, 28.0, 28.0]));
         }
+        Mode::Toast => {
+            v.push((Action::Dismiss, [TOAST - 36.0, 2.0, 28.0, 28.0]));
+            v.push((Action::ToastOpen, [0.0, 0.0, TOAST, size(m, d).1]));
+        }
         Mode::Shot => {
             v.push((Action::Dismiss, [size(m, d).0 - 38.0, 10.0, 28.0, 28.0]));
             v.extend(shot_buttons(d));
@@ -1027,6 +1088,18 @@ impl Pen<'_> {
     }
 
     /// Somebody in the call, with a green ring while they speak.
+    /// The icon of a program, or its first letter.
+    fn badge(&self, q: [f32; 4], f: &Face) {
+        match &f.bmp {
+            Some(b) => self.g.image(b, self.at(q), 0.0, self.a),
+            None => {
+                let n = f.id.bytes().fold(0usize, |n, b| n.wrapping_mul(31).wrapping_add(b as usize));
+                self.fill(q, 9.0, TINTS[n % TINTS.len()], 1.0);
+                let first: String = f.name.chars().find(|c| c.is_alphanumeric()).unwrap_or('?').to_uppercase().collect();
+                self.g.text(&first, self.at(q), 17.0, 600, 0, [1.0; 3], self.a);
+            }
+        }
+    }
     fn face(&self, c: (f32, f32), r: f32, f: &Face) {
         let q = [c.0 - r, c.1 - r, 2.0 * r, 2.0 * r];
         match &f.bmp {
@@ -1494,7 +1567,7 @@ impl Pen<'_> {
             let on = hot == Some(act);
             match act {
                 _ if matches!(m, Mode::Main | Mode::Call) && !matches!(act, Action::Timer(_) | Action::Page(_)) => {}
-                Action::Seek | Action::AllFiles | Action::ClearFiles | Action::RemoveFile(_) | Action::ShotPicture => {}
+                Action::Seek | Action::AllFiles | Action::ClearFiles | Action::RemoveFile(_) | Action::ShotPicture | Action::ToastOpen => {}
                 Action::File(_) if !on => {}
                 Action::File(_) => self.fill(r, 16.0, self.ink(), 0.10),
                 Action::Page(_) if !on => {}
@@ -1689,6 +1762,23 @@ impl Pen<'_> {
                     self.text(&d.note, [48.0, 24.0, w - 64.0, 17.0], 12.0, 400, -1, 0.68);
                 }
             }
+            Mode::Toast => {
+                let Some(t) = &d.toast else { return };
+                let top = 7.0 + 18.0;
+                // In the middle as long as the text is short, then it stays where it was.
+                self.badge([14.0, (size(m, d).1.min(73.0) - 34.0) / 2.0, 34.0, 34.0], &t.icon);
+                let right = w - 42.0;
+                let app = if t.private || t.app == t.title { 0.0 } else { self.g.text_width(&t.app, 11.0, 500).min(96.0) + 2.0 };
+                self.text(&t.title, [Toast::BODY.0, 7.0, right - Toast::BODY.0 - app - if app > 0.0 { 8.0 } else { 0.0 }, 18.0], 13.5, 600, -1, 1.0);
+                self.text(if app > 0.0 { &t.app } else { "" }, [right - app, 7.0, app, 18.0], 11.0, 500, 1, 0.55);
+                let n = t.lines();
+                for (i, l) in t.body.iter().take(n).enumerate() {
+                    // What does not fit ends in dots.
+                    let all = if i + 1 == n { t.body[i..].join(" ") } else { l.clone() };
+                    self.text(&all, [Toast::BODY.0, top + 17.0 * i as f32, Toast::BODY.1, 17.0], 12.5, 400, -1, 0.78);
+                }
+                self.cross((w - 22.0, 16.0), if hot == Some(Action::Dismiss) { 1.0 } else { 0.6 });
+            }
             Mode::Ring => {
                 let c = self.accent(ORANGE);
                 self.arc((28.0, h / 2.0), 8.5, 0.0, 1.0, 2.4, c, 1.0);
@@ -1874,6 +1964,16 @@ mod tests {
 
     fn called(known: bool) -> Option<Call> {
         Some(Call { known, people: ["a", "b"].map(|i| Face { id: i.into(), me: i == "a", ..Default::default() }).into(), ..Default::default() })
+    }
+
+    #[test]
+    fn what_is_pointed_at_opens() {
+        let mut d = Model { media: Some(Default::default()), ..Default::default() };
+        assert_eq!(pointed(Mode::Compact, &d, 20.0), None);
+        (d.call, d.sharing) = (called(true), true);
+        let at = |p: usize| strip_at(&d, p) + 10.0;
+        assert_eq!([1, 3, 4].map(|p| pointed(Mode::Compact, &d, at(p))), [None, Some(Mode::Call), Some(Mode::Music)]);
+        assert_eq!(pointed(Mode::Track, &d, at(3)), None);
     }
 
     #[test]

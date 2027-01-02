@@ -31,6 +31,7 @@ From Linux: install `gcc-mingw-w64-x86-64`, then
 - `vpn.rs` connected VPNs, from the network adapters that are up. Ours counts once `HKCU\Software\Ultra Accessories\VPN` holds its name in `Connected`; one of the WireGuard program counts when it is switched on. The time is the age of the adapter's address (within 2 s of the tunnel's start on a real PC); if the address is set anew, it starts again
 - `discord.rs` the call in Discord over its local RPC (named pipe `discord-ipc-N`, only if `Discord.exe` or its PTB or Canary build serves it): people, who speaks, mute, deafen, leave. See "Call in Discord"
 - `lyrics.rs` words with times from lrclib.net. It is asked with title, artist and length, once per song and only when the page of the music is opened; `lyrics=0` turns it off. Nothing is stored on the disk
+- `notify.rs` new notifications of Windows (`UserNotificationListener`, which works without a package; asked once a second, as the event is refused to such programs). Nothing during full screen, Do Not Disturb or a mode of silence, nor afterwards about what came meanwhile. While the screen is shared only the name of the program is shown. A click opens the program and takes the notification away from Windows, the pointer over it shows the whole text. `island.log` has `notifications: read`, or why not
 - `icons.rs` outline icons from Lucide (ISC, `../bar/assets/LUCIDE.txt`)
 - Modes of silence: the helpers write `%APPDATA%\Ultra Accessories\mode.txt` and post the registered message `UltraAccessories.Mode` to `UltraIslandInput`. The island says it for 2.5 s, shows the mode on the overview (a click posts the same message with 1 to `UltraHelpers`, which turns it off) and with `silent=1` plays nothing but alarms and timers. The file counts only while the window `UltraHelpers` exists
 - The property `UltraAccessories.Sharing` of `UltraIslandInput` is 1 while the screen is shared, whatever the setting `sharing` says
@@ -52,10 +53,12 @@ After a change, broadcast the registered window message `UltraAccessories.Settin
 | `mic` | `1`, `0` (microphone in the small island while a program uses it) |
 | `sharing` | `1`, `0` (purple glass and a note while the screen is shared) |
 | `vpn` | `1`, `0` (small island on the left while a VPN is connected) |
-| `opens` | `active` (a call, then playing music, otherwise the overview), `overview` |
+| `opens` | `active` (during a call the part of the island that is pointed at: the phone or the music; otherwise a call, then playing music, then the overview), `overview` |
 | `steps` | `icons` (of all pages, above the open one), `bubbles` (the other pages float beside it) |
 | `lyrics` | `1`, `0` |
 | `call` | `1`, `0` |
+| `island_notify` | `1`, `0` (new notifications of Windows) |
+| `discord_notify` | `1`, `0` (those of Discord among them) |
 | `discord_app` | Application ID of the user's own app at Discord, digits; empty: no connection, and the stored permission is dropped |
 | `hover` | `1`, `0` (opens only on click); with `visibility=edge` it always opens only on click |
 | `fullscreen_hide` | `1`, `0` |

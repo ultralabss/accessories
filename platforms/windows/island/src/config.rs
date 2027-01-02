@@ -48,6 +48,9 @@ pub struct Config {
     /// The call in Discord, and the number of the app of Discord it is read with.
     pub call: bool,
     pub discord: String,
+    /// New notifications of Windows, and those of Discord among them.
+    pub notify: bool,
+    pub notify_discord: bool,
     pub hotkey: String,
     /// `None` is silent; alarms ring anyway.
     pub sounds: Option<Kit>,
@@ -99,6 +102,8 @@ impl Config {
             lyrics: on("lyrics"),
             call: on("call"),
             discord: get("discord_app").filter(|v| (15..=22).contains(&v.len()) && v.bytes().all(|b| b.is_ascii_digit())).unwrap_or("").into(),
+            notify: on("island_notify"),
+            notify_discord: on("discord_notify"),
             hotkey: get("shelf_hotkey").unwrap_or(DEFAULT_HOTKEY).into(),
             sounds: Kit::parse(get("sounds")),
             alarms,
