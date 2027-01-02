@@ -83,7 +83,7 @@
     const some = now.apps.length > 0, ways = now.hello || now.pin;
     return [
       some ? card(row("lock_on", tr("lock_on"), null, toggle(tr("lock_on"), now.on, on => ask("lock_turn", { on }))),
-        now.reset != null ? row("lock_reset", tr("lock_reset"), null, el("span", { class: "v" }, Math.max(1, now.reset) + " min")) : null) : null,
+        ...under(now.reset != null ? row("lock_reset", tr("lock_reset"), null, el("span", { class: "v" }, Math.max(1, now.reset) + " min")) : null)) : null,
       head("lock_apps"),
       card(...(some ? now.apps.map(a => app(a, el("button", { class: "x", disabled: busy, "aria-label": `${tr("remove")} ${a.name}`, title: tr("remove"), onclick: () => ask("lock_remove", { key: a.key }) }, svg(10, CROSS)))) : [row("lock_none", el("span", { class: "v" }, tr("lock_none")))]),
         link("lock_add")),

@@ -21,7 +21,7 @@ pub fn run(dir: &str) -> Result<()> {
         let mut g = Gfx::new(Target::Offscreen, w, h)?;
         g.set_background(&px);
         let media = Media { title: "Midnight City Lights".into(), artist: "Aurora Lane".into(), playing: true, duration: 214.0, position: 83.0, stamp: crate::media::unix_like_now(), ..Default::default() };
-        let mut d = Model { sk: true, time: "20:51".into(), date: "pondelok, 28. december".into(), volume: 0.62, bars: [0.5, 0.9, 0.65, 1.0, 0.4], glass: true, load: crate::system::Load { cpu: 0.27, gpu: Some(0.82), cpu_temp: Some(54.0), gpu_temp: Some(78.0), ghz: Some(4.24), ram: 0.61, ram_used: 10_300_000_000, disk: 0.43, disk_free: 530_000_000_000, down: 3_400_000.0, up: 182_000.0 }, setting: (7, 0), ring: "Budík 07:00".into(), word_turn: 1.0, ..Default::default() };
+        let mut d = Model { sk: true, time: "20:51".into(), date: ["28.", "Dec", "2026"].map(Into::into), hms: [20, 51, 8], volume: 0.62, bars: [0.5, 0.9, 0.65, 1.0, 0.4], glass: true, load: crate::system::Load { cpu: 0.27, gpu: Some(0.82), cpu_temp: Some(54.0), gpu_temp: Some(78.0), ghz: Some(4.24), ram: 0.61, ram_used: 10_300_000_000, disk: 0.43, disk_free: 530_000_000_000, down: 3_400_000.0, up: 182_000.0 }, setting: (7, 0), ring: "Budík 07:00".into(), word_turn: 1.0, ..Default::default() };
         let cases = [
             ("idle", Mode::Compact, false, false),
             ("music", Mode::Compact, true, false),
@@ -178,7 +178,7 @@ pub fn run(dir: &str) -> Result<()> {
             (d.attached, d.bubbles, d.zones) = (name.starts_with("att"), name.contains("orbs"), name.contains("zones"));
             d.words = name.contains("words").then(|| ["Mesto spí a my ideme ďalej".into(), "Svetlá nad riekou horia do rána".into(), "a nikto nevie, kam sa vraciame".into()]);
             d.word_turn = if name.ends_with("turn") { 0.4 } else { 1.0 };
-            let mode_on = Focus { name: "Sústredenie".into(), icon: crate::icons::of_mode("target"), color: [0.55, 0.48, 1.0] };
+            let mode_on = Focus { id: "focus".into(), name: "Sústredenie".into(), icon: crate::icons::of_mode("target"), color: [0.55, 0.48, 1.0] };
             d.focus = name.contains("focus").then(|| mode_on.clone());
             d.focus_news = Some((mode_on, true));
             d.call = name.contains("call").then(|| {

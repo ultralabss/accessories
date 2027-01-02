@@ -203,10 +203,10 @@ fn read_focus() -> Option<(view::Focus, bool)> {
 }
 fn parse_focus(s: &str) -> Option<(view::Focus, bool)> {
     let get = |k: &str| s.trim_start_matches('\u{feff}').lines().find_map(|l| l.split_once('=').filter(|p| p.0.trim() == k).map(|p| p.1.trim()));
-    get("id").filter(|i| !i.is_empty())?;
+    let id = get("id").filter(|i| !i.is_empty())?.to_string();
     let rgb = get("color").and_then(|c| u32::from_str_radix(c.strip_prefix('#')?, 16).ok()).unwrap_or(0x8e7bff);
     let color = [rgb >> 16, rgb >> 8, rgb].map(|v| (v & 255) as f32 / 255.0);
-    Some((view::Focus { name: get("name").unwrap_or("").chars().take(60).collect(), icon: icons::of_mode(get("icon").unwrap_or("")), color }, get("silent") == Some("1")))
+    Some((view::Focus { id, name: get("name").unwrap_or("").chars().take(60).collect(), icon: icons::of_mode(get("icon").unwrap_or("")), color }, get("silent") == Some("1")))
 }
 /// 1 while the screen is shared, for the mode that is meant for it.
 const SHARING: PCWSTR = w!("UltraAccessories.Sharing");
@@ -253,14 +253,20 @@ impl Spring {
     }
 }
 
-fn local_time() -> (String, String) {
+fn local_time() -> (String, [String; 3]) {
     let mut b = [0u16; 96];
     unsafe {
         let n = GetTimeFormatEx(PCWSTR::null(), TIME_NOSECONDS, None, None, Some(&mut b));
         let t = String::from_utf16_lossy(&b[..(n - 1).max(0) as usize]);
         let locale = if slovak() { w!("sk-SK") } else { w!("en-GB") };
-        let n = GetDateFormatEx(locale, ENUM_DATE_FORMATS_FLAGS(0), None, if slovak() { w!("dddd, d. MMMM") } else { w!("dddd, d MMMM") }, Some(&mut b), PCWSTR::null());
-        (t, String::from_utf16_lossy(&b[..(n - 1).max(0) as usize]))
+        let mut part = |f: PCWSTR| {
+            let n = GetDateFormatEx(locale, ENUM_DATE_FORMATS_FLAGS(0), None, f, Some(&mut b), PCWSTR::null());
+            String::from_utf16_lossy(&b[..(n - 1).max(0) as usize])
+        };
+        let month = part(w!("MMM"));
+        let mut c = month.trim_end_matches('.').chars();
+        let month = c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default();
+        (t, [part(w!("d'.'")), month, part(w!("yyyy"))])
     }
 }
 fn battery() -> Option<(u8, bool)> {
@@ -1090,8 +1096,8 @@ config::set("style", if glass { "glass" } else { "solid" });
         self.silent = new.as_ref().is_some_and(|f| f.1);
         let new = new.map(|f| f.0);
         let old = std::mem::replace(&mut self.d.focus, new.clone());
-        let name = |f: &Option<view::Focus>| f.as_ref().map(|f| f.name.clone());
-        if news && name(&old) != name(&new) {
+        let id = |f: &Option<view::Focus>| f.as_ref().map(|f| f.id.clone());
+        if news && id(&old) != id(&new) {
             self.d.focus_news = match (new, old) {
                 (Some(f), _) => Some((f, true)),
                 (None, f) => f.map(|f| (f, false)),
@@ -1801,7 +1807,9 @@ config::set("style", if glass { "glass" } else { "solid" });
             }
             // The second press of a quick pair arrives as a double click.
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
-                self.press.to = 1.0;
+                // The island gives way only when it is pressed itself, not a button on or beside it.
+                let button = self.hot().is_some() || self.on_side() || self.on_left() || view::on_strip_mic(self.mode, &self.d, self.pointer.0) || view::on_leave(self.mode, &self.d, self.pointer.0);
+                self.press.to = !button as u8 as f32;
                 self.dirty = true;
                 if self.expanded.is_some() && view::on_dots(self.mode, &self.d, self.pointer) {
                     self.dots = Some((self.pointer, Instant::now()));
@@ -2097,6 +2105,9 @@ config::set("style", if glass { "glass" } else { "solid" });
             self.dirty = true;
         }
         let t = unsafe { GetLocalTime() };
+        let hms = [t.wHour as u8, t.wMinute as u8, t.wSecond as u8];
+        self.dirty |= hms != self.d.hms && self.mode == Mode::Main;
+        self.d.hms = hms;
         let minute = (t.wHour as u8, t.wMinute as u8);
         if minute != self.minute {
             self.minute = minute;
@@ -2350,6 +2361,10 @@ config::set("style", if glass { "glass" } else { "solid" });
         }
         if let Some((_, since)) = self.call.as_ref().filter(|_| !hidden && matches!(self.mode, Mode::Call | Mode::Main)) {
             wait = wait.min(Duration::from_millis(1005 - (now - *since).subsec_millis() as u64));
+        }
+        if self.mode == Mode::Main && !hidden {
+            // The clock there has a hand for seconds.
+            wait = wait.min(Duration::from_millis(1003 - t.wMilliseconds.min(999) as u64));
         }
         if alt {
             wait = wait.min(Duration::from_millis(30));
@@ -2759,7 +2774,7 @@ mod tests {
     #[test]
     fn mode_of_silence_from_the_helpers() {
         let (f, silent) = parse_focus("\u{feff}id=work\r\nname=Práca\r\nicon=briefcase\r\ncolor=#ff8000\r\nuntil=0\r\nsilent=1\r\n").unwrap();
-        assert!(silent && f.name == "Práca" && f.icon == icons::of_mode("briefcase") && f.color[0] == 1.0 && f.color[2] == 0.0);
+        assert!(silent && f.id == "work" && f.name == "Práca" && f.icon == icons::of_mode("briefcase") && f.color[0] == 1.0 && f.color[2] == 0.0);
         assert!(parse_focus("id=\nname=\n").is_none() && parse_focus("").is_none());
     }
 }
