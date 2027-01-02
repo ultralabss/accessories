@@ -361,7 +361,11 @@ pub fn run(dir: &str) -> Result<()> {
             let mid = long / 2.0 - if *beside { (bl + GAP) / 2.0 } else { 0.0 };
             let stand = Stand { edge: *edge, mid, depth, size, gap: if full { 0.0 } else { GAP }, pad: pad(size, upright && *beside), full: full.then_some(long) };
             let (mid, stand) = if full { (long / 2.0, Stand { mid: long / 2.0, ..stand }) } else { (mid, stand) };
-            cells[4].mag = Spring::at(*z);
+            // With the curved edge: which icon is enlarged, and the next one by how much instead.
+            let curve = std::env::var("ULTRA_CURVE").ok();
+            let (big, part) = curve.as_deref().and_then(|c| c.split_once(',')).map_or((4, 0.0), |(a, b)| (a.parse().unwrap_or(4), b.parse().unwrap_or(0.0)));
+            cells[big].mag = Spring::at(*z * (1.0 - part));
+            cells[(big + 1).min(8)].mag.x += *z * part;
             let lens = lens(&cells, size, len);
             let area = |dep: f32| match edge {
                 Edge::Bottom => [0.0, sh - dep, sw, dep],
@@ -370,7 +374,8 @@ pub fn run(dir: &str) -> Result<()> {
             };
             let s = d.surface(area(depth), light)?;
             let shape = Shape { rect: stand.glass(&lens), r: if full { 0.0 } else { (size * 0.24 + PAD).max(20.0) }, attached: false, alpha: 1.0, tint: 0.0 };
-            s.frame(shape, g, true, |i, li| {
+            let more = curve.as_ref().and_then(|_| crate::dock::bulge(&cells, &lens, &stand)).map(|b| (b.rect, b.r, b.blend));
+            s.frame_with(shape, more, g, true, |i, li| {
                 i.view(View::NONE);
                 crate::dock::draw(&s, i, &Scene { cells: &cells, lens: &lens, stand, icons: &icons, drag: None, alpha: 1.0 }, li)
             })?;

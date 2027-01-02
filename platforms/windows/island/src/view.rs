@@ -66,6 +66,8 @@ pub enum Action {
     Toggle,
     Next,
     Seek,
+    /// The song and its words over the whole screen.
+    Whole,
     Timer(u32),
     AddMinute,
     CancelTimer,
@@ -800,9 +802,10 @@ fn inner_buttons(m: Mode, d: &Model) -> Vec<(Action, [f32; 4])> {
             }
         }
         Mode::Music => {
-            v.push((Action::Prev, [262.0, 12.0, 32.0, 32.0]));
-            v.push((Action::Toggle, [296.0, 10.0, 36.0, 36.0]));
-            v.push((Action::Next, [334.0, 12.0, 32.0, 32.0]));
+            v.push((Action::Prev, [232.0, 12.0, 32.0, 32.0]));
+            v.push((Action::Toggle, [266.0, 10.0, 36.0, 36.0]));
+            v.push((Action::Next, [304.0, 12.0, 32.0, 32.0]));
+            v.push((Action::Whole, [338.0, 14.0, 28.0, 28.0]));
             if d.media.as_ref().is_some_and(|m| m.duration > 1.0) {
                 v.push((Action::Seek, [SEEK.0 - 2.0, 57.0, SEEK.1 + 4.0, 18.0]));
             }
@@ -1302,12 +1305,13 @@ impl Pen<'_> {
     fn music(&self, d: &Model, hot: Option<Action>) {
         let Some(m) = &d.media else { return };
         let one = m.artist.trim().is_empty();
-        self.text(&m.title, [74.0, if one { 16.0 } else { 7.0 }, 180.0, 22.0], 14.5, 600, -1, 1.0);
-        self.text(&m.artist, [74.0, 28.0, 180.0, 18.0], 12.0, 400, -1, 0.68);
-        for (i, x) in [(BACK, 278.0), (FORWARD, 350.0)] {
+        self.text(&m.title, [74.0, if one { 16.0 } else { 7.0 }, 152.0, 22.0], 14.5, 600, -1, 1.0);
+        self.text(&m.artist, [74.0, 28.0, 152.0, 18.0], 12.0, 400, -1, 0.68);
+        for (i, x) in [(BACK, 248.0), (FORWARD, 320.0)] {
             self.icon(i, (x, 28.0), 15.0, 1.2, true, self.ink(), 1.0);
         }
-        self.icon(if m.playing { PAUSE } else { PLAY }, (314.0 + if m.playing { 0.0 } else { 1.0 }, 28.0), 19.0, 0.8, true, self.ink(), 1.0);
+        self.icon(if m.playing { PAUSE } else { PLAY }, (284.0 + if m.playing { 0.0 } else { 1.0 }, 28.0), 19.0, 0.8, true, self.ink(), 1.0);
+        self.icon(EXPAND, (352.0, 28.0), 13.0, 1.5, false, self.ink(), if hot == Some(Action::Whole) { 1.0 } else { 0.7 });
         if m.duration > 1.0 {
             let (now, k) = (m.now(), (m.now() / m.duration) as f32);
             let t = if hot == Some(Action::Seek) { 6.0 } else { 4.0 };
@@ -1557,7 +1561,7 @@ impl Pen<'_> {
                 Action::File(_) if !on => {}
                 Action::File(_) => self.fill(r, 16.0, self.ink(), 0.10),
                 Action::Page(_) if !on => {}
-                Action::Prev | Action::Next | Action::Toggle | Action::Shift(..) | Action::Dismiss => {
+                Action::Prev | Action::Next | Action::Toggle | Action::Whole | Action::Shift(..) | Action::Dismiss => {
                     if on {
                         self.fill(r, r[2].min(r[3]) / 2.0, self.ink(), 0.13);
                     }

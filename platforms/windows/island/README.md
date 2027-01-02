@@ -75,7 +75,7 @@ The crate is a library (`ultra_island::main()` returns true when the user quit i
 
 1. Overview: a clock with hands, the date on its left, music in one line, and a small line for everything else that goes on (call, timer, shared screen, microphone, mode of silence, batteries). The clock button opens timer, stopwatch and alarms.
 2. Call, while there is one.
-3. Music, while something plays or is paused: the player and two lines of the words.
+3. Music, while something plays or is paused: the player and two lines of the words. The arrows start the lyrics over the whole screen (`--saver --now`, see `../saver`), also when the screen saver is off.
 4. Load and temperatures.
 5. Files. It opens by itself when files are dragged to the middle of the top edge.
 

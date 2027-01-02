@@ -157,6 +157,7 @@ message `UltraAccessories.SettingsChanged`; the others then reread the file.
 | `dock_pos` | `bottom`, `left`, `right` |
 | `dock_size` | `48`; icon size, 28 to 80 |
 | `dock_zoom` | `1`, `0`: icons grow under the mouse |
+| `dock_curve` | `0`, `1`: with `dock_zoom` the edge of the dock curves around the magnified icon |
 | `dock_preview` | `1`, `0`: window preview on a longer hover with the name below it; otherwise the name is a plain label |
 | `dock_desktop` | `1`, `0`: a click on the empty desktop or beside the dock shows the desktop |
 | `bar_place` | `corner` (top right), `island` (bubble next to the island), `dock` (bubble beside the dock) |
@@ -203,7 +204,7 @@ message `UltraAccessories.SettingsChanged`; the others then reread the file.
 | `search_clip` | `1`, `0`: clipboard history in the search |
 | `search_web` | `1`, `0`: a last row that opens the web search |
 | `switch` | `1`, `0`: our Alt+Tab, or that of Windows |
-| `switch_look` | `icons`, `previews`: what our Alt+Tab shows for each program |
+| `switch_look` | `icons`, `previews`, `wheel` (a cylinder that turns, as large as the screen): what our Alt+Tab shows for each program |
 | `switch_windows` | `1`, `0`: Alt with the key above Tab goes through the windows of one program |
 | `desktop_menu` | `1`, `0`: the menu of the desktop in our glass |
 | `desktop` | `1`, `0`: our desktop icons and `Sort By` in the menu of the desktop |

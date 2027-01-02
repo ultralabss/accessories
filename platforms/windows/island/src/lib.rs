@@ -1577,6 +1577,11 @@ config::set("style", if glass { "glass" } else { "solid" });
                 self.dirty = true;
                 Cmd::Seek(m.position)
             }
+            Action::Whole => {
+                news::start(&["--saver", "--now"], None);
+                (self.expanded, self.hover_since) = (None, None);
+                return self.retarget();
+            }
             Action::Timer(min) => {
                 let s = min as f32 * 60.0;
                 self.timer = Some((Instant::now() + Duration::from_secs_f32(s), s));
@@ -1660,7 +1665,7 @@ config::set("style", if glass { "glass" } else { "solid" });
                     match a {
                         Action::ShotOpen => files::open(&s.path),
                         Action::ShotFolder => files::reveal(&s.path),
-                        _ => news::start(what, &s.path),
+                        _ => news::start(what, Some(&s.path)),
                     }
                 }
                 self.shot = None;

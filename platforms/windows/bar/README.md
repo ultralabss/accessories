@@ -35,6 +35,7 @@ In `%APPDATA%\Ultra Accessories\island.cfg`, shared with the island, default fir
 | `dock_pos` | `bottom`, `left`, `right` |
 | `dock_size` | `48`, from 28 to 80 |
 | `dock_zoom` | `1`, `0` (the icon under the pointer grows) |
+| `dock_curve` | `0`, `1` (with `dock_zoom`: the edge of the dock curves around that icon, a second piece of glass that melts into it, `dock::bulge`) |
 | `dock_preview` | `1`, `0` (windows of the program after a longer hover, with the name below; the last pictures are kept, so a second look needs no loading; resting on one shows that window in its place with the rest out of focus; after a click neither name nor preview comes until the pointer has been on another icon or away from the dock) |
 | `dock_desktop` | `1`, `0` (a click on the empty desktop or in the dock's strip beside it sends all windows away, another click there or on the dock, Esc, or going to any program brings all windows back, that program on top) |
 | `dock_look` | `floating`, `full` (as wide as the screen and without a gap, like the taskbar; the bar with `bar_place=dock` lies in its glass at the end, the last pixels in the corner show the desktop) |
