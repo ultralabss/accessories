@@ -88,21 +88,39 @@ pub fn light_of(b: Back) -> f32 {
 /// Pictures given out by sources: size and premultiplied BGRA pixels.
 pub static PICTURES: Mutex<Vec<(String, (u32, u32, Vec<u8>))>> = Mutex::new(vec![]);
 
-fn picture(i: &Ink, key: &str, r: [f32; 4], light: f32, a: f32) {
+fn picture(i: &Ink, key: &str, r: [f32; 4], round: f32, cover: bool, light: f32, a: f32) {
     let ink = [1.0 - light; 3];
     // Of an example: an icon on a colour.
     if let Some((name, c)) = key.strip_prefix("sample:").and_then(|k| k.split_once(':')) {
         if let (Some(p), Some(t)) = (names::find(name), tone(c)) {
-            i.g.rrect(r, r[2] * 0.24, shade(t, 0.0).0, a);
-            i.icon(p, (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0), r[2] * 0.62, r[2] * 0.075, WHITE, a);
+            let z = r[2].min(r[3]);
+            i.g.rrect(r, if round > 0.0 { round } else { z * 0.24 }, shade(t, 0.0).0, a);
+            let z = z * if z > 50.0 { 0.42 } else { 0.62 };
+            i.icon(p, (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0), z, (z * 0.12).min(3.0), WHITE, a);
         }
         return;
     }
     let all = PICTURES.lock().unwrap();
     match all.iter().find(|p| p.0 == key).and_then(|(_, (w, h, px))| i.g.bitmap(*w, *h, px).ok()) {
+        Some(b) if cover || round > 0.0 => {
+            let _ = covered(i, &b, r, round, a);
+        }
         Some(b) => i.picture(&b, r, a),
-        None => i.g.rrect(r, r[2] * 0.26, ink, 0.13 * a),
+        None => i.g.rrect(r, if round > 0.0 { round } else { r[2].min(r[3]) * 0.26 }, ink, 0.13 * a),
     }
+}
+/// Fills the place with the middle of the picture, with round corners.
+fn covered(i: &Ink, b: &ID2D1Bitmap1, r: [f32; 4], round: f32, a: f32) -> Result<()> {
+    unsafe {
+        let z = b.GetSize();
+        let k = (r[2] / z.width.max(1.0)).max(r[3] / z.height.max(1.0));
+        let t = windows_numerics::Matrix3x2 { M11: k, M12: 0.0, M21: 0.0, M22: k, M31: r[0] + (r[2] - z.width * k) / 2.0, M32: r[1] + (r[3] - z.height * k) / 2.0 };
+        let how = D2D1_BITMAP_BRUSH_PROPERTIES1 { extendModeX: D2D1_EXTEND_MODE_CLAMP, extendModeY: D2D1_EXTEND_MODE_CLAMP, interpolationMode: D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC };
+        let brush = i.g.d2d.CreateBitmapBrush(b, Some(&how), Some(&D2D1_BRUSH_PROPERTIES { opacity: a, transform: t }))?;
+        let rect = D2D_RECT_F { left: r[0], top: r[1], right: r[0] + r[2], bottom: r[1] + r[3] };
+        i.g.d2d.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect, radiusX: round, radiusY: round }, &brush);
+    }
+    Ok(())
 }
 
 /// In dips from where the view of `i` begins.
@@ -130,7 +148,12 @@ pub fn draw(i: &Ink, ops: &[Op], light: f32, a: f32) {
                     None => names::find(name).into_iter().for_each(|p| i.solid(p, *at, *size, size / 24.0, c, k * a)),
                 }
             }
-            Op::Picture { key, r } => picture(i, key, *r, light, a),
+            Op::Picture { key, r, round, cover } => picture(i, key, *r, *round, *cover, light, a),
+            Op::Press { r, round, glow, .. } => {
+                if *glow > 0 {
+                    g.rrect(*r, *round, [1.0 - light; 3], *glow as f32 / 100.0 * a);
+                }
+            }
             Op::Digits { s, at, h, tone } => {
                 let ((c, k), one) = (shade(*tone, light), h / 100.0);
                 let mut x = at.0;

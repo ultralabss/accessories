@@ -2,11 +2,12 @@
 /* Live examples: what a page of the settings changes, shown at once on a made-up desktop in a box above its rows. The parts of
    that desktop are those of the first setup (setup-stage.js). Loaded after all pages. Nothing here touches anything real. */
 Object.assign(TEXT, {
-  lv_headset: ["Slúchadlá", "Headphones"], lv_mic: ["Mikrofón vypnutý", "Microphone off"], lv_sharing: ["Zdieľaš obrazovku", "Sharing your screen"], lv_vpn: ["VPN pripojená", "VPN connected"],
+  lv_notify: ["Nová správa", "New message"], lv_call: ["Hovor, traja ľudia", "Call, three people"], lv_headset: ["Slúchadlá", "Headphones"], lv_mic: ["Mikrofón vypnutý", "Microphone off"], lv_sharing: ["Zdieľaš obrazovku", "Sharing your screen"],
   lv_alarm: ["Budík", "Alarm"], lv_saved: ["Snímka hotová", "Screenshot taken"], lv_said: ["Dobrý deň, posielam faktúru.", "Hello, here is the invoice."], lv_phone: ["Druhé zariadenie", "The other device"], lv_trip: ["Výlet", "Trip"], lv_video: ["Video", "Video"], lv_money: ["Rozpočet", "Budget"], lv_project: ["Projekt", "Project"],
 });
 {
-  const SHOWS = ["music", "volume", "power", "headset", "mic", "sharing", "vpn"];
+  LINE.bell ??= '<path d="M4.2 11V7.2a3.8 3.8 0 0 1 7.6 0V11l1 1.4H3.2zM6.8 14h2.4"/>';
+  const SHOWS = ["music", "call", "island_notify", "volume", "power", "headset", "mic", "sharing"];
   /** What was turned on last is shown first. */
   let showing = 0, were = {};
   globalThis.liveIsland = () => {
@@ -24,9 +25,10 @@ Object.assign(TEXT, {
   };
   globalThis.liveParts = () => [
     span("v-live v-headset", line("headset"), tr("lv_headset"), el("b", {}, "82 %")),
+    span("v-live v-call", line("sound", "green"), tr("lv_call")),
+    span("v-live v-island_notify", line("bell"), tr("lv_notify")),
     span("v-live v-mic", line("mic", "red"), tr("lv_mic")),
     span("v-live v-sharing", line("screen", "green"), tr("lv_sharing")),
-    span("v-live v-vpn", line("shield", "blue"), tr("lv_vpn")),
     span("v-live v-alarm", line("clock"), tr("lv_alarm"), el("b", {}, next())),
     span("v-live v-thumb", el("i"), tr("lv_saved")),
   ];
@@ -99,6 +101,8 @@ Object.assign(TEXT, {
     switcher: [switcher, true],
     find: [() => box(val("search") === "1" ? 214 : 96, .9, searchStage(val("search") === "1"))],
     viewer: [() => box(212, .95, part("pv", "pv", val("viewer") === "1", span("shot"), mkeys(), span("strip3 lglass", ...[["#f79a63", "#6a62a8"], ["#5b8de8", "#4c9a6a"], ["#ff7ab0", "#7a3fc0"], ["#ffd27a", "#e8653a"]].map(([a, b]) => el("i", { style: `--a:${a};--b:${b}` })))))],
+    text: [() => box(212, .95, part("pv", "pv tx", val("text") === "1", mkeys(), span("tabs4", el("b", { class: "on" }, "plan.json"), el("b", {}, "todo.txt")),
+      el("div", { class: "code4" }, ...[[0, 26], [14, 44, "k", 74, "s"], [14, 62, "k", 30, "n"], [14, 36, "k", 96, "s"], [14, 52, "k", 40, "n"], [0, 12]].map(([pad, a, c, b, d]) => el("div", { style: `padding-left:${pad}px` }, el("i", { class: c, style: `width:${a}px` }), b && el("i", { class: d, style: `width:${b}px` }))))))],
     drop: [() => {
       const on = val("drop") === "1", dev = (id, i, name) => el("div", { class: `lv dev ${id}${on ? "" : " off2"}`, "data-id": id }, span("round2 lglass", line(i)), el("b", {}, name));
       return box(158, 1, dev("dev-a", "screen", state.device || "PC"), dev("dev-b", "phone", tr("lv_phone")), part("flyer", "flyer", on, line("photo")));
@@ -109,6 +113,7 @@ Object.assign(TEXT, {
       const on = val("shot") === "1", then = val("shot_after");
       return box(186, 1, part("pick", "pick", on, el("em", {}, "640 × 360")), islandStage(), part("toolbar2", "toolbar2 lglass", on && then === "editor", ...["clip", "photo", "find", "bin"].map(i => line(i))));
     }],
+    saver: [() => box(212, 1, part("verse", "verse", val("saver") === "1", ...tr("lv_verse").split("|").map(t => el("b", {}, t)), span("v-bar", el("i"), span("bars", ...[9, 15, 11, 17, 8, 13, 16, 7, 12, 10].map(h => el("u", { style: `height:${h}px` }))))))],
     dictate: [() => box(132, 1, part("say2", "say2 lglass" + (val("dictate") === "1" ? "" : " off2"), true, line("mic"), span("bars", ...[10, 16, 12, 18, 9].map(h => el("u", { style: `height:${h}px` }))), tr("lv_said")))],
   };
 

@@ -77,6 +77,7 @@ pub fn run(dir: &str) -> Result<()> {
     let model = |win: bool, tray: Vec<Icon>| bar::Model {
         sk: true,
         tray,
+        vpn_lit: 1.0,
         open: !win,
         tray_menu: win,
         win_panel: win,
@@ -84,10 +85,19 @@ pub fn run(dir: &str) -> Result<()> {
         lang: Some("SLK".into()),
         status: Status { net: Net::Cable, wifi: Some(true), accent: None, done: 0,
             networks: [("Doma 5G", 92, true, true), ("Praca", 60, true, false), ("Kaviareň Hosť", 48, false, false)].map(|(n, signal, known, on)| crate::wlan::Network { name: n.into(), signal, profile: known.then(|| n.into()), on }).into(),
-             bluetooth: Some(true), devices: vec![("AirPods Pro".into(), true), ("MX Master 3S".into(), true), ("Xbox Wireless Controller".into(), false)], mic_muted: Some(false), dark: true, vpn: None, airplane: Some(false), outputs: ["Slúchadlá (Razer Barracuda X Chroma)", "LG ULTRAGEAR (NVIDIA High Definition Audio)", "Reproduktory (Realtek)"].iter().enumerate().map(|(i, n)| crate::output::Output { id: i.to_string(), name: n.to_string(), on: i == 0 }).collect() },
+             bluetooth: Some(true), devices: vec![("AirPods Pro".into(), true), ("MX Master 3S".into(), true), ("Xbox Wireless Controller".into(), false)], mic_muted: Some(false), dark: true, vpn: Some("ultralabs-mgmt".into()), airplane: Some(false), outputs: ["Slúchadlá (Razer Barracuda X Chroma)", "LG ULTRAGEAR (NVIDIA High Definition Audio)", "Reproduktory (Realtek)"].iter().enumerate().map(|(i, n)| crate::output::Output { id: i.to_string(), name: n.to_string(), on: i == 0 }).collect() },
         volume: Some((0.62, false)),
         mix: crate::mixer::Mix { routes: true, apps: [("Spotify", 0.55, false, Some("2")), ("Discord", 0.9, false, Some("0")), ("Opera GX Internet Browser", 0.7, true, None), ("VALORANT", 0.4, false, None)].map(|(n, v, muted, to)| crate::mixer::App { key: n.into(), name: n.into(), volume: v, muted, to: to.map(Into::into) }).into() },
         mix_of: "Discord".into(),
+        modes: crate::modes::Modes {
+            list: [("target", "Sústredenie"), ("moon", "Nerušiť"), ("briefcase", "Práca"), ("person", "Čas pre seba"), ("gamepad", "Hranie"), ("bed", "Spánok"), ("screen", "Prezentácia"), ("book", "Štúdium")].map(|(i, n)| crate::modes::Mode { id: n.into(), icon: i.into(), name: n.into() }).into(),
+            on: Some(0),
+            until: 1,
+            left: Some(47),
+            by_hand: true,
+            time: 1,
+            ..Default::default()
+        },
         awake: true,
         awake_for: 3,
         awake_left: Some(47),
@@ -106,7 +116,8 @@ pub fn run(dir: &str) -> Result<()> {
     let icons: HashMap<String, _> = (0..9).map(|i| (i.to_string(), app_icon(i))).collect();
     let item = |t: &str, on, off, sub: bool| crate::pop::Item { id: 0, text: t.into(), on, off, sub: if sub { vec![Default::default()] } else { vec![] }, ..Default::default() };
     let menu = vec![item("Razer Central", false, false, false), item("Razer Cortex", false, false, true), item("Razer Axon", true, false, false), item("", false, false, false), item("Check for Updates", false, true, false), item("Exit All Apps", false, false, false)];
-    let cases: [(&str, Edge, bool, bool, bool, f32, Option<Content>); 13] = [
+    let cases: [(&str, Edge, bool, bool, bool, f32, Option<Content>); 14] = [
+        ("modes", Edge::Bottom, false, false, true, 0.0, Some(Content::Modes)),
         ("appout", Edge::Bottom, false, false, true, 0.0, Some(Content::AppOutput)),
         ("awake", Edge::Bottom, false, false, true, 0.0, Some(Content::Awake)),
         ("win", Edge::Bottom, true, false, true, 0.0, Some(Content::Control)),
@@ -361,7 +372,7 @@ pub fn run(dir: &str) -> Result<()> {
             let shape = Shape { rect: stand.glass(&lens), r: if full { 0.0 } else { (size * 0.24 + PAD).max(20.0) }, attached: false, alpha: 1.0, tint: 0.0 };
             s.frame(shape, g, true, |i, li| {
                 i.view(View::NONE);
-                crate::dock::draw(&s, i, &Scene { cells: &cells, lens: &lens, stand, icons: &icons, drag: None }, li)
+                crate::dock::draw(&s, i, &Scene { cells: &cells, lens: &lens, stand, icons: &icons, drag: None, alpha: 1.0 }, li)
             })?;
             d.put(&s)?;
 

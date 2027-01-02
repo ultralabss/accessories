@@ -201,6 +201,16 @@ impl Badges {
     }
 }
 
+/// For the widget of unread messages: number (0 for a badge without one), name and what opens the
+/// program, divided by tabs. Without any badges the file says so with a single `-`.
+pub fn note(apps: &[App], all: Option<&HashMap<usize, Badge>>) -> String {
+    let Some(all) = all else { return "-\n".into() };
+    let mut list: Vec<_> = all.iter().filter_map(|(i, b)| Some((*i, apps.get(*i)?, if let Badge::Count(n) = b { *n } else { 0 }))).collect();
+    list.sort_by_key(|l| l.0);
+    let clean = |s: &str| s.replace(['\t', '\r', '\n'], " ");
+    list.iter().map(|(_, a, n)| format!("{n}\t{}\t{}\n", clean(&a.name), clean(&a.open))).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -210,6 +220,15 @@ mod tests {
         assert_eq!(["3 unread messages", "Unread: 12", "", "45% done", "2 of 7", "0 new"].map(number), [Some(3), Some(12), None, None, None, None]);
         assert_eq!(["(3) Discord | #general", "Telegram (12)", "(99+) Chat", "Notes (draft)", "Discord", "(0) x"].map(titled), [Some(3), Some(12), Some(99), None, None, None]);
         assert!(counts_in_title(r"C:\x\app-1.0\Discord.exe") && !counts_in_title(r"C:\x\opera.exe"));
+    }
+
+    #[test]
+    fn a_line_for_each_badge() {
+        let app = |n: &str| App { name: n.into(), open: format!("C:\\{n}.exe"), ..Default::default() };
+        let apps = [app("Mail"), app("Chat\tone"), app("Quiet")];
+        let all = HashMap::from([(1, Badge::Count(3)), (0, Badge::Dot)]);
+        assert_eq!(note(&apps, Some(&all)), "0\tMail\tC:\\Mail.exe\n3\tChat one\tC:\\Chat one.exe\n");
+        assert_eq!((note(&apps, None).as_str(), note(&apps, Some(&HashMap::new())).as_str()), ("-\n", ""));
     }
 
     #[test]

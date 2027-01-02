@@ -193,6 +193,8 @@ pub struct Scene<'a> {
     pub icons: &'a HashMap<String, crate::apps::Pixels>,
     /// Dragged icon and its pointer position in the window.
     pub drag: Option<(usize, (f32, f32))>,
+    /// Less than 1 while the dock turns into something else.
+    pub alpha: f32,
 }
 
 pub fn draw(s: &Surface, i: &Ink, d: &Scene, light: f32) {
@@ -203,7 +205,7 @@ pub fn draw(s: &Surface, i: &Ink, d: &Scene, light: f32) {
         if g < 0.02 {
             continue;
         }
-        let a = g.min(1.0);
+        let a = g.min(1.0) * d.alpha;
         if cell.kind == Kind::Divider {
             i.g.rrect(st.rect(at - 0.6, at + 0.6, st.gap + st.pad + 4.0, st.gap + st.thick() - st.pad - 4.0), 0.6, c, 0.28 * a);
             continue;

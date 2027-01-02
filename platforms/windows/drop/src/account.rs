@@ -41,17 +41,25 @@ impl Own {
     }
 }
 
-/// Where accounts live, by the key `account_issuer` of `island.cfg`. There is no such server yet, so
-/// the key is absent and signing in is not offered.
+/// Where accounts live, by the keys `account_issuer` and `account_api` of `island.cfg`. There is no public
+/// server yet, so they are absent and signing in is not offered.
 #[cfg(windows)]
 fn link() -> Option<Link> {
-    let issuer = crate::system::issuer().filter(|i| web::parse(i).is_some())?;
-    Some(Link { dir: crate::data_dir(), issuer })
+    let (issuer, api) = servers()?;
+    Some(Link { dir: crate::data_dir(), issuer, api })
 }
 /// Whether signing in can be offered.
 #[cfg(windows)]
 pub fn available() -> bool {
-    crate::system::issuer().is_some_and(|i| web::parse(&i).is_some())
+    servers().is_some()
+}
+#[cfg(windows)]
+fn servers() -> Option<(String, String)> {
+    let (issuer, api) = crate::system::servers()?;
+    let (a, b) = (web::parse(&issuer)?, web::parse(&api)?);
+    // The token is not to be sent more weakly than it came.
+    let good = b.secure || !a.secure;
+    good.then_some((issuer, api))
 }
 /// `None` while nobody is signed in. Only reads a file.
 #[cfg(windows)]

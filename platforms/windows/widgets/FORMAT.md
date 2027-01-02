@@ -48,7 +48,7 @@ Each has exactly one of these keys, and any of the common ones.
 | `text` | text with values in braces | `size` 13, `weight` 500, `color`, `lines` 1 |
 | `icon` | name of an icon, may be a value | `size` 18, `color`; `full`: true for the filled weather icons in their own colours |
 | `digits` | text of digits, `:` and `.` | tall narrow digits that fill the height, `color` |
-| `picture` | key of a picture the program holds, such as `icon` of an app | `size` |
+| `picture` | key of a picture the program holds, such as `icon` of an app | `size`; `cover`: true fills the room and cuts what is too long, with the corners of `round` |
 | `ticks` | the second, 0 to 59 | 60 strokes around the edge, the latest are the strongest |
 | `ring` | value 0 to 1 | `color`, `thick` 6, `inside`: an element |
 | `bar` | value 0 to 1 | `from`: where it begins, `color`, `thick` 6 |
@@ -59,9 +59,14 @@ Each has exactly one of these keys, and any of the common ones.
 Common: `grow` (share of the room left over), `width`, `height`, `pad` (number, or `[vertical, horizontal]`), `fill` (colour
 behind it), `round`, `when` (shown only if this value is there and not 0), `align` (`left`, `center`, `right`), `valign`
 (`top`, `center`, `bottom`), `edge`: true to reach the edge of the widget
-instead of the margin. `side`: true on a row, column or stack gives it the lighter band at the right.
+instead of the margin. `press`: what a click on this part does, see below. `side`: true on a row, column or stack gives it the lighter band at the right.
 
 `each` repeats the single element of a row, column or stack for every item of a list; inside, the item is `item`.
+
+`press` makes a button of an element, `click` of the whole widget. Both take one of the names above for `click` or
+`discord.open`, `discord.connect`, `discord.mute`, `discord.deafen`, `discord.leave`, `valorant.play`, `valorant.status`,
+`steam.open`, `steam.play:{item.id}`, `music.toggle`, `music.previous`, `music.next`, `unread.open:{item.key}`. The name
+has to be written out, only what follows the colon may be a value, and the program checks that it is in its own list.
 
 Colours: `primary`, `secondary`, `faint`, `track`, `accent`, `on-accent`, `blue`, `orange`, `aqua`, `yellow`, `magenta`, `green`,
 `violet`, `red`, `shade-1` to `shade-100` (the text colour that strong, in per cent), `#rrggbb`. The names change with dark and light glass, `#rrggbb` does not.
@@ -80,6 +85,11 @@ Colours: `primary`, `secondary`, `faint`, `track`, `accent`, `on-accent`, `blue`
 | `devices` | `list` [`name`, `icon`, `level`, `charging`, `tone`], `note` (why there is none) |
 | `screen` | `total`, `hours` (24, part of each hour, 0 to 1), `apps` [`name`, `icon`, `time`, `short`, `share`], the four used most today |
 | `reminders` | `open` (how many), `list` [`text`], `note` (for none) |
+| `discord` | `in` (a call), `name`, `time`, `mute`, `deaf`, `count`, `more3` `more4` `more6` (`+2` past so many), `people` [`name`, `icon`, `speaks`, `state` (an icon)], `unread`; without a call `note` and one of `open`, `connect`, `setup` |
+| `valorant` | `text`, `tone` (state of the servers), `list` [`title`, `icon`, `tone`], `installed`, `today` (time played) |
+| `steam` | `list` [`id`, `name`, `tall`, `wide` (pictures), `time`, `hours`, `playing`], `note` |
+| `music` | `some`, `title`, `artist`, `playing`, `cover`, `timed`, `share` (0 to 1), `at`, `left`, `note` |
+| `unread` | `ready`, `some`, `total`, `list` [`name`, `key`, `icon`, `count`], `note` |
 | `battery` | `present`, `level`, `charging`, `tone`, `state`, `left` |
 
 | Filter | |

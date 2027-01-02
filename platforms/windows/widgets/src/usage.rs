@@ -51,6 +51,10 @@ impl Day {
         l.truncate(n);
         l
     }
+    /// How long one program was in front, in words.
+    pub fn of(&self, today: i64, key: &str) -> String {
+        span(self.apps.iter().filter(|a| a.key == key && self.day == today).map(|a| a.secs).sum())
+    }
     /// `icon` gives the key of a picture that is there, or nothing.
     pub fn read(&self, today: i64, icon: impl Fn(&str) -> String) -> Value {
         let none = Day::default();
@@ -95,6 +99,7 @@ mod tests {
         assert_eq!((v["total"].as_str(), v["hours"][9].as_f64(), v["apps"].as_array().map(|a| a.len())), (Some("1 h 6 min"), Some(1.0), Some(2)));
         assert_eq!((v["apps"][0]["short"].as_str(), v["apps"][1]["time"].as_str(), v["apps"][1]["icon"].as_str()), (Some("1:00 h"), Some("5 min"), Some(r"C:\B.EXE")));
         assert_eq!(d.read(6, |_| String::new())["total"], "0 min");
+        assert_eq!((d.of(5, r"C:\b.exe"), d.of(6, r"C:\b.exe")), ("5 min".into(), "0 min".into()));
         d.add(6, 0, 5.0, None);
         assert!(d.apps.is_empty() && d.hours[9] == 0.0);
         assert!(Day::parse("{}").is_none());

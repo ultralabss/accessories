@@ -23,6 +23,7 @@ pub static ALL: &[Own] = &[
     own!("settings", "--settings", "Nastavenia", "Settings"),
     own!("setup", "--setup", "Úvodné nastavenie", "First setup"),
     own!("view", "--view", "Ultra View", "Ultra View"),
+    own!("text", "--text", "Ultra Text", "Ultra Text"),
     own!("shot", "--shot", "Snímky", "Screenshots"),
     own!("drop", "--drop", "uDrop", "uDrop"),
 ];

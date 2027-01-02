@@ -269,6 +269,17 @@ input:is([type=text], [type=time]):not(#q):focus { outline: none; box-shadow: in
 input[type=time] { height: 28px; padding: 0 11px; border: 0; border-radius: 14px; background: var(--field); box-shadow: inset 0 0 0 .5px var(--edge); font-variant-numeric: tabular-nums; }
 .time { font-size: 18px; font-weight: 560; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
 
+/* Branches: a stem from the row above, an elbow to each row that belongs to it. */
+.under { --branch: color-mix(in srgb, var(--text) 26%, transparent); --in: calc(var(--deep) * 26px); padding-left: calc(15px + var(--in)); }
+.row.under::before { left: calc(15px + var(--in)); }
+.under::after { content: ""; position: absolute; left: calc(var(--in) - 5px); top: 0; width: 12px; height: 50%; border: solid var(--branch); border-width: 0 0 1px 1px; border-bottom-left-radius: 8px; pointer-events: none; }
+.under.leaf::after { content: none; }
+/* The stem of a row's own depth begins where its elbow bends off, that of the depth above runs through. */
+.under { --half: calc(50% + 8px); }
+.stem1 { background: linear-gradient(var(--branch) 0 0) 21px 100% / 1px var(--half) no-repeat; }
+.deep2.stem1 { background-size: 1px 100%; }
+.stem2 { background: linear-gradient(var(--branch) 0 0) 47px 100% / 1px var(--half) no-repeat; }
+.stem1.stem2 { background: linear-gradient(var(--branch) 0 0) 21px 0 / 1px 100% no-repeat, linear-gradient(var(--branch) 0 0) 47px 100% / 1px var(--half) no-repeat; }
 .row.sub { min-height: 38px; }
 .row.sub .l { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .battery { display: flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
@@ -282,6 +293,10 @@ input[type=time] { height: 28px; padding: 0 11px; border: 0; border-radius: 14px
 .report p { margin: 0; color: var(--dim); font-size: 12px; }
 .report pre { margin: 0; max-height: 150px; overflow: auto; padding: 10px 12px; border-radius: 11px; background: var(--field); font: 11.5px/1.5 "Cascadia Mono", Consolas, monospace; letter-spacing: 0; user-select: text; cursor: text; }
 .report .btn { align-self: flex-end; }
+.steps ol { margin: 0; padding-left: 18px; display: grid; gap: 11px; font-size: 12.5px; }
+.steps li > :is(.btn, span, input) { display: flex; align-items: center; gap: 8px; margin-top: 7px; }
+.steps li > input { display: block; width: 230px; font-variant-numeric: tabular-nums; }
+.steps code { padding: 5px 11px; border-radius: 11px; background: var(--field); font: 11.5px/1.5 "Cascadia Mono", Consolas, monospace; letter-spacing: 0; user-select: text; cursor: text; }
 
 select, ::picker(select) { appearance: base-select; }
 select { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 0 4px 0 12px; border: 0; border-radius: 14px; background: none; font: inherit; color: inherit; transition: background .15s; }
@@ -430,3 +445,12 @@ input[type=range]:active::-webkit-slider-thumb { transform: scale(1.42); backgro
 .device input[type=text] { width: 100%; max-width: 260px; margin-left: -10px; padding: 0 10px; background: none; box-shadow: none; transition: background .2s, box-shadow .2s; }
 .device input[type=text]:focus { background: var(--field); box-shadow: inset 0 0 0 .5px var(--edge); }
 .device small { color: var(--dim); font-size: 11.5px; }
+
+/* Modes: signs to choose from and the days of the week. */
+.signs { display: grid; grid-template-columns: repeat(6, 34px); gap: 6px; }
+.sign { width: 34px; height: 34px; border-radius: 11px; display: grid; place-items: center; background: var(--field); transition: background .2s, color .2s, transform .34s cubic-bezier(.3,1.7,.5,1); }
+.sign svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.25; stroke-linecap: round; stroke-linejoin: round; }
+.sign:active, .days button:active { transform: scale(.92); }
+.sign[aria-checked=true], .days button[aria-pressed=true] { background: var(--accent); color: var(--on); }
+.days { display: flex; gap: 5px; }
+.days button { width: 30px; height: 30px; border-radius: 15px; background: var(--field); font-size: 12px; transition: background .2s, color .2s, transform .34s cubic-bezier(.3,1.7,.5,1); }

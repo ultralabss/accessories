@@ -1,9 +1,11 @@
 //! The gallery of widgets and the menu of a widget.
 use crate::{
+    config::Edge,
     controls::*,
     draw::*,
     field::{Field, Look},
     format::{Def, Size, SIZES},
+    home::{self, Dock, Tell},
     layer::Pane,
     layout::build,
     names,
@@ -12,7 +14,12 @@ use crate::{
     surface::Shape,
 };
 use serde_json::Value;
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 use windows::{
     core::Result,
     Win32::{
@@ -58,20 +65,21 @@ pub struct Screen {
     pub s: f32,
 }
 
-/// What both have in common: glass that opens and closes, and how its buttons feel.
+/// What all have in common: glass that opens and closes, and how its buttons feel.
 pub struct Sheet {
     pub pane: Pane,
     size: (f32, f32),
+    /// Its corner in the window, in dips.
+    origin: (f32, f32),
     /// Where it grows from, in dips of the window.
     from: (f32, f32),
+    /// What it is made of instead, and becomes again.
+    seat: Option<Seat>,
     show: Spring,
     feels: Feels<Key>,
     pub hot: Option<Key>,
     pub down: Option<Key>,
     drawn: bool,
-    /// Held at a place without a button: where the pointer was, and the corner of the window then.
-    held: Option<(POINT, (i32, i32))>,
-    to: Option<(i32, i32)>,
 }
 impl Sheet {
     fn new(hwnd: HWND, screen: &Screen, at: (f32, f32), size: (f32, f32), from: (f32, f32), glass: bool) -> Result<Sheet> {
@@ -80,37 +88,14 @@ impl Sheet {
         let area = RECT { left: x, top: y, right: x + ((size.0 + 2.0 * M) * s).ceil() as i32, bottom: y + ((size.1 + 2.0 * M) * s).ceil() as i32 };
         let mut show = Spring::at(0.0);
         show.to = 1.0;
-        Ok(Sheet { pane: Pane::new(hwnd, area, s, glass)?, size, from, show, feels: Default::default(), hot: None, down: None, drawn: false, held: None, to: None })
+        Ok(Sheet::with(Pane::new(hwnd, area, s, glass)?, size, (M, M), from, show))
+    }
+    fn with(pane: Pane, size: (f32, f32), origin: (f32, f32), from: (f32, f32), show: Spring) -> Sheet {
+        Sheet { pane, size, origin, from, seat: None, show, feels: Default::default(), hot: None, down: None, drawn: false }
     }
     /// A point on the screen in dips of the panel.
     fn dips(&self, p: POINT) -> (f32, f32) {
-        ((p.x - self.pane.area.left) as f32 / self.pane.s - M, (p.y - self.pane.area.top) as f32 / self.pane.s - M)
-    }
-    /// Takes hold of the panel itself. False beside it, where only its shadow is.
-    pub fn grab(&mut self, p: POINT) -> bool {
-        if self.closing() || !inside([0.0, 0.0, self.size.0, self.size.1], self.dips(p)) {
-            return false;
-        }
-        self.pane.lift();
-        self.held = Some((p, (self.pane.area.left, self.pane.area.top)));
-        true
-    }
-    /// True while it is held.
-    pub fn drag(&mut self, p: POINT) -> bool {
-        let Some((from, at)) = self.held else { return false };
-        self.to = Some((at.0 + p.x - from.x, at.1 + p.y - from.y));
-        true
-    }
-    /// True when it was held.
-    pub fn let_go(&mut self, p: POINT) -> bool {
-        self.drag(p);
-        self.held.take().is_some()
-    }
-    /// The corner of its window and its middle, in pixels.
-    pub fn place(&self) -> ((i32, i32), POINT) {
-        let a = self.pane.area;
-        let (x, y) = self.to.unwrap_or((a.left, a.top));
-        ((x, y), POINT { x: x + (a.right - a.left) / 2, y: y + (a.bottom - a.top) / 2 })
+        ((p.x - self.pane.area.left) as f32 / self.pane.s - self.origin.0, (p.y - self.pane.area.top) as f32 / self.pane.s - self.origin.1)
     }
     pub fn close(&mut self) {
         self.show.aim(0.0, 1.5);
@@ -135,35 +120,75 @@ impl Sheet {
         self.down.take().filter(|k| self.hot == Some(*k))
     }
     fn step(&mut self, dt: f32, still: bool, keys: &[(Key, bool)]) -> bool {
+        // A long way needs a calm end; a small panel may swing a little.
+        let (k, damp, eps) = if self.seat.is_some() { (330.0, 32.0, 0.0008) } else { (420.0, 34.0, 0.002) };
         let mut moving = if still {
             let was = self.show.x != self.show.to;
             self.show = Spring::at(self.show.to);
             was
         } else {
-            self.show.step(dt, 420.0, 34.0, 0.002)
+            self.show.step(dt, k, damp, eps)
         };
         moving |= self.feels.step(dt, still, keys.iter().copied(), self.hot);
-        moving |= !std::mem::replace(&mut self.drawn, true);
-        if let Some(to) = self.to.take() {
-            self.pane.go(to.0, to.1);
-            moving = true;
-        }
-        if self.held.is_none() {
-            self.pane.rest();
-        }
-        moving
+        moving | !std::mem::replace(&mut self.drawn, true)
     }
     fn frame(&self, draw: impl FnOnce(&Kit)) -> Result<()> {
+        if let Some(seat) = &self.seat {
+            return self.grow(seat, draw);
+        }
         let t = self.show.x.clamp(0.0, 1.0);
         let v = View::around(0.9 + 0.1 * self.show.x, self.from);
-        let view = View { x: v.x + M, y: v.y + M, ..v };
+        let view = View { x: v.x + self.origin.0, y: v.y + self.origin.1, ..v };
         let rect = [view.x, view.y, self.size.0 * v.k, self.size.1 * v.k];
         let shape = Shape { rect, r: RADIUS * v.k, attached: false, alpha: 1.0, tint: 0.55 };
-        self.pane.frame(shape, (t * 1.6).min(1.0), |i| {
+        self.pane.frame(shape, (t * 1.6).min(1.0), self.pane.light, |i| {
             i.view(view);
             draw(&Kit { i, view, c: self.pane.text(), a: 1.0 });
         })
     }
+    /// On the way from the glass of the dock to its own size: one piece of glass all the time.
+    fn grow(&self, seat: &Seat, draw: impl FnOnce(&Kit)) -> Result<()> {
+        let (x, t) = (self.show.x, self.show.x.clamp(0.0, 1.0));
+        let mix = |a: f32, b: f32| a + (b - a) * x;
+        let to = [self.origin.0, self.origin.1, self.size.0, self.size.1];
+        let mut rect: [f32; 4] = std::array::from_fn(|n| mix(seat.glass[n], to[n]));
+        rect[2] = rect[2].max(16.0);
+        rect[3] = rect[3].max(16.0);
+        let shape = Shape { rect, r: mix(seat.round, RADIUS).max(0.0), attached: false, alpha: 1.0, tint: 0.55 * t };
+        // The contents come once there is room for them, and have left before it gets narrow.
+        let u = ((t - 0.5) / 0.46).clamp(0.0, 1.0);
+        let a = u * u * (3.0 - 2.0 * u);
+        // They hang on its upper edge, so that the title rises with the glass and is not cut off.
+        let v = View::around(0.95 + 0.05 * u, (seat.hold, 0.0));
+        let view = View { x: v.x + to[0], y: v.y + rect[1], ..v };
+        self.pane.frame(shape, if seat.empty { 0.0 } else { 1.0 }, seat.light + (self.pane.light - seat.light) * t, |i| {
+            if a > 0.004 {
+                // Nothing is written past the glass that is there so far.
+                i.view(View { k: 1.0, x: 0.0, y: 0.0 });
+                unsafe { i.g.d2d.PushAxisAlignedClip(&D2D_RECT_F { left: rect[0], top: rect[1], right: rect[0] + rect[2], bottom: rect[1] + rect[3] }, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE) };
+                i.view(view);
+                draw(&Kit { i, view, c: self.pane.text(), a });
+                unsafe { i.g.d2d.PopAxisAlignedClip() };
+            }
+        })
+    }
+}
+
+/// The glass the gallery is made of.
+struct Seat {
+    /// The dock, or nothing where there is none: then it comes up from the edge of the screen.
+    dock: Option<Dock>,
+    /// Left, top, width and height in dips of the window.
+    glass: [f32; 4],
+    round: f32,
+    light: f32,
+    /// Where the contents stay as they are, from the left of the panel.
+    hold: f32,
+    /// The icons of the dock are on their way back; the dock has its glass again.
+    returning: bool,
+    landed: Option<Instant>,
+    /// The last picture, with nothing in it: the window may stay for the mouse's sake.
+    empty: bool,
 }
 
 // --- the gallery
@@ -174,6 +199,25 @@ const ROW: f32 = 34.0;
 const K: f32 = 1.0;
 const GALLERY: (f32, f32) = (SIDE + 24.0 + 336.0 * K * 2.0 + 16.0 + 24.0, 520.0);
 const TOP: f32 = 96.0;
+/// The list on the left begins and ends here, and how high a heading in it is.
+const LIST_TOP: f32 = 50.0;
+const LIST_END: f32 = GALLERY.1 - 12.0;
+const HEAD: f32 = 27.0;
+/// Between the gallery and the edge of the screen where no dock says how much.
+const GAP_BELOW: f32 = 8.0;
+
+/// The corner of the gallery in dips of the screen: it keeps the side of the dock that is at the
+/// edge of the screen, and its middle as far as there is room. `glass` is that of the dock.
+fn place(room: (f32, f32), glass: [f32; 4], edge: Edge) -> (f32, f32) {
+    let (w, h) = (room.0 - GALLERY.0, room.1 - GALLERY.1);
+    let fit = |v: f32, most: f32| v.min(most - GAP_BELOW).max(GAP_BELOW.min(most / 2.0).max(0.0));
+    let middle = (glass[0] + (glass[2] - GALLERY.0) / 2.0, glass[1] + (glass[3] - GALLERY.1) / 2.0);
+    match edge {
+        Edge::Bottom => (fit(middle.0, w), fit(glass[1] + glass[3] - GALLERY.1, h)),
+        Edge::Left => (fit(glass[0], w), fit(middle.1, h)),
+        Edge::Right => (fit(glass[0] + glass[2] - GALLERY.0, w), fit(middle.1, h)),
+    }
+}
 
 fn preview(s: Size) -> [f32; 4] {
     let (w, h) = s.dips();
@@ -189,50 +233,154 @@ fn preview(s: Size) -> [f32; 4] {
 pub struct Gallery {
     pub sheet: Sheet,
     defs: Vec<Rc<Def>>,
+    /// How many of the first ones are about programs, they have a heading of their own.
+    apps: usize,
     pub at: usize,
     /// Where the mouse went down.
     pub pressed: POINT,
     /// The one that was shown before, and how far the change has come.
     old: usize,
     turn: f32,
+    /// Top of the mark in the list, and how far that is scrolled.
     mark: Spring,
+    scroll: Spring,
     data: Value,
     sk: bool,
+    /// Back in the dock while a widget is carried to its place.
+    pub waits: bool,
+    /// It or the desktop has been in front, so a program that is there now was gone to.
+    pub front: bool,
     widths: RefCell<HashMap<(String, u32), f32>>,
 }
 impl Gallery {
-    /// `at`: the corner of its window where it was left the last time, in pixels.
-    pub fn new(hwnd: HWND, screen: &Screen, at: Option<(i32, i32)>, defs: Vec<Rc<Def>>, glass: bool, sk: bool) -> Result<Gallery> {
-        let (w, h) = ((screen.rect.right - screen.rect.left) as f32 / screen.s, (screen.rect.bottom - screen.rect.top) as f32 / screen.s);
-        let at = match at {
-            // Left half outside, it comes back whole.
-            Some((x, y)) => {
-                let (x, y) = ((x - screen.rect.left) as f32 / screen.s + M, (y - screen.rect.top) as f32 / screen.s + M);
-                (x.min(w - GALLERY.0 - 8.0).max(8.0), y.min(h - GALLERY.1 - 8.0).max(8.0))
-            }
-            None => ((w - GALLERY.0) / 2.0, ((h - GALLERY.1) / 2.0).max(8.0)),
+    /// `base`: where the free part of the screen ends below, in dips, for when there is no dock.
+    pub fn new(hwnd: HWND, owner: HWND, screen: &Screen, dock: Option<Dock>, base: f32, defs: Vec<Rc<Def>>, glass: bool, sk: bool) -> Result<Gallery> {
+        let (r, s) = (screen.rect, screen.s);
+        let room = ((r.right - r.left) as f32 / s, (r.bottom - r.top) as f32 / s);
+        let from = match &dock {
+            Some(d) => [(d.glass.left - r.left) as f32 / s, (d.glass.top - r.top) as f32 / s, (d.glass.right - d.glass.left) as f32 / s, (d.glass.bottom - d.glass.top) as f32 / s],
+            None => [room.0 / 2.0, base - GAP_BELOW, 0.0, 0.0],
         };
-        let sheet = Sheet::new(hwnd, screen, at, GALLERY, (GALLERY.0 / 2.0, GALLERY.1 / 2.0), glass)?;
-        Ok(Gallery { sheet, defs, at: 0, pressed: POINT::default(), old: 0, turn: 1.0, mark: Spring::at(0.0), data: crate::sample::data(sk), sk, widths: Default::default() })
+        let edge = dock.map_or(Edge::Bottom, |d| d.edge);
+        let at = place(room, from, edge);
+        // Without a dock all of it comes up from below.
+        let from = if dock.is_some() { from } else { [at.0, room.1 + 12.0, GALLERY.0, GALLERY.1] };
+        // One window for the whole way, no larger than the screen.
+        let px = |o: i32, v: f32| o + (v * s).round() as i32;
+        let union = [from[0].min(at.0), from[1].min(at.1), (from[0] + from[2]).max(at.0 + GALLERY.0), (from[1] + from[3]).max(at.1 + GALLERY.1)];
+        let area = RECT { left: px(r.left, union[0] - M).max(r.left), top: px(r.top, union[1] - M).max(r.top), right: px(r.left, union[2] + M).min(r.right), bottom: px(r.top, union[3] + M).min(r.bottom) };
+        let corner = ((area.left - r.left) as f32 / s, (area.top - r.top) as f32 / s);
+        let pane = Pane::over(hwnd, area, s, glass, glass.then(|| home::behind(owner, area)).flatten())?;
+        let mut show = Spring::at(0.0);
+        // First a little into itself, as if it took a run.
+        show.aim(1.0, 0.7);
+        let mut sheet = Sheet::with(pane, GALLERY, (at.0 - corner.0, at.1 - corner.1), (0.0, 0.0), show);
+        let hold = match edge {
+            Edge::Bottom => GALLERY.0 / 2.0,
+            Edge::Left => 0.0,
+            Edge::Right => GALLERY.0,
+        };
+        sheet.seat = Some(Seat { dock, glass: [from[0] - corner.0, from[1] - corner.1, from[2], from[3]], round: dock.map_or(RADIUS, |d| d.round / s), light: dock.map_or(sheet.pane.light, |d| d.light), hold, returning: false, landed: None, empty: false });
+        let apps = defs.iter().take_while(|d| crate::defs::app(&d.id)).count();
+        Ok(Gallery { sheet, defs, apps, at: 0, pressed: POINT::default(), old: 0, turn: 1.0, mark: Spring::at(0.0), scroll: Spring::at(0.0), data: crate::sample::data(sk), sk, waits: false, front: false, widths: Default::default() }.ready())
     }
-    fn row(n: usize) -> [f32; 4] {
-        [12.0, 56.0 + ROW * n as f32, SIDE - 24.0, ROW - 2.0]
+    fn ready(mut self) -> Gallery {
+        self.mark = Spring::at(self.top(0));
+        self
+    }
+    /// Draws all of it once before it is seen. Fonts and shaders are loaded then, and the glass
+    /// does not stop on its way.
+    pub fn first(&mut self) -> Result<()> {
+        let show = std::mem::replace(&mut self.sheet.show, Spring::at(1.0));
+        let all = self.draw();
+        self.sheet.show = show;
+        all.and_then(|_| self.draw())
+    }
+    /// The dock is told only once our glass is on the screen.
+    pub fn arrive(&self) {
+        if let Some(d) = self.dock() {
+            d.below(self.sheet.pane.hwnd);
+            d.tell(Tell::Here, self.sheet.pane.hwnd);
+        }
+    }
+    fn dock(&self) -> Option<Dock> {
+        self.sheet.seat.as_ref().and_then(|s| s.dock)
+    }
+    pub fn close(&mut self) {
+        if self.sheet.closing() {
+            return;
+        }
+        if let Some(d) = self.dock() {
+            d.below(self.sheet.pane.hwnd);
+        }
+        self.sheet.show.aim(0.0, 0.7);
+        self.sheet.hot = None;
+    }
+    /// Somebody went back to their programs. It belongs to the desktop and does not come again.
+    pub fn leave(&mut self) {
+        self.waits = false;
+        self.close();
+    }
+    /// The widget lies on the desktop now, and another one can be chosen. `owner`: it lies behind
+    /// the gallery, so the picture there has to be taken anew.
+    pub fn again(&mut self, owner: Option<HWND>) {
+        self.waits = false;
+        let pane = &mut self.sheet.pane;
+        let hwnd = pane.hwnd;
+        if let Some(o) = owner.filter(|_| self.sheet.show.x < 0.02) {
+            pane.behind(home::behind(o, pane.area));
+        }
+        self.sheet.show.aim(1.0, 0.7);
+        if let Some(s) = &mut self.sheet.seat {
+            (s.returning, s.landed, s.empty) = (false, None, false);
+            if let Some(d) = &s.dock {
+                d.below(hwnd);
+                d.tell(Tell::Here, hwnd);
+            }
+        }
+    }
+    /// Its window may go.
+    pub fn gone(&self) -> bool {
+        !self.waits && self.landed()
+    }
+    fn landed(&self) -> bool {
+        // The dock needs a moment to draw its glass again.
+        self.sheet.closing() && self.sheet.seat.as_ref().and_then(|s| s.landed).is_some_and(|t| t.elapsed() > Duration::from_millis(70))
+    }
+    /// Top of a row in the list, which starts at 0.
+    fn top(&self, n: usize) -> f32 {
+        let heads = if self.apps == 0 || self.apps == self.defs.len() { 0 } else { 1 + (n >= self.apps) as usize };
+        ROW * n as f32 + HEAD * heads as f32
+    }
+    fn row(&self, n: usize) -> [f32; 4] {
+        [12.0, LIST_TOP + self.top(n) - self.scroll.x, SIDE - 24.0, ROW - 2.0]
     }
     fn places(&self) -> Vec<(Key, [f32; 4])> {
         let mut v = vec![(Key::Close, [GALLERY.0 - 44.0, 20.0, 26.0, 26.0])];
-        v.extend((0..self.defs.len()).map(|n| (Key::Pick(n), Self::row(n))));
+        v.extend((0..self.defs.len()).map(|n| (Key::Pick(n), self.row(n))));
         v.extend(self.defs[self.at].sizes.iter().map(|s| (Key::Size(s.0), preview(s.0))));
         v
     }
     pub fn over(&mut self, p: POINT) -> bool {
         let p = self.sheet.dips(p);
-        let hot = self.places().into_iter().find(|(_, r)| inside(*r, p)).map(|k| k.0).filter(|_| !self.sheet.closing());
+        let seen = |k: &Key| !matches!(k, Key::Pick(_)) || (LIST_TOP..LIST_END).contains(&p.1);
+        let hot = self.places().into_iter().find(|(k, r)| inside(*r, p) && seen(k)).map(|k| k.0).filter(|_| !self.sheet.closing());
         std::mem::replace(&mut self.sheet.hot, hot) != hot
+    }
+    pub fn wheel(&mut self, by: f32) {
+        self.scroll_to(self.scroll.to - by * ROW * 2.0);
+    }
+    fn scroll_to(&mut self, y: f32) {
+        let most = (self.top(self.defs.len() - 1) + ROW - (LIST_END - LIST_TOP)).max(0.0);
+        self.scroll.to = y.clamp(0.0, most);
     }
     pub fn pick(&mut self, n: usize) {
         if n < self.defs.len() && n != self.at {
             (self.old, self.at, self.turn) = (self.at, n, 0.0);
-            self.mark.aim(n as f32, 2.0);
+            let y = self.top(n);
+            self.mark.aim(y, 2.0);
+            let high = LIST_END - LIST_TOP;
+            self.scroll_to(self.scroll.to.clamp(y + 1.6 * ROW - high, (y - HEAD - 0.4 * ROW).max(0.0)));
         }
     }
     pub fn def(&self) -> &Rc<Def> {
@@ -246,31 +394,69 @@ impl Gallery {
     pub fn step(&mut self, dt: f32, still: bool) -> bool {
         let keys: Vec<_> = self.places().into_iter().map(|k| (k.0, false)).collect();
         let mut moving = self.sheet.step(dt, still, &keys);
+        let (me, x, closing) = (self.sheet.pane.hwnd, self.sheet.show.x, self.sheet.closing());
+        let rests = self.sheet.show.x == self.sheet.show.to && self.sheet.show.v == 0.0;
+        if let Some(s) = self.sheet.seat.as_mut().filter(|_| closing) {
+            let tell = |t| s.dock.iter().for_each(|d| d.tell(t, me));
+            if !s.returning && x < 0.4 {
+                s.returning = true;
+                tell(Tell::Returning);
+            }
+            if rests && s.landed.is_none() {
+                s.landed = Some(Instant::now());
+                tell(Tell::Landed);
+            }
+        }
+        // Until the dock has its glass again.
+        let over = self.landed();
+        if let Some(s) = self.sheet.seat.as_mut().filter(|_| closing) {
+            moving |= !std::mem::replace(&mut s.empty, over);
+        }
         if self.turn < 1.0 {
             self.turn = if still { 1.0 } else { (self.turn + dt / 0.34).min(1.0) };
             moving = true;
         }
-        if still {
-            self.mark = Spring::at(self.mark.to);
+        for (v, k, damp, eps) in [(&mut self.mark, 380.0, 32.0, 0.05), (&mut self.scroll, 300.0, 34.0, 0.05)] {
+            if still {
+                moving |= v.x != v.to;
+                *v = Spring::at(v.to);
+            }
+            moving |= v.step(dt, k, damp, eps);
         }
-        self.mark.step(dt, 380.0, 32.0, 0.002) || moving
+        moving
     }
 
     pub fn draw(&self) -> Result<()> {
         self.sheet.frame(|k| {
-            let (g, c) = (&k.i.g, k.c);
+            let (g, c, a) = (&k.i.g, k.c, k.a);
             let t = |s, e| if self.sk { s } else { e };
-            g.text(t("Widgety", "Widgets"), [22.0, 18.0, SIDE - 30.0, 26.0], 17.0, 700, -1, c, 0.96);
-            g.rrect([SIDE, 18.0, 1.0, GALLERY.1 - 36.0], 0.5, c, 0.12);
-            let mut m = Self::row(0);
-            m[1] += ROW * self.mark.x;
-            // Longer on its way, as if it were pulled.
-            let far = (self.mark.to - self.mark.x).abs().min(1.0);
-            g.rrect([m[0], m[1] - 2.0 * far, m[2], m[3] + 4.0 * far], 11.0, c, 0.14);
-            for (n, d) in self.defs.iter().enumerate() {
-                let icon = names::find(&d.icon).unwrap_or(names::more::INFO);
-                k.row(Self::row(n), icon, &d.name, "", n == self.at, &self.sheet.feels.get(Key::Pick(n)));
+            g.text(t("Widgety", "Widgets"), [22.0, 18.0, SIDE - 30.0, 26.0], 17.0, 700, -1, c, 0.96 * a);
+            g.rrect([SIDE, 18.0, 1.0, GALLERY.1 - 36.0], 0.5, c, 0.12 * a);
+            unsafe { g.d2d.PushAxisAlignedClip(&D2D_RECT_F { left: 0.0, top: LIST_TOP - 2.0, right: SIDE, bottom: LIST_END }, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE) };
+            // What is half out of the list fades, which also shows that it goes on.
+            let fades = |y: f32, h: f32| {
+                let room = ((y - LIST_TOP + 4.0).min(LIST_END - y - h + 4.0) / h + 1.0).clamp(0.0, 1.0);
+                a * room * room
+            };
+            let first = LIST_TOP - self.scroll.x;
+            if self.top(0) > 0.0 {
+                for (n, name) in [(0, t("Appky", "Apps")), (self.apps, t("Deň a počítač", "Day and computer"))] {
+                    let y = first + self.top(n) - HEAD;
+                    g.text(name, [22.0, y + 5.0, SIDE - 40.0, 18.0], 11.0, 600, -1, c, 0.5 * fades(y, HEAD));
+                }
             }
+            // Longer on its way, as if it were pulled.
+            let far = ((self.mark.to - self.mark.x).abs() / ROW).min(1.0);
+            let y = first + self.mark.x;
+            g.rrect([12.0, y - 2.0 * far, SIDE - 24.0, ROW - 2.0 + 4.0 * far], 11.0, c, 0.14 * fades(y, ROW));
+            for (n, d) in self.defs.iter().enumerate() {
+                let (r, icon) = (self.row(n), names::find(&d.icon).unwrap_or(names::more::INFO));
+                let a = fades(r[1], r[3]);
+                if a > 0.004 {
+                    Kit { i: k.i, view: k.view, c, a }.row_in(r, icon, &d.name, "", n == self.at, &self.sheet.feels.get(Key::Pick(n)), c);
+                }
+            }
+            unsafe { g.d2d.PopAxisAlignedClip() };
             k.round([GALLERY.0 - 44.0, 20.0, 26.0, 26.0], crate::icons::X, &self.sheet.feels.get(Key::Close), false);
             // The old one leaves first, so the two are never seen at once.
             let (n, a, x) = if self.turn < 0.35 {
@@ -280,11 +466,11 @@ impl Gallery {
                 let u = 1.0 - (self.turn - 0.35) / 0.65;
                 (self.at, 1.0 - u * u, 30.0 * u * u * u)
             };
-            let on = Kit { i: k.i, view: View { x: k.view.x + x * k.view.k, ..k.view }, c, a };
+            let on = Kit { i: k.i, view: View { x: k.view.x + x * k.view.k, ..k.view }, c, a: a * k.a };
             on.i.view(on.view);
             self.page(&on, &self.defs[n]);
             k.i.view(k.view);
-            g.text(t("Klikni na veľkosť, alebo ju potiahni na plochu.", "Click a size, or drag it to the desktop."), [SIDE + 24.0, GALLERY.1 - 44.0, 520.0, 20.0], 12.0, 500, -1, c, 0.6);
+            g.text(t("Klikni na veľkosť, alebo ju potiahni na plochu.", "Click a size, or drag it to the desktop."), [SIDE + 24.0, GALLERY.1 - 44.0, 520.0, 20.0], 12.0, 500, -1, c, 0.6 * k.a);
         })
     }
     fn page(&self, k: &Kit, d: &Def) {
@@ -551,5 +737,25 @@ impl List {
             }
             unsafe { g.d2d.PopAxisAlignedClip() };
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stays_at_the_edge_of_the_dock() {
+        let room = (1920.0, 1080.0);
+        // In the middle of the dock, with the same lower edge.
+        let (x, y) = place(room, [710.0, 1008.0, 500.0, 64.0], Edge::Bottom);
+        assert_eq!((x + GALLERY.0 / 2.0, y + GALLERY.1), (960.0, 1072.0));
+        // As wide as the screen and without a gap it still leaves one.
+        assert_eq!(place(room, [0.0, 1020.0, 1920.0, 60.0], Edge::Bottom).1 + GALLERY.1, 1072.0);
+        assert_eq!(place(room, [8.0, 300.0, 64.0, 480.0], Edge::Left), (8.0, 280.0));
+        assert_eq!(place(room, [1848.0, 0.0, 64.0, 200.0], Edge::Right), (1912.0 - GALLERY.0, 8.0));
+        // Hardly any room, as on a small screen at 200 %.
+        let (x, y) = place((960.0, 540.0), [300.0, 468.0, 360.0, 64.0], Edge::Bottom);
+        assert!(x >= 0.0 && y >= 0.0 && x + GALLERY.0 <= 960.0 && y + GALLERY.1 <= 540.0);
     }
 }

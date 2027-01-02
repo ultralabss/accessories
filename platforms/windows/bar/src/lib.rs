@@ -38,6 +38,7 @@ mod fullscreen;
 #[path = "../../island/src/gfx.rs"]
 mod gfx;
 mod icons;
+mod lend;
 #[allow(dead_code)]
 #[path = "../../island/src/media.rs"]
 mod media;
@@ -52,6 +53,9 @@ mod snapbar;
 mod sound;
 mod keys;
 mod mixer;
+mod modes;
+#[path = "../../ui/modes.rs"]
+mod signs;
 mod output;
 mod peek;
 mod pop;
@@ -275,7 +279,14 @@ extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                 let p = ICONS.with_borrow(|i| i.iter().find(|i| i.0 == w.0 as isize).copied());
                 return LRESULT(p.map_or(0, |(_, x, y)| 1 << 32 | (y as u16 as isize) << 16 | x as u16 as isize));
             }
-            _ if win == Win::Bar && (m == taskbar_created() || m == config::changed_message() || m == microphone_message() || m == tray_menu_message() || m == panel_message() || m == shell_message() && w.0 == HSHELL_FLASH) => push(Event::Input(win, m, w, l)),
+            _ if win == Win::Bar && m == lend::message() => {
+                if w.0 < 3 {
+                    return LRESULT(lend::answer(w.0));
+                }
+                push(Event::Input(win, m, w, l));
+                return LRESULT(1);
+            }
+            _ if win == Win::Bar && (m == taskbar_created() || m == config::changed_message() || m == microphone_message() || m == tray_menu_message() || m == panel_message() || m == modes::message() || m == shell_message() && w.0 == HSHELL_FLASH) => push(Event::Input(win, m, w, l)),
             _ => {}
         }
     }
@@ -361,8 +372,8 @@ impl Screen {
         let d = (depth * self.s).ceil() as i32;
         match e {
             Edge::Bottom => RECT { top: self.m.bottom - d.min(height(self.m)), ..self.m },
-            Edge::Left => RECT { right: self.m.left + d, ..self.m },
-            Edge::Right => RECT { left: self.m.right - d, ..self.m },
+            Edge::Left => RECT { right: self.m.left + d.min(width(self.m)), ..self.m },
+            Edge::Right => RECT { left: self.m.right - d.min(width(self.m)), ..self.m },
         }
     }
     fn top(&self, from: f32, depth: f32) -> RECT {
@@ -490,6 +501,8 @@ struct App {
     hold: Hold,
     started: HashMap<String, Instant>,
     badges: badge::Badges,
+    /// What the widget of unread messages was told last.
+    unread: Option<String>,
     /// Whether notifications are read for the badges.
     counting: bool,
     /// When Windows' bar of layouts gets its place back after a drag.
@@ -557,6 +570,8 @@ struct App {
     days_tx: Sender<agenda::Order>,
     day_seen: bool,
     vpn_seen: bool,
+    /// The VPN's icon in the bar lights up while one is connected.
+    vpn_lit: Spring,
     /// The window in front before the form took the keyboard.
     vpn_before: Option<HWND>,
     /// First half of a character that takes two messages.
@@ -593,10 +608,13 @@ struct App {
     pace: Pace,
     /// In charge of the bar and the dock while they are out over a program in full screen.
     slide: [slide::Slide; 2],
+    /// The last one of `note_large`.
+    large: (isize, RECT),
     row: HWND,
     row_down: bool,
     away: away::Away,
     reveal: reveal::Reveal,
+    lend: lend::Lend,
     awake_until: Option<Instant>,
     /// The window in front and its class, as of the last look.
     before: (isize, String),
@@ -672,6 +690,7 @@ impl App {
             hold: Hold::None,
             started: Default::default(),
             badges: Default::default(),
+            unread: None,
             counting: false,
             bar_back: None,
             recent: vec![],
@@ -722,6 +741,7 @@ impl App {
             days_slot,
             day_seen: false,
             vpn_seen: false,
+            vpn_lit: Spring::at(0.0),
             vpn_before: None,
             vpn_wide: None,
             menu: None,
@@ -741,10 +761,12 @@ impl App {
             watched: Instant::now(),
             pace: Pace::default(),
             slide: Default::default(),
+            large: Default::default(),
             row: HWND::default(),
             row_down: false,
             away: Default::default(),
             reveal: Default::default(),
+            lend: lend::Lend::new(),
             awake_until: None,
             before: Default::default(),
             shut: None,
@@ -758,6 +780,7 @@ impl App {
             last: Instant::now(),
             cfg,
         };
+        a.d.modes.read();
         a.order_weather();
         a.follow_media();
         a.watch_windows();
@@ -775,7 +798,8 @@ impl App {
         !self.bar_on() && !self.dock_on()
     }
     fn bar_on(&self) -> bool {
-        self.cfg.bar && !(self.room[0] == State::Hidden && self.cfg.fullscreen_hide)
+        // Beside the dock it gives way together with it.
+        self.cfg.bar && !(self.room[0] == State::Hidden && self.cfg.fullscreen_hide) && !(self.lend.out() && self.cfg.place == Place::Dock)
     }
     fn dock_on(&self) -> bool {
         self.cfg.dock && !(self.room[1] == State::Hidden && self.cfg.fullscreen_hide)
@@ -861,7 +885,8 @@ impl App {
         }
         if self.cfg.dock {
             self.dock.place(sc.along(self.cfg.edge, depth), sc.s)?;
-            self.tip.surface.place(sc.along(self.cfg.edge, depth + 170.0 + if self.vertical() { 740.0 } else { 0.0 }), sc.s)?;
+            // The longest menu above the dock, or four of the widest previews beside it.
+            self.tip.surface.place(sc.along(self.cfg.edge, depth + if self.vertical() { 1220.0 } else { 260.0 }), sc.s)?;
         }
         if let Err(e) = self.desk.arrange(self.cfg.desk_glass, sc) {
             log(&format!("desktop menu: {e}"));
@@ -1222,7 +1247,16 @@ impl App {
     /// Puts the badges on the icons.
     fn mark(&mut self) {
         let front = self.front();
-        let all = if self.cfg.badges { self.badges.look(&self.apps.list, front) } else { Default::default() };
+        let on = self.cfg.dock && self.cfg.badges && !self.d.modes.badges_off;
+        let all = if self.cfg.badges && !self.d.modes.badges_off { self.badges.look(&self.apps.list, front) } else { Default::default() };
+        let note = badge::note(&self.apps.list, on.then_some(&all));
+        if self.unread.as_ref() != Some(&note) {
+            self.unread = Some(note.clone());
+            aside::run(move || {
+                let (p, tmp) = (data_dir().join("unread.txt"), data_dir().join("unread.tmp"));
+                let _ = std::fs::write(&tmp, note).and_then(|_| std::fs::rename(&tmp, &p));
+            });
+        }
         for c in &mut self.cells {
             let new = if let Kind::App(i) = c.kind { all.get(&i).cloned() } else { None };
             if new.is_some() as u8 as f32 != c.pop.to || new.is_some() && new != c.badge {
@@ -1240,6 +1274,7 @@ impl App {
 
     /// The Windows taskbar may go only while there is a dock to replace it.
     fn taskbar_mode(&mut self) {
+        taskbar::AWAY.store(self.cfg.dock && self.cfg.hide_taskbar, Ordering::Relaxed);
         if self.cfg.dock && self.cfg.hide_taskbar {
             aside::run(taskbar::hide);
         } else {
@@ -1724,6 +1759,33 @@ impl App {
         })
     }
 
+    /// The gallery of widgets has taken the place of the dock, or has given it back.
+    fn lent(&mut self) {
+        if self.lend.out() {
+            (self.over, self.over_dock, self.hold) = (None, false, Hold::None);
+            self.tip.close();
+            self.fan.close();
+        }
+        self.show_windows();
+        self.dirty_all();
+    }
+    /// The glass as it is when nothing is enlarged, for the gallery.
+    fn resting(&self) -> Option<lend::Rest> {
+        // Nobody can begin at a dock that is just coming or going.
+        if !self.dock_on() || self.full() || !self.up[1] || self.slide[1].active() || self.dock_show.x < 0.95 {
+            return None;
+        }
+        let (a, s) = (self.dock.area, self.screen.s);
+        let r = self.stand().glass(&Lens { cells: vec![], from: -self.dock_len.to / 2.0, to: self.dock_len.to / 2.0 });
+        let px = |o: i32, v: f32| o + (v * s).round() as i32;
+        let g = RECT { left: px(a.left, r[0]).max(a.left), top: px(a.top, r[1]).max(a.top), right: px(a.left, r[0] + r[2]).min(a.right), bottom: px(a.top, r[1] + r[3]).min(a.bottom) };
+        Some(lend::Rest { glass: g, round: (self.round() * s).round() as u32, edge: self.cfg.edge, light: self.dock.light.to > 0.5, hwnd: self.dock.hwnd.0 as isize })
+    }
+    /// Corners of the dock's glass.
+    fn round(&self) -> f32 {
+        if self.cfg.full { 0.0 } else { (self.size * 0.24 + dock::PAD).max(20.0) }
+    }
+
     /// The strip of the dock beside it, below all windows and just above the desktop.
     fn place_row(&self) {
         unsafe {
@@ -2114,7 +2176,9 @@ impl App {
         let list = a.windows.iter().take(4).map(|h| {
             let r = block::frame(HWND(*h as _));
             let minimized = unsafe { IsIconic(HWND(*h as _)) }.as_bool();
-            let k = if minimized || height(r) <= 0 { 1.6 } else { width(r) as f32 / height(r) as f32 };
+            // A minimized one has the shape of its last picture.
+            let last = self.tip.peeks.get(*h).and_then(|p| p.sharp.as_ref()).map_or(1.6, |p| p.0 as f32 / p.1.max(1) as f32);
+            let k = if minimized || height(r) <= 0 { last } else { width(r) as f32 / height(r) as f32 };
             (*h, apps::title(*h), k)
         });
         let c = Content::Preview(list.collect(), a.name.clone());
@@ -2145,7 +2209,8 @@ impl App {
         })
     }
     fn anchor(&self, h: Hit) -> ((f32, f32), Dir) {
-        let h = if self.d.tray_menu && matches!(h, Hit::Tray(_)) { Hit::Chevron } else { h };
+        // The sign of a mode goes away with it, its list stays open beside the control centre.
+        let h = if self.d.tray_menu && matches!(h, Hit::Tray(_)) { Hit::Chevron } else if h == Hit::Mode && self.d.modes.on.is_none() { Hit::Control } else { h };
         let find = |l: &Layout| l.items.iter().find(|i| i.0 == h).map(|i| i.1);
         let tail = self.tail.as_ref().filter(|t| t.show.to > 0.0).and_then(|t| Some((find(&t.layout)?, [t.end.to - t.len.to, self.top(), t.len.to, bar::LINE])));
         let (i, r) = tail.unwrap_or_else(|| (find(&self.layout).unwrap_or_default(), self.bar_rect(self.bar_x.to, self.bar_len.to)));
@@ -2267,6 +2332,9 @@ impl App {
             self.d.day.begin(agenda::today());
             self.day_time();
         }
+        if matches!(c, Content::Control | Content::Modes) {
+            self.d.modes.look();
+        }
         self.page_room(h);
         let _ = self.status_tx.send(if c == Content::Network { status::Cmd::Networks } else { status::Cmd::Look });
         let _ = self.bright_tx.send(brightness::Cmd::Look);
@@ -2304,6 +2372,7 @@ impl App {
             Hit::Control | Hit::Battery => toggle(self, Content::Control),
             Hit::Volume => toggle(self, Content::Outputs),
             Hit::Bluetooth => toggle(self, Content::Bluetooth),
+            Hit::Mode => toggle(self, Content::Modes),
             Hit::Weather => toggle(self, Content::Weather),
             Hit::Clock => toggle(self, Content::Day),
             Hit::Chevron if self.cfg.tray_menu => toggle(self, Content::Tray),
@@ -2504,6 +2573,20 @@ impl App {
                 self.d.awake_for = n;
                 self.keep_awake(true);
             }
+            Act::Mode => {
+                let to = if self.d.modes.on.is_none() { Some(self.d.modes.last) } else { None };
+                self.turn_mode(to);
+            }
+            Act::ModeMenu => self.open_panel(self.panel_at, Content::Modes),
+            // The one that is on goes off.
+            Act::ModeOn(n) => self.turn_mode(Some(n).filter(|_| self.d.modes.on != Some(n))),
+            Act::ModeFor(n) => {
+                self.d.modes.time = n;
+                if self.d.modes.on.is_some() {
+                    self.turn_mode(self.d.modes.on);
+                }
+            }
+            Act::ModeSettings => apps::settings("modes"),
             Act::Play | Act::Prev | Act::Next => {
                 if let Some(tx) = &self.media_tx {
                     let _ = tx.send(match a {
@@ -2582,7 +2665,7 @@ impl App {
         if let Some(o) = order {
             let _ = self.status_tx.send(o);
         }
-        if matches!(a, Act::Settings | Act::Share | Act::Tasks | Act::NetSettings | Act::Night | Act::Access | Act::Shot | Act::SoundSettings | Act::Lock | Act::BluetoothSettings | Act::LocationSettings) || (a == Act::Wifi && st.wifi.is_none()) || (a == Act::Airplane && st.airplane.is_none()) {
+        if matches!(a, Act::Settings | Act::ModeSettings | Act::Share | Act::Tasks | Act::NetSettings | Act::Night | Act::Access | Act::Shot | Act::SoundSettings | Act::Lock | Act::BluetoothSettings | Act::LocationSettings) || (a == Act::Wifi && st.wifi.is_none()) || (a == Act::Airplane && st.airplane.is_none()) {
             self.panel.close();
         }
         self.panel.surface.dirty = true;
@@ -2620,6 +2703,31 @@ impl App {
                 let _ = self.icon_tx.send(k);
             }
         }
+    }
+    fn turn_mode(&mut self, to: Option<usize>) {
+        if to.is_some_and(|n| n >= self.d.modes.list.len()) {
+            return;
+        }
+        self.d.modes.turn(to);
+        self.mode_changed();
+    }
+    /// The sign in the bar comes or goes, and the badges with it.
+    fn mode_changed(&mut self) {
+        self.relayout();
+        self.refit();
+        self.mark();
+        self.panel.surface.dirty = true;
+        self.bar.dirty = true;
+    }
+    /// Counts the minutes of a mode while they can be seen.
+    fn mode_care(&mut self) -> Option<Duration> {
+        if self.d.modes.until == 0 || !self.panel.open() {
+            return None;
+        }
+        if self.d.modes.count() {
+            self.panel.surface.dirty = true;
+        }
+        Some(Duration::from_secs(5))
     }
     /// For the chosen time, until it is switched off or the program ends; neither the computer nor the screen goes to
     /// sleep by itself. Windows ties this to the thread that asks.
@@ -2979,6 +3087,9 @@ impl App {
             (9, t("Klik na plochu ukáže plochu", "Click on the desktop shows it"), c.desktop),
             (5, t("Nepúšťať okná na lištu", "Keep windows off the bar"), c.block),
             (0, "", false),
+            (11, t("Zobraziť Stiahnuté", "Show Downloads"), c.downloads),
+            (12, t("Zobraziť kôš", "Show Bin"), c.bin),
+            (0, "", false),
             (7, t("Nastavenia…", "Settings…"), false),
             (8, t("Ukončiť dock a lištu", "Quit the dock and bar"), false),
         ];
@@ -3003,6 +3114,8 @@ impl App {
         match id {
             3 => flag("dock_zoom", c.zoom),
             4 => flag("dock_preview", c.preview),
+            11 => flag("dock_downloads", c.downloads),
+            12 => flag("dock_bin", c.bin),
             9 => flag("dock_desktop", c.desktop),
             5 => flag("block", c.block),
             7 => {
@@ -3095,6 +3208,13 @@ impl App {
             _ if m == panel_message() => {
                 if self.bar_on() {
                     self.bar_click(if w.0 == 1 && self.cfg.weather { Hit::Weather } else { Hit::Clock });
+                }
+            }
+            _ if m == modes::message() => {
+                let old = self.d.modes.clone();
+                self.d.modes.read();
+                if old != self.d.modes {
+                    self.mode_changed();
                 }
             }
             _ if m == tray_menu_message() => {
@@ -3256,6 +3376,11 @@ impl App {
             }
             WM_DISPLAYCHANGE | WM_DPICHANGED => {}
             _ if m == config::changed_message() => self.reload()?,
+            _ if m == lend::message() => {
+                if self.lend.tell(w.0, l.0) {
+                    self.lent();
+                }
+            }
             _ if m == shell_message() => {
                 self.badges.flash(l.0);
                 self.mark();
@@ -3329,6 +3454,22 @@ impl App {
                 self.pace.report();
             }
         }
+    }
+
+    /// Notes a window in front that is about as large as the screen, but does not count as full screen: when
+    /// the dock lies over a game, this says why.
+    fn note_large(&mut self) {
+        let (h, m, mut r) = (unsafe { GetForegroundWindow() }, self.screen.m, RECT::default());
+        if self.full() || unsafe { GetWindowRect(h, &mut r) }.is_err() || width(r) * 10 < width(m) * 9 || height(r) * 10 < height(m) * 9 {
+            return;
+        }
+        let style = unsafe { GetWindowLongW(h, GWL_STYLE) } as u32;
+        // Those with a title bar are ordinary ones.
+        if style & WS_CAPTION.0 == WS_CAPTION.0 || self.large == (h.0 as isize, r) {
+            return;
+        }
+        self.large = (h.0 as isize, r);
+        log(&format!("large, but not full screen: {} {}, {r:?}, style {style:x}", apps::program(h.0 as isize), class(h)));
     }
 
     /// Looks once a second whether what should be on the desktop really is.
@@ -3530,8 +3671,12 @@ impl App {
                 taskbar::keep_hidden();
             }
             self.check_fullscreen();
+            if self.lend.check() {
+                self.lent();
+            }
             self.game = self.d.bright.is_some_and(|v| v < shade::LOW) && shade::game();
             self.keep_shown();
+            self.note_large();
             self.check_strips();
             self.mark();
             let front = unsafe { GetForegroundWindow() }.0 as isize;
@@ -3760,6 +3905,9 @@ impl App {
         if let Some(w) = self.awake_care(now) {
             wait = wait.min(w);
         }
+        if let Some(w) = self.mode_care() {
+            wait = wait.min(w);
+        }
         self.watch_desktop();
         if let Some(w) = self.reveal_care(now) {
             wait = wait.min(w);
@@ -3804,6 +3952,9 @@ impl App {
             }
         }
         moving[0] |= go(&mut self.bar_show, 210.0, 21.0, 0.002);
+        self.vpn_lit.to = (self.d.vpn_name().is_some() && !self.d.vpn.joining()) as u8 as f32;
+        moving[0] |= go(&mut self.vpn_lit, 190.0, 22.0, 0.004);
+        self.d.vpn_lit = self.vpn_lit.x;
         moving[0] |= go(&mut self.bar.light, 120.0, 22.0, 0.004);
         if let Some((_, s)) = &mut self.hot {
             moving[0] |= go(s, 420.0, 38.0, 0.01);
@@ -3811,6 +3962,9 @@ impl App {
         moving[1] |= go(&mut self.dock_len, 300.0, 27.0, 0.05);
         moving[1] |= go(&mut self.dock_mid, k, damp - 1.0, 0.05);
         moving[1] |= go(&mut self.dock_show, 210.0, 21.0, 0.002);
+        // Quickly out of the way, and back once the glass has become small again.
+        let (k, damp) = if self.lend.away.to > 0.0 { (520.0, 46.0) } else { (150.0, 25.0) };
+        moving[1] |= go(&mut self.lend.away, k, damp, 0.004);
         moving[1] |= go(&mut self.dock.light, 120.0, 22.0, 0.004);
         self.started.retain(|_, t| (now - *t).as_secs_f32() < 9.0);
         for c in &mut self.cells {
@@ -3882,6 +4036,7 @@ impl App {
             draw.push(0);
         }
         self.place_inputs();
+        lend::rests(self.resting());
         if moving[1] || self.dock.dirty {
             self.note_icons();
         }
@@ -3987,7 +4142,7 @@ impl App {
                 Some(all) => (-st.mid, if self.inside() && self.cfg.bar { self.bar_x.x } else { all } - st.mid),
                 None => (l.from, l.to),
             };
-            put(self.dock_in, self.dock.area, st.rect(from, to, 0.0, far));
+            put(self.dock_in, self.dock.area, if self.lend.out() { [0.0; 4] } else { st.rect(from, to, 0.0, far) });
         }
     }
 
@@ -4080,15 +4235,18 @@ impl App {
                 // One as long as the edge slides in instead of growing.
                 let v = if self.cfg.full { self.slid_in(self.dock_show.x) } else { draw::View::around(k, from) };
                 let k = v.k;
-                let round = if self.cfg.full { 0.0 } else { 1.0 };
-                let shape = Shape { rect: [v.x + r[0] * k, v.y + r[1] * k, r[2] * k, r[3] * k], r: round * (self.size * 0.24 + dock::PAD).max(20.0) * k, attached: false, alpha: self.dock_show.x, tint: 0.0 };
+                let shape = Shape { rect: [v.x + r[0] * k, v.y + r[1] * k, r[2] * k, r[3] * k], r: self.round() * k, attached: false, alpha: self.dock_show.x, tint: 0.0 };
+                // The gallery draws the glass just now.
+                let shape = if self.lend.bare { Shape { rect: [-900.0, -900.0, 2.0, 2.0], ..shape } } else { shape };
+                let gone = self.lend.away.x.clamp(0.0, 1.0);
+                let v = draw::View::around(1.0 - 0.1 * gone, (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0)).within(v);
                 let drag = match self.hold {
                     Hold::Cell { i, moved: true, .. } => Some((i, self.pointer)),
                     _ => None,
                 };
                 self.dock.frame(shape, glass, sync, |ink, light| {
                     ink.view(v);
-                    dock::draw(&self.dock, ink, &dock::Scene { cells: &self.cells, lens: &lens, stand, icons: &self.icons, drag }, light);
+                    dock::draw(&self.dock, ink, &dock::Scene { cells: &self.cells, lens: &lens, stand, icons: &self.icons, drag, alpha: 1.0 - gone }, light);
                 })
             }
             2 => self.tip.draw(&self.d, glass, sync),
@@ -4185,6 +4343,7 @@ fn run(prefix: &[&str]) -> Result<()> {
         let _ = std::fs::rename(data_dir().join("bar.log"), data_dir().join("bar.old.log"));
         log(concat!("Ultra Bar ", env!("CARGO_PKG_VERSION")));
         taskbar::start_guard(prefix);
+        taskbar::guard_hidden();
         appmenu::prepare(prefix);
         // Little work, but a game must not keep it waiting.
         let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
@@ -4316,6 +4475,7 @@ fn run(prefix: &[&str]) -> Result<()> {
         tray::stop();
         snapbar::restore(false);
         app.strips.iter_mut().for_each(|s| s.set(None));
+        taskbar::AWAY.store(false, Ordering::Relaxed);
         aside::run(taskbar::restore);
         if !aside::finish(Duration::from_secs(8)) {
             log("Explorer does not answer, the guard puts the taskbar back");

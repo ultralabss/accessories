@@ -1,4 +1,4 @@
-//! Which programs listen to the microphone, whether sound comes in, who shares the screen, and VPNs.
+//! Which programs listen to the microphone, whether sound comes in, and who shares the screen.
 //! Nothing is recorded: Windows itself says who has a recording open and how loud it is.
 use std::{
     collections::HashMap,
@@ -32,11 +32,9 @@ pub struct Use {
     pub muted: bool,
     /// Programs that share the screen.
     pub share: Vec<String>,
-    /// Connected VPNs and since when, in seconds.
-    pub vpn: Vec<(String, Option<u64>)>,
 }
 
-static NOW: Mutex<Use> = Mutex::new(Use { mic: vec![], pids: vec![], muted: false, share: vec![], vpn: vec![] });
+static NOW: Mutex<Use> = Mutex::new(Use { mic: vec![], pids: vec![], muted: false, share: vec![] });
 static POKE: Mutex<Option<Sender<()>>> = Mutex::new(None);
 static TOGGLE: AtomicBool = AtomicBool::new(false);
 static HEARD: AtomicBool = AtomicBool::new(true);
@@ -114,21 +112,14 @@ pub fn start(hwnd: HWND, msg: u32) {
                 mic.dedup_by(|a, b| a.0 == b.0);
                 let (mic, pids) = mic.into_iter().unzip();
                 let muted = crate::micmute::all(&mics.iter().map(|m| unsafe { m.vol.GetMute() }.is_ok_and(|m| m.as_bool())).collect::<Vec<_>>()) == Some(true);
-                let mut new = Use { mic, pids, muted, share: shares.look(), vpn: crate::vpn::connected() };
+                #[allow(unused_mut)]
+                let mut new = Use { mic, pids, muted, share: shares.look() };
                 #[cfg(feature = "shots")]
                 if let Ok(t) = std::env::var("ULTRA_TEST_PRIVACY") {
                     (new.mic, new.pids, new.share) = (t.split(',').map(String::from).collect(), vec![7; 9], vec![t]);
                     new.muted = fake;
-                    new.vpn = vec![("Praca".into(), Some(crate::vpn::now() - 3890)), ("Domov".into(), None)];
                 }
                 let mut old = NOW.lock().unwrap();
-                // The start is worked out anew each time and can differ by a second.
-                for v in &mut new.vpn {
-                    let was = old.vpn.iter().find(|o| o.0 == v.0).and_then(|o| o.1);
-                    if v.1.zip(was).is_some_and(|(a, b)| a.abs_diff(b) < 5) {
-                        v.1 = was;
-                    }
-                }
                 if *old != new {
                     *old = new;
                     drop(old);

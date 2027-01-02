@@ -7,8 +7,9 @@ the computer, processor, graphics card, network and disks, each small, medium an
 - With `Sort By > Snap to Grid` of the desktop they lie in a grid instead: cells of 160 with gaps of 16 from the upper right
   corner. A frame shows the cell while one is dragged. Choosing it moves all to the nearest cells; `None` leaves them there.
 - Right-click: size, switches of that widget, the gallery, remove.
-- The gallery (`Upraviť widgety` in the menu of the desktop, or in the settings) adds one with a click or by dragging it out. It can be
-  dragged anywhere by any place without a button, and opens there again until the program ends.
+- The gallery (`Upraviť widgety` in the menu of the desktop, or in the settings) adds one with a click or by dragging it out. The dock
+  turns into it: its glass grows from the edge it lies at, stays there, and shrinks back into the dock. While a widget is
+  dragged out the gallery is away, so the whole desktop is free, and comes back after the drop. Without a dock it rises from below.
 - A click opens what belongs to it: the panel of the clock or weather in the bar, Task Manager, our file manager, the
   list of reminders (type and Enter adds one, a click on the circle ticks it off).
 
@@ -41,6 +42,7 @@ It also follows `style`, `accent`, `lang`, `weather_place`, `dock`, `dock_pos`, 
 | `widgets.areas.txt` | where they lie in pixels of the screen, for the desktop icons (`../desktop`), which give way |
 | `reminders.json` | open reminders, a list of texts |
 | `screen.json` | time in front of the screen today, by hours and programs. Written only while there is a widget of screen time, deleted with the last one, never sent anywhere |
+| `unread.txt` | only read: badges of the dock, written by the bar |
 | `devices.txt` | only read: batteries of devices, written by the island |
 | `widgets.log` | |
 
@@ -63,6 +65,16 @@ Nothing is loaded into Explorer or any other program.
 
 The glass is computed from the wallpaper file. Moving wallpapers of other programs are not seen through it.
 
+## Widgets of other programs
+
+- Discord: the island is the one program Discord lets in, and passes the call on (`../island/src/guests.rs`). The unread number is the
+  badge of the dock.
+- Steam: what it notes on the disk, as in the bar. Started with `steam://rungameid/`.
+- Music: the media service of Windows, the same code as in the island.
+- Valorant: Riot's public status page (`valorant.secure.dyn.riotcdn.net`, every 10 minutes while the widget is seen; only the region
+  is in the address) and the time it was in front today. Ranks and matches would need a key approved by Riot and a server of ours.
+  Nothing opens a process of a game with an anti-cheat: its name comes from the list of running programs.
+
 ## Files
 
 | | |
@@ -72,6 +84,8 @@ The glass is computed from the wallpaper file. Moving wallpapers of other progra
 | `defs/` | the built-in widgets, in the same format |
 | `sources.rs`, `events.rs`, `forecast.rs` | the data |
 | `screen.rs`, `usage.rs`, `devices.rs`, `reminders.rs` | screen time, batteries, reminders |
+| `apps.rs`, `live.rs` | Discord, Valorant, Steam, music, unread messages: in words, and where they come from |
+| `home.rs` | borrows the place of the dock, see `../bar/src/lend.rs` |
 | `places.rs`, `places.bin` | name of the nearest town, without the network |
 | `digits.rs`, `art.rs` | outlines of the tall digits, filled weather icons |
 | `place.rs` | places, snapping, what is covered |

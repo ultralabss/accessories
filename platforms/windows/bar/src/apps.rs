@@ -2,6 +2,8 @@
 /// Which files our viewer opens. Here, because the switcher uses this file too.
 #[path = "../../viewer/src/types.rs"]
 mod viewer;
+#[path = "../../text/src/types.rs"]
+mod text;
 #[path = "../../ui/own.rs"]
 pub mod own;
 use std::{
@@ -419,7 +421,7 @@ pub fn open(what: &str) {
     if is_explorer(what) && OWN_FILES.load(Ordering::Relaxed) {
         return files("home");
     }
-    if viewer::view(what) {
+    if viewer::view(what) || text::edit(what) {
         return;
     }
     run(what);
@@ -456,6 +458,13 @@ pub fn shot() {
     match std::env::current_exe().and_then(|e| std::process::Command::new(e).args(["--shot", "area", "--wait", "350"]).spawn()) {
         Ok(c) => drop(unsafe { windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(c.id()) }),
         Err(e) => crate::log(&format!("screenshot: {e}")),
+    }
+}
+/// A page of our settings.
+pub fn settings(page: &str) {
+    match std::env::current_exe().and_then(|e| std::process::Command::new(e).args(["--settings", page]).spawn()) {
+        Ok(c) => drop(unsafe { windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(c.id()) }),
+        Err(e) => crate::log(&format!("settings: {e}")),
     }
 }
 /// A folder, in our file manager or the Explorer.

@@ -52,9 +52,10 @@ pub fn settings() -> Settings {
     };
     Settings { sk, glass: get("style") != Some("solid"), on: get("drop").map(|v| v == "1"), files: get("files") != Some("0") }
 }
-/// The server for accounts, if one is set.
-pub fn issuer() -> Option<String> {
-    config::parse(&config::read(&dir().join("island.cfg")).unwrap_or_default()).get("account_issuer").filter(|v| !v.is_empty()).cloned()
+/// The servers for signing in and for the devices of accounts, if both are set.
+pub fn servers() -> Option<(String, String)> {
+    let c = config::parse(&config::read(&dir().join("island.cfg")).unwrap_or_default());
+    Some((c.get("account_issuer")?.clone(), c.get("account_api")?.clone()))
 }
 /// Shows an address in the user's browser.
 pub fn browse(url: &str) -> bool {

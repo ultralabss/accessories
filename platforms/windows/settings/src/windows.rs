@@ -105,7 +105,7 @@ pub fn make_device(name: Option<&str>) -> Result<(), String> {
 
 /// The bar, the desktop, the frames and the helpers put back what they changed before they end.
 pub fn close_parts() {
-    for class in [w!("UltraBarInput"), w!("UltraDesktopInput"), w!("UltraFrameInput"), w!("UltraSearch"), w!("UltraSwitch"), w!("UltraHelpers"), w!("UltraDrop"), w!("UltraWidgets"), w!("UltraLock"), w!("UltraShot"), w!("UltraDictate")] {
+    for class in [w!("UltraBarInput"), w!("UltraDesktopInput"), w!("UltraFrameInput"), w!("UltraSearch"), w!("UltraSwitch"), w!("UltraHelpers"), w!("UltraDrop"), w!("UltraWidgets"), w!("UltraLock"), w!("UltraShot"), w!("UltraDictate"), w!("UltraSaver")] {
         if let Ok(h) = unsafe { FindWindowW(class, None) } {
             let _ = unsafe { PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)) };
         }
@@ -116,6 +116,12 @@ pub fn close_parts() {
         let _ = unsafe { PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)) };
         last = Some(h);
     }
+}
+
+/// Connects the island to Discord, or ends it.
+pub fn discord(on: bool) -> Result<(), String> {
+    let h = window().ok_or("the island is off")?;
+    unsafe { PostMessageW(Some(h), RegisterWindowMessageW(w!("UltraAccessories.Discord")), WPARAM(if on { 1 } else { 2 }), LPARAM(0)) }.map_err(|e| e.message())
 }
 
 /// Asks the helpers how much from before the restart is not open; `open` makes them open it.
@@ -225,4 +231,20 @@ pub fn viewer_types() -> Vec<serde_json::Value> {
 pub fn viewer_ask() -> Result<(), String> {
     viewer(true);
     ultra_viewer::defaults::ask()
+}
+
+/// The same for text files.
+pub fn text(on: bool) {
+    if !on {
+        ultra_text::defaults::leave(false);
+    } else if let Err(e) = ultra_text::defaults::enter(ultra_text::slovak()) {
+        eprintln!("text: {e}");
+    }
+}
+pub fn text_types() -> Vec<serde_json::Value> {
+    ultra_text::defaults::state().into_iter().filter_map(|d| serde_json::to_value(d).ok()).collect()
+}
+pub fn text_ask() -> Result<(), String> {
+    text(true);
+    ultra_text::defaults::ask()
 }

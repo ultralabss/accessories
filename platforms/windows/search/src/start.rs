@@ -12,8 +12,6 @@ const TABS: [(&str, &str); 7] = [("Všetko", "All"), ("Aplikácie", "Apps"), ("D
 pub struct State {
     /// All programs by name instead of in groups.
     pub list: bool,
-    /// The power button shows all it has.
-    pub unfolded: bool,
     pub tab: usize,
     pub tab_over: Option<usize>,
     /// The row under the pointer; the selected one is the one with details.
@@ -29,7 +27,7 @@ impl State {
     }
     pub fn load() -> State {
         let list = std::fs::read_to_string(Self::file()).is_ok_and(|s| s.trim() == "list");
-        State { list, unfolded: false, tab: 0, tab_over: None, hot: None, pane: None, part: None, shown: Spring::at(1.0), user: user() }
+        State { list, tab: 0, tab_over: None, hot: None, pane: None, part: None, shown: Spring::at(1.0), user: user() }
     }
     pub fn resort(&mut self) {
         self.list ^= true;
@@ -119,12 +117,7 @@ fn letter(folded: &str) -> String {
 impl App {
     fn bottom(&self, l: Layout) -> Layout {
         let left = Item { name: self.win.user.0.clone(), detail: String::new(), pic: Pic::Shell(format!("photo:{}", self.win.user.1)), act: Do::Page("ms-settings:yourinfo".into()) };
-        let mut right = vec![Item { name: t("Nastavenia Windowsu", "Windows Settings").into(), detail: String::new(), pic: Pic::Line(icons::SETTINGS), act: Do::Page("ms-settings:".into()) }];
-        if self.win.unfolded {
-            right.extend(power_items()[..5].iter().map(power_item));
-        }
-        right.push(Item { name: if self.win.unfolded { t("Zavrieť", "Close") } else { t("Napájanie", "Power") }.into(), detail: String::new(), pic: Pic::Line(if self.win.unfolded { icons::CROSS } else { icons::POWER }), act: Do::Unfold });
-        self.foot(l, left, right)
+        self.foot(l, left, App::power_buttons())
     }
     pub fn start_page(&self) -> Layout {
         let sort = Item { name: if self.win.list { t("Zobraziť: Zoznam", "View: List") } else { t("Zobraziť: Kategórie", "View: Category") }.into(), detail: String::new(), pic: Pic::Line(""), act: Do::Sort };

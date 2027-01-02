@@ -7,8 +7,11 @@ use crate::{
     defs,
     draw::{self, Spring},
     format::{Def, Size, CELL, GAP},
+    home,
     layer,
     layout::Op,
+    live,
+    media,
     paint::{self, Plate, Studio, MARGIN, SWING},
     panel::{Gallery, Key, List, Menu, Screen},
     place::{self, Item, R},
@@ -29,7 +32,7 @@ use windows::{
         Foundation::*,
         Globalization::GetUserDefaultLocaleName,
         Graphics::{Dwm::*, Gdi::*},
-        System::{Com::*, LibraryLoader::*, Power::*, SystemServices::*, Threading::*},
+        System::{Com::*, DataExchange::COPYDATASTRUCT, LibraryLoader::*, Power::*, SystemServices::*, Threading::*},
         UI::{Accessibility::*, Controls::WM_MOUSELEAVE, HiDpi::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
     },
 };
@@ -90,6 +93,8 @@ enum Event {
     Mouse(isize, Mouse, POINT),
     Timer(usize),
     Data,
+    /// The island told something about the call.
+    Call,
     Load,
     Wall,
     /// The wallpaper may be another one.
@@ -98,6 +103,8 @@ enum Event {
     Colour,
     Screens,
     Front,
+    /// A window came back from the taskbar.
+    Restored,
     Gallery,
     Key(u16),
     Char(u16),
@@ -124,6 +131,14 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         DATA => Event::Data,
         LOAD => Event::Load,
         WALL => Event::Wall,
+        WM_COPYDATA => {
+            let d = unsafe { &*(l.0 as *const COPYDATASTRUCT) };
+            if d.lpData.is_null() || d.cbData > 1 << 20 || !live::hear(d.dwData, unsafe { std::slice::from_raw_parts(d.lpData as *const u8, d.cbData as usize) }) {
+                return LRESULT(0);
+            }
+            QUEUE.with_borrow_mut(|q| q.push(Event::Call));
+            return LRESULT(1);
+        }
         WM_DISPLAYCHANGE => Event::Screens,
         WM_SETTINGCHANGE if w.0 as u32 == SPI_SETWORKAREA.0 => Event::Screens,
         WM_SETTINGCHANGE if w.0 as u32 == SPI_SETDESKWALLPAPER.0 => Event::Paper,
@@ -194,8 +209,13 @@ unsafe extern "system" fn face(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
     QUEUE.with_borrow_mut(|q| q.push(Event::Mouse(h.0 as isize, kind, POINT { x: p as i16 as i32, y: (p >> 16) as i16 as i32 })));
     LRESULT(0)
 }
-extern "system" fn front(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
-    QUEUE.with_borrow_mut(|q| q.push(Event::Front));
+extern "system" fn front(_: HWINEVENTHOOK, what: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
+    QUEUE.with_borrow_mut(|q| {
+        if what == EVENT_SYSTEM_MINIMIZEEND {
+            q.push(Event::Restored);
+        }
+        q.push(Event::Front)
+    });
 }
 fn class(h: HWND) -> String {
     let mut b = [0u16; 64];
@@ -315,6 +335,8 @@ struct Widget {
     dirty: bool,
     hidden: bool,
     leaving: bool,
+    /// The part below the pointer, and whether it is pressed.
+    hot: Option<(usize, bool)>,
     /// Its second hand moves.
     ticks: bool,
 }
@@ -338,6 +360,17 @@ impl Widget {
     fn uses(&self) -> BTreeSet<String> {
         self.def.uses(self.item.size)
     }
+    /// Needs to know which program is in front.
+    fn watches(&self) -> bool {
+        let u = self.uses();
+        u.contains("screen") || u.contains("valorant")
+    }
+    /// What can be pressed at a place inside, in dips.
+    fn button(&self, at: (f32, f32)) -> Option<usize> {
+        let (w, h) = self.item.size.dips();
+        let at = (at.0 * w / self.at[2].x.max(1.0), at.1 * h / self.at[3].x.max(1.0));
+        self.ops.iter().rposition(|o| matches!(o, Op::Press { act, r, .. } if !act.is_empty() && at.0 >= r[0] && at.1 >= r[1] && at.0 < r[0] + r[2] && at.1 < r[1] + r[3]))
+    }
 }
 impl Drop for Widget {
     fn drop(&mut self) {
@@ -354,6 +387,8 @@ struct Hold {
     moved: bool,
     /// Pulled out of the gallery just now.
     fresh: bool,
+    /// What a click does, if it began on a part that can be pressed.
+    act: Option<String>,
 }
 
 struct App {
@@ -375,8 +410,6 @@ struct App {
     strange: Vec<Item>,
     hold: Option<Hold>,
     mark: Option<layer::Mark>,
-    /// Where the user has put the gallery, corner and middle.
-    gallery_at: Option<((i32, i32), POINT)>,
     gallery: Option<Gallery>,
     menu: Option<Menu>,
     list: Option<List>,
@@ -486,7 +519,7 @@ impl App {
         show.to = 1.0;
         self.widgets.push(Widget {
             item, def, hwnd, mon: 0, at: [Spring::at(0.0); 4], show, press: Spring::at(0.0), old: None, blend: 1.0, ops: vec![],
-            plate: Plate::default(), made: None, back: paint::DARK, dirty: true, hidden: false, leaving: false, ticks: false,
+            plate: Plate::default(), made: None, back: paint::DARK, dirty: true, hidden: false, leaving: false, hot: None, ticks: false,
         });
     }
     fn find(&self, id: u64) -> Option<usize> {
@@ -623,7 +656,7 @@ impl App {
         if !self.lit {
             needs.clear();
         }
-        let watch = self.lit && self.quit.is_none() && self.widgets.iter().any(|w| !w.leaving && w.uses().contains("screen"));
+        let watch = self.lit && self.quit.is_none() && self.widgets.iter().any(|w| !w.leaving && w.watches());
         self.src.want(&needs, watch);
         if !self.lit {
             return;
@@ -647,6 +680,9 @@ impl App {
                 w.ticks = w.def.uses(w.item.size).contains("clock") && at(0) != at(1);
             }
             if ops != w.ops {
+                // What is below the pointer may be something else now.
+                let same = |n: usize| matches!((ops.get(n), w.ops.get(n)), (Some(Op::Press { r: a, .. }), Some(Op::Press { r: b, .. })) if a == b);
+                w.hot = w.hot.filter(|h| same(h.0));
                 (w.ops, w.dirty) = (ops, true);
             }
         }
@@ -696,7 +732,14 @@ impl App {
             Some((o, z)) if w.blend < 0.4 => (o, *z, 1.0 - w.blend / 0.4),
             _ => (&w.ops, w.item.size.dips(), ((w.blend - 0.4) / 0.6).clamp(0.0, 1.0)),
         };
-        match t.finish(&w.plate, ops, size, (bw, bh), k, paint::light_of(w.back), a) {
+        let mut lit = None;
+        if let (Some((i, down)), None) = (w.hot, &w.old) {
+            let o = lit.insert(ops.clone());
+            if let Some(Op::Press { glow, .. }) = o.get_mut(i) {
+                *glow = if down { 20 } else { 10 };
+            }
+        }
+        match t.finish(&w.plate, lit.as_ref().unwrap_or(ops), size, (bw, bh), k, paint::light_of(w.back), a) {
             Ok(px) => layer::push(w.hwnd, (now.0[0], now.0[1]), (w.plate.w, w.plate.h), &px, (w.show.x * 1.3).clamp(0.0, 1.0)),
             Err(e) => {
                 log(&format!("contents: {:?}", e.code()));
@@ -768,7 +811,9 @@ impl App {
                 busy = true;
                 let _ = g.draw().map_err(|e| log(&format!("gallery: {:?}", e.code())));
             }
-            if g.sheet.gone() {
+            // Whatever became of the widget.
+            g.waits &= self.hold.is_some();
+            if g.gone() {
                 hide(g.sheet.pane.hwnd);
                 self.gallery = None;
             }
@@ -799,7 +844,7 @@ impl App {
     // --- when to look
 
     fn clock(&self) {
-        let seconds = self.lit && self.widgets.iter().any(|w| w.ticks && !w.hidden && !w.leaving);
+        let seconds = self.lit && self.widgets.iter().any(|w| !w.hidden && !w.leaving && (w.ticks || self.src.plays() && w.uses().contains("music")));
         // A little late, so that the new second has surely begun.
         self.timer(CLOCK, sources::next(!seconds) + 15);
     }
@@ -807,7 +852,7 @@ impl App {
         self.check();
         let m = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() }.wMinute;
         if self.minute == m {
-            return self.refresh(|w| w.ticks);
+            return self.refresh(|w| w.ticks || w.uses().contains("music"));
         }
         self.minute = m;
         // A slide show changes the picture without telling anybody.
@@ -820,6 +865,15 @@ impl App {
     /// Which widgets are in sight, and whether the desktop has been brought to the front.
     fn check(&mut self) {
         let f = unsafe { GetForegroundWindow() };
+        // A click on the desktop takes the focus from the gallery, so the program that comes after
+        // it is only noticed here.
+        if let Some(g) = &mut self.gallery {
+            if own(f) || is_desktop(f) {
+                g.front = true;
+            } else if g.front && !f.is_invalid() {
+                g.leave();
+            }
+        }
         if is_desktop(f) {
             // From the top: do we come before the desktop?
             let mut h = unsafe { GetTopWindow(None) }.ok();
@@ -925,6 +979,8 @@ impl App {
         let Some(h) = self.hold.take() else { return };
         let Some(n) = self.find(h.id) else { return };
         self.widgets[n].press.to = 0.0;
+        self.widgets[n].hot = None;
+        self.widgets[n].dirty = true;
         if !h.moved {
             return;
         }
@@ -941,6 +997,18 @@ impl App {
         }
         self.save();
         self.tell();
+        if h.fresh {
+            let (m, r) = (&self.monitors[mon], r);
+            let px = |o: i32, v: f32| o + (v * m.s) as i32;
+            let (l, t, b, u) = (px(m.rect.left, r[0]), px(m.rect.top, r[1]), px(m.rect.left, r[0] + r[2]), px(m.rect.top, r[1] + r[3]));
+            if let Some(g) = self.gallery.as_mut().filter(|g| g.waits) {
+                let a = g.sheet.pane.area;
+                let meets = l < a.right && b > a.left && t < a.bottom && u > a.top;
+                // First this, as it also puts the window over the icons of the dock.
+                let _ = unsafe { SetForegroundWindow(g.sheet.pane.hwnd) };
+                g.again(meets.then_some(self.input));
+            }
+        }
     }
     fn mouse(&mut self, h: isize, k: Mouse, p: POINT) {
         let hwnd = HWND(h as _);
@@ -950,11 +1018,17 @@ impl App {
                 Mouse::Move => return self.drag(p),
                 Mouse::Up | Mouse::Lost => {
                     let _ = unsafe { ReleaseCapture() };
-                    let click = self.hold.as_ref().filter(|h| !h.moved && k == Mouse::Up).map(|h| h.id);
+                    let click = self.hold.as_ref().filter(|h| !h.moved && k == Mouse::Up).map(|h| (h.id, h.act.clone()));
                     self.drop();
-                    if let Some(n) = click.and_then(|id| self.find(id)) {
-                        self.widgets[n].press.x = self.widgets[n].press.x.max(0.7);
-                        self.click(n);
+                    let Some((n, act)) = click.and_then(|(id, a)| Some((self.find(id)?, a))) else { return };
+                    match act {
+                        Some(a) => self.act(n, &a),
+                        None => {
+                            self.widgets[n].press.x = self.widgets[n].press.x.max(0.7);
+                            if let Some(a) = self.widgets[n].def.click.clone() {
+                                self.act(n, &a);
+                            }
+                        }
                     }
                     return;
                 }
@@ -977,11 +1051,26 @@ impl App {
         // Around it is only its shadow.
         let on = at.0 >= 0.0 && at.1 >= 0.0 && at.0 < r[2] && at.1 < r[3];
         match k {
-            Mouse::Move => pointer::shape(if on { IDC_HAND } else { IDC_ARROW }),
+            Mouse::Move | Mouse::Leave => {
+                let on = on && k == Mouse::Move;
+                let hot = if on { self.widgets[n].button(at).map(|b| (b, false)) } else { None };
+                pointer::shape(if on { IDC_HAND } else { IDC_ARROW });
+                let w = &mut self.widgets[n];
+                if w.hot != hot {
+                    (w.hot, w.dirty) = (hot, true);
+                }
+            }
             Mouse::Down if on => {
                 let mon = self.widgets[n].mon;
-                self.widgets[n].press.to = 1.0;
-                self.hold = Some(Hold { id: self.widgets[n].item.id, grip: at, from: p, moved: false, fresh: false });
+                let w = &mut self.widgets[n];
+                let b = w.button(at);
+                let act = b.and_then(|b| if let Op::Press { act, .. } = &w.ops[b] { Some(act.clone()) } else { None });
+                // Only the button gives way, not the whole widget.
+                match b {
+                    Some(b) => (w.hot, w.dirty) = (Some((b, true)), true),
+                    None => w.press.to = 1.0,
+                }
+                self.hold = Some(Hold { id: w.item.id, grip: at, from: p, moved: false, fresh: false, act });
                 unsafe { SetCapture(hwnd) };
                 self.wall(mon);
             }
@@ -989,8 +1078,8 @@ impl App {
             _ => {}
         }
     }
-    fn click(&mut self, n: usize) {
-        let Some(action) = self.widgets[n].def.click.clone() else { return };
+    /// Does what a widget, or a part of it, is there for.
+    fn act(&mut self, n: usize, action: &str) {
         let bar = |what: usize| unsafe {
             let h = FindWindowW(w!("UltraBarInput"), None).ok()?;
             let mut pid = 0;
@@ -1006,7 +1095,40 @@ impl App {
                 ShellExecuteW(None, None, &what, None, None, SW_SHOWNORMAL);
             });
         };
-        match action.as_str() {
+        let (what, with) = action.split_once(':').unwrap_or((action, ""));
+        match what {
+            "discord.open" => open("discord://-/"),
+            "discord.mute" => live::tell(self.input, 1),
+            "discord.deafen" => live::tell(self.input, 2),
+            "discord.leave" => live::tell(self.input, 3),
+            // Where the number of the app is missing, only the settings help.
+            "discord.connect" => {
+                let asks = live::SAID.lock().unwrap().as_ref().is_some_and(|s| ["ask", "denied", "error"].contains(&s["state"].as_str().unwrap_or("")));
+                if asks {
+                    live::tell(self.input, 4);
+                } else if self.prefix.first().is_some_and(|p| p == "--widgets") {
+                    let _ = std::env::current_exe().and_then(|e| std::process::Command::new(e).args(["--settings", "island_shows"]).spawn());
+                }
+            }
+            "valorant.play" => live::play(),
+            "valorant.status" => open(&format!("https://status.riotgames.com/valorant?region={}&locale=en_US", live::place())),
+            "steam.open" => open("steam://open/games"),
+            "steam.play" => {
+                let known = live::STEAM.lock().unwrap().as_ref().and_then(|s| s.0.as_ref().map(|g| g.iter().any(|g| g.id.to_string() == with)));
+                if known == Some(true) {
+                    open(&format!("steam://rungameid/{with}"));
+                }
+            }
+            "music.toggle" => self.src.music(media::Cmd::Toggle),
+            "music.previous" => self.src.music(media::Cmd::Prev),
+            "music.next" => self.src.music(media::Cmd::Next),
+            // Only what the bar itself has noted.
+            "unread.open" => {
+                let known = live::UNREAD.lock().unwrap().as_deref().and_then(crate::apps::badges).is_some_and(|l| l.iter().any(|b| b.key == with));
+                if known {
+                    open(with);
+                }
+            }
             "clock" => {
                 if bar(0).is_none() {
                     open("ms-clock:");
@@ -1130,6 +1252,9 @@ impl App {
         unsafe { CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST, PANEL, w!("Widgety"), WS_POPUP, 0, 0, 1, 1, None, None, Some(GetModuleHandleW(None)?.into()), None) }
     }
     fn open_gallery(&mut self) {
+        if self.gallery.as_ref().is_some_and(|g| g.waits) {
+            return;
+        }
         if let Some(g) = self.gallery.as_ref().filter(|g| !g.sheet.closing()) {
             let _ = unsafe { SetForegroundWindow(g.sheet.pane.hwnd) };
             return;
@@ -1140,17 +1265,30 @@ impl App {
         if let Some(m) = &mut self.menu {
             m.sheet.close();
         }
+        // It grows out of the dock. Where there is none, it comes up where the pointer is.
+        let dock = home::dock();
         let mut p = POINT::default();
         let _ = unsafe { GetCursorPos(&mut p) };
-        // Where it was left, if there is still a screen.
-        let sees = |p: POINT| self.monitors.iter().any(|m| p.x >= m.rect.left && p.x < m.rect.right && p.y >= m.rect.top && p.y < m.rect.bottom);
-        let at = self.gallery_at.filter(|a| sees(a.1));
-        let mon = self.monitor_at(at.map_or(p, |a| a.1));
+        if let Some(d) = &dock {
+            p = POINT { x: (d.glass.left + d.glass.right) / 2, y: (d.glass.top + d.glass.bottom) / 2 };
+        }
+        let mon = self.monitor_at(p);
         self.wall(mon);
-        let made = self.panel().and_then(|h| Gallery::new(h, &self.monitors[mon].screen(), at.map(|a| a.0), self.defs.clone(), self.cfg.glass, self.sk).inspect_err(|_| hide(h)));
+        let m = &self.monitors[mon];
+        let base = m.area[1] + m.area[3] + GAP;
+        let made = self.panel().and_then(|h| {
+            let g = Gallery::new(h, self.input, &m.screen(), dock, base, self.defs.clone(), self.cfg.glass, self.sk);
+            g.and_then(|mut g| g.first().map(|_| g)).inspect_err(|_| hide(h))
+        });
         match made {
-            Ok(g) => {
+            Ok(mut g) => {
+                // Coming to the front puts it over the icons of the dock for a moment, which nobody
+                // is to see.
+                cloak(g.sheet.pane.hwnd, true);
                 show(g.sheet.pane.hwnd);
+                g.arrive();
+                cloak(g.sheet.pane.hwnd, false);
+                g.front = own(unsafe { GetForegroundWindow() });
                 self.gallery = Some(g);
             }
             Err(e) => log(&format!("gallery: {:?}", e.code())),
@@ -1159,11 +1297,6 @@ impl App {
     fn gallery_mouse(&mut self, k: Mouse, p: POINT) {
         let Some(g) = &mut self.gallery else { return };
         match k {
-            Mouse::Move if g.sheet.drag(p) => {}
-            Mouse::Up | Mouse::Lost if g.sheet.let_go(p) => {
-                let _ = unsafe { ReleaseCapture() };
-                self.gallery_at = Some(g.sheet.place());
-            }
             Mouse::Move => {
                 // Pulled away from its place: it goes along as a real widget.
                 if let Some(Key::Size(s)) = g.sheet.down.filter(|d| g.sheet.hot == Some(*d) || g.sheet.hot.is_none()) {
@@ -1173,6 +1306,9 @@ impl App {
                             let (grip, def) = (g.grip(s, from), g.def().clone());
                             g.sheet.down = None;
                             g.sheet.release();
+                            // The desktop is free for it, and the gallery comes again afterwards.
+                            g.close();
+                            g.waits = true;
                             let size = s.dips();
                             return self.pull(def, s, (grip.0 * size.0, grip.1 * size.1), p);
                         }
@@ -1185,7 +1321,7 @@ impl App {
             Mouse::Down => {
                 g.over(p);
                 g.pressed = p;
-                if g.sheet.press().is_some() || g.sheet.grab(p) {
+                if g.sheet.press().is_some() {
                     unsafe { SetCapture(g.sheet.pane.hwnd) };
                 }
             }
@@ -1194,13 +1330,11 @@ impl App {
                 let key = g.sheet.release();
                 let _ = unsafe { ReleaseCapture() };
                 match key {
-                    Some(Key::Close) => g.sheet.close(),
+                    Some(Key::Close) => g.close(),
                     Some(Key::Pick(n)) => g.pick(n),
                     Some(Key::Size(s)) => {
                         let def = g.def().clone();
-                        let hwnd = g.sheet.pane.hwnd;
-                        let mut r = RECT::default();
-                        let _ = unsafe { GetWindowRect(hwnd, &mut r) };
+                        let r = g.sheet.pane.area;
                         self.put(def, s, self.monitor_at(POINT { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 }));
                     }
                     _ => {}
@@ -1246,7 +1380,7 @@ impl App {
             w.show.x = 0.4;
             let _ = unsafe { SetWindowPos(w.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
         }
-        self.hold = Some(Hold { id, grip, from: p, moved: true, fresh: true });
+        self.hold = Some(Hold { id, grip, from: p, moved: true, fresh: true, act: None });
         self.drag(p);
         self.refresh(|w| w.item.id == id);
     }
@@ -1316,8 +1450,8 @@ impl App {
         w.leaving = true;
         w.show.aim(0.0, 3.0);
         // The last one that shows how long programs are used: nothing about it is kept any more.
-        let was = self.widgets[n].uses().contains("screen");
-        if was && self.quit.is_none() && !self.widgets.iter().any(|w| !w.leaving && w.uses().contains("screen")) {
+        let was = self.widgets[n].watches();
+        if was && self.quit.is_none() && !self.widgets.iter().any(|w| !w.leaving && w.watches()) {
             self.refresh(|_| false);
             screen::forget();
         }
@@ -1363,6 +1497,7 @@ impl App {
                 self.refresh(|_| true);
             }
             Event::Data => self.refresh(|_| true),
+            Event::Call => self.refresh(|w| w.uses().contains("discord")),
             Event::Load => {
                 self.src.sampled();
                 self.check();
@@ -1418,6 +1553,8 @@ impl App {
             }
             // Windows and our bars take a moment to agree.
             Event::Screens => self.timer(LAYOUT, 700),
+            // Such as by a click on the empty desktop, which brings all of them back.
+            Event::Restored => self.gallery.iter_mut().for_each(|g| g.leave()),
             Event::Front => {
                 self.check();
                 // Again when the windows have finished moving.
@@ -1429,6 +1566,8 @@ impl App {
             Event::Wheel(d) => {
                 if let Some(l) = &mut self.list {
                     l.wheel(d);
+                } else if let Some(g) = &mut self.gallery {
+                    g.wheel(d);
                 }
             }
             Event::Key(k) => match VIRTUAL_KEY(k) {
@@ -1436,7 +1575,7 @@ impl App {
                     if let Some(m) = &mut self.menu {
                         m.sheet.close();
                     } else if let Some(g) = &mut self.gallery {
-                        g.sheet.close();
+                        g.close();
                     }
                 }
                 VK_UP | VK_DOWN => {
@@ -1457,7 +1596,7 @@ impl App {
                 let f = unsafe { GetForegroundWindow() };
                 if let Some(g) = self.gallery.as_mut().filter(|g| g.sheet.pane.hwnd.0 as isize == h) {
                     if !f.is_invalid() && !own(f) && !is_desktop(f) {
-                        g.sheet.close();
+                        g.leave();
                     }
                 }
             }
@@ -1479,6 +1618,10 @@ fn show(h: HWND) {
         let _ = ShowWindow(h, SW_SHOW);
         let _ = SetForegroundWindow(h);
     }
+}
+fn cloak(h: HWND, on: bool) {
+    let on = BOOL::from(on);
+    let _ = unsafe { DwmSetWindowAttribute(h, DWMWA_CLOAK, &on as *const _ as _, 4) };
 }
 fn hide(h: HWND) {
     let _ = unsafe { DestroyWindow(h) };
@@ -1559,7 +1702,6 @@ fn run(prefix: &[&str], gallery: bool) -> Result<()> {
             strange: vec![],
             hold: None,
             mark: None,
-            gallery_at: None,
             gallery: None,
             menu: None,
             list: None,
@@ -1599,7 +1741,10 @@ fn run(prefix: &[&str], gallery: bool) -> Result<()> {
                         screen::keep();
                         a.quit = Some(Instant::now());
                         (0..a.widgets.len()).for_each(|n| a.remove(n));
-                        a.gallery.iter_mut().for_each(|g| g.sheet.close());
+                        a.gallery.iter_mut().for_each(|g| {
+                            g.waits = false;
+                            g.close()
+                        });
                         a.menu.iter_mut().for_each(|g| g.sheet.close());
                         a.list.iter_mut().for_each(|g| g.sheet.close());
                     }
