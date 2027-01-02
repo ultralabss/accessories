@@ -54,7 +54,7 @@ async function run(name, next, version, check) {
   const cfg = join(APPDATA, "Ultra Accessories", "island.cfg");
   writeFileSync(cfg, "setup=done\nstyle=solid\ndock_size=60\nupdates=0\n");
   copyFileSync(older, exe);
-  if (existsSync("two/older.pdb")) copyFileSync("two/older.pdb", join(root, "app", "UltraAccessories.pdb"));
+  if (existsSync("two/pdb")) for (const f of readdirSync("two/pdb")) copyFileSync(join("two/pdb", f), join(root, "app", f));
   release(join(root, "feed"), next, version);
   const env = { ...process.env, APPDATA, LOCALAPPDATA, ULTRA_UPDATE_KEY: key, ULTRA_UPDATE_FROM: join(root, "feed") };
   const call = (...args) => new Promise(r => spawn(exe, args, { env }).on("exit", r));

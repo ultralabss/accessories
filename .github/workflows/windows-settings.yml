@@ -107,7 +107,8 @@ jobs:
           cargo build --locked
           mkdir two | Out-Null
           copy target/debug/UltraAccessories.exe two/older.exe
-          copy target/debug/deps/UltraAccessories.pdb two/older.pdb
+          mkdir two/pdb | Out-Null
+          Get-ChildItem target/debug/*.pdb, target/debug/deps/ultra*ccessories*.pdb -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName; Copy-Item $_.FullName two/pdb }
           (Get-Content Cargo.toml -Raw) -replace '(?m)^version = "[^"]+"', 'version = "999.0.0"' | Set-Content Cargo.toml -NoNewline
           cargo build
           copy target/debug/UltraAccessories.exe two/newer.exe
