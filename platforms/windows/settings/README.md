@@ -202,7 +202,7 @@ message `UltraAccessories.SettingsChanged`; the others then reread the file.
 | `search_clip` | `1`, `0`: clipboard history in the search |
 | `search_web` | `1`, `0`: a last row that opens the web search |
 | `switch` | `1`, `0`: our Alt+Tab, or that of Windows |
-| `switch_look` | `icons`, `previews`, `wheel` (a cylinder that turns): what our Alt+Tab shows for each program |
+| `switch_look` | `icons`, `previews`, `wheel` (a cylinder that turns, as large as the screen): what our Alt+Tab shows for each program |
 | `switch_windows` | `1`, `0`: Alt with the key above Tab goes through the windows of one program |
 | `desktop_menu` | `1`, `0`: the menu of the desktop in our glass |
 | `desktop` | `1`, `0`: our desktop icons and `Sort By` in the menu of the desktop |

@@ -84,10 +84,13 @@ Object.assign(TEXT, {
     if (val("switch_look") === "wheel") {
       // The apps go around twice; the one in front is chosen, and the cylinder always turns on.
       const n = APPS.length * 2, far = i => { const d = Math.abs(i - beat % n); return Math.min(d, n - d); };
-      const e = shown("lv sw2 lglass wheel", val("switch") === "1", el("div", { class: "drum", "data-id": "drum", style: `--turn:${beat}` },
+      const e = shown("lv sw2 wheel", val("switch") === "1", el("div", { class: "drum", "data-id": "drum", style: `--turn:${beat}` },
         ...Array.from({ length: n }, (_, i) => el("i", { class: far(i) ? far(i) > 2 ? "far" : null : "on", "data-id": "w" + i, style: `--n:${i}` }, el("span", { class: "ic2", style: `--c:${APPS[i % 5][0]}` }, line(APPS[i % 5][1]))))));
       e.dataset.id = "sw2w";
-      return box(190, .9, e);
+      const back = shown("lv sw2f", val("switch") === "1");
+      back.dataset.id = "sw2b";
+      back.style.setProperty("--c", APPS[beat % 5][0]);
+      return box(230, 1, back, e);
     }
     const e = shown(`lv sw2 lglass ${val("switch_look")}`, val("switch") === "1", ...APPS.map(([c, i], n) => el("i", { class: n === beat % 5 ? "on" : null, "data-id": i }, el("span", { class: "ic2", style: `--c:${c}` }, line(i)))));
     e.dataset.id = "sw2";
