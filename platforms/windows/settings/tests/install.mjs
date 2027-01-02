@@ -3,7 +3,7 @@
 // Then it uninstalls one. It starts all parts, so run it on a computer where nothing of ours is in use.
 import { execFileSync, spawn } from "node:child_process";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
@@ -26,13 +26,20 @@ function parts(exe) {
   return all.filter(p => p.ExecutablePath?.toLowerCase() === exe.toLowerCase()).map(p => p.CommandLine.split(/\.exe"?\s*/i)[1] ?? "").sort();
 }
 
-/** A new file may be looked at by Defender for long. What comes too early would meet the parts as they start. */
-async function started(exe) {
+/** Starts everything and waits until the parts run. What comes too early would meet them as they start. */
+async function begin(exe, env) {
+  const words = join(exe, "..", "..", "words.txt"), p = spawn(exe, ["--autostart"], { env, detached: true, stdio: ["ignore", "ignore", openSync(words, "w")] });
+  let end = "runs";
+  p.on("exit", (code, signal) => end = `ended with ${code === null ? signal : "0x" + (code >>> 0).toString(16)}`);
+  p.unref();
   const start = Date.now(), up = () => ["--autostart", "--widgets"].every(p => parts(exe).includes(p));
   while (!up()) {
     if (Date.now() - start > 60000) {
       console.log(execFileSync("powershell", ["-NoProfile", "-Command", "Get-CimInstance Win32_Process -Filter \"Name like 'UltraAccessories%'\" | Format-List ProcessId, CreationDate, ExecutablePath, CommandLine"], { encoding: "utf8" }));
-      assert.fail("the parts did not start");
+      const logs = join(env.APPDATA, "Ultra Accessories");
+      for (const f of [words, ...readdirSync(logs).filter(f => f.endsWith(".log")).map(f => join(logs, f))]) console.log("----", f + "\n" + readFileSync(f, "utf8").slice(-3000));
+      console.log(execFileSync("powershell", ["-NoProfile", "-Command", "Get-WinEvent -FilterHashtable @{LogName='Application';StartTime=(Get-Date).AddMinutes(-3)} -ErrorAction SilentlyContinue | Where-Object Message -match 'UltraAcc' | Format-List TimeCreated, Message; Test-Path '" + exe + "'"], { encoding: "utf8" }));
+      assert.fail("the parts did not start, the first one " + end);
     }
     await sleep(1000);
   }
@@ -51,8 +58,7 @@ async function run(name, next, version, check) {
   const env = { ...process.env, APPDATA, LOCALAPPDATA, ULTRA_UPDATE_KEY: key, ULTRA_UPDATE_FROM: join(root, "feed") };
   const call = (...args) => new Promise(r => spawn(exe, args, { env }).on("exit", r));
 
-  spawn(exe, ["--autostart"], { env, detached: true, stdio: "ignore" }).unref();
-  await started(exe);
+  await begin(exe, env);
   console.log(name, "before:", parts(exe));
   await call("--update", "--now");
   const note = () => JSON.parse(readFileSync(join(state, "state.json"), "utf8"));
@@ -80,6 +86,17 @@ async function run(name, next, version, check) {
   await sleep(2000);
 }
 
+// Again and again for somebody new: once in a few times nothing came up.
+for (let i = 0; i < 12; i++) {
+  const root = mkdtempSync(join(tmpdir(), "ultra-start-")), exe = join(root, "app", "UltraAccessories.exe");
+  const env = { ...process.env, APPDATA: join(root, "roaming"), LOCALAPPDATA: join(root, "local") };
+  for (const d of [join(root, "app"), join(env.APPDATA, "Ultra Accessories"), env.LOCALAPPDATA]) mkdirSync(d, { recursive: true });
+  writeFileSync(join(env.APPDATA, "Ultra Accessories", "island.cfg"), "setup=done\nupdates=0\n");
+  copyFileSync(older, exe);
+  await begin(exe, env);
+  execFileSync("powershell", ["-NoProfile", "-Command", "Get-Process UltraAccessories* | Stop-Process -Force"]);
+  await sleep(2000);
+}
 await run("good", newer, "999.0.0", (exe, now) => {
   assert.equal(sha(exe), sha(newer));
   assert(now.includes("--updated"), "the new version does not run");
@@ -111,8 +128,7 @@ for (const all of [false, true]) {
   copyFileSync(older, exe);
   writeFileSync(join(dir, "mine.txt"), "x");
   const env = { ...process.env, APPDATA, LOCALAPPDATA }, print = reg(...SNIP);
-  spawn(exe, ["--autostart"], { env, detached: true, stdio: "ignore" }).unref();
-  await started(exe);
+  await begin(exe, env);
   const before = traces();
   console.log("leave", { all }, "before:", before, parts(exe).length, "parts");
   for (const t of ["apps", "notes", "programs", "types"]) assert(before.includes(t), t + " was never there");
