@@ -131,10 +131,11 @@ fn restore(me: &Path, part: &str) {
 
 /// Our notes in the registry. Those of the optimization stay as long as something can be given back.
 fn forget(optimize: bool) {
-    let Ok(k) = CURRENT_USER.options().read().write().open(OURS) else { return };
+    let Ok(k) = CURRENT_USER.open(OURS) else { return };
     let names: Vec<String> = k.keys().map(|k| k.collect()).unwrap_or_default();
     for n in names.iter().filter(|n| optimize || !n.eq_ignore_ascii_case(OPTIMIZE)) {
-        let _ = k.remove_tree(n);
+        // Not through `k`, which may not delete.
+        let _ = CURRENT_USER.remove_tree(format!(r"{OURS}\{n}"));
     }
     let empty = k.keys().is_ok_and(|mut k| k.next().is_none()) && k.values().is_ok_and(|mut v| v.next().is_none());
     drop(k);

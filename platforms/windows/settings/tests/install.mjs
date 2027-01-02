@@ -102,6 +102,7 @@ for (const all of [false, true]) {
   assert(!existsSync(exe), "the program is still there");
   assert.deepEqual(readdirSync(dir), ["mine.txt"]);
   assert.deepEqual(parts(exe), []);
+  console.log(reg("query", "HKCU\\Software\\Ultra Accessories", "/s"));
   assert.deepEqual(traces(), []);
   assert.equal(reg(...SNIP), print);
   assert(!existsSync(join(ours, "lock.dat")) && !existsSync(join(local, "dictation")));
