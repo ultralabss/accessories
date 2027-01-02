@@ -190,6 +190,17 @@ fn keep(b: Back) {
     }
 }
 
+/// Windows reports long paths, also for one given in the short form (C:\Users\RUNNER~1).
+fn long(p: String) -> String {
+    if !p.contains('~') {
+        return p;
+    }
+    let mut b = vec![0u16; 32768];
+    match unsafe { GetLongPathNameW(&HSTRING::from(&p), Some(&mut b)) } as usize {
+        n if n > 0 && n < b.len() => String::from_utf16_lossy(&b[..n]),
+        _ => p,
+    }
+}
 fn parent(p: &str) -> String {
     Path::new(p).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()
 }
@@ -209,6 +220,7 @@ pub fn start(id: u32, kind: Kind, paths: Vec<String>, to: String, clash: String,
     let r = sta(move || {
         let steps: Vec<_> = paths
             .into_iter()
+            .map(long)
             .map(|p| match kind {
                 Kind::Copy => Step::Copy(p, to.clone()),
                 Kind::Move => Step::Move(p, to.clone(), None),

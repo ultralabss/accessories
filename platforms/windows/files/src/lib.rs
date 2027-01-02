@@ -48,7 +48,8 @@ mod tests {
         fs::create_dir_all(d.join("a")).unwrap();
         fs::create_dir_all(d.join("b")).unwrap();
         fs::write(d.join("a").join("čaj.txt"), "1").unwrap();
-        d
+        // The temporary folder may be given in its short form (RUNNER~1); Windows answers with the long one.
+        d.canonicalize().unwrap().to_string_lossy().trim_start_matches(r"\\?\").into()
     }
     /// Wine has neither file operations nor the clipboard format; there only the rest is tried.
     fn wine() -> bool {
@@ -72,8 +73,9 @@ mod tests {
         assert_eq!(go(ops::Kind::Copy, &one, &b, "").unwrap(), [s(b.join("čaj.txt"))]);
         assert!(one.exists() && b.join("čaj.txt").exists());
         assert_eq!(ops::clashes(&[s(one.clone())], &s(b.clone())), ["čaj.txt"]);
-        // A second one beside it
-        let two = go(ops::Kind::Copy, &one, &b, "both").unwrap();
+        // A second one beside it, asked for by the short name where the temporary folder has one
+        let short = std::env::temp_dir().join(d.file_name().unwrap()).join("a").join("čaj.txt");
+        let two = go(ops::Kind::Copy, &short, &b, "both").unwrap();
         assert!(two.len() == 1 && two[0] != s(b.join("čaj.txt")) && PathBuf::from(&two[0]).exists(), "{two:?}");
         // Replace
         fs::write(&one, "22").unwrap();
