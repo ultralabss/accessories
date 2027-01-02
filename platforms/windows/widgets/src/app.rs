@@ -195,6 +195,13 @@ unsafe extern "system" fn face(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             }
             return LRESULT(0);
         }
+        // The windows are about to come back: the dock first (`../bar/src/lend.rs`).
+        _ if m == crate::home::message() => {
+            if w.0 == 6 {
+                QUEUE.with_borrow_mut(|q| q.push(Event::Restored));
+            }
+            return LRESULT(0);
+        }
         // Only the program itself decides.
         WM_CLOSE => return LRESULT(0),
         _ => return unsafe { DefWindowProcW(h, m, w, l) },

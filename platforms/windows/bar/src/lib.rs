@@ -3912,6 +3912,7 @@ impl App {
         if let Some(w) = self.reveal_care(now) {
             wait = wait.min(w);
         }
+        self.away.guest = self.lend.guest();
         self.away.step(now);
         if let Some(w) = self.away.wait(now) {
             wait = wait.min(w);

@@ -150,11 +150,19 @@ pub fn half(px: &[u8], w: usize) -> (Vec<u8>, usize) {
 pub fn cut(px: &mut [u8], w: usize, keep: &[RECT]) {
     for (y, row) in px.chunks_exact_mut(w * 4).enumerate() {
         let y = y as i32;
-        let here: Vec<&RECT> = keep.iter().filter(|r| y >= r.top && y < r.bottom).collect();
-        for (x, p) in row.chunks_exact_mut(4).enumerate() {
-            let x = x as i32;
-            if here.iter().any(|r| x >= r.left && x < r.right) { p[3] = 255 } else { p.fill(0) }
+        let mut here: Vec<(usize, usize)> = keep.iter().filter(|r| y >= r.top && y < r.bottom).map(|r| (r.left.clamp(0, w as i32) as usize, r.right.clamp(0, w as i32) as usize)).collect();
+        here.sort_unstable();
+        // Whole stretches at once: this is done for the whole screen.
+        let mut done = 0;
+        for (a, b) in here {
+            let a = a.max(done);
+            row[done * 4..a * 4].fill(0);
+            if b > a {
+                row[a * 4..b * 4].chunks_exact_mut(4).for_each(|p| p[3] = 255);
+            }
+            done = b.max(a);
         }
+        row[done * 4..].fill(0);
     }
 }
 
@@ -297,6 +305,10 @@ mod tests {
         let at = |x: usize, y: usize| &px[(y * 10 + x) * 4..][..4];
         assert_eq!((at(0, 1), at(2, 3)), (&[200, 200, 200, 255][..], &[200, 200, 200, 255][..]));
         assert_eq!((at(0, 0), at(3, 1)), (&[0; 4][..], &[0; 4][..]));
+        // One over the other, one inside of another, one beside the picture.
+        let mut px = vec![9u8; 10 * 4];
+        cut(&mut px, 10, &[(5, 7), (1, 4), (2, 3), (3, 6), (12, 15)].map(|(a, b)| RECT { left: a, top: 0, right: b, bottom: 1 }));
+        assert_eq!(px.chunks(4).map(|p| p[3]).collect::<Vec<_>>(), [0, 255, 255, 255, 255, 255, 255, 0, 0, 0]);
     }
 
     #[test]

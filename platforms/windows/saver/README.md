@@ -24,9 +24,12 @@ keyboard; where it does not, any input closes it.
   estimate by its length. Without words, before the first line and in long pauses the title stands there.
 - **Places** of the words: `src/words.rs` tries all ways to break a line into rows of the same width and takes the one that
   fills the screen best; some lines are a poster instead, with a large last word. It runs anywhere (`cargo test`).
-- **Colours** come from the cover, a grey one gets violet.
+- **Ways**: the lines lie on one large sheet (`route` in `words.rs`) and the view travels from one to the next, by turns to
+  the right, left, down and up, never straight back and never over a line still seen. A word comes from the side of its line.
+- **Colours** come from the cover: two of them, mixed into the words as far as these stay light enough to read (tested for
+  all hues). A grey cover keeps its faint tone, without one it is violet. From song to song they blend.
 - **The bars** in the player are made up from the name of the song, only those at the present moment move with the sound.
-- **Screens**: the words are on the main one, the others get the soft colours, drawn once.
+- **Screens**: the words are on the main one, the others get the soft colours, drawn only while these change.
 - **Work**: waiting it looks at the clock once a minute, and every 2 s once it is nearly time. Shown it draws 60 pictures a
   second, the soft colours at a quarter of the size. Everything wanders by a few pixels for the sake of OLED screens.
 - `saver.log` has only errors, never names of songs.

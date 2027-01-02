@@ -64,6 +64,10 @@ fn main() {
     if let Some(code) = ultra_optimize::elevated() {
         std::process::exit(code);
     }
+    // Threads that never ask for COM borrow the apartment of those that do. Without this it goes away with the last of
+    // them, under the feet of who still uses it: now and then the program fell like that as it started.
+    #[cfg(windows)]
+    let _ = unsafe { windows::Win32::System::Com::CoIncrementMTAUsage() };
     match std::env::args().nth(1).as_deref() {
         Some("--settings") => {
             #[cfg(windows)]
