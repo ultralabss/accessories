@@ -20,6 +20,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: platforms/windows/settings
+          cache-on-failure: true
       - run: cargo test --release --locked
       - run: cargo build --release --locked
       - name: Use the window
@@ -52,3 +53,18 @@ jobs:
             platforms/windows/settings/target/release/UltraAccessories.exe
             platforms/windows/settings/shots
           retention-days: 7
+  # Do Not Disturb has no documented switch, so an update of Windows may take ours away.
+  quiet:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: platforms/windows/helpers
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: platforms/windows/helpers
+          cache-on-failure: true
+      - run: cargo test --lib --locked -- --ignored --nocapture there_and_back

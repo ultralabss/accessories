@@ -23,6 +23,8 @@ cbuffer C : register(b0) {
   float r3;
   float blend3;
   float low;      // 1 when only a strip of it is in sight, which needs hardly any shadow
+  float orbr;     // px, corner radius of more shapes around it, 0 when there are none
+  float4 orb[5];  // their centre and half size
 };
 Texture2D bg : register(t0);
 Texture2D blurred : register(t1);
@@ -57,6 +59,16 @@ float sd(float2 px) {
     float j = max(blend3, 1e-3), w = max(j - abs(a - e), 0) / j;
     a = min(a, e) - w * w * j * 0.25;
   }
+  if (orbr > 0.5) {
+    // They flow into the island on their way, never into each other at rest.
+    float j = max(blend, 1e-3);
+    [loop] for (int n = 0; n < 5; n++) {
+      if (orb[n].z < 0.5) continue;
+      float e = box(px - orb[n].xy, orb[n].zw, min(orbr, min(orb[n].z, orb[n].w)));
+      float w = max(j - abs(a - e), 0) / j;
+      a = min(a, e) - w * w * j * 0.25;
+    }
+  }
   if (h2.x < 0.5) return a;
   float2 q = px;
   if (mirror > 0.5) q.x = c.x + abs(px.x - c.x);
@@ -74,7 +86,11 @@ float shape(float2 px) {
 
 float3 behind(float2 px, float sharp) {
   float2 uv = px / res;
-  return lerp(blurred.SampleLevel(smp, uv, 0).rgb, bg.SampleLevel(smp, uv, 0).rgb, sharp);
+  float3 soft = blurred.SampleLevel(smp, uv, 0).rgb;
+  // Colours and shapes come through; writing, which differs much from what is around it, only
+  // faintly, or it would mix with ours.
+  float3 fine = (bg.SampleLevel(smp, uv, 0).rgb - soft) * sharp;
+  return soft + fine / (1 + 9 * abs(fine));
 }
 
 // What a piece of glass looks like at a point `d` px from its edge (inside is negative) with the

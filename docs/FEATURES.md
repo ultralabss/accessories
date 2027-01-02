@@ -19,6 +19,11 @@ Kto funkciu dokončí alebo zmení, upraví tu jej riadok. Číslo verzie dopĺ�
 | Budíky, časovač a stopky (Alarms, timer, stopwatch) | Zazvonia a odpočítavajú priamo v islande. | island | v1 | nie | zvonia, len keď je počítač zapnutý |
 | Kto počúva mikrofón (Microphone indicator) | Island ukáže, keď niektorý program používa mikrofón alebo zdieľa obrazovku. | island | v13 | nie | |
 | Stlmenie mikrofónu jedným klikom (One-click microphone mute) | Klikni na mikrofón v Dynamic Islande a stlmíš ho naraz pre všetky appky, preškrtnutá ikonka ti stále ukazuje, že ťa nikto nepočuje. | island, skratka v Správanie › Zvuk a mikrofón | v36 | nie | |
+| Hovor z Discordu v islande (Discord call in the island) | Vidíš, kto práve rozpráva, a stlmíš sa alebo zložíš bez otvárania Discordu. | island | v60 | nie | zatiaľ treba vlastnú aplikáciu v Discorde, kým Discord neschváli našu, preto nesľubovať každému |
+| Texty piesní (Lyrics) | Dva riadky textu pod prehrávačom idú spolu s hudbou. | island, dá sa vypnúť | v60 | nie | text nie je ku každej piesni, treba internet, berú sa z lrclib.net |
+| Prehľad v islande (Island overview) | Hudba, VPN, batérie, mikrofón, zdieľanie a hovor na jednom malom mieste. | island | v60 | nie | |
+| Alt v islande (Hold Alt) | Podržíš Alt a stránku islandu vyberieš len pohybom myši. | island | v60 | nie | |
+| Stránky ako bublinky (Pages as bubbles) | Ostatné stránky islandu čakajú ako sklenené bublinky po jeho stranách. | island | v60 | nie | |
 
 ## Dock a horná lišta
 
@@ -57,6 +62,7 @@ Kto funkciu dokončí alebo zmení, upraví tu jej riadok. Číslo verzie dopĺ�
 | --- | --- | --- | --- | --- | --- |
 | Hľadanie (Search) | Programy, súbory, nastavenia aj výpočty v jednom poli, bez reklám a webu. | kláves Windows | v9 | čiastočne | hľadá v názvoch, nie v obsahu |
 | História schránky (Clipboard history) | Všetko, čo skopíruješ, nájdeš aj po reštarte, zašifrované v tvojom počítači. | hľadanie | v11 | nie | |
+| Reštart naplánovaný na neskôr (Planned restart) | Reštartuješ o 5 minút až 2 hodiny a ostrov na vrchu odpočítava čas; predĺžiš ho alebo zrušíš jedným klikom. | hľadanie › tlačidlo napájania | v59 | nie | neuložená práca môže reštart zastaviť |
 | Textové skratky (Text shortcuts) | Do hľadania napíšeš krátky názov, napríklad iban, a Enter vloží celý uložený text tam, kde práve píšeš. | hľadanie | v37 | nie | len cez naše hľadanie, najviac 5000 znakov |
 | Vlastný prieskumník (File manager) | Súbory v skle s kartami, stĺpcami a rýchlym náhľadom. | Prieskumník | v23 | čiastočne | |
 | Archívy (Archives) | ZIP, 7Z, RAR aj TAR otvoríš priamo v Prieskumníku, rozbalíš celé alebo len vybrané súbory, aj z viacerých častí, a vlastný ZIP či 7Z zamkneš heslom alebo rozdelíš na časti. | Prieskumník, pravý klik › Rozbaliť, Skomprimovať | v50 | nie | RAR sa nedá vytvoriť, len rozbaliť; dvojklik mimo nášho Prieskumníka otvorí program z Windowsu |
@@ -67,6 +73,7 @@ Kto funkciu dokončí alebo zmení, upraví tu jej riadok. Číslo verzie dopĺ�
 | Aktualizovať všetky appky (Update all apps) | Ukáže, ktoré programy majú novú verziu, a aktualizuje ich naraz alebo po jednom. | Prieskumník › Aplikácie | v38 | nie | len programy, ktoré pozná winget, nie appky z Microsoft Store |
 | Snímky obrazovky (Screenshots) | Odfotíš časť obrazovky, okno alebo celú obrazovku, dokreslíš šípku či rozmazanie, skopíruješ z nej text a pripneš ju nad ostatné okná. | Win + Shift + A, ovládacie centrum, Snímky obrazovky | v41 | nie | dlhé snímky s posúvaním, hry na celej obrazovke a chránené video, presné farby HDR, slovenské písmená v texte až po pridaní súčasti od Microsoftu |
 | Ultra View (Picture and video viewer) | Obrázky aj videá otvoríš v jednom peknom okne, šípkami prejdeš celý priečinok a fotku otočíš bez straty kvality. | Obrázky a videá | v40 | nie | predvolenú appku si vo Windowse potvrdíš sám, HEIC a HEVC môžu chcieť doplnok od Microsoftu, AVI, WMV a MPG neotvára |
+| Ultra Text (Text editor) | Textové súbory v kartách jedného okna. JSON a YAML aj ako strom, CSV ako tabuľka, Markdown ako hotová stránka, a formátovanie jedným klikom. Neuložený text sa nestratí ani po zavretí okna. | Texty | v56 | nie | predvolenú appku si vo Windowse potvrdíš sám; formátuje JSON, YAML, TOML a XML, nie programovací kód; súbory nad 48 MB ukáže len z časti a nedajú sa meniť |
 | uDrop (uDrop) | Pošli súbory na iný počítač alebo telefón v tej istej Wi-Fi, šifrovane a bez cloudu. | uDrop | v33 | nie | nie je to AirDrop, Mac a iPhone idú cez QR kód |
 | Pridanie zariadenia kódom (Add a device by code) | Napíšeš šesť číslic z druhého počítača a spoznajú sa vždy, keď sú na rovnakej Wi-Fi. Účet netreba. | uDrop, tlačidlo + | v35 | nie | prijatie súboru sa potvrdzuje aj tak |
 | Účet Ultra Labs (Ultra Labs account) | Prihlásiš sa v prehliadači a tvoje počítače sa spoznajú bez kódu. Bez účtu funguje všetko ďalej. | Nastavenia, Účet | v41 | nie | čaká na server, stránka účtu to zatiaľ len vysvetľuje |
@@ -103,4 +110,6 @@ Kto funkciu dokončí alebo zmení, upraví tu jej riadok. Číslo verzie dopĺ�
 | Nastavenia Windowsu (Windows settings) | Sieť, obrazovky, zvuk, napájanie a ďalšie na jednom mieste, len to, čo naozaj niečo mení, s jedným hľadaním. | nastavenia, prepínač Windows / Accessories | v39 | nie | |
 | Obnovenie práce (Pick up where you left off) | Po reštarte jedným klikom otvoríš appky, priečinky a dokumenty, ktoré si mal otvorené, a okná sa vrátia na miesto. | Správanie › Obnovenie práce | v39 | nie | neuložený text nevráti, stránky v prehliadači len ak si ich pamätá prehliadač |
 | Diktovanie po slovensky (Slovak dictation) | Stlačíš Win + Shift + D, hovoríš po slovensky a text sa napíše tam, kde práve píšeš, bez internetu a bez posielania hlasu kamkoľvek. | Diktovanie, treba zapnúť | v42 | nie | text bez chýb (asi 6 zo 100 slov je zle, v hluku viac), cudzie mená a čísla, iné jazyky, rýchlosť; raz sa stiahne 689 MB a pri diktovaní berie asi 1,3 GB pamäte; uviesť autorov modelu KInIT a NVIDIA, CC BY 4.0 |
+| Režimy (Modes) | Zapneš Sústredenie, Prácu, Čas pre seba alebo Spánok a počítač ti dá pokoj: stíši oznámenia, odloží appky, čo ťa rušia, a potom všetko vráti. | ovládacie centrum, Režimy | v60 | nie | stíšenie závisí od Windowsu a aktualizácia ho môže rozbiť; appky s vlastnými bublinami (Discord) utíši len odloženie |
+| Režim sa zapne sám (Automatic modes) | Podľa času, otvorenej appky, hry alebo zdieľania obrazovky. | Režimy › Zapne sa sám | v60 | nie | vypnuté, kým si to nezapneš |
 | Rohy obrazovky (Hot corners) | Prídeš myšou do rohu a ukáže sa plocha, hľadanie alebo sa počítač zamkne. | Správanie › Rohy obrazovky | v37 | nie | |

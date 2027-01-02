@@ -1,6 +1,6 @@
 "use strict";
 /* What the pages of settings and of the first setup share. A page provides `reload` and `render`. */
-const DEFAULTS = { style: "glass", lang: "auto", settings_theme: "auto", accent: "windows", music: "1", volume: "1", power: "1", headset: "1", mic: "1", sharing: "1", vpn: "1", sounds: "glass", dock: "1", dock_pos: "bottom", dock_size: "48", dock_zoom: "1", dock_preview: "1", dock_desktop: "1", desktop_menu: "1", bar: "1", bar_place: "corner", bar_date: "ddd dd MM", weather: "1", taskbar: "hide", block: "1", control_center: "own", tray_menus: "1", win_mac: "1", win_round: "1", win_buttons: "left", win_grow: "1", win_strip: "1", win_shift: "1", win_glass: "1", tree_scroll: "1", win_open: "normal", search_look: "mac", dock_look: "floating", tray_icons: "row", control_look: "mac", dock_bin: "1", dock_downloads: "1", dock_badges: "1", app_menu: "1", files: "1", tasks: "1", viewer: "1", drop: "0", widgets: "1", desktop: "1", desktop_menu: "1", desktop_sort: "", search: "1", search_key: "1", search_files: "1", search_web: "1", search_clip: "1", switch: "1", switch_windows: "1", switch_look: "icons", win_return: "1", hover: "1", fullscreen_hide: "1", placement: "floating", visibility: "always", shelf_hotkey: "Win+Shift+Z", alarms: "", updates: "1", mascot: "1" };
+const DEFAULTS = { style: "glass", lang: "auto", settings_theme: "auto", accent: "windows", music: "1", volume: "1", power: "1", headset: "1", mic: "1", sharing: "1", vpn: "1", sounds: "glass", dock: "1", dock_pos: "bottom", dock_size: "48", dock_zoom: "1", dock_preview: "1", dock_desktop: "1", desktop_menu: "1", bar: "1", bar_place: "corner", bar_date: "ddd dd MM", weather: "1", taskbar: "hide", block: "1", control_center: "own", tray_menus: "1", win_mac: "1", win_round: "1", win_buttons: "left", win_grow: "1", win_strip: "1", win_shift: "1", win_glass: "1", tree_scroll: "1", win_open: "normal", search_look: "mac", dock_look: "floating", tray_icons: "row", control_look: "mac", dock_bin: "1", dock_downloads: "1", dock_badges: "1", app_menu: "1", files: "1", tasks: "1", viewer: "1", text: "1", drop: "0", widgets: "1", desktop: "1", desktop_menu: "1", desktop_sort: "", search: "1", search_key: "1", search_files: "1", search_web: "1", search_clip: "1", switch: "1", switch_windows: "1", switch_look: "icons", win_return: "1", hover: "1", fullscreen_hide: "1", placement: "floating", visibility: "always", shelf_hotkey: "Win+Shift+Z", alarms: "", updates: "1", mascot: "1", opens: "active", steps: "icons", lyrics: "1", call: "1", discord_app: "" };
 const $ = id => document.getElementById(id);
 const systemDark = matchMedia("(prefers-color-scheme: dark)");
 let state;
@@ -210,7 +210,20 @@ function hideTip() {
 
 const row = (id, text, note, ...control) => el("div", { class: "row", "data-id": id }, el("div", { class: "l" }, el("span", { "data-id": id + "-name" }, text), note ? info(text, note) : null), ...control);
 const flag = (key, id, note) => row(id, tr(id), note && tr(note), toggle(tr(id), val(key) === "1", on => set(key, on ? "1" : "0")));
-const card = (...rows) => el("div", { class: "card", "data-id": "card-" + (rows.find(r => r?.dataset.id)?.dataset.id ?? "") }, ...rows);
+/** Rows that belong to the one above them stand under it like the branches of a tree, also two deep. */
+const under = (...rows) => rows.filter(Boolean).map(r => { r.deep = (r.deep ?? 0) + 1; r.classList.add("under", "deep" + r.deep); r.style.setProperty("--deep", r.deep); return r; });
+/** The stem goes on past a row as long as there is another branch below. */
+function branches(rows) {
+  const more = [];
+  for (const r of rows.filter(Boolean).reverse()) {
+    const d = r.deep ?? 0;
+    for (let k = 1; k <= d; k++) if (more[k]) r.classList.add("stem" + k);
+    more.length = d + 1;
+    if (!r.classList.contains("leaf")) more[d] = true;
+  }
+  return rows;
+}
+const card = (...rows) => el("div", { class: "card", "data-id": "card-" + (rows.find(r => r?.dataset.id)?.dataset.id ?? "") }, ...branches(rows));
 const named = (id, e) => { e.dataset.id = id; return e; };
 const head = (k, note) => el("h2", { "data-id": "h-" + k }, tr(k), note ? info(tr(k), tr(note)) : null);
 

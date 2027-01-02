@@ -2,6 +2,7 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 mod config;
 mod downloads;
+pub mod modes;
 #[cfg(windows)]
 mod corners;
 #[cfg(windows)]
@@ -36,6 +37,7 @@ mod app {
         corners::{self, Corners},
         focus::{self, Guard},
         keyboards::{self, Cleaner, Memory},
+        modes::{self, Modes},
         places::Places,
         session, shot, sound,
         unzip::Unzip,
@@ -61,6 +63,7 @@ mod app {
     const SIGNAL: i32 = 2;
     const SHOT: i32 = 3;
     const PRINT: i32 = 4;
+    const MODE: i32 = 5;
     /// How often the windows and keyboards are looked at.
     const LOOK: Duration = Duration::from_secs(5);
     /// Nobody is here: what moves now is not the user's doing.
@@ -92,6 +95,9 @@ mod app {
         Moved,
         Key((u16, bool, bool), u32),
         Hotkey(i32),
+        /// What the settings, the bar or the island want of the modes.
+        Mode(usize, usize),
+        ModeOff,
         Quit,
     }
     thread_local!(static QUEUE: RefCell<Vec<Event>> = const { RefCell::new(vec![]) });
@@ -142,6 +148,8 @@ mod app {
                 }
                 return LRESULT(session::COUNT.load(SeqCst) as _);
             }
+            modes::SWITCHED_OFF => push(Event::ModeOff),
+            _ if m == modes::message() => push(Event::Mode(w.0, l.0 as usize)),
             _ if m == chosen() => push(Event::SoundChosen),
             _ => {}
         }
@@ -168,6 +176,7 @@ mod app {
         sound: Option<Sender<sound::Cmd>>,
         session: Option<Sender<()>>,
         unzip: Option<Unzip>,
+        modes: Modes,
         look: Instant,
         typed: Option<Instant>,
     }
@@ -182,6 +191,14 @@ mod app {
                     if let Some((m, k)) = c.mic_hotkey {
                         if let Err(e) = RegisterHotKey(Some(self.input), MIC, HOT_KEY_MODIFIERS(m) | MOD_NOREPEAT, k) {
                             log(&format!("microphone shortcut: {e}"));
+                        }
+                    }
+                }
+                if old.as_ref().is_none_or(|o| o.mode_hotkey != c.mode_hotkey) {
+                    let _ = UnregisterHotKey(Some(self.input), MODE);
+                    if let Some((m, k)) = c.mode_hotkey {
+                        if let Err(e) = RegisterHotKey(Some(self.input), MODE, HOT_KEY_MODIFIERS(m) | MOD_NOREPEAT, k) {
+                            log(&format!("mode shortcut: {e}"));
                         }
                     }
                 }
@@ -259,6 +276,7 @@ mod app {
             let now = Instant::now();
             match e {
                 Event::Settings => {
+                    self.modes.settings();
                     let c = read();
                     if c != self.cfg {
                         let old = std::mem::replace(&mut self.cfg, c);
@@ -281,6 +299,7 @@ mod app {
                     self.places.note(now);
                 }
                 Event::Front(h) => {
+                    self.modes.front(h);
                     if let Some(g) = &mut self.guard {
                         g.front(h, now);
                     }
@@ -297,6 +316,9 @@ mod app {
                     }
                 }
                 Event::Hotkey(SHOT | PRINT) => shot::start(),
+                Event::Hotkey(MODE) => self.modes.toggle(),
+                Event::Mode(w, l) => self.modes.message(w, l),
+                Event::ModeOff => self.modes.switched_off(),
                 Event::Hotkey(MIC) => {
                     if let Some(s) = &self.sound {
                         let _ = s.send(sound::Cmd::ToggleMic);
@@ -313,6 +335,7 @@ mod app {
                     self.event(Event::Front(h));
                 }
             }
+            self.modes.poll(now);
             if self.places.wait(now) == Some(Duration::ZERO) {
                 self.places.step(now);
             }
@@ -349,16 +372,17 @@ mod app {
         /// Until something has to be done, `None` when only an event can bring it.
         fn wait(&self, now: Instant) -> Option<Duration> {
             let looks = self.cfg.win_return || self.memory.is_some() || self.cleaner.is_some();
-            [self.places.wait(now), self.typed.map(|t| t.saturating_duration_since(now)), looks.then(|| self.look.saturating_duration_since(now)), (self.corners_on() || cfg!(feature = "poll")).then_some(corners::POLL)].into_iter().flatten().min()
+            [self.places.wait(now), self.modes.wait(now), self.typed.map(|t| t.saturating_duration_since(now)), looks.then(|| self.look.saturating_duration_since(now)), (self.corners_on() || cfg!(feature = "poll")).then_some(corners::POLL)].into_iter().flatten().min()
         }
         /// Windows gets everything back as it was.
         fn stop(mut self) {
             self.unzip = None;
+            self.modes.stop();
             self.memory.take().into_iter().for_each(Memory::stop);
             keyboards::free_shortcuts();
             shot::free_print();
             unsafe {
-                for id in [SHOT, PRINT] {
+                for id in [SHOT, PRINT, MODE] {
                     let _ = UnregisterHotKey(Some(self.input), id);
                 }
                 let _ = UnregisterHotKey(Some(self.input), MIC);
@@ -388,7 +412,7 @@ mod app {
             // Not a message-only window: these get no broadcasts.
             let input = CreateWindowExW(WS_EX_TOOLWINDOW, INPUT, None, WS_POPUP, 0, 0, 0, 0, None, None, Some(module), None)?;
             let hooks = [EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MOVESIZEEND].map(hook);
-            let mut a = App { input, cfg: read(), places: Places::default(), guard: None, memory: None, cleaner: None, corners: Corners::default(), sound: None, session: None, unzip: None, look: Instant::now(), typed: None };
+            let mut a = App { input, cfg: read(), places: Places::default(), guard: None, memory: None, cleaner: None, corners: Corners::default(), sound: None, session: None, unzip: None, modes: Modes::start(input), look: Instant::now(), typed: None };
             a.apply(None);
             loop {
                 let wait = a.wait(Instant::now()).map_or(u32::MAX, |d| d.as_millis() as u32 + 1);

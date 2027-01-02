@@ -1,6 +1,6 @@
 # Ultra Helpers
 
-Small fixes of how Windows behaves. Each has a switch on the page Správanie (Behavior) of the settings window.
+Small fixes of how Windows behaves. Each has a switch on the page Správanie (Behavior) of the settings window. The modes (Režimy) run here too.
 
 `ultra_helpers::main(args)` runs until its window `UltraHelpers` gets `WM_CLOSE`; a newer copy closes the running one
 first. `--restore` gives back by hand what a crash has left changed. Without a switch turned on it only waits for messages.
@@ -21,6 +21,7 @@ In `%APPDATA%\Ultra Accessories\island.cfg`, read again after the message `Ultra
 | `keys_app` | `0` | every program remembers its keyboard layout |
 | `keys_fixed` | `0` | Alt + Shift and Ctrl + Shift do not change the layout |
 | `keys_clean` | `0` | layouts that are loaded but missing in Windows' list are removed |
+| `mode_hotkey` | empty | turns the mode used last on, or off the one that is on |
 | `corner_tl`, `corner_tr`, `corner_bl`, `corner_br` | `none` | `desktop`, `windows`, `search`, `lock`, `off` |
 
 ## How it works and where it ends
@@ -53,9 +54,46 @@ Nothing is injected and there is no keyboard or mouse hook. Riot's games are nev
 - **Corners** (`corners.rs`): the pointer is asked for every 50 ms while a corner is set. It must rest there for a quarter
   of a second, with no button held. Corners where another monitor continues do nothing.
 
+## Modes
+
+As Focus on a Mac (`modes/`): Nerušiť, Sústredenie, Práca, Čas pre seba, Hranie, Spánok, Prezentácia and the user's own, ten at most.
+What each does is in `modes.json` (`model.rs`, also changed by the settings window); the first start puts in the programs
+found on this computer. Nothing turns on by itself until the user says so.
+
+- **Which is on** (`model.rs`, `Turn`): what the user turned on wins; otherwise the latest of the reasons that hold (time, an open
+  program, a game, a shared screen), and when it is gone the one before. Turning a mode off by hand refuses the reasons that
+  hold just then until they have been gone once.
+- **Notifications** (`quiet.rs`): Do Not Disturb of Windows through `QuietHoursSettings`, which is not documented and may go with any
+  update; `quiet=failed` says that it did not work. Programs that come through are added to Windows' own priority list and
+  taken out again. What was there before is noted first (`modes.quiet.json`) and put back at the end, after a crash at the next start. If
+  the user turns Do Not Disturb off in Windows, the mode ends. Programs that draw their own bubbles are not reached; putting
+  them away is what helps.
+- **Put away** (`hush.rs`): their windows are minimized once and their sound sessions muted. A program the user brings back is left
+  alone until the mode ends.
+- **Also**: the PC stays awake, the dark look of Windows, programs that open with the mode.
+- **Game** is what Windows lists in `GameConfigStore`, or a window in front of a known shop's folder. **Screen sharing** is the
+  property `UltraAccessories.Sharing` (1) on the island's window `UltraIslandInput`, or a slide show of PowerPoint.
+
+Other parts read `mode.txt` after the registered message `UltraAccessories.Mode`, which goes to `UltraIslandInput` and `UltraBarInput`
+(WPARAM 1 on, 0 off; LPARAM 1 when another mode is on than before). It holds as long as the window `UltraHelpers` exists:
+
+| Line | Value |
+| --- | --- |
+| `id`, `name`, `icon`, `color` | the mode that is on, `id` is empty for none; icons are in `../ui/modes.json` |
+| `until` | its end in seconds of Unix time, or 0 |
+| `by` | `hand`, `time`, `app`, `share`, `game` |
+| `silent`, `badges` | `silent=1`: the island makes no sound except alarms and timers; `badges=0`: the dock shows no numbers |
+| `quiet` | `ok`, `failed` |
+| `last` | the mode used last |
+| `mode` | one line for each: id, icon and name, with tabs between |
+
+The same message to `UltraHelpers` asks for something: WPARAM 0 to be told, 1 turn off, 2 turn on the mode with the number in the low word
+of LPARAM, for the minutes in the high word (0 until it is turned off).
+
 ## Files
 
 `helpers.log` and `helpers.old.log`: what was done, with names of programs only. `keyboards.txt`: programs and their layouts.
+`modes.json`: the modes. `mode.txt`: the one that is on. `modes.kept.json`, `modes.quiet.json`, `modes.muted.txt`: what to put back.
 `session.txt`, `session.last.txt`: programs, folders and documents that were open, never sent anywhere.
 
 ## Tests
@@ -64,3 +102,6 @@ Nothing is injected and there is no keyboard or mouse hook. Riot's games are nev
 the feature `poll` asks for them instead. Under Wine the return of the keyboard was tried with two programs. Reopening was tried
 there with Notepad; downloads of one and of several parts were, but not the bin, which Wine does not have; documents, folders and programs from the Store were not, Wine does not tell them. Monitors, sound
 devices, `keys_app`, `keys_clean` and the actions of the corners need a real Windows and have not been tried there yet.
+
+Of the modes only the rules in `model.rs` are tested. Do Not Disturb, muting, games and the dark look need a real Windows;
+`cargo test --lib -- --ignored there_and_back` switches Do Not Disturb on and back there.

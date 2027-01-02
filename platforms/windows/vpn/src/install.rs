@@ -1,5 +1,5 @@
 //! The two steps that need administrator rights.
-use crate::{sys::*, wireguard::{Library, DLL}};
+use crate::{sys::*, wireguard::{dll, Library}};
 use std::{fs, path::Path, thread::sleep, time::{Duration, Instant}};
 use windows::{
     core::HSTRING,
@@ -66,6 +66,7 @@ pub fn install(sid: &str) -> Res<()> {
     }
     let dir = folder()?;
     let data = dir.join("Data");
+    let dll = dll()?;
     let old = service(SERVICE_ALL_ACCESS)?;
     if let Some(s) = &old {
         stop(s)?;
@@ -76,7 +77,7 @@ pub fn install(sid: &str) -> Res<()> {
     let exe = dir.join(EXE);
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     patient("program", || fs::copy(&me, &exe).map(|_| ()))?;
-    patient("wireguard.dll", || fs::write(dir.join("wireguard.dll"), DLL))?;
+    patient("wireguard.dll", || fs::write(dir.join("wireguard.dll"), &dll))?;
 
     let key = LOCAL_MACHINE.create(KEY).map_err(text)?;
     let mut all: Vec<String> = key.get_multi_string("Accounts").unwrap_or_default();

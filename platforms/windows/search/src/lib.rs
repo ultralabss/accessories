@@ -5,6 +5,8 @@
 mod calc;
 #[path = "../../viewer/src/types.rs"]
 mod viewer;
+#[path = "../../text/src/types.rs"]
+mod text;
 mod clips;
 #[path = "../../island/src/capture.rs"]
 mod capture;
@@ -25,6 +27,8 @@ mod key;
 #[path = "../../bar/src/icons.rs"]
 mod lucide;
 mod pages;
+mod plan;
+mod power;
 mod programs;
 mod settings;
 #[cfg(feature = "shots")]
@@ -175,7 +179,14 @@ extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             }
             LRESULT(on as isize)
         }
-        _ if m == config::changed_message() => {
+        // Whoever turns the computer off before its time does not want it restarted later.
+        WM_ENDSESSION => {
+            if w.0 != 0 {
+                plan::remove();
+            }
+            LRESULT(0)
+        }
+        _ if m == plan::message() || m == config::changed_message() => {
             push();
             LRESULT(0)
         }
@@ -413,6 +424,8 @@ struct App {
     /// One picture for all files with the same ending.
     endings: HashMap<String, String>,
     win: start::State,
+    menu: power::Menu,
+    plan: Option<plan::Plan>,
 }
 
 /// Averages a picture down to about `side` pixels, so that hundreds of them stay small.
@@ -578,6 +591,7 @@ impl App {
         let (whole, mut snips) = self.snip_items(&q);
         let mut first: Vec<Item> = whole.into_iter().collect();
         first.extend(sum(&typed));
+        first.extend(self.plan_items(&q));
         first.extend(self.time_items(&q));
         if let Some(a) = pages::address(typed.trim()) {
             first.push(Item { name: typed.trim().into(), detail: t("Otvoriť stránku", "Open the page").into(), pic: Pic::Line(icons::GLOBE), act: Do::Link(a) });
@@ -637,9 +651,7 @@ impl App {
                 let recent: Vec<Item> = self.recent.clone().into_iter().map(|p| self.file_item(p, false)).collect();
                 let all = Item { name: t("Všetky aplikácie", "All apps").into(), detail: String::new(), pic: Pic::Line(lucide::LAYOUT_GRID), act: Do::All };
                 let w = self.surf.ink.as_ref().map_or(140.0, |i| i.g.text_width(&all.name, 13.0, 500) + 48.0);
-                let mut right = vec![Item { name: t("Nastavenia Windowsu", "Windows Settings").into(), detail: String::new(), pic: Pic::Line(icons::SETTINGS), act: Do::Page("ms-settings:".into()) }];
-                right.extend(power_items()[..4].iter().map(power_item));
-                Layout::home(slovak(), self.favourites(), recent, (all, w), right)
+                Layout::home(slovak(), self.favourites(), recent, (all, w), App::power_buttons())
             }
             Page::All => Layout::list(vec![(t("Všetky aplikácie", "All apps"), self.programs.iter().map(|p| self.program_item(p)).collect())]),
             Page::Results => self.results(),
@@ -830,7 +842,8 @@ impl App {
             self.place(self.surf.s)?;
         }
         (self.open, self.page, self.waiting, self.side, self.armed) = (true, Page::Home, Some(Instant::now()), false, None);
-        (self.win.tab, self.win.unfolded) = (0, false);
+        self.win.tab = 0;
+        self.menu = Default::default();
         self.field = Field::default();
         self.typed = Instant::now();
         self.windows = tools::windows();
@@ -1012,9 +1025,14 @@ impl App {
                 self.win.resort();
                 return self.fill(true);
             }
-            Do::Unfold => {
-                self.win.unfolded ^= true;
-                return self.fill(true);
+            Do::Leave => return self.leave(),
+            Do::RestartIn(m) => {
+                self.plan_restart(m);
+                return self.close(true);
+            }
+            Do::KeepOn => {
+                self.unplan();
+                return self.fill(false);
             }
             Do::Go(p) => return self.turn(p, true),
             Do::Up => {
@@ -1216,6 +1234,7 @@ impl App {
             WM_HOTKEY if ON.load(Ordering::Relaxed) => self.toggle()?,
             m if m == toggle_message() => self.toggle()?,
             m if m == config::changed_message() => self.reload(),
+            m if m == plan::message() => self.plan_asked(e.w.0),
             WM_BACKGROUND if self.open => {
                 self.surf.take_background([MARGIN, MARGIN, W, self.tall.to]);
                 if self.waiting.take().is_some() {
@@ -1259,6 +1278,9 @@ impl App {
                 }
             }
             _ if !self.open => {}
+            WM_KEYDOWN if self.menu.open() => self.menu_key(VIRTUAL_KEY(e.w.0 as u16), e.l.0 >> 30 & 1 == 1),
+            WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_RBUTTONUP if self.menu.open() => self.menu_mouse(e.m, self.point(e.l)),
+            WM_CHAR | WM_MOUSEWHEEL if self.menu.open() => {}
             WM_CHAR => {
                 let u = e.w.0 as u16;
                 let s = match (wide.take(), u) {
@@ -1468,6 +1490,8 @@ impl App {
         busy |= self.scroll.step(dt, 320.0, 36.0, 0.2);
         busy |= self.fresh.step(dt, 240.0, 31.0, 0.004);
         busy |= self.win.shown.step(dt, 300.0, 34.0, 0.004);
+        busy |= self.menu.step(dt);
+        self.plan_due();
         let on = self.page.tool();
         busy |= self.tools.step(dt, false, (0..view::TOOLS).map(|n| (n, on == Some(n))), self.over);
         if self.open && self.page == Page::Load && self.measured.elapsed() >= Duration::from_secs(1) {
@@ -1519,6 +1543,10 @@ impl App {
         }
         if self.open && self.page == Page::Load {
             d = d.min(1001 - self.measured.elapsed().as_millis().min(1000) as u32);
+        }
+        if let Some(p) = self.plan {
+            // Looked at now and then, because the computer may sleep meanwhile.
+            d = d.min(p.left().min(30_000) as u32 + 1);
         }
         if self.waiting.is_some() {
             d = d.min(8);
@@ -1573,6 +1601,7 @@ impl App {
         s.frame(view::shape(k, self.tall.x, a, down), if self.cfg.glass { 1.0 } else { 0.0 }, sync, |i, light| {
             i.view(at);
             view::draw(i, &look, light, &pic);
+            self.menu.draw(i, view::ink_color(light), light, self.tall.x, self.plan);
         })
     }
 }
@@ -1603,7 +1632,7 @@ fn open_file(p: PathBuf) {
     std::thread::spawn(move || {
         let _ = unsafe { AllowSetForegroundWindow(u32::MAX) };
         let p = p.to_string_lossy().to_string();
-        if !viewer::view(&p) {
+        if !viewer::view(&p) && !text::edit(&p) {
             run_shell("open", p, None);
         }
     });
@@ -1771,6 +1800,8 @@ fn run() -> Result<()> {
             wanted: Default::default(),
             endings: HashMap::new(),
             win: start::State::load(),
+            menu: Default::default(),
+            plan: None,
         };
         // The renderer is made ahead, so that the first opening is as quick as the others.
         a.surf.s = GetDpiForSystem() as f32 / 96.0;
@@ -1779,6 +1810,11 @@ fn run() -> Result<()> {
             let _ = i.g.prepare_tiles();
         }
         clips::prepare(hwnd, WM_CLIPS, a.clips.clone());
+        a.plan = plan::read();
+        if a.plan.is_none() {
+            plan::remove();
+        }
+        plan::tell(a.plan);
         a.apply();
         a.fill(false);
         key::start(hwnd);

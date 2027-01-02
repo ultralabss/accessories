@@ -32,7 +32,7 @@ A WireGuard client inside Ultra Accessories. The menus are in the bar; this crat
 
 ## Licences
 
-`wireguard.dll` (WireGuardNT 1.1, amd64, from https://download.wireguard.com/wireguard-nt/) comes unchanged from WireGuard LLC with its *Prebuilt Binaries License* (`wireguard/LICENSE.txt`): it may be shipped with other software that uses it only through `wireguard.h`. Its source is GPLv2, so none of it is copied here. "WireGuard" is a trademark of Jason A. Donenfeld; the app may say that it uses WireGuard, but not be named after it. The Rust crates are MIT, Apache-2.0 or BSD-3-Clause.
+`wireguard.dll` (WireGuardNT 1.1, amd64, from https://download.wireguard.com/wireguard-nt/) (kept packed as `wireguard.dll.xz`, unpacked when the service is installed) comes unchanged from WireGuard LLC with its *Prebuilt Binaries License* (`wireguard/LICENSE.txt`): it may be shipped with other software that uses it only through `wireguard.h`. Its source is GPLv2, so none of it is copied here. "WireGuard" is a trademark of Jason A. Donenfeld; the app may say that it uses WireGuard, but not be named after it. The Rust crates are MIT, Apache-2.0 or BSD-3-Clause.
 
 ## Later: importing files
 

@@ -24,17 +24,17 @@ fn app_icon(n: usize) -> (u32, u32, Vec<u8>) {
 
 pub fn run(dir: &str) -> Result<()> {
     unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED).ok()? };
+    crate::set_language("sk");
     let program = |n: usize, s: &str| Item { name: s.into(), detail: "Aplikácia".into(), pic: Pic::Shell(n.to_string()), act: Do::Program(s.into()) };
     let page = |i, s: &str| Item { name: s.into(), detail: "Nastavenia".into(), pic: Pic::Line(i), act: Do::Page(s.into()) };
     let file = |n: usize, s: &str, d: &str| Item { name: s.into(), detail: d.into(), pic: Pic::Shell(n.to_string()), act: Do::File(s.into()) };
-    let power = |i, s: &str, p| Item { name: s.into(), detail: "Počítač".into(), pic: Pic::Line(i), act: Do::Power(p) };
     let names = ["Discord", "Spotify", "Opera GX", "Prieskumník", "Visual Studio Code", "Razer Synapse", "Steam", "Terminál", "Kalkulačka", "WhatsApp", "Riot Client", "Poznámkový blok"];
     let home = Layout::home(
         true,
         names.iter().enumerate().map(|(n, s)| program(n, s)).collect(),
         vec![file(2, "Faktúra december 2026.pdf", "Dokumenty › Faktúry"), file(3, "prezentácia final.pptx", "Desktop"), file(5, "IMG_2041.jpg", "Pictures › Dovolenka")],
         (Item { name: "Všetky aplikácie".into(), detail: String::new(), pic: Pic::Line(lucide::LAYOUT_GRID), act: Do::All }, 152.0),
-        vec![page(icons::SETTINGS, "Nastavenia Windowsu"), power(icons::LOCK, "Zamknúť", Power::Lock), power(lucide::MOON, "Uspať", Power::Sleep), power(icons::RESTART, "Reštartovať", Power::Restart), power(icons::POWER, "Vypnúť", Power::Off)],
+        crate::App::power_buttons(),
     );
     let list = Layout::list(vec![
         ("", vec![program(1, "Spotify")]),
@@ -77,18 +77,13 @@ pub fn run(dir: &str) -> Result<()> {
     let groups = ["Hry", "Vývoj", "Hudba a video", "Internet a komunikácia", "Tvorba", "Práca a dokumenty", "Nástroje", "Ostatné"];
     let sort = |s: &str| (Item { name: s.into(), detail: String::new(), pic: Pic::Line(""), act: Do::Sort }, 176.0);
     let pinned = || (0..14).map(|n| program(n, names[n % 12])).collect::<Vec<_>>();
-    let below = |l: Layout, on: bool| {
+    let below = |l: Layout| {
         let me = Item { name: "Sample".into(), detail: String::new(), pic: Pic::Shell("user".into()), act: Do::Go(crate::Page::Home) };
-        let mut r = vec![page(icons::SETTINGS, "Nastavenia Windowsu")];
-        if on {
-            r.extend([power(icons::LOCK, "Zamknúť", Power::Lock), power(lucide::MOON, "Uspať", Power::Sleep), power(icons::RESTART, "Reštartovať", Power::Restart), power(icons::POWER, "Vypnúť", Power::Off), power(icons::LOG_OUT, "Odhlásiť sa", Power::Leave)]);
-        }
-        r.push(Item { name: "Napájanie".into(), detail: String::new(), pic: Pic::Line(if on { icons::CROSS } else { icons::POWER }), act: Do::Unfold });
-        l.footer((me, 110.0), r).still()
+        l.footer((me, 110.0), crate::App::power_buttons()).still()
     };
-    let wstart = below(Layout::start(pinned(), "Všetky aplikácie", sort("Zobraziť: Kategórie"), groups.iter().enumerate().map(|(n, s)| (s.to_string(), four(n * 3))).collect(), vec![]), false);
-    let wlist = below(Layout::start(pinned(), "Všetky aplikácie", sort("Zobraziť: Zoznam"), vec![], vec![("D".into(), vec![program(0, "Discord")]), ("K".into(), vec![program(8, "Kalkulačka")]), ("O".into(), vec![program(2, "Opera GX")]), ("P".into(), (3..8).map(|n| program(n, names[n])).collect())]), true);
-    let wgroup = below(Layout::default().panel("Hry", (0..9).map(|n| program(n, names[n])).collect()), false);
+    let wstart = below(Layout::start(pinned(), "Všetky aplikácie", sort("Zobraziť: Kategórie"), groups.iter().enumerate().map(|(n, s)| (s.to_string(), four(n * 3))).collect(), vec![]));
+    let wlist = below(Layout::start(pinned(), "Všetky aplikácie", sort("Zobraziť: Zoznam"), vec![], vec![("D".into(), vec![program(0, "Discord")]), ("K".into(), vec![program(8, "Kalkulačka")]), ("O".into(), vec![program(2, "Opera GX")]), ("P".into(), (3..8).map(|n| program(n, names[n])).collect())]));
+    let wgroup = below(Layout::default().panel("Hry", (0..9).map(|n| program(n, names[n])).collect()));
     let wide = |s: &str| s.chars().count() as f32 * 7.2;
     let tabs = ["Všetko", "Aplikácie", "Dokumenty", "Web", "Nastavenia", "Priečinky", "Fotky"];
     let split = |p: Item| {
@@ -125,7 +120,7 @@ pub fn run(dir: &str) -> Result<()> {
     // button and the one under the pointer.
     let cases = [
         ("home", &home, text(""), None, false, false, true, 0.0, (&still, 1.0), None, None),
-        ("off", &home, text(""), Some(last), false, true, true, 0.0, (&still, 1.0), None, Some(2)),
+        ("menu", &home, text(""), Some(last), false, false, true, 0.0, (&still, 1.0), None, Some(2)),
         ("results", &list, text("sp"), Some(0), false, false, true, 0.0, (&still, 1.0), None, None),
         ("scrolled", &list, text("sprava"), Some(5), true, false, false, 120.0, (&still, 1.0), None, None),
         ("nothing", &none, text("qwertz a ešte niečo veľmi dlhé, čo sa do poľa celkom určite nezmestí nijako"), None, false, false, true, 0.0, (&still, 1.0), None, None),
@@ -137,6 +132,8 @@ pub fn run(dir: &str) -> Result<()> {
         ("change2", &clips, text(""), None, false, false, true, 0.0, (&there, 0.6), Some(3), None),
         ("found1", &list, text("sp"), None, false, false, true, 0.0, (&found, 0.2), None, None),
         ("w-home", &wstart, text(""), Some(3), false, false, true, 0.0, (&still, 1.0), None, None),
+        ("w-menu", &wstart, text(""), Some(wstart.cells.len() - 1), false, false, true, 0.0, (&still, 1.0), None, None),
+        ("menu2", &home, text(""), Some(last), false, false, true, 0.0, (&still, 1.0), None, None),
         ("w-more", &wstart, text(""), Some(18), false, false, true, 160.0, (&still, 1.0), None, None),
         ("w-list", &wlist, text(""), None, false, false, true, 90.0, (&still, 1.0), None, None),
         ("w-group", &wgroup, text(""), Some(1), false, false, true, 0.0, (&still, 1.0), None, None),
@@ -168,7 +165,11 @@ pub fn run(dir: &str) -> Result<()> {
                     if p == "user" { return None; }
                     let (w, h, px) = if p.starts_with("clip") || p.starts_with("photo") { (160, 90, [180u8, 120, 60, 255].repeat(160 * 90)) } else { app_icon(p.parse().unwrap()) };
                     i.g.bitmap(w, h, &px).ok()
-                })
+                });
+                if name.contains("menu") {
+                    let deep = *name != "menu";
+                    crate::power::Menu::sample(deep).draw(&i, view::ink_color(li), li, tall, deep.then(crate::plan::Plan::sample));
+                }
             })?;
             let o = i.g.read_back()?;
             let mut f = format!("P6 {w} {h} 255\n").into_bytes();

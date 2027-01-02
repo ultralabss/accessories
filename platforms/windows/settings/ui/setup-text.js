@@ -74,6 +74,7 @@ Object.assign(TEXT, {
   s_signed: ["Prihlásené", "Signed in"],
   s_signText: ["Účet prepojí tvoje zariadenia. Môžeš pokračovať aj bez neho, aktualizácie prídu tak či tak.", "The account links your devices. You can go on without it, updates come either way."],
   s_signWait: ["Dokonči prihlásenie v prehliadači.", "Finish signing in in the browser."],
+  s_sign_taken: ["Tento počítač už patrí k inému účtu. Najprv ho tam odober.", "This computer already belongs to another account. Remove it there first."],
   s_sign_offline: ["Chýba pripojenie na internet.", "There is no internet connection."],
   s_sign_denied: ["Prihlásenie nebolo povolené.", "Signing in was not allowed."],
   s_sign_time: ["Prihlásenie trvalo príliš dlho. Skús to znova.", "Signing in took too long. Try again."],

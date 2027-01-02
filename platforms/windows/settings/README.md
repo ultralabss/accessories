@@ -14,6 +14,7 @@ libraries from the neighbouring folders. Each part runs as its own process of th
 | `--frames` | corners and buttons of other programs' windows; `--frames --restore` resets them by hand |
 | `--files [where]` | the file manager, only while a window of it is open, see `../files` |
 | `--view <path>` | a picture or video, only while a window of it is open, see `../viewer` |
+| `--text [paths]` | the text editor, one process and window for all files, see `../text` |
 | `--helpers` | small fixes of how Windows behaves; `--helpers --restore` gives back by hand what they changed, see `../helpers` |
 | `--archive` | opens or makes one archive for the file manager or the helpers; the job comes on its input, see `../archive` |
 | `--shot [area, window, screen or text]` | takes a picture of the screen; `--shot --edit <path>` marks one up, `--pin <path>` keeps it over other windows, see `../shots` |
@@ -98,6 +99,10 @@ message `UltraAccessories.SettingsChanged`; the others then reread the file.
 | `visibility` | `always`, `edge` (hidden until the mouse reaches the top edge) |
 | `lang` | `auto`, `sk`, `en` |
 | `music`, `volume`, `power`, `headset`, `mic`, `sharing`, `vpn` | `1`, `0`: what the island shows |
+| `opens` | `active` (what is going on: call, then music), `overview`: the page the island opens with |
+| `steps` | `icons`, `bubbles`: how the island's other pages are reached |
+| `lyrics`, `call` | `1`, `0`: lyrics on the music page (from lrclib.net), the call from Discord |
+| `discord_app` | empty, or the number of the app the user made at Discord (17 to 20 digits). How the connection goes is in `discord.txt`, line `state`; the registered message `UltraAccessories.Discord` to `UltraIslandInput` connects (WPARAM 1) or ends it (2) |
 | `sounds` | `glass`, `soft`, `off`; the island plays a sample when it changes |
 | `hover` | `1`, `0` (opens only with a click); no effect with `visibility=edge` |
 | `fullscreen_hide` | `1`, `0`: the island, dock and bar hide while a program fills the screen |
@@ -129,6 +134,7 @@ message `UltraAccessories.SettingsChanged`; the others then reread the file.
 | `files` | `1`, `0`: the dock, bar and search open folders in our file manager (`--files <folder>`), or in Explorer |
 | `tasks` | `1`, `0`: the dock opens our Task Manager (`--tasks`), or the one of Windows |
 | `viewer` | `1`, `0`: pictures and videos open in our viewer (`--view <path>`) from the file manager, dock, search and island. Whoever changes it calls `ultra_viewer::defaults::enter` or `leave(false)`, as `set` does |
+| `text` | `1`, `0`: texts open in our editor (`--text <path>`) from the file manager, dock, search and island. Whoever changes it calls `ultra_text::defaults::enter` or `leave(false)`, as `set` does |
 | `shot` | `1`, `0`: our screenshots by the shortcut and the tile, or the tool of Windows |
 | `shot_hotkey` | `Win+Shift+A`, empty (none) or a shortcut as in `shelf_hotkey` |
 | `shot_print` | `0`, `1`: Print Screen starts it too; the helpers take it from Windows and give it back |
@@ -165,6 +171,7 @@ message `UltraAccessories.SettingsChanged`; the others then reread the file.
 | `keys_app` | `0`, `1`: every program remembers its keyboard layout |
 | `keys_fixed` | `0`, `1`: Alt + Shift and Ctrl + Shift do not change the layout |
 | `keys_clean` | `0`, `1`: layouts missing in Windows' list are removed |
+| `mode_hotkey` | empty (none) or a shortcut as in `shelf_hotkey`: turns the last mode on or the present one off. The modes are in `modes.json`, see `../helpers` |
 | `corner_tl`, `corner_tr`, `corner_bl`, `corner_br` | `none`, `desktop`, `windows`, `search`, `lock`, `off` (the screen) |
 | `dictate` | `0`, `1`: typing by voice. After setting `1` start `--dictate`, which downloads the model; `0` ends it |
 | `dictate_key` | `Win+Shift+D`, empty (none) or a shortcut as in `shelf_hotkey` |

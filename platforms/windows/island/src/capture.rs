@@ -59,6 +59,7 @@ pub fn stop() {
 static HIDE: AtomicBool = AtomicBool::new(false);
 /// It has worked before, so when it stops it is for a moment, as behind a locked screen.
 static WORKED: AtomicBool = AtomicBool::new(false);
+static REFUSED: AtomicBool = AtomicBool::new(false);
 /// Our windows are left out for certain.
 static CHECKED: AtomicBool = AtomicBool::new(false);
 
@@ -376,6 +377,28 @@ unsafe extern "system" fn seen(_: HWND, data: *mut u8, h: Header, _: *mut u8, _:
     true.into()
 }
 
+/// What the glass does not see: our windows, and what other programs lay over everything only to
+/// be looked at, such as the numbers of a graphics card. That would lie under our writing.
+fn unseen() -> Vec<HWND> {
+    unsafe extern "system" fn each(h: HWND, list: LPARAM) -> BOOL {
+        let mut b = [0u16; 32];
+        let n = unsafe { GetClassNameW(h, &mut b) }.max(0) as usize;
+        let class = String::from_utf16_lossy(&b[..n]);
+        // Read from Windows' own list, the program that has the window is not asked.
+        if unsafe { IsWindowVisible(h) }.as_bool() && (mine(&class) || overlay(&class, WINDOW_EX_STYLE(unsafe { GetWindowLongW(h, GWL_EXSTYLE) } as u32))) {
+            unsafe { (*(list.0 as *mut Vec<HWND>)).push(h) };
+        }
+        true.into()
+    }
+    let mut list = vec![];
+    let _ = unsafe { EnumWindows(Some(each), LPARAM(&mut list as *mut _ as _)) };
+    list
+}
+/// Always on top and open to the mouse everywhere. The buttons on windows are ours and stay.
+fn overlay(class: &str, ex: WINDOW_EX_STYLE) -> bool {
+    !class.starts_with("Ultra") && ex.contains(WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_LAYERED)
+}
+
 /// Our windows, of all parts of the app; the buttons of other windows stay.
 fn ours(visible: bool) -> Vec<HWND> {
     unsafe extern "system" fn each(h: HWND, list: LPARAM) -> BOOL {
@@ -497,7 +520,7 @@ impl Eye {
 
     /// Takes the picture of one area without our windows.
     fn look(&mut self, i: usize, into: &mut Vec<u8>) -> Result<()> {
-        let now = ours(true);
+        let now = unseen();
         if now != self.out || self.next.is_none() {
             self.out = now;
             let mut list = self.out.clone();
@@ -506,7 +529,9 @@ impl Eye {
         self.take(i, into)
     }
     fn leave_out(&self, glass: HWND, list: &mut [HWND]) {
-        let _ = unsafe { MagSetWindowFilterList(glass, EXCLUDE, list.len() as i32, list.as_mut_ptr()) };
+        if !unsafe { MagSetWindowFilterList(glass, EXCLUDE, list.len() as i32, list.as_mut_ptr()) }.as_bool() && !REFUSED.swap(true, Ordering::SeqCst) {
+            crate::log(&format!("magnifier: refused a list of {}: {}", list.len(), Error::from_thread()));
+        }
     }
     fn take(&self, i: usize, into: &mut Vec<u8>) -> Result<()> {
         let (a, h) = self.glasses[i];
@@ -535,7 +560,8 @@ impl Eye {
         let differs = (0..self.glasses.len()).filter(|i| mask >> i & 1 != 0).any(|i| {
             let (mut without, mut with) = (vec![], vec![]);
             let ok = self.take(i, &mut without).is_ok();
-            self.leave_out(self.glasses[i].1, &mut []);
+            // Only the window nobody sees: an empty list may be refused, and then nothing would differ.
+            self.leave_out(self.glasses[i].1, &mut [self.host]);
             let ok = ok && self.take(i, &mut with).is_ok();
             self.leave_out(self.glasses[i].1, &mut self.out.clone());
             !ok || with != without
@@ -569,6 +595,15 @@ mod tests {
     fn leaves_out_only_our_glass() {
         assert!(["UltraIsland", "UltraIslandInput", "UltraBar", "UltraBarThumb", "UltraSearch"].iter().all(|c| mine(c)));
         assert!(["UltraFrameStage", "Chrome_WidgetWin_1", "Static"].iter().all(|c| !mine(c)));
+    }
+
+    #[test]
+    fn leaves_out_what_only_lies_over_everything() {
+        let all = WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_LAYERED;
+        assert!(overlay("CEF-OSC-WIDGET", all | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW));
+        assert!(!overlay("UltraFrame", all));
+        // A window that is used, or one that lies among the others.
+        assert!(!overlay("Any", WS_EX_TOPMOST | WS_EX_LAYERED) && !overlay("Any", WS_EX_TRANSPARENT | WS_EX_LAYERED));
     }
 
     #[test]
