@@ -123,6 +123,8 @@ function headsetRows() {
 
 const intro = p => el("div", { class: "card intro", "data-id": "intro" }, pageIcon(p), el("strong", {}, tr(p)), el("span", {}, tr(p + "Intro")));
 const pageIcon = p => el("span", { class: "ico", style: `--c:${PAGES[p].color}` }, svg(16, PAGES[p].icon));
+/** Alt+Tab in small: icons, windows, or windows around a cylinder. */
+const switchPicture = look => el("span", { class: "pic swp " + look }, el("b", {}, ...(look === "wheel" ? [0, 1, 2, 3, 4, 5, 6, 7] : [0, 1, 2, 3]).map(n => el("u", { class: n === 1 && look !== "wheel" ? "on" : null, style: `--c:${DOCK[n % DOCK.length]};--n:${n}` }))), look === "wheel" ? el("i") : null);
 /** Label on the left, small pictures on the right. */
 const pictures = (id, key, options, ...how) => el("div", { class: "row top", "data-id": id }, el("div", { class: "l" }, el("span", {}, tr(id)), TEXT[id + "Note"] ? info(tr(id), tr(id + "Note")) : null), choice("tiles", "tile", tr(id), key, options, ...how));
 
@@ -285,7 +287,7 @@ const PAGES = {
     body: () => [
       card(flag("switch", "switch_on", "switch_onNote"),
         ...(val("switch") === "1" ? under(
-          row("switch_look", tr("switch_look"), tr("switch_lookNote"), segments("switch_look", tr("switch_look"), [["icons", tr("switchIcons")], ["previews", tr("switchPreviews")]])),
+          pictures("switch_look", "switch_look", [["icons", "switchIcons"], ["previews", "switchPreviews"], ["wheel", "switchWheel"]].map(([k, name]) => [k, switchPicture(k), tr(name)])),
           flag("switch_windows", "switch_windows", "switch_windowsNote")) : [])),
     ],
   },
