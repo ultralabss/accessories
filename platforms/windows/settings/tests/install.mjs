@@ -57,7 +57,7 @@ async function run(name, next, version, check) {
   if (existsSync("two/pdb")) for (const f of readdirSync("two/pdb")) copyFileSync(join("two/pdb", f), join(root, "app", f));
   release(join(root, "feed"), next, version);
   const env = { ...process.env, APPDATA, LOCALAPPDATA, ULTRA_UPDATE_KEY: key, ULTRA_UPDATE_FROM: join(root, "feed") };
-  const call = (...args) => new Promise(r => spawn(exe, args, { env }).on("exit", r));
+  const call = (...args) => new Promise(r => spawn(exe, args, { env, stdio: ["ignore", "ignore", openSync(join(root, "words.txt"), "a")] }).on("exit", r));
 
   await begin(exe, env);
   console.log(name, "before:", parts(exe));
@@ -79,6 +79,7 @@ async function run(name, next, version, check) {
   } catch (e) {
     // Why a part is missing is in what the parts wrote.
     const logs = join(APPDATA, "Ultra Accessories");
+    console.log(readFileSync(join(root, "words.txt"), "utf8"));
     for (const f of readdirSync(logs).filter(f => f.endsWith(".log"))) console.log("----", f + "\n" + readFileSync(join(logs, f), "utf8").slice(-3000));
     throw e;
   }
