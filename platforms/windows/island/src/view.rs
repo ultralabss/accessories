@@ -143,6 +143,8 @@ pub struct Call {
 /// A mode of silence, such as work or sleep.
 #[derive(Clone, Default)]
 pub struct Focus {
+    /// Stays the same when it is only renamed.
+    pub id: String,
     pub name: String,
     pub icon: &'static str,
     pub color: [f32; 3],

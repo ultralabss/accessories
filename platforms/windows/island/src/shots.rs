@@ -178,7 +178,7 @@ pub fn run(dir: &str) -> Result<()> {
             (d.attached, d.bubbles, d.zones) = (name.starts_with("att"), name.contains("orbs"), name.contains("zones"));
             d.words = name.contains("words").then(|| ["Mesto spí a my ideme ďalej".into(), "Svetlá nad riekou horia do rána".into(), "a nikto nevie, kam sa vraciame".into()]);
             d.word_turn = if name.ends_with("turn") { 0.4 } else { 1.0 };
-            let mode_on = Focus { name: "Sústredenie".into(), icon: crate::icons::of_mode("target"), color: [0.55, 0.48, 1.0] };
+            let mode_on = Focus { id: "focus".into(), name: "Sústredenie".into(), icon: crate::icons::of_mode("target"), color: [0.55, 0.48, 1.0] };
             d.focus = name.contains("focus").then(|| mode_on.clone());
             d.focus_news = Some((mode_on, true));
             d.call = name.contains("call").then(|| {

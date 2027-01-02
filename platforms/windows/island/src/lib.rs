@@ -201,10 +201,10 @@ fn read_focus() -> Option<(view::Focus, bool)> {
 }
 fn parse_focus(s: &str) -> Option<(view::Focus, bool)> {
     let get = |k: &str| s.trim_start_matches('\u{feff}').lines().find_map(|l| l.split_once('=').filter(|p| p.0.trim() == k).map(|p| p.1.trim()));
-    get("id").filter(|i| !i.is_empty())?;
+    let id = get("id").filter(|i| !i.is_empty())?.to_string();
     let rgb = get("color").and_then(|c| u32::from_str_radix(c.strip_prefix('#')?, 16).ok()).unwrap_or(0x8e7bff);
     let color = [rgb >> 16, rgb >> 8, rgb].map(|v| (v & 255) as f32 / 255.0);
-    Some((view::Focus { name: get("name").unwrap_or("").chars().take(60).collect(), icon: icons::of_mode(get("icon").unwrap_or("")), color }, get("silent") == Some("1")))
+    Some((view::Focus { id, name: get("name").unwrap_or("").chars().take(60).collect(), icon: icons::of_mode(get("icon").unwrap_or("")), color }, get("silent") == Some("1")))
 }
 /// 1 while the screen is shared, for the mode that is meant for it.
 const SHARING: PCWSTR = w!("UltraAccessories.Sharing");
@@ -1029,8 +1029,8 @@ config::set("style", if glass { "glass" } else { "solid" });
         self.silent = new.as_ref().is_some_and(|f| f.1);
         let new = new.map(|f| f.0);
         let old = std::mem::replace(&mut self.d.focus, new.clone());
-        let name = |f: &Option<view::Focus>| f.as_ref().map(|f| f.name.clone());
-        if news && name(&old) != name(&new) {
+        let id = |f: &Option<view::Focus>| f.as_ref().map(|f| f.id.clone());
+        if news && id(&old) != id(&new) {
             self.d.focus_news = match (new, old) {
                 (Some(f), _) => Some((f, true)),
                 (None, f) => f.map(|f| (f, false)),
@@ -2718,7 +2718,7 @@ mod tests {
     #[test]
     fn mode_of_silence_from_the_helpers() {
         let (f, silent) = parse_focus("\u{feff}id=work\r\nname=Práca\r\nicon=briefcase\r\ncolor=#ff8000\r\nuntil=0\r\nsilent=1\r\n").unwrap();
-        assert!(silent && f.name == "Práca" && f.icon == icons::of_mode("briefcase") && f.color[0] == 1.0 && f.color[2] == 0.0);
+        assert!(silent && f.id == "work" && f.name == "Práca" && f.icon == icons::of_mode("briefcase") && f.color[0] == 1.0 && f.color[2] == 0.0);
         assert!(parse_focus("id=\nname=\n").is_none() && parse_focus("").is_none());
     }
 }
