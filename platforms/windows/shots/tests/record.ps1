@@ -20,7 +20,7 @@ $log = "$env:APPDATA/Ultra Accessories/shots.log"
 $order = [W]::RegisterWindowMessageW("UltraAccessories.Record")
 $screen = [System.Windows.Forms.SystemInformation]::VirtualScreen
 $ff = python -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())"
-function Say($n) { [W]::PostMessageW([W]::FindWindowW("UltraRecord", $null), $order, [IntPtr]$n, [IntPtr]0) | Out-Null }
+function Say($n) { [W]::PostMessageW([W]::FindWindowW("UltraRecord", [NullString]::Value), $order, [IntPtr]$n, [IntPtr]0) | Out-Null }
 function Until($what, $seconds, $test) {
   $t = Get-Date
   while (!(& $test)) {
@@ -59,7 +59,7 @@ function Record($name, $words, $choose, $w, $h, $seconds, $stop) {
   $before = (Get-Date)
   $p = Start-Process $exe -ArgumentList ($first + $words) -PassThru
   & $choose
-  Until "the recording" 20 { [W]::FindWindowW("UltraRecord", $null) -ne [IntPtr]::Zero }
+  Until "the recording" 20 { [W]::FindWindowW("UltraRecord", [NullString]::Value) -ne [IntPtr]::Zero }
   Until "its start" 20 { (Get-Content $log -Raw -ErrorAction SilentlyContinue) -match "video \d+x\d+" }
   Start-Sleep -Milliseconds ($seconds * 500)
   Shot "$name-screen"
@@ -99,13 +99,13 @@ try {
   Remove-Item $log -ErrorAction SilentlyContinue
   Record "screen" @("screen", "--video", "--now") {} ($screen.Width -band -2) ($screen.Height -band -2) 4 { Say 2 }
   Record "area" @("area") {
-    Until "the choosing" 20 { [W]::FindWindowW("UltraShot", $null) -ne [IntPtr]::Zero }
+    Until "the choosing" 20 { [W]::FindWindowW("UltraShot", [NullString]::Value) -ne [IntPtr]::Zero }
     Start-Sleep 1; Shot "choose-photo"
     & $keys "v"; Start-Sleep 1; Shot "choose-video"
     Drag 250 260 650 560
   } 400 300 4 { Start-Process $exe -ArgumentList ($first + "area") }
   Record "window" @("window", "--video") {
-    Until "the choosing" 20 { [W]::FindWindowW("UltraShot", $null) -ne [IntPtr]::Zero }
+    Until "the choosing" 20 { [W]::FindWindowW("UltraShot", [NullString]::Value) -ne [IntPtr]::Zero }
     Start-Sleep 1; Drag 400 400 401 401
   } 0 0 4 { Stop-Process $see }
 } finally { Stop-Process $see -ErrorAction SilentlyContinue }
