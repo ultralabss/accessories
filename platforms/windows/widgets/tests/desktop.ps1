@@ -14,6 +14,8 @@ public class U {
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
   [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint a, uint b, IntPtr c, uint f);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
   public struct R { public int L, T, Ri, B; }
 }
 "@
@@ -99,17 +101,21 @@ try {
   Click 1600 250; Start-Sleep 1
   if (!(Panel)) { throw "a click on the desktop closed the gallery" }
   Grab "8-desktop"
-  (New-Object -ComObject WScript.Shell).AppActivate($note.Id) | Out-Null
+  $note.Refresh(); $n = $note.MainWindowHandle; if ($n -eq [IntPtr]::Zero) { $n = [U]::FindWindow([NullString]::Value, "Character Map") }
+  [U]::ShowWindow($n, 9) | Out-Null
   Wait-For "the gallery to go with the desktop" { !(Panel) } 5
   Start-Sleep 1; Grab "9-program"
   # The same by clicks alone: the first one on the desktop sends the program away, the next one
   # brings it back.
-  Click 1600 250; Start-Sleep 2; Grab "10-sent"
+  for ($k = 0; $k -lt 3 -and ![U]::IsIconic($n); $k++) { Click 1600 250; Start-Sleep 3 }
+  Grab "91-sent"
+  if (![U]::IsIconic($n)) { throw "the click did not clear the desktop" }
   Start-Process $Exe "--widgets --gallery"; Start-Sleep 3
   if (!(Panel)) { throw "no gallery on the cleared desktop" }
   Click 1600 250
   Wait-For "the gallery to go after a click" { !(Panel) } 5
-  Start-Sleep 1; Grab "11-back"
+  Start-Sleep 1; Grab "92-back"
+  if ([U]::IsIconic($n)) { throw "the click did not bring the program back" }
   foreach ($p in $run) { if ($p.HasExited) { throw "a part has ended: $($p.ExitCode)" } }
 } finally {
   foreach ($p in $run) { if (!$p.HasExited) { $p.Kill() } }
