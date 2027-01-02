@@ -1,5 +1,5 @@
 //! Puts the box over a picture of a desktop, for visual review.
-use crate::{config::Kind, wheel, draw::*, gfx::*, order::Pick, surface::consts, view, view::*};
+use crate::{config::Kind, stage, wheel, draw::*, gfx::*, order::Pick, surface::consts, view, view::*};
 use windows::core::Result;
 
 const S: f32 = 1.5;
@@ -52,6 +52,7 @@ pub fn run(dir: &str) -> Result<()> {
         ("wheel-way", 9, Pick { app: 1, window: None }, 0.0, 1.0),
         ("wheel-two", 2, Pick { app: 1, window: None }, 0.0, 1.0),
         ("wheel-four", 4, Pick { app: 3, window: Some(1) }, 1.0, 1.0),
+        ("wheel-coming", 9, Pick { app: 1, window: None }, 0.0, 0.5),
         ("wheel-full", 24, Pick { app: 5, window: None }, 0.0, 1.0),
         ("solid", 8, Pick { app: 3, window: None }, 0.0, 1.0),
     ];
@@ -60,7 +61,8 @@ pub fn run(dir: &str) -> Result<()> {
         let light = (back == "light") as u8 as f32;
         for (name, n, pick, shown, x) in cases {
             let apps = list(n);
-            let plan = Plan::new(n, (w as f32 / S, h as f32 / S), if name.starts_with("previews") { Kind::Previews } else if name.starts_with("wheel") { Kind::Wheel } else { Kind::Icons });
+            let mut plan = Plan::new(n, (w as f32 / S, h as f32 / S), if name.starts_with("previews") { Kind::Previews } else if name.starts_with("wheel") { Kind::Wheel } else { Kind::Icons });
+            plan.out = shown;
             let ats = view::row(&[1.6, 0.7, 1.9, 1.5, 1.7, 1.3, 1.6][..if pick.app == 0 { 3 } else { 7 }]);
             let titles = ["GitHub – ultralabss/accessories", "YouTube", "Dokumentácia Windows API", "main.rs", "Terminál", "README.md", "Nastavenia"];
             let cards: Vec<Card> = ats.iter().enumerate().map(|(k, at)| Card { at: *at, title: titles[k].into(), icon: apps[pick.app].0.clone(), key: k as isize }).collect();
@@ -69,17 +71,20 @@ pub fn run(dir: &str) -> Result<()> {
             let width = plan.width(if pick.window.is_some() { view::span(&ats) } else { 0.0 });
             let scroll = pick.window.map_or(0.0, |_| plan.scroll_to(mark2, view::span(&ats), 0.0));
             let look = Look { plan: &plan, apps: &apps, cards: &cards, pick, mark: [r[0], r[1], r[2]], mark2, scroll, shown, width, turn: if name == "wheel-way" { 1.42 } else { pick.app as f32 }, sk: true };
-            let glass = (name != "solid") as u8 as f32;
+            let glass = (name != "solid" && plan.wheel.is_none()) as u8 as f32;
             let li = light * glass;
             let (k, a) = view::pose(x, true);
             let mut g = Gfx::new(Target::Offscreen, w, h)?;
             g.set_background(&px);
             let i = Ink::new(g, S);
+            let bmp = |(w, h, px): (u32, u32, Vec<u8>)| i.g.bitmap(w, h, &px).ok();
+            let scale = plan.wheel.map_or(1.0, |w| w.scale() * S);
             let face = |k: usize| {
                 let icon = app_icon(k);
-                let (w, h, px) = if k == 2 { wheel::face(&view::stand_in(Some(&icon)), false, Some(&icon), S) } else { wheel::face(&page(k as isize), true, Some(&icon), S) };
-                i.g.bitmap(w, h, &px).ok()
+                let window = if k == 2 { view::stand_in(Some(&icon)) } else { page(k as isize) };
+                wheel::face(&i, scale, &bmp(window)?, k != 2, bmp(icon).as_ref()).ok()
             };
+            let (k, a) = if plan.wheel.is_some() { view::pose_full(x, true) } else { (k, a) };
             i.g.frame(consts(plan.shape(k, width, shown, a), S, glass, li), true, |_| {
                 i.view(View::around(k, plan.centre()));
                 view::draw(
@@ -96,9 +101,12 @@ pub fn run(dir: &str) -> Result<()> {
                         i.g.bitmap(w, h, &px).ok().map(|b| (b, k != 2))
                     },
                     plan.wheel.map(|_| view::Faces {
+                        back: bmp(stage::bake(&(w, h, px.clone()), [0.0, 0.0, 1.0, 1.0], [0; 4])),
+                        tone: stage::tone(&app_icon(pick.app)),
+                        zoom: k,
                         face: &face,
-                        frame: Some(wheel::frame(S, active())).and_then(|(w, h, px)| i.g.bitmap(w, h, &px).ok()),
-                        shade: Some(wheel::shade(S)).and_then(|(w, h, px)| i.g.bitmap(w, h, &px).ok()),
+                        frame: wheel::frame(&i, scale, active()).ok(),
+                        shade: wheel::shade(&i, scale).ok(),
                     }),
                 )
             })?;

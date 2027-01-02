@@ -1,6 +1,6 @@
 //! The box: icons of the programs in a row, the name of the chosen one, and below it the windows
 //! of that program when they are asked for.
-use crate::{apps::Pixels, config::Kind, draw::*, lucide, order::Pick, surface::Shape, wheel::{self, Wheel}};
+use crate::{apps::Pixels, config::Kind, draw::*, lucide, order::Pick, stage, surface::Shape, wheel::{self, Wheel}};
 use windows::Win32::Graphics::Direct2D::{Common::D2D_RECT_F, ID2D1Bitmap1, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE};
 
 /// Around the box inside its window, for the shadow and the way in.
@@ -37,7 +37,7 @@ pub fn area(monitor: (f32, f32), kind: Kind) -> (f32, f32) {
     let icons = match kind {
         Kind::Icons => ROWS as f32 * SMALL,
         Kind::Previews => 2.0 * FINE * FLAT * 1.2,
-        Kind::Wheel => wheel::HIGH,
+        Kind::Wheel => return monitor,
     };
     ((monitor.0 * 0.94).min(WIDEST + 2.0 * MARGIN), (REST + icons).min(monitor.1))
 }
@@ -50,6 +50,9 @@ pub struct Plan {
     pub tall: f32,
     pub previews: bool,
     pub wheel: Option<Wheel>,
+    /// How far the windows are out, which makes the cylinder smaller, and the height of the screen.
+    pub out: f32,
+    high: f32,
     per_row: usize,
     count: usize,
     middle: f32,
@@ -65,14 +68,12 @@ impl Plan {
         }
         if kind == Kind::Wheel {
             let count = count.min(MOST);
-            let w = Wheel::new(count, width / 2.0, wheel::TOP, room, high);
-            let (wide, tall) = w.size();
-            return Plan { cell: wide, tall, previews: true, wheel: Some(w), per_row: count.max(1), count, middle: width / 2.0, room };
+            return Plan { cell: width, tall: height, previews: true, wheel: Some(Wheel::new(count, (width, height))), high: height, per_row: count.max(1), count, middle: width / 2.0, room, ..Default::default() };
         }
         let fit = ((room / SMALL) as usize).max(1);
         let count = count.min(fit * ROWS);
         let (cell, per_row) = if count <= fit { ((room / count.max(1) as f32).min(BIG), count.max(1)) } else { (SMALL, count.div_ceil(count.div_ceil(fit))) };
-        Plan { cell, tall: cell, previews: false, wheel: None, per_row, count, middle: width / 2.0, room }
+        Plan { cell, tall: cell, per_row, count, middle: width / 2.0, room, ..Default::default() }
     }
     /// As few rows as leave the pictures large enough to tell the windows apart.
     fn pictures(count: usize, middle: f32, room: f32, high: f32) -> Plan {
@@ -85,7 +86,7 @@ impl Plan {
         };
         let all = (1..=rows).map(size).filter(|s| s.1 <= across);
         let (cell, per_row) = all.clone().find(|s| s.0 >= FINE).or_else(|| all.max_by(|a, b| a.0.total_cmp(&b.0))).unwrap_or(size(rows));
-        Plan { cell, tall: cell * FLAT, previews: true, wheel: None, per_row, count, middle: middle / 2.0, room }
+        Plan { cell, tall: cell * FLAT, previews: true, per_row, count, middle: middle / 2.0, room, ..Default::default() }
     }
     /// How many programs there is room for.
     pub fn count(&self) -> usize {
@@ -107,7 +108,16 @@ impl Plan {
     pub fn height(&self) -> f32 {
         2.0 * PAD + self.rows() as f32 * self.tall + NAME - 6.0
     }
+    /// The cylinder as large as the windows below it leave it.
+    pub fn drum(&self) -> Option<Wheel> {
+        let w = self.wheel?;
+        let z = (w.bottom() - WINDOWS * self.out.max(0.0) - wheel::HEAD) / (w.bottom() - wheel::HEAD);
+        Some(w.zoom(z))
+    }
     fn name_top(&self) -> f32 {
+        if self.wheel.is_some() {
+            return self.high - wheel::FOOT + 30.0 - WINDOWS * self.out.max(0.0);
+        }
         MARGIN + PAD + self.rows() as f32 * self.tall
     }
     fn cards_top(&self) -> f32 {
@@ -115,16 +125,25 @@ impl Plan {
     }
     /// Width of the box, given that of the windows in a row or 0.
     pub fn width(&self, windows: f32) -> f32 {
-        let all = if self.wheel.is_some() { self.cell } else { self.per_row as f32 * self.cell };
-        all.max(windows.min(self.room)).max(LEAST) + 2.0 * PAD
+        if self.wheel.is_some() {
+            return self.cell;
+        }
+        (self.per_row as f32 * self.cell).max(windows.min(self.room)).max(LEAST) + 2.0 * PAD
     }
     pub fn shape(&self, k: f32, w: f32, windows: f32, alpha: f32) -> Shape {
+        if self.wheel.is_some() {
+            // No box: it lies far outside, so that only what is drawn is seen.
+            return Shape { rect: [-9999.0, -9999.0, 1.0, 1.0], alpha, ..Default::default() };
+        }
         let h = self.height() + WINDOWS * windows;
         let c = self.centre();
         Shape { rect: [c.0 - w * k / 2.0, c.1 + (MARGIN - c.1) * k, w * k, h * k], r: RADIUS * k, attached: false, alpha, tint: 1.0 }
     }
     /// What the box grows from.
     pub fn centre(&self) -> (f32, f32) {
+        if self.wheel.is_some() {
+            return (self.middle, self.high / 2.0);
+        }
         (self.middle, MARGIN + self.height() / 2.0)
     }
     /// How far the row of windows can be moved.
@@ -142,7 +161,7 @@ impl Plan {
     /// What is at a point: a program, or one of the windows shown. `turn` is that of the cylinder.
     pub fn at(&self, p: (f32, f32), turn: f32, cards: Option<(&[[f32; 2]], f32)>) -> Option<Hit> {
         let inside = |r: [f32; 4]| p.0 >= r[0] && p.0 < r[0] + r[2] && p.1 >= r[1] && p.1 < r[1] + r[3];
-        let app = if let Some(w) = &self.wheel { w.hit(p, turn) } else { (0..self.count).find(|n| inside(self.icon(*n))) };
+        let app = if let Some(w) = self.drum() { w.hit(p, turn) } else { (0..self.count).find(|n| inside(self.icon(*n))) };
         if let Some(n) = app {
             return Some(Hit::App(n));
         }
@@ -153,11 +172,14 @@ impl Plan {
     }
     /// Above the name.
     pub fn on_icons(&self, p: (f32, f32)) -> bool {
+        if self.wheel.is_some() {
+            return p.1 < self.name_top();
+        }
         p.1 >= MARGIN && p.1 < self.name_top() && (p.0 - self.middle).abs() < self.width(0.0) / 2.0
     }
     /// The line with the name opens the windows.
     pub fn on_name(&self, p: (f32, f32)) -> bool {
-        p.1 >= self.name_top() && p.1 < self.name_top() + NAME && (p.0 - self.middle).abs() < self.width(0.0) / 2.0
+        p.1 >= self.name_top() && p.1 < self.name_top() + NAME && (p.0 - self.middle).abs() < self.width(0.0).min(420.0 * if self.wheel.is_some() { 1.0 } else { 9.0 }) / 2.0
     }
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -207,8 +229,13 @@ pub struct Look<'a> {
     pub turn: f32,
     pub sk: bool,
 }
-/// Finished pictures for the cylinder: one of each program, the frame and the shade.
+/// Finished pictures for the cylinder: one of each program, the frame and the shade, and what is
+/// behind it with the colour of the chosen program.
 pub struct Faces<'a> {
+    pub back: Option<ID2D1Bitmap1>,
+    pub tone: [f32; 3],
+    /// How large everything but the back is on its way in and out.
+    pub zoom: f32,
     pub face: &'a dyn Fn(usize) -> Option<ID2D1Bitmap1>,
     pub frame: Option<ID2D1Bitmap1>,
     pub shade: Option<ID2D1Bitmap1>,
@@ -250,7 +277,11 @@ pub fn draw(i: &Ink, v: &Look, light: f32, pic: &dyn Fn(&str) -> Option<ID2D1Bit
     let in_windows = v.pick.window.is_some();
     // The chosen one lies in a piece of glass of its own, quieter while a window is chosen.
     let strong = 1.0 - 0.45 * v.shown.clamp(0.0, 1.0) * in_windows as u8 as f32;
-    if let Some((w, f)) = p.wheel.as_ref().zip(faces) {
+    if let Some((w, f)) = p.drum().zip(faces) {
+        let r = w.front();
+        i.view(View::around(1.0, (0.0, 0.0)));
+        stage::draw(i, (p.cell, p.high), f.back.as_ref(), f.tone, (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0), v.turn);
+        i.view(View::around(f.zoom, p.centre()));
         w.draw(i, v.turn, c, f.face, f.frame, f.shade);
     } else {
         g.rrect([mx + 2.0, my + 2.0, ms - 4.0, mt - 4.0], soft, c, (0.15 - 0.04 * light) * strong);
@@ -275,21 +306,23 @@ pub fn draw(i: &Ink, v: &Look, light: f32, pic: &dyn Fn(&str) -> Option<ID2D1Bit
         }
     }
     if let Some(a) = v.apps.get(v.pick.app) {
+        // Larger where there is a whole screen.
+        let (big, small) = if p.wheel.is_some() { (20.0, 16.0) } else { (14.0, 13.0) };
         let more = if a.2 > 1 { format!("  {}", windows(a.2, v.sk)) } else { String::new() };
         let arrow = if a.2 > 1 { 18.0 } else { 0.0 };
-        let side = g.text_width(&more, 13.0, 400);
+        let side = g.text_width(&more, small, 400);
         let inner = v.width - 2.0 * PAD;
-        let name = fit(i, &a.1, inner - side - arrow, 14.0, 600);
-        let own = g.text_width(&name, 14.0, 600);
+        let name = fit(i, &a.1, inner - side - arrow, big, 600);
+        let own = g.text_width(&name, big, 600);
         let w = own + side + arrow;
         // Under its icon as far as the box reaches, and in the middle where there are more rows.
-        let x = if p.rows() > 1 { p.middle } else { mx + ms / 2.0 } - w / 2.0;
+        let x = if p.rows() > 1 || p.wheel.is_some() { p.middle } else { mx + ms / 2.0 } - w / 2.0;
         let x = x.clamp(p.middle - inner / 2.0, (p.middle + inner / 2.0 - w).max(p.middle - inner / 2.0));
         let y = p.name_top() + 3.0;
-        g.text(&name, [x, y, own + 4.0, 24.0], 14.0, 600, -1, c, 0.95);
+        g.text(&name, [x, y, own + 4.0, 26.0], big, 600, -1, c, 0.95);
         if a.2 > 1 {
-            g.text(&more, [x + own, y, side + 4.0, 24.0], 13.0, 400, -1, c, 0.6);
-            i.icon(if in_windows { lucide::CHEVRON_UP } else { lucide::CHEVRON_DOWN }, (x + w - 8.0, y + 12.5), 13.0, 2.0, c, 0.6);
+            g.text(&more, [x + own, y, side + 4.0, 26.0], small, 400, -1, c, 0.6);
+            i.icon(if in_windows { lucide::CHEVRON_UP } else { lucide::CHEVRON_DOWN }, (x + w - 8.0, y + 13.5), 13.0, 2.0, c, 0.6);
         }
     }
     let a = ((v.shown - 0.3) / 0.7).clamp(0.0, 1.0);
@@ -299,7 +332,8 @@ pub fn draw(i: &Ink, v: &Look, light: f32, pic: &dyn Fn(&str) -> Option<ID2D1Bit
     let ats: Vec<[f32; 2]> = v.cards.iter().map(|c| c.at).collect();
     let whole = span(&ats);
     let deep = p.deepest(whole) > 0.0;
-    let clip = D2D_RECT_F { left: p.middle - v.width / 2.0 + if deep { 8.0 } else { 0.0 }, top: 0.0, right: p.middle + v.width / 2.0 - if deep { 8.0 } else { 0.0 }, bottom: MARGIN + p.height() + WINDOWS * v.shown };
+    let low = if p.wheel.is_some() { p.high } else { MARGIN + p.height() + WINDOWS * v.shown };
+    let clip = D2D_RECT_F { left: p.middle - v.width / 2.0 + if deep { 8.0 } else { 0.0 }, top: 0.0, right: p.middle + v.width / 2.0 - if deep { 8.0 } else { 0.0 }, bottom: low };
     unsafe { g.d2d.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE) };
     let drop = (1.0 - a) * -8.0;
     if in_windows {
@@ -352,6 +386,12 @@ fn first(name: &str) -> String {
 pub fn pose(x: f32, open: bool) -> (f32, f32) {
     let far = if open { 0.92 } else { 0.96 };
     (far + (1.0 - far) * x, (x * if open { 1.6 } else { 1.0 }).clamp(0.0, 1.0))
+}
+
+/// The same for the cylinder, which comes from afar and leaves past the viewer.
+pub fn pose_full(x: f32, open: bool) -> (f32, f32) {
+    let t = x.clamp(0.0, 1.0);
+    (if open { 0.84 + 0.16 * x } else { 1.0 + 0.10 * (1.0 - t) }, t * t * (3.0 - 2.0 * t))
 }
 
 /// A picture of nothing but the colours of an icon.
@@ -409,13 +449,19 @@ mod tests {
     }
 
     #[test]
-    fn the_cylinder_fits_the_box() {
+    fn the_cylinder_has_the_whole_screen() {
         for monitor in [(1920.0, 1080.0), (3440.0, 1440.0), (1280.0, 720.0), (1024.0, 600.0)] {
-            let size = area(monitor, Kind::Wheel);
+            assert_eq!(area(monitor, Kind::Wheel), monitor);
             for n in 1..40 {
-                let p = Plan::new(n, size, Kind::Wheel);
+                let mut p = Plan::new(n, monitor, Kind::Wheel);
                 assert_eq!(p.count(), n.min(MOST));
-                assert!(p.height() + WINDOWS + 2.0 * MARGIN <= size.1 + 0.1 && p.width(0.0) <= size.0 - 2.0 * MARGIN + 0.1, "{monitor:?} {n} {p:?}");
+                for out in [0.0, 1.0] {
+                    p.out = out;
+                    // The name is under the picture in front, the windows are under the name.
+                    assert!(p.drum().unwrap().bottom() < p.name_top(), "{monitor:?} {n} {out}");
+                    assert!(p.name_top() + NAME < monitor.1);
+                }
+                assert!(p.cards_top() + PICTURE + 26.0 < monitor.1, "{monitor:?} {n}");
             }
         }
     }

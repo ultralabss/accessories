@@ -95,7 +95,7 @@ const TEXT = {
   switch_on: ["Náš Alt + Tab", "Our Alt + Tab"],
   switch_onNote: ["Drž Alt a klávesom Tab vyber appku, šípka dole ukáže jej okná. Q appku zavrie, H skryje, Esc výber zruší. V hrách a na celej obrazovke ostáva pôvodný Alt + Tab z Windowsu.", "Hold Alt and choose an app with Tab, the down arrow shows its windows. Q closes the app, H hides it, Esc cancels. In games and in full screen the Alt + Tab of Windows stays."],
   switch_look: ["Vzhľad", "Look"],
-  switch_lookNote: ["Ikonky appiek, zmenšené obrazy okien, ktoré si použil naposledy, alebo tie isté obrazy na otáčavom 3D valci. Valec otočíš Tabom, kolieskom, alebo ho potiahni myšou.", "Icons of the apps, small pictures of the windows you used last, or the same pictures on a turning 3D cylinder. Turn it with Tab, the wheel, or drag it with the mouse."],
+  switch_lookNote: ["Ikonky appiek, zmenšené obrazy okien, ktoré si použil naposledy, alebo tie isté obrazy na otáčavom 3D valci cez celú obrazovku. Valec otočíš Tabom, kolieskom, alebo ho potiahni myšou.", "Icons of the apps, small pictures of the windows you used last, or the same pictures on a turning 3D cylinder as large as the screen. Turn it with Tab, the wheel, or drag it with the mouse."],
   switchIcons: ["Ikonky", "Icons"],
   switchPreviews: ["Náhľady", "Previews"],
   switchWheel: ["3D valec", "3D cylinder"],
