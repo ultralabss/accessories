@@ -234,8 +234,6 @@ const TEXT = {
   mic: ["Mikrofón", "Microphone"],
   micNote: ["Kto používa mikrofón a či je stlmený. Kliknutím ho stlmíš.", "Who uses the microphone and whether it is muted. A click mutes it."],
   sharing: ["Zdieľanie obrazovky", "Screen sharing"],
-  vpn: ["VPN", "VPN"],
-  vpnNote: ["Kým je pripojená VPN, vedľa islandu je bublinka s jej názvom.", "While a VPN is connected, a bubble beside the island shows its name."],
   sharingNote: ["Kým zdieľaš obrazovku, island je z fialového skla.", "The island turns to purple glass while you share the screen."],
   headset: ["Batéria slúchadiel", "Headphone battery"],
   headsetNote: ["Len bezdrôtové slúchadlá", "Wireless headphones only"],

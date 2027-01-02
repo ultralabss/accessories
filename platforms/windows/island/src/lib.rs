@@ -31,7 +31,6 @@ mod sound;
 mod system;
 mod view;
 mod micmute;
-mod vpn;
 
 use gfx::{Consts, Gfx, Target};
 use config::Config;
@@ -361,20 +360,12 @@ struct App {
     /// Size of the small island, and 1 while it lists the programs that use the microphone.
     side: [Spring; 2],
     tip: Spring,
-    /// The same for the one on the left, which shows VPNs.
-    left_split: Spring,
-    left: [Spring; 2],
-    left_tip: Spring,
     /// Moves the list beside the music.
     roll: Spring,
     /// How brightly the microphone is lit.
     voice: Spring,
     /// Their processes, and what the top bar was told about them.
     pids: Vec<u32>,
-    /// Connected VPNs and since when.
-    vpn: Vec<(String, Option<u64>)>,
-    /// When they began to take turns.
-    turns: Option<Instant>,
     told: isize,
     /// 1 while the screen is shared
     pour: Spring,
@@ -520,16 +511,11 @@ impl App {
             split: Spring::at(0.0),
             side: [Spring::at(71.3), Spring::at(view::SIDE_H)],
             tip: Spring::at(0.0),
-            left_split: Spring::at(0.0),
-            left: [Spring::at(62.0), Spring::at(view::SIDE_H)],
-            left_tip: Spring::at(0.0),
             roll: Spring::at(0.0),
             voice: Spring::at(0.0),
             pour: Spring::at(0.0),
             warm: Spring::at(0.0),
             pids: vec![],
-            vpn: vec![],
-            turns: None,
             told: 0,
             spread: Spring::at(0.0),
             lit: [Spring::at(0.0); view::MOST],
@@ -657,7 +643,7 @@ config::set("style", if glass { "glass" } else { "solid" });
         // The reader notices within a minute, the island at once.
         headset::ENABLED.store(new.headset, Ordering::Relaxed);
         self.d.headset = self.headset.filter(|_| new.headset);
-        if (new.mic, new.sharing, new.vpn) != (old.mic, old.sharing, old.vpn) {
+        if (new.mic, new.sharing) != (old.mic, old.sharing) {
             self.take_privacy();
         }
         if new.sounds != old.sounds {
@@ -811,7 +797,7 @@ config::set("style", if glass { "glass" } else { "solid" });
 
     /// Ends every animation at once.
     fn settle(&mut self) {
-        for s in self.size.iter_mut().chain(&mut self.art).chain([&mut self.glass, &mut self.light, &mut self.tint, &mut self.attach, &mut self.away, &mut self.peek, &mut self.press, &mut self.split, &mut self.spread, &mut self.tip, &mut self.voice, &mut self.pour, &mut self.warm, &mut self.left_split, &mut self.left_tip, &mut self.roll]).chain(&mut self.lit).chain(&mut self.side).chain(&mut self.left) {
+        for s in self.size.iter_mut().chain(&mut self.art).chain([&mut self.glass, &mut self.light, &mut self.tint, &mut self.attach, &mut self.away, &mut self.peek, &mut self.press, &mut self.split, &mut self.spread, &mut self.tip, &mut self.voice, &mut self.pour, &mut self.warm, &mut self.roll]).chain(&mut self.lit).chain(&mut self.side) {
             self.dirty |= s.x != s.to;
             *s = Spring::at(s.to);
         }
@@ -1291,18 +1277,9 @@ config::set("style", if glass { "glass" } else { "solid" });
         }
         self.zones.to = (self.d.zones && view::expanded(m)) as u8 as f32;
         let side = view::side(m, &self.d);
-        let left = view::left(m, &self.d);
-        (self.d.tip, self.d.vpn_tip) = (self.on_side(), self.on_left());
-        let (left_w, left_h) = view::left_size(&self.d);
-        if left || self.left_split.x > 0.0 {
-            for (s, to) in self.left.iter_mut().zip([left_w, left_h]) {
-                if self.left_split.x < 1.0 { *s = Spring::at(to) } else { s.to = to }
-            }
-        }
-        self.left_tip.to = self.d.vpn_tip as u8 as f32;
+        self.d.tip = self.on_side();
         // Only the island itself stays in sight over a window.
         let tucked = self.covered && !self.shown();
-        self.left_split.to = if left && !tucked { 100.0 } else { 0.0 };
         let (side_w, side_h) = view::side_size(&self.d);
         if side || self.split.x > 0.0 {
             for (s, to) in self.side.iter_mut().zip([side_w, side_h]) {
@@ -1332,10 +1309,10 @@ config::set("style", if glass { "glass" } else { "solid" });
         let hw = if self.cfg.edge && m == Mode::Compact { w.max(240.0) } else { w };
         // Pages that float beside it.
         let far = |way: f32| orbs.iter().map(|(_, c)| c.0 * way + view::ORB / 2.0).fold(0.0, f32::max);
-        let deep = h.max(if side { side_h } else { 0.0 }).max(if left { left_h } else { 0.0 });
+        let deep = h.max(if side { side_h } else { 0.0 });
         let hh = if self.shown() { ((self.top() + deep) * s) as i32 } else { (1.5 * s).ceil() as i32 };
         let right = if side { (w / 2.0 + side_gap(self.attach.to) + side_w).max(hw / 2.0) } else { (hw / 2.0).max(far(1.0)) };
-        let before = if left { (w / 2.0 + side_gap(self.attach.to) + left_w).max(hw / 2.0) } else { (hw / 2.0).max(far(-1.0)) };
+        let before = (hw / 2.0).max(far(-1.0));
         unsafe {
             let _ = SetWindowPos(self.input, Some(HWND_TOPMOST), (cx - before * s) as i32, self.area.top, ((before + right) * s) as i32, hh, SWP_NOACTIVATE);
         }
@@ -1350,11 +1327,6 @@ config::set("style", if glass { "glass" } else { "solid" });
     /// Whether the pointer is over the small island with the microphone.
     fn on_side(&self) -> bool {
         self.hover && view::mic_on(&self.d) && view::side(self.mode, &self.d) && self.pointer.0 > view::size(self.mode, &self.d).0 + 2.0
-    }
-
-    /// Whether the pointer is over the small island with the VPN.
-    fn on_left(&self) -> bool {
-        self.hover && view::left(self.mode, &self.d) && self.pointer.0 < -2.0
     }
 
     fn take_privacy(&mut self) {
@@ -1376,25 +1348,12 @@ config::set("style", if glass { "glass" } else { "solid" });
         let muted = self.cfg.mic && new.muted;
         let turned = std::mem::replace(&mut self.d.mic_muted, muted) != muted;
         self.d.tip_w = view::tip_width(&self.gfx, &self.d);
-        self.vpn = if self.cfg.vpn { new.vpn } else { vec![] };
-        self.d.vpn = self.vpn.iter().map(|v| v.0.clone()).collect();
-        self.time_vpn();
         self.pids = new.pids;
         self.take_call();
         if (started || turned) && self.waits() {
             // One that waits behind the edge comes to say it.
             self.flash(Mode::Compact, 3.0);
         }
-    }
-
-    /// Writes how long the VPNs are connected; true when that changed.
-    fn time_vpn(&mut self) -> bool {
-        let now = vpn::now();
-        let new: Vec<String> = self.vpn.iter().map(|v| vpn::length(v.1, now)).collect();
-        let changed = new != self.d.vpn_time;
-        self.d.vpn_time = new;
-        self.d.vpn_tip_w = view::vpn_tip_width(&self.gfx, &self.d);
-        changed
     }
 
     /// Tells the top bar which of its icons the island shows instead: 1 the microphone of Windows,
@@ -1724,7 +1683,7 @@ config::set("style", if glass { "glass" } else { "solid" });
         self.toasts.retain(|n| now - n.came < Duration::from_secs(20));
         let more = !self.toasts.is_empty();
         if let Some(t) = &self.toast {
-            let over = self.hover && self.mode == Mode::Toast && !self.on_side() && !self.on_left();
+            let over = self.hover && self.mode == Mode::Toast && !self.on_side();
             if over != self.d.toast.as_ref().is_some_and(|t| t.open) {
                 if let Some(d) = &mut self.d.toast {
                     d.open = over;
@@ -1831,8 +1790,8 @@ config::set("style", if glass { "glass" } else { "solid" });
                     }
                 }
                 self.dirty |= before != self.hot();
-                if (self.on_side(), self.on_left()) != (self.d.tip, self.d.vpn_tip) {
-                    if !self.on_side() && !self.on_left() {
+                if self.on_side() != self.d.tip {
+                    if !self.on_side() {
                         // Back over the island itself, which opens as when the pointer has just come.
                         self.hover_since = Some(Instant::now());
                     }
@@ -1879,14 +1838,14 @@ config::set("style", if glass { "glass" } else { "solid" });
                 self.press.to = 0.0;
                 self.hover_since = Some(Instant::now());
                 self.dirty = true;
-                if self.d.tip || self.d.vpn_tip {
+                if self.d.tip {
                     self.retarget();
                 }
             }
             // The second press of a quick pair arrives as a double click.
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
                 // The island gives way only when it is pressed itself, not a button on or beside it.
-                let button = self.hot().is_some() || self.on_side() || self.on_left() || view::on_strip_mic(self.mode, &self.d, self.pointer.0) || view::on_leave(self.mode, &self.d, self.pointer.0);
+                let button = self.hot().is_some() || self.on_side() || view::on_strip_mic(self.mode, &self.d, self.pointer.0) || view::on_leave(self.mode, &self.d, self.pointer.0);
                 self.press.to = !button as u8 as f32;
                 self.dirty = true;
                 if self.expanded.is_some() && view::on_dots(self.mode, &self.d, self.pointer) {
@@ -2190,9 +2149,6 @@ config::set("style", if glass { "glass" } else { "solid" });
         let minute = (t.wHour as u8, t.wMinute as u8);
         if minute != self.minute {
             self.minute = minute;
-            if self.time_vpn() {
-                self.retarget();
-            }
             if let Some(i) = self.d.alarms.iter().position(|a| *a == minute) {
                 self.d.alarms.remove(i);
                 self.save_alarms();
@@ -2262,8 +2218,8 @@ config::set("style", if glass { "glass" } else { "solid" });
             let wait = if self.hover { 0.16 } else { 0.35 };
             if (now - since).as_secs_f32() >= wait {
                 self.hover_since = None;
-                if self.on_side() || self.on_left() {
-                    // Here it only says who listens or which VPN it is.
+                if self.on_side() {
+                    // Here it only says who listens.
                 } else if self.hover && self.expanded.is_none() && !matches!(self.mode, Mode::Ring | Mode::Offer | Mode::Leave | Mode::Shot | Mode::Note | Mode::Toast) && self.cfg.hover && !self.waits() {
                     // An island that waits behind the edge only shows itself; a click opens it.
                     if view::on_leave(self.mode, &self.d, self.pointer.0) {
@@ -2307,9 +2263,8 @@ config::set("style", if glass { "glass" } else { "solid" });
             // Loose enough to swing past its rest once or twice.
             moving |= self.press.step(dt, 620.0, 17.0);
             moving |= self.split.step(dt, 190.0, 19.0);
-            moving |= self.left_split.step(dt, 190.0, 19.0);
             moving |= self.spread.step(dt, 260.0, 23.0);
-            for s in self.side.iter_mut().chain(&mut self.left) {
+            for s in &mut self.side {
                 moving |= s.step(dt, 330.0, 27.0);
             }
             for o in &mut self.orbs {
@@ -2318,7 +2273,7 @@ config::set("style", if glass { "glass" } else { "solid" });
             for s in &mut self.art {
                 moving |= s.step(dt, 330.0, 30.0);
             }
-            for s in [&mut self.glass, &mut self.light, &mut self.tint, &mut self.attach, &mut self.away, &mut self.peek, &mut self.tip, &mut self.left_tip, &mut self.roll, &mut self.voice, &mut self.pour, &mut self.warm, &mut self.zones].into_iter().chain(&mut self.lit) {
+            for s in [&mut self.glass, &mut self.light, &mut self.tint, &mut self.attach, &mut self.away, &mut self.peek, &mut self.tip, &mut self.roll, &mut self.voice, &mut self.pour, &mut self.warm, &mut self.zones].into_iter().chain(&mut self.lit) {
                 // Unit range, so settle on a finer threshold than sizes do.
                 let d = (s.to - s.x) * (1.0 - (-dt * 11.0).exp());
                 s.x += d;
@@ -2367,20 +2322,6 @@ config::set("style", if glass { "glass" } else { "solid" });
 
         (self.d.voice, self.d.roll) = (self.voice.x, self.roll.x);
         self.last = now;
-        // Several VPNs take turns on their line.
-        let mut turn_in = None;
-        if self.mode == Mode::Main && self.d.vpn.len() > 1 {
-            let since = self.turns.get_or_insert(now).elapsed().as_secs_f32();
-            let (n, left) = ((since / TURN).floor(), TURN - since % TURN);
-            let change = if left < TURNING && !self.reduced { 1.0 - left / TURNING } else { 0.0 };
-            let turn = n % self.d.vpn.len() as f32 + change * change * (3.0 - 2.0 * change);
-            self.dirty |= turn != self.d.vpn_turn;
-            self.d.vpn_turn = turn;
-            moving |= change > 0.0;
-            turn_in = Some(Duration::from_secs_f32((left - if self.reduced { 0.0 } else { TURNING }).max(0.004)));
-        } else if self.turns.take().is_some() || self.d.vpn_turn != 0.0 {
-            self.d.vpn_turn = 0.0;
-        }
         let away = self.away.x >= 1.0 && self.away.to >= 1.0;
         capture::set_active(!away as u32);
         if away && self.screen == State::Hidden && !self.off && !self.slide.active() {
@@ -2449,9 +2390,6 @@ config::set("style", if glass { "glass" } else { "solid" });
         if alt {
             wait = wait.min(Duration::from_millis(30));
         }
-        if let Some(t) = turn_in.filter(|_| !hidden) {
-            wait = wait.min(t);
-        }
         if self.drag.is_some() {
             wait = wait.min(Duration::from_millis(30));
         }
@@ -2508,7 +2446,7 @@ config::set("style", if glass { "glass" } else { "solid" });
         draw_island(
             &self.gfx,
             &self.d,
-            Look { scale: self.scale, w, h, r, glass: self.glass.x, light: self.light.x * self.glass.x, tint: self.tint.x, attach: self.attach.x, away: self.away.x, peek: self.peek.x, press: self.press.x, split: self.split.x, side: self.side.map(|s| s.x), tip: self.tip.x, left_split: self.left_split.x, left: self.left.map(|s| s.x), left_tip: self.left_tip.x, pour: self.pour.x, warm: self.warm.x, spread: self.spread.x, lit: self.lit.map(|s| s.x), orbs: self.orbs.map(|o| o.map(|s| s.x)), zones: self.zones.x, art: self.art.map(|s| s.x), mode: self.mode, prev: self.prev, fade: self.fade, hot },
+            Look { scale: self.scale, w, h, r, glass: self.glass.x, light: self.light.x * self.glass.x, tint: self.tint.x, attach: self.attach.x, away: self.away.x, peek: self.peek.x, press: self.press.x, split: self.split.x, side: self.side.map(|s| s.x), tip: self.tip.x, pour: self.pour.x, warm: self.warm.x, spread: self.spread.x, lit: self.lit.map(|s| s.x), orbs: self.orbs.map(|o| o.map(|s| s.x)), zones: self.zones.x, art: self.art.map(|s| s.x), mode: self.mode, prev: self.prev, fade: self.fade, hot },
             true,
         )
     }
@@ -2539,10 +2477,6 @@ const HOLD: Duration = Duration::from_millis(180);
 const LOOK: Duration = Duration::from_millis(300);
 /// What stays in sight over them.
 const PEEK: f32 = 5.0;
-/// Seconds for which each of several VPNs is shown, and of them the change to the next.
-const TURN: f32 = 3.0;
-const TURNING: f32 = 0.35;
-
 pub struct Look {
     scale: f32,
     spread: f32,
@@ -2553,9 +2487,6 @@ pub struct Look {
     split: f32,
     side: [f32; 2],
     tip: f32,
-    left_split: f32,
-    left: [f32; 2],
-    left_tip: f32,
     pour: f32,
     warm: f32,
     attach: f32,
@@ -2600,10 +2531,6 @@ pub fn draw_island(gfx: &Gfx, d: &Model, k: Look, sync: bool) -> Result<()> {
     let grow = |split: f32| if split > 0.01 { 0.7 + 0.3 * split.min(1.0) } else { 0.0 };
     let neck = |split: f32| (6.0 + 12.0 * (1.0 - split).clamp(0.0, 1.0)) * (split * 4.0).clamp(0.0, 1.0) * s;
     let grown = grow(split);
-    // Another one out of the left end.
-    let (lsplit, [left_w, left_h]) = (k.left_split / 100.0, k.left);
-    let left_x = cx - k.w / 2.0 - (left_w + side_gap(k.attach)) * lsplit;
-    let lgrown = grow(lsplit);
     // Split into pages, it draws back into one place and leaves the others to the other parts.
     let apart = k.spread / 100.0;
     let all = view::pages(d);
@@ -2621,10 +2548,8 @@ pub fn draw_island(gfx: &Gfx, d: &Model, k: Look, sync: bool) -> Result<()> {
         h2: [side_w / 2.0 * s * zoom * grown, (side_h + up) / 2.0 * s * zoom * grown],
         r2: view::SIDE_H / 2.0 * s * zoom * grown,
         blend: neck(split),
-        c3: [(cx + (left_x + left_w / 2.0 - cx) * zoom) * s, (pivot + (side_y + (left_h - up) / 2.0 - pivot) * zoom) * s],
-        h3: [left_w / 2.0 * s * zoom * lgrown, (left_h + up) / 2.0 * s * zoom * lgrown],
-        r3: view::SIDE_H / 2.0 * s * zoom * lgrown,
-        blend3: neck(lsplit),
+        // The glass can hold one more part, which is not needed here.
+        c3: [cx * s, pivot * s],
         c: [(cx + mid_x * zoom) * s, (pivot + (y + (k.h - up) / 2.0 - pivot) * zoom) * s],
         h: [mid_w / 2.0 * s * zoom, (k.h + up) / 2.0 * s * zoom],
         fillet: k.attach * (1.0 - k.away) * 9.0 * s,
@@ -2711,10 +2636,6 @@ pub fn draw_island(gfx: &Gfx, d: &Model, k: Look, sync: bool) -> Result<()> {
         let a = ((split - 0.55) / 0.4).clamp(0.0, 1.0);
         if a > 0.0 {
             Pen { g, x: side_x, y: side_y, a, light }.small(side_w, k.tip, d);
-        }
-        let a = ((lsplit - 0.55) / 0.4).clamp(0.0, 1.0);
-        if a > 0.0 {
-            Pen { g, x: left_x, y: side_y, a, light }.small_left(left_w, k.left_tip, d);
         }
     })
 }

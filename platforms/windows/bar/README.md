@@ -150,4 +150,6 @@ Developed under Wine with an imitation taskbar. Glass, previews, reserved strips
 
 ## VPN
 
+The shield in the bar lights up in the accent colour while any VPN is connected (`Model::vpn_lit`); the island does not show VPNs. In the list the connected ones glide to the top into a faintly tinted box, but only once they are connected, so that nothing moves away under a click.
+
 `src/vpn.rs` is the VPN page of the control center on top of `../vpn`; its text boxes are `../ui/field.rs`. The popover takes the keyboard only while the form is open. With the feature `fakevpn` the tunnel only pretends; `ULTRA_VPN_SHOTS=1` limits `--shots` to this page.

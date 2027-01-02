@@ -26,7 +26,7 @@ In `%APPDATA%\Ultra Accessories\island.cfg`, read again after the message `Ultra
 
 ## How it works and where it ends
 
-Nothing is injected and there is no keyboard or mouse hook. Riot's games are never touched, and neither are windows in full screen.
+Nothing is injected. There is one keyboard hook, for Win + Shift + S (`shot_win`, on by default): Explorer holds that shortcut, so `../switch/src/tap.rs` takes the S. It looks at no other key, and is gone while a program fills the screen or Valorant or League of Legends runs (`../switch/src/judge.rs`). Riot's games are never touched, and neither are windows in full screen.
 
 - **Places** (`places.rs`): while it is calm, every five seconds and after each move by hand, the places are noted for the
   current arrangement of monitors. After a change they are put back 1.2 s later and checked twice more. Only the place

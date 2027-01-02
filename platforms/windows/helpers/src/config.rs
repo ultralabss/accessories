@@ -36,6 +36,8 @@ pub struct Config {
     pub mode_hotkey: Option<(u32, u32)>,
     /// Takes a picture of a part of the screen.
     pub shot: Option<(u32, u32)>,
+    /// And so does Win+Shift+S, in place of the tool of Windows.
+    pub shot_win: bool,
     /// Print Screen does the same.
     pub shot_print: bool,
     /// Archives are taken out as soon as they are downloaded, and then go to the bin.
@@ -62,6 +64,7 @@ impl Config {
             mic_hotkey: get("mic_hotkey").and_then(hotkey),
             mode_hotkey: get("mode_hotkey").and_then(hotkey),
             shot: hotkey(get("shot_hotkey").unwrap_or("Win+Shift+A")).filter(|_| get("shot") != Some("0")),
+            shot_win: get("shot_win") != Some("0") && get("shot") != Some("0"),
             shot_print: on("shot_print") && get("shot") != Some("0"),
             unzip: on("unzip"),
             unzip_bin: on("unzip_bin"),
@@ -103,7 +106,8 @@ mod tests {
         let c = Config::parse("");
         assert!(c.win_return && c.reopen && !c.sound_keep && !c.mic_keep && !c.focus_keep && !c.keys_app && !c.keys_clean && !c.keys_fixed && !c.unzip && !c.unzip_bin);
         assert_eq!((c.mic_hotkey, c.mode_hotkey, c.corners), (None, None, [Act::None; 4]));
-        assert_eq!((c.shot, c.shot_print), (Some((12, 0x41)), false));
+        assert_eq!((c.shot, c.shot_win, c.shot_print), (Some((12, 0x41)), true, false));
+        assert!(!Config::parse("shot_win=0").shot_win && !Config::parse("shot=0").shot_win);
         let c = Config::parse("shot_hotkey=\nshot_print=1\n");
         assert_eq!((c.shot, c.shot_print), (None, true));
         let c = Config::parse("shot=0\nshot_hotkey=Ctrl+Alt+S\nshot_print=1\n");
