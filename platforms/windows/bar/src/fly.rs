@@ -52,7 +52,7 @@ const PAINT: Duration = Duration::from_millis(1200);
 /// A window has its place once it has not moved for this long.
 const CALM: Duration = Duration::from_millis(130);
 /// The windows wait this long at most for being photographed before they leave.
-const PHOTO: Duration = Duration::from_millis(110);
+const PHOTO: Duration = Duration::from_millis(90);
 /// Pictures are kept in full size up to this many bytes, the further ones back in half.
 const ROOM: usize = 170 << 20;
 
@@ -598,13 +598,13 @@ impl Flight {
             self.show(h, Some(if under == 0 { lowest() } else { HWND(under as _) }));
             if out {
                 if here {
-                    // The pictures have to be on the screen first.
-                    frame();
-                    frame();
-                    cover = None;
                     if photos.is_none() && self.keeper.load(Ordering::SeqCst) == 0 {
                         photos = Some(shoot(&self.birds, m, host));
                     }
+                    // The pictures have to be on the screen before the windows go.
+                    frame();
+                    frame();
+                    cover = None;
                     if self.called(turn) {
                         continue;
                     }
