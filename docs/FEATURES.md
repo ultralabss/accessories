@@ -20,6 +20,7 @@ Kto funkciu dokončí alebo zmení, upraví tu jej riadok. Číslo verzie dopĺ�
 | Kto počúva mikrofón (Microphone indicator) | Island ukáže, keď niektorý program používa mikrofón alebo zdieľa obrazovku. | island | v13 | nie | |
 | Stlmenie mikrofónu jedným klikom (One-click microphone mute) | Klikni na mikrofón v Dynamic Islande a stlmíš ho naraz pre všetky appky, preškrtnutá ikonka ti stále ukazuje, že ťa nikto nepočuje. | island, skratka v Správanie › Zvuk a mikrofón | v36 | nie | |
 | Hovor z Discordu v islande (Discord call in the island) | Vidíš, kto práve rozpráva, a stlmíš sa alebo zložíš bez otvárania Discordu. | island | v60 | nie | zatiaľ treba vlastnú aplikáciu v Discorde, kým Discord neschváli našu, preto nesľubovať každému |
+| Oznámenia v islande (Notifications in the island) | Správy z appiek sa ukážu v islande; keď zdieľaš obrazovku, bez textu. | island, Čo island ukazuje | v61 | nie | |
 | Texty piesní (Lyrics) | Dva riadky textu pod prehrávačom idú spolu s hudbou. | island, dá sa vypnúť | v60 | nie | text nie je ku každej piesni, treba internet, berú sa z lrclib.net |
 | Prehľad v islande (Island overview) | Hudba, VPN, batérie, mikrofón, zdieľanie a hovor na jednom malom mieste. | island | v60 | nie | |
 | Alt v islande (Hold Alt) | Podržíš Alt a stránku islandu vyberieš len pohybom myši. | island | v60 | nie | |
