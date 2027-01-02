@@ -355,11 +355,16 @@ impl Kit<'_> {
     }
     /// A line of a list: icon, name and a note on the right, or a tick for `TICK`. `on` gives the icon the accent colour.
     pub fn row(&self, r: [f32; 4], picture: &'static str, name: &str, note: &str, on: bool, f: &Feel) {
+        self.row_in(r, picture, name, note, on, f, active());
+    }
+    /// `tone`: the icon's colour while it is the chosen one, where the accent would not be seen.
+    #[allow(clippy::too_many_arguments)]
+    pub fn row_in(&self, r: [f32; 4], picture: &'static str, name: &str, note: &str, on: bool, f: &Feel, tone: [f32; 3]) {
         let (i, c, a) = (self.i, self.c, self.a);
         self.bounce(r, f, || {
             i.g.rrect(r, 11.0, c, 0.09 * f.hover.x * a);
             let y = r[1] + r[3] / 2.0;
-            i.icon(picture, (r[0] + 18.0, y), 15.0, 1.6, if on { seen(active(), c) } else { c }, if on { 1.0 } else { 0.6 } * a);
+            i.icon(picture, (r[0] + 18.0, y), 15.0, 1.6, if on { tone } else { c }, if on { 1.0 } else { 0.6 } * a);
             let side = if note.is_empty() { 0.0 } else if note == TICK { 20.0 } else { 74.0 };
             i.g.text(name, [r[0] + 36.0, r[1], r[2] - 46.0 - side, r[3]], 12.5, if on { 600 } else { 500 }, -1, c, if on { 0.96 } else { 0.72 } * a);
             if note == TICK {
@@ -369,13 +374,6 @@ impl Kit<'_> {
             }
         });
     }
-}
-
-/// A dark accent colour is not seen on dark glass, so it comes nearer to the colour of the writing.
-fn seen(accent: [f32; 3], text: [f32; 3]) -> [f32; 3] {
-    let light = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
-    let lacks = if light(text) > 0.5 { ((0.45 - light(accent)) / 0.45).clamp(0.0, 1.0) } else { 0.0 };
-    mix(accent, text, lacks)
 }
 
 /// Breaks a name between words into rows of `room`; whatever is left over ends up in the last one.

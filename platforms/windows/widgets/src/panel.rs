@@ -446,7 +446,7 @@ impl Gallery {
                 let (r, icon) = (self.row(n), names::find(&d.icon).unwrap_or(names::more::INFO));
                 let a = fades(r[1], r[3]);
                 if a > 0.004 {
-                    Kit { i: k.i, view: k.view, c, a }.row(r, icon, &d.name, "", n == self.at, &self.sheet.feels.get(Key::Pick(n)));
+                    Kit { i: k.i, view: k.view, c, a }.row_in(r, icon, &d.name, "", n == self.at, &self.sheet.feels.get(Key::Pick(n)), c);
                 }
             }
             unsafe { g.d2d.PopAxisAlignedClip() };
