@@ -141,6 +141,7 @@ message `UltraAccessories.SettingsChanged`; the others then reread the file.
 | `viewer` | `1`, `0`: pictures and videos open in our viewer (`--view <path>`) from the file manager, dock, search and island. Whoever changes it calls `ultra_viewer::defaults::enter` or `leave(false)`, as `set` does |
 | `text` | `1`, `0`: texts open in our editor (`--text <path>`) from the file manager, dock, search and island. Whoever changes it calls `ultra_text::defaults::enter` or `leave(false)`, as `set` does |
 | `shot` | `1`, `0`: our screenshots by the shortcut and the tile, or the tool of Windows |
+| `shot_win` | `1`, `0`: Win+Shift+S opens ours; the helpers take it from Windows, see `../helpers` |
 | `shot_hotkey` | `Win+Shift+A`, empty (none) or a shortcut as in `shelf_hotkey` |
 | `shot_print` | `0`, `1`: Print Screen starts it too; the helpers take it from Windows and give it back |
 | `shot_save` | `1`, `0`: into the folder Screenshots, or only the clipboard and a day in our own folder |

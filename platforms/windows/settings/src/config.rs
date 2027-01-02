@@ -47,7 +47,7 @@ pub fn valid(key: &str, value: &str) -> bool {
         // The step the first setup has reached.
         "setup" => value == "done" || matches!(value.as_bytes(), [b'0'..=b'9'] | [b'1'..=b'9', b'0'..=b'9']),
         "island" | "updates" | "mascot" | "desktop" | "desktop_menu" | "dock" | "dock_zoom" | "dock_preview" | "dock_desktop" | "bar" | "weather" | "block" | "block_top" | "dock_badges" | "tray_menus" | "win_mac" | "win_round" | "win_grow" | "win_strip" | "win_shift" | "win_glass" | "tree_scroll" | "dock_bin" | "dock_downloads" | "drop" | "widgets" | "dictate" | "app_menu" | "files" | "tasks" | "viewer" | "text" | "search" | "search_key" | "search_files" | "search_web" | "search_clip" | "switch" | "switch_windows" => matches!(value, "0" | "1"),
-        "shot" | "shot_print" | "shot_save" => matches!(value, "0" | "1"),
+        "shot" | "shot_win" | "shot_print" | "shot_save" => matches!(value, "0" | "1"),
         "shot_after" => matches!(value, "island" | "editor" | "none"),
         "win_return" | "reopen" | "focus_keep" | "sound_keep" | "mic_keep" | "keys_app" | "keys_fixed" | "keys_clean" => matches!(value, "0" | "1"),
         "corner_tl" | "corner_tr" | "corner_bl" | "corner_br" => matches!(value, "none" | "desktop" | "windows" | "search" | "lock" | "off"),

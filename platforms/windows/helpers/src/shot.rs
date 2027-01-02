@@ -1,6 +1,10 @@
 //! The keys that take a picture of the screen; the picture itself is made by another part, `--shot`.
-use crate::keyboards::NOTE;
-use windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
+use crate::{judge::Judge, keyboards::NOTE, tap};
+use std::time::{Duration, Instant};
+use windows::Win32::{
+    Foundation::HWND,
+    UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::AllowSetForegroundWindow},
+};
 use windows_registry::CURRENT_USER;
 
 /// Starts choosing an area. The key was pressed here, so only we can let it come to the front.
@@ -8,6 +12,61 @@ pub fn start() {
     match std::env::current_exe().and_then(|e| std::process::Command::new(e).args(["--shot", "area"]).spawn()) {
         Ok(c) => drop(unsafe { AllowSetForegroundWindow(c.id()) }),
         Err(e) => crate::log(&format!("screenshot: {e}")),
+    }
+}
+
+/// Belongs to no key; the search, Alt+Tab and the guard of typing have others.
+const SIGNAL: VIRTUAL_KEY = VIRTUAL_KEY(0x9b);
+const BOTH: HOT_KEY_MODIFIERS = HOT_KEY_MODIFIERS(MOD_WIN.0 | MOD_SHIFT.0);
+/// How often to look whom the keys belong to; a change of the window in front asks at once.
+pub const LOOK: Duration = Duration::from_secs(1);
+/// How often the hook is put in place anew.
+const RENEW: Duration = Duration::from_secs(30);
+
+/// Win+Shift+S. Explorer holds it, so a keyboard hook takes the S, as Alt+Tab does in `../../switch`:
+/// never while a program fills the screen or a game with an anticheat runs.
+#[derive(Default)]
+pub struct WinS {
+    judge: Judge,
+    tap: Option<(tap::Tap, Instant)>,
+    /// It was asked for and nothing could give it; not tried again and again.
+    failed: bool,
+    said: bool,
+}
+impl WinS {
+    pub fn want(&mut self, h: HWND, id: i32, on: bool) {
+        let ours = on && !self.judge.leave_alone();
+        if !ours {
+            if let Some(t) = self.tap.take() {
+                // Returns once the hook is gone.
+                drop(t);
+                let _ = unsafe { UnregisterHotKey(Some(h), id) };
+            }
+            self.failed &= on;
+        } else if let Some((t, since)) = &mut self.tap {
+            if since.elapsed() > RENEW {
+                t.renew();
+                *since = Instant::now();
+            }
+        } else if !self.failed {
+            match self.take(h, id) {
+                Ok(t) => {
+                    self.tap = Some((t, Instant::now()));
+                    if !std::mem::replace(&mut self.said, true) {
+                        crate::log("Win+Shift+S is taken by the hook");
+                    }
+                }
+                Err(e) => {
+                    self.failed = true;
+                    let _ = unsafe { UnregisterHotKey(Some(h), id) };
+                    crate::log(&format!("Win+Shift+S stays with Windows: {e}"));
+                }
+            }
+        }
+    }
+    fn take(&self, h: HWND, id: i32) -> windows_core::Result<tap::Tap> {
+        unsafe { RegisterHotKey(Some(h), id, BOTH, SIGNAL.0 as u32)? };
+        tap::Tap::start(tap::Chord { key: VK_S, modifiers: BOTH, either: HOT_KEY_MODIFIERS(0), signal: SIGNAL, repeat: false })
     }
 }
 
