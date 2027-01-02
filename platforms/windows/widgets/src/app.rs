@@ -231,29 +231,36 @@ fn own(h: HWND) -> bool {
     pid == unsafe { GetCurrentProcessId() }
 }
 
-/// Windows that hide what is behind them.
+/// The place of a window that hides what is behind it.
+fn cover(h: HWND) -> Option<[i32; 4]> {
+    unsafe {
+        let (s, ex) = (GetWindowLongW(h, GWL_STYLE) as u32, GetWindowLongW(h, GWL_EXSTYLE) as u32);
+        // Overlays such as our bar are mostly transparent.
+        let thin = (WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE).0;
+        if s & WS_VISIBLE.0 == 0 || s & WS_MINIMIZE.0 != 0 || ex & thin != 0 || is_desktop(h) {
+            return None;
+        }
+        let mut cloaked = 0u32;
+        let _ = DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut cloaked as *mut _ as _, 4);
+        let mut r = RECT::default();
+        let known = cloaked == 0 && (DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut _ as _, size_of::<RECT>() as u32).is_ok() || GetWindowRect(h, &mut r).is_ok());
+        known.then_some([r.left, r.top, r.right, r.bottom])
+    }
+}
 fn covers() -> Vec<[i32; 4]> {
     extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
-        unsafe {
-            let out = &mut *(l.0 as *mut Vec<[i32; 4]>);
-            let (s, ex) = (GetWindowLongW(h, GWL_STYLE) as u32, GetWindowLongW(h, GWL_EXSTYLE) as u32);
-            // Overlays such as our bar are mostly transparent.
-            let thin = (WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE).0;
-            if s & WS_VISIBLE.0 == 0 || s & WS_MINIMIZE.0 != 0 || ex & thin != 0 || is_desktop(h) {
-                return true.into();
-            }
-            let mut cloaked = 0u32;
-            let _ = DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut cloaked as *mut _ as _, 4);
-            let mut r = RECT::default();
-            if cloaked == 0 && (DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut _ as _, size_of::<RECT>() as u32).is_ok() || GetWindowRect(h, &mut r).is_ok()) {
-                out.push([r.left, r.top, r.right, r.bottom]);
-            }
-        }
+        let out = unsafe { &mut *(l.0 as *mut Vec<[i32; 4]>) };
+        out.extend(cover(h));
         true.into()
     }
     let mut out = vec![];
     let _ = unsafe { EnumWindows(Some(each), LPARAM(&mut out as *mut _ as _)) };
     out
+}
+/// The window of a program somebody works with, not a small helper or one that always stays on top.
+fn program(h: HWND) -> bool {
+    let top = unsafe { GetWindowLongW(h, GWL_EXSTYLE) } as u32 & WS_EX_TOPMOST.0 != 0;
+    !top && !own(h) && cover(h).is_some_and(|r| r[2] - r[0] > 120 && r[3] - r[1] > 60)
 }
 
 struct Monitor {
@@ -875,14 +882,21 @@ impl App {
             }
         }
         if is_desktop(f) {
-            // From the top: do we come before the desktop?
+            // From the top: do we come before the desktop, and does a program? One that came back may
+            // not be allowed to the front by Windows. Then the desktop stays the active window, and the
+            // program comes up where it lay while minimized, at the very bottom, below us.
             let mut h = unsafe { GetTopWindow(None) }.ok();
-            let mut above = false;
+            let (mut above, mut busy, mut under) = (false, false, false);
             while let Some(x) = h.filter(|x| *x != f) {
                 above |= self.widgets.iter().any(|w| w.hwnd == x);
+                let p = program(x);
+                busy |= p;
+                under |= p && above;
                 h = unsafe { GetWindow(x, GW_HWNDNEXT) }.ok();
             }
-            if !above && !raised() && h.is_some() {
+            if busy && (raised() || under) {
+                self.raise(false);
+            } else if !above && !busy && !raised() && h.is_some() {
                 self.raise(true);
             }
         } else if raised() && !f.is_invalid() && !own(f) {
