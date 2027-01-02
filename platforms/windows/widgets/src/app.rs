@@ -103,6 +103,8 @@ enum Event {
     Colour,
     Screens,
     Front,
+    /// A window came back from the taskbar.
+    Restored,
     Gallery,
     Key(u16),
     Char(u16),
@@ -207,8 +209,13 @@ unsafe extern "system" fn face(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
     QUEUE.with_borrow_mut(|q| q.push(Event::Mouse(h.0 as isize, kind, POINT { x: p as i16 as i32, y: (p >> 16) as i16 as i32 })));
     LRESULT(0)
 }
-extern "system" fn front(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
-    QUEUE.with_borrow_mut(|q| q.push(Event::Front));
+extern "system" fn front(_: HWINEVENTHOOK, what: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
+    QUEUE.with_borrow_mut(|q| {
+        if what == EVENT_SYSTEM_MINIMIZEEND {
+            q.push(Event::Restored);
+        }
+        q.push(Event::Front)
+    });
 }
 fn class(h: HWND) -> String {
     let mut b = [0u16; 64];
@@ -858,6 +865,15 @@ impl App {
     /// Which widgets are in sight, and whether the desktop has been brought to the front.
     fn check(&mut self) {
         let f = unsafe { GetForegroundWindow() };
+        // A click on the desktop takes the focus from the gallery, so the program that comes after
+        // it is only noticed here.
+        if let Some(g) = &mut self.gallery {
+            if own(f) || is_desktop(f) {
+                g.front = true;
+            } else if g.front && !f.is_invalid() {
+                g.leave();
+            }
+        }
         if is_desktop(f) {
             // From the top: do we come before the desktop?
             let mut h = unsafe { GetTopWindow(None) }.ok();
@@ -1265,13 +1281,14 @@ impl App {
             g.and_then(|mut g| g.first().map(|_| g)).inspect_err(|_| hide(h))
         });
         match made {
-            Ok(g) => {
+            Ok(mut g) => {
                 // Coming to the front puts it over the icons of the dock for a moment, which nobody
                 // is to see.
                 cloak(g.sheet.pane.hwnd, true);
                 show(g.sheet.pane.hwnd);
                 g.arrive();
                 cloak(g.sheet.pane.hwnd, false);
+                g.front = own(unsafe { GetForegroundWindow() });
                 self.gallery = Some(g);
             }
             Err(e) => log(&format!("gallery: {:?}", e.code())),
@@ -1536,6 +1553,8 @@ impl App {
             }
             // Windows and our bars take a moment to agree.
             Event::Screens => self.timer(LAYOUT, 700),
+            // Such as by a click on the empty desktop, which brings all of them back.
+            Event::Restored => self.gallery.iter_mut().for_each(|g| g.leave()),
             Event::Front => {
                 self.check();
                 // Again when the windows have finished moving.
@@ -1577,8 +1596,7 @@ impl App {
                 let f = unsafe { GetForegroundWindow() };
                 if let Some(g) = self.gallery.as_mut().filter(|g| g.sheet.pane.hwnd.0 as isize == h) {
                     if !f.is_invalid() && !own(f) && !is_desktop(f) {
-                        g.waits = false;
-                        g.close();
+                        g.leave();
                     }
                 }
             }
