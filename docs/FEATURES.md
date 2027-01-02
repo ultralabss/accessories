@@ -22,6 +22,7 @@ Kto funkciu dokončí alebo zmení, upraví tu jej riadok. Číslo verzie dopĺ�
 | Hovor z Discordu v islande (Discord call in the island) | Vidíš, kto práve rozpráva, a stlmíš sa alebo zložíš bez otvárania Discordu. | island | v60 | nie | zatiaľ treba vlastnú aplikáciu v Discorde, kým Discord neschváli našu, preto nesľubovať každému |
 | Texty piesní (Lyrics) | Dva riadky textu pod prehrávačom idú spolu s hudbou. | island, dá sa vypnúť | v60 | nie | text nie je ku každej piesni, treba internet, berú sa z lrclib.net |
 | Prehľad v islande (Island overview) | Hudba, VPN, batérie, mikrofón, zdieľanie a hovor na jednom malom mieste. | island | v60 | nie | |
+| Šetrič obrazovky s textom piesne (Lyrics screen saver) | Keď hrá hudba a nikto nie je pri počítači, obrazovku zaplnia veľké slová piesne vo farbách obalu. | Nastavenia › Šetrič obrazovky | pripravuje sa | nie | nie je to zamykacia obrazovka Windowsu; text nie je ku každej piesni, slová v riadku sa rozsvecujú odhadom |
 | Alt v islande (Hold Alt) | Podržíš Alt a stránku islandu vyberieš len pohybom myši. | island | v60 | nie | |
 | Stránky ako bublinky (Pages as bubbles) | Ostatné stránky islandu čakajú ako sklenené bublinky po jeho stranách. | island | v60 | nie | |
 

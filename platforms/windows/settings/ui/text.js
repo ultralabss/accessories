@@ -218,7 +218,7 @@ const TEXT = {
   stepsIcons: ["Ikonky hore", "Icons at the top"],
   stepsBubbles: ["Bublinky po stranách", "Bubbles at the sides"],
   lyrics: ["Text pesničky", "Lyrics"],
-  lyricsNote: ["Názov skladby a interpret sa pošlú na lrclib.net, a to len keď otvoríš stránku s hudbou.", "The song's name and artist are sent to lrclib.net, only when you open the music page."],
+  lyricsNote: ["Názov skladby a interpret sa pošlú na lrclib.net, a to len keď otvoríš stránku s hudbou alebo beží šetrič obrazovky.", "The song's name and artist are sent to lrclib.net, only when you open the music page or the screen saver runs."],
   volume: ["Hlasitosť", "Volume"],
   volumeNote: ["Krátko sa ukáže pri zmene", "Shown briefly when it changes"],
   power: ["Nabíjanie", "Charging"],

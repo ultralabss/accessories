@@ -1,7 +1,7 @@
 name: Windows settings
 on:
   pull_request:
-    paths: ["platforms/windows/settings/**", ".github/workflows/windows-settings.yml"]
+    paths: ["platforms/windows/settings/**", "platforms/windows/saver/**", ".github/workflows/windows-settings.yml"]
 permissions:
   contents: read
 concurrency:
@@ -42,6 +42,22 @@ jobs:
             }
           }
           exit $p.ExitCode
+      # Shows its own song where nothing plays, and goes with a key.
+      - name: Use the screen saver
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $p = Start-Process target/release/UltraAccessories.exe -ArgumentList "--saver","--now" -PassThru
+          $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+          foreach ($n in 1..4) {
+            Start-Sleep 3
+            $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            [System.Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+            $i.Save("$PWD/shots/saver-$n.png")
+          }
+          Get-Content "$env:APPDATA/Ultra Accessories/saver.log" -ErrorAction SilentlyContinue
+          if ($p.HasExited) { throw "it ended by itself" }
+          [System.Windows.Forms.SendKeys]::SendWait("a")
+          if (!$p.WaitForExit(5000)) { throw "a key did not close it" }
       - uses: actions/upload-artifact@v4
         if: always()
         with:

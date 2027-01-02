@@ -112,6 +112,7 @@ Object.assign(TEXT, {
       const on = val("shot") === "1", then = val("shot_after");
       return box(186, 1, part("pick", "pick", on, el("em", {}, "640 × 360")), islandStage(), part("toolbar2", "toolbar2 lglass", on && then === "editor", ...["clip", "photo", "find", "bin"].map(i => line(i))));
     }],
+    saver: [() => box(212, 1, part("verse", "verse", val("saver") === "1", ...tr("lv_verse").split("|").map(t => el("b", {}, t)), span("v-bar", el("i"), span("bars", ...[9, 15, 11, 17, 8, 13, 16, 7, 12, 10].map(h => el("u", { style: `height:${h}px` }))))))],
     dictate: [() => box(132, 1, part("say2", "say2 lglass" + (val("dictate") === "1" ? "" : " off2"), true, line("mic"), span("bars", ...[10, 16, 12, 18, 9].map(h => el("u", { style: `height:${h}px` }))), tr("lv_said")))],
   };
 

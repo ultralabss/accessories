@@ -4293,6 +4293,7 @@ dependencies = [
  "ultra-island",
  "ultra-lock",
  "ultra-optimize",
+ "ultra-saver",
  "ultra-search",
  "ultra-shots",
  "ultra-switch",
@@ -4452,6 +4453,18 @@ dependencies = [
  "windows",
  "windows-registry",
  "windows-version",
+]
+
+[[package]]
+name = "ultra-saver"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "windows",
+ "windows-core",
+ "windows-future",
+ "windows-numerics",
+ "winresource",
 ]
 
 [[package]]

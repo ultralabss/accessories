@@ -90,6 +90,7 @@ const backend = (() => {
     viewer_ask: () => { s.viewer_types.forEach(t => { t.ours = true; }); },
     text_ask: () => { s.text_types.forEach(t => { t.ours = true; }); },
     open_widgets() {},
+    open_saver() {},
     rename_device: a => { s.device = a.name.trim(); },
     look() {},
   };
