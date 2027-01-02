@@ -112,7 +112,7 @@ export async function makeStage(canvas, signs, calm) {
   const words = signs.map(w => w && sign(w));
   function sign(text) {
     const c = document.createElement("canvas"), x = c.getContext("2d"), px = 190;
-    const font = `700 ${px}px "Funnel Display"`;
+    const font = `700 ${px}px Fredoka`;
     x.font = font;
     const w = x.measureText(text).width, pad = 150;
     c.width = Math.ceil(w + pad * 2); c.height = px + pad * 2;

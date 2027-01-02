@@ -5,6 +5,8 @@ export const t = {
   skip: ["Skip to all features", "Prejsť na všetky funkcie"], menu: ["Sections", "Sekcie"], close: ["Close", "Zavrieť"], other: ["Slovensky", "English"],
   code: ["See the code", "Pozri kód"], all: ["All features", "Všetky funkcie"], scroll: ["Scroll", "Posuň"], next: ["Coming next", "Príde ako ďalšie"],
   honest: ["A prototype. No public download yet.", "Prototyp. Verejné stiahnutie ešte nie je."],
+  contact: ["Contact", "Kontakt"], idea: ["Submit your idea", "Pošli nám nápad"], mail: ["Write to us", "Napíš nám"], platform: ["Platform", "Systém"],
+  dl: ["Download App", "Stiahnuť appku"],
   pause: ["Pause the movement", "Zastaviť pohyb"], play: ["Play the movement", "Spustiť pohyb"],
 
   listTitle: ["Everything, honestly labelled.", "Všetko, s poctivým označením."],
@@ -36,3 +38,30 @@ export const ideas = [
   ["type", ["Nobody interrupts you", "Nikto ti neskočí do reči"], ["A window pops up, and your sentence still goes on.", "Vyskočí okno a tvoja veta ide ďalej."]],
   ["back", ["Everything in its place", "Všetko na svojom mieste"], ["The monitor slept. The windows remember where they stood.", "Monitor spal. Okná si pamätajú, kde stáli."]],
 ];
+
+// The download page. Windows is the only system there is; Mac and Linux are only planned, and the words say so.
+export const get = {
+  title: ["Download Ultra Accessories", "Stiahnuť Ultra Accessories"],
+  desc: ["Ultra Accessories is a prototype for Windows. There is no public installer yet. Mac and Linux are planned.", "Ultra Accessories je prototyp pre Windows. Verejný inštalátor zatiaľ nie je. Mac a Linux sú v pláne."],
+  lead: ["Pick your system. We say plainly how far each one is.", "Vyber si systém. Pri každom povieme na rovinu, ako je ďaleko."],
+  os: {
+    win: { name: ["Windows", "Windows"], state: "test", status: ["Prototype", "Prototyp"],
+      h: ["Ultra Accessories for Windows", "Ultra Accessories pre Windows"],
+      p: ["For Windows 11 and Windows 10 from build 19041. It is being tried on real PCs, it is not signed yet and there is no public installer. So there is nothing to download today.", "Pre Windows 11 a Windows 10 od zostavy 19041. Skúša sa na skutočných počítačoch, ešte nie je podpísaný a verejný inštalátor zatiaľ nie je. Dnes sa preto ešte nedá nič stiahnuť."],
+      off: ["Download for Windows: not yet", "Stiahnuť pre Windows: zatiaľ nie"],
+      cta: ["Read the code on GitHub", "Pozri si kód na GitHube"] },
+    mac: { name: ["Mac", "Mac"], state: "plan", status: ["Planned", "V pláne"],
+      h: ["Ultra Accessories for Mac", "Ultra Accessories pre Mac"],
+      p: ["The same ideas on a Mac are on our list, but we have not started. Tell us what you would want first.", "Tie isté nápady na Macu máme v pláne, ale ešte sme nezačali. Napíš nám, čo by si chcel ako prvé."],
+      cta: ["Submit your idea", "Pošli nám nápad"] },
+    linux: { name: ["Linux", "Linux"], state: "plan", status: ["Planned", "V pláne"],
+      h: ["Ultra Accessories for Linux", "Ultra Accessories pre Linux"],
+      p: ["Linux is on our list too, and we have not started either. Tell us which desktop you use.", "Linux máme v pláne tiež a ani ten sme nezačali. Napíš nám, ktoré prostredie používaš."],
+      cta: ["Submit your idea", "Pošli nám nápad"] },
+  },
+  facts: [
+    [["Free", "Zadarmo"], ["No price, no ads, no account needed.", "Bez ceny, bez reklám, bez nutného účtu."]],
+    [["Open code", "Otvorený kód"], ["GPL-3.0, so you can read it, change it and share it.", "GPL-3.0, takže ho môžeš čítať, meniť aj šíriť."]],
+    [["Not signed yet", "Zatiaľ nepodpísaný"], ["It is a prototype, and we will say here when that changes.", "Je to prototyp a tu napíšeme, keď sa to zmení."]],
+  ],
+};

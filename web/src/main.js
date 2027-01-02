@@ -19,7 +19,7 @@ if (canvas) {
     const open = row.getAttribute("aria-expanded") === "true";
     const w = open ? Math.min(620, innerWidth - 24) : 92 + now.lastElementChild.offsetWidth;
     menu.style.width = Math.min(620, innerWidth - 24) + "px";
-    box.style.width = w + "px"; box.style.height = (open ? 48 + menu.offsetHeight : 48) + "px";
+    box.style.width = w + "px"; box.parentElement.style.setProperty("--bw", w + "px"); box.style.height = (open ? 48 + menu.offsetHeight : 48) + "px";
   };
   const toggle = on => {
     row.setAttribute("aria-expanded", on); box.classList.toggle("open", on); menu.inert = !on; fit();
@@ -137,7 +137,7 @@ if (canvas) {
     if (card && !location.search.includes("soft") && /swiftshader|llvmpipe|software|basic render/i.test(probe.getParameter(card.UNMASKED_RENDERER_WEBGL))) throw 0;
     probe.getExtension("WEBGL_lose_context")?.loseContext();
     const { makeStage } = await import("./stage.js");
-    await document.fonts.load('700 190px "Funnel Display"', scenes.map(s => s.dataset.sign ?? "").join(""));
+    await document.fonts.load('700 190px Fredoka', scenes.map(s => s.dataset.sign ?? "").join(""));
     stage = await makeStage(canvas, scenes.map(s => s.dataset.sign), calm);
     canvas.addEventListener("webglcontextlost", e => { e.preventDefault(); stage = null; html.classList.remove("gl"); plain(); });
     html.classList.add("gl");
@@ -171,4 +171,23 @@ if (canvas) {
   $$(".demo, #nova").forEach(d => seen.observe(d));
   const shown = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { e.target.classList.add("seen"); shown.unobserve(e.target); } }), { rootMargin: "0px 0px -12% 0px" });
   $$(".day section > header, .cat, .idea, .plan > div, .made li").forEach(d => shown.observe(d));
+}
+
+// ---- Which system: one choice for the island, the download button and the download page ----
+{
+  const oses = ["win", "mac", "linux"], keep = "ua-os";
+  const read = () => { try { return localStorage.getItem(keep); } catch { return null; } };
+  const guess = () => { const u = navigator.userAgent; return /Android|iPhone|iPad/.test(u) ? "win" : /Mac/.test(u) ? "mac" : /Linux|X11/.test(u) ? "linux" : "win"; };
+  const hash = location.hash.slice(1), panels = $$(".panel[data-os]");
+  const pick = o => {
+    if (!oses.includes(o)) return;
+    try { localStorage.setItem(keep, o); } catch {}
+    $$("button[data-os]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.os === o)));
+    panels.forEach(p => { p.hidden = p.dataset.os !== o; });
+    $$("a[data-dl]").forEach(a => { a.href = a.dataset.dl + "#" + o; });
+    if (panels.length) history.replaceState(null, "", "#" + o);
+  };
+  $$("button[data-os]").forEach(b => b.addEventListener("click", () => pick(b.dataset.os)));
+  pick(oses.includes(hash) ? hash : oses.includes(read()) ? read() : guess());
+  addEventListener("hashchange", () => pick(location.hash.slice(1)));
 }

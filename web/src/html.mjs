@@ -1,12 +1,12 @@
 import { deck } from "../content/deck.mjs";
 import { features, states } from "../content/features.mjs";
-import { ideas, t } from "../content/page.mjs";
+import { get, ideas, t } from "../content/page.mjs";
 import { privacy, terms, updated } from "../content/legal.mjs";
 import { shots } from "./shots.mjs";
 import { demo } from "./demos.mjs";
 
 const SITE = "https://accessories.ultralabs.app", GH = "https://github.com/ultralabss/accessories", LABS = "https://ultra-labs.eu";
-const LANGS = ["en", "sk"];
+const LANGS = ["en", "sk"], OS = ["win", "mac", "linux"], MAIL = "mailto:hello@ultra-labs.eu";
 const esc = s => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll('"', "&quot;");
 const words = s => esc(s).replace(/ (a|i|k|o|s|u|v|z|A|I|K|O|S|U|V|Z) /g, " $1&nbsp;"); // no single letter at the end of a line
 const icon = (id, cls = "") => `<svg class="i ${cls}" aria-hidden="true"><use href="#${id}"/></svg>`;
@@ -17,6 +17,7 @@ const SYMBOLS = `<svg hidden width="0" height="0"><defs>
 <symbol id="plan" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="2.2 4.08" stroke-linecap="round"/></symbol>
 <symbol id="down" viewBox="0 0 20 20"><path d="M10 4v12m-5-5 5 5 5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 <symbol id="find" viewBox="0 0 20 20"><circle cx="9" cy="9" r="5.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="m13.2 13.2 3.3 3.3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+<symbol id="dl" viewBox="0 0 20 20"><path d="M10 3.5v9m-4-3.6 4 4 4-4M4 16.5h12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 <symbol id="gh" viewBox="0 0 16 16"><path fill="currentColor" d="M8 .2a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38l-.01-1.49c-2.23.48-2.7-.94-2.7-.94-.36-.93-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.71 1.22 1.87.87 2.33.66.07-.52.28-.87.5-1.07-1.77-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.01.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48l-.01 2.2c0 .21.15.46.55.38A8 8 0 0 0 8 .2"/></symbol>
 </defs></svg>`;
 
@@ -49,7 +50,7 @@ ${LANGS.map(x => `<link rel="alternate" hreflang="${x}" href="${SITE}${url(x, pa
 <link rel="icon" href="/img/icon-192.png" type="image/png" sizes="192x192">
 <link rel="apple-touch-icon" href="/img/apple-touch-icon.png">
 <link rel="manifest" href="/site.webmanifest">
-<link rel="preload" href="/fonts/funnel-display-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/fredoka-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="${files.css}">
 <script src="/boot.js"></script>
 <script type="module" src="${files.js}"></script>
@@ -93,8 +94,10 @@ function home(l, files) {
 <header class="isle"><div class="box">
   <button class="row" aria-expanded="false" aria-controls="menu"><img src="/img/logo-64.png" width="26" height="26" alt=""><span class="now" data-home="Ultra Accessories"><span>Ultra Accessories</span></span><svg class="ring" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="9" pathLength="100"/></svg><span class="sr">${T("menu")}</span></button>
   <nav id="menu" inert><ol>${shots.map(s => `<li><a href="#${s.id}">${esc(deck[s.id].nav[n])}</a></li>`).join("")}<li><a href="#all">${T("all")}</a></li></ol>
+    <div class="more"><div class="os" role="group" aria-label="${T("platform")}">${OS.map(o => `<button type="button" aria-pressed="false" data-os="${o}">${esc(get.os[o].name[n])}</button>`).join("")}</div>
+      <p class="contact"><b>${T("contact")}</b><a href="${url(l, "contact/")}">${T("idea")}</a><a href="${MAIL}">${T("mail")}</a></p></div>
     <p><a href="${url(LANGS[1 - n])}" hreflang="${LANGS[1 - n]}" lang="${LANGS[1 - n]}">${T("other")}</a><a href="${GH}">GitHub</a><button class="move" data-play="${T("play")}" data-pause="${T("pause")}">${T("pause")}</button></p></nav>
-</div></header>
+</div><a class="dl" href="${url(l, "download/")}" data-dl="${url(l, "download/")}">${icon("dl")}<span>${T("dl")}</span></a></header>
 <main>
 <div class="deck">${shots.map(section).join("\n")}</div>
 <div class="day">
@@ -119,9 +122,20 @@ ${foot(l, T)}
 
 function legal(l, files, doc, path) {
   const n = LANGS.indexOf(l);
-  return shell(l, files, { title: `${doc.title[n]} · Ultra Accessories`, desc: doc.lead[n], path, cls: "text", body: T => `<header class="bar"><a href="${url(l)}"><img src="/img/logo-64.png" width="28" height="28" alt="">Ultra Accessories</a><a href="${url(LANGS[1 - n], path)}" lang="${LANGS[1 - n]}" hreflang="${LANGS[1 - n]}">${T("other")}</a></header>
+  return shell(l, files, { title: `${doc.title[n]} · Ultra Accessories`, desc: doc.lead[n], path, cls: "text", body: T => `<header class="bar"><a href="${url(l)}"><img src="/img/logo-64.png" width="28" height="28" alt="">Ultra Accessories</a><span><a class="dl" href="${url(l, "download/")}">${icon("dl")}<span>${T("dl")}</span></a><a href="${url(LANGS[1 - n], path)}" lang="${LANGS[1 - n]}" hreflang="${LANGS[1 - n]}">${T("other")}</a></span></header>
 <main class="read"><h1>${esc(doc.title[n])}</h1><p class="lead">${words(doc.lead[n])}</p><p class="when">${n ? "Platí od" : "In force since"} ${updated[n]}</p>
 ${doc.parts.map(p => `<section${p.id ? ` id="${p.id}"` : ""}><h2>${esc(p.h[n])}</h2>${p.p.map(q => `<p>${q[n]}</p>`).join("")}${p.list ? `<ul>${p.list.map(q => `<li>${q[n]}</li>`).join("")}</ul>` : ""}</section>`).join("\n")}</main>
+<div class="day">${foot(l, T)}</div>` });
+}
+
+function download(l, files) {
+  const n = LANGS.indexOf(l), x = a => words(a[n]), path = "download/";
+  return shell(l, files, { title: `${get.title[n]}`, desc: get.desc[n], path, cls: "text get", body: T => `<header class="bar"><a href="${url(l)}"><img src="/img/logo-64.png" width="28" height="28" alt="">Ultra Accessories</a><a href="${url(LANGS[1 - n], path)}" lang="${LANGS[1 - n]}" hreflang="${LANGS[1 - n]}">${T("other")}</a></header>
+<main class="read wide"><h1>${esc(get.title[n])}</h1><p class="lead">${x(get.lead)}</p>
+<div class="os big" role="group" aria-label="${T("platform")}">${OS.map(o => `<button type="button" aria-pressed="${o === "win"}" data-os="${o}">${esc(get.os[o].name[n])}</button>`).join("")}</div>
+${OS.map(o => { const c = get.os[o]; return `<section class="panel" id="${o}" data-os="${o}"><p class="state ${c.state}">${icon(c.state)}${esc(c.status[n])}</p><h2>${x(c.h)}</h2><p>${x(c.p)}</p>
+  <p class="go">${c.off ? `<span class="btn off" aria-disabled="true">${icon("dl")}${esc(c.off[n])}</span>` : ""}<a class="btn${c.off ? " quiet" : ""}" href="${c.off ? GH : url(l, "contact/")}">${c.off ? icon("gh") : ""}${esc(c.cta[n])}</a></p></section>`; }).join("\n")}
+<ul class="facts">${get.facts.map(([a, b]) => `<li><h3>${x(a)}</h3><p>${x(b)}</p></li>`).join("")}</ul></main>
 <div class="day">${foot(l, T)}</div>` });
 }
 
@@ -132,10 +146,11 @@ export function pages(files) {
     o[d + "index.html"] = home(l, files);
     o[d + "privacy/index.html"] = legal(l, files, privacy, "privacy/");
     o[d + "terms/index.html"] = legal(l, files, terms, "terms/");
+    o[d + "download/index.html"] = download(l, files);
   }
   o["404.html"] = shell("en", files, { title: "404 · Ultra Accessories", desc: t.lost[0], path: "", cls: "text lost", lost: true, body: () => `<main class="read"><div id="nova" data-mood="lost"></div><h1>${t.lost[0]}</h1><p lang="sk">${t.lost[1]}</p><p><a class="btn" href="/">${t.home[0]}</a></p></main>` });
   o["robots.txt"] = `User-agent: *\nAllow: /\nSitemap: ${SITE}/sitemap.xml\n`;
-  o["sitemap.xml"] = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">\n${["", "privacy/", "terms/"].flatMap(p => LANGS.map(l => `<url><loc>${SITE}${url(l, p)}</loc>${LANGS.map(m => `<xhtml:link rel="alternate" hreflang="${m}" href="${SITE}${url(m, p)}"/>`).join("")}</url>`)).join("\n")}\n</urlset>\n`;
+  o["sitemap.xml"] = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">\n${["", "download/", "privacy/", "terms/"].flatMap(p => LANGS.map(l => `<url><loc>${SITE}${url(l, p)}</loc>${LANGS.map(m => `<xhtml:link rel="alternate" hreflang="${m}" href="${SITE}${url(m, p)}"/>`).join("")}</url>`)).join("\n")}\n</urlset>\n`;
   o["site.webmanifest"] = JSON.stringify({ name: "Ultra Accessories", short_name: "Accessories", description: t.desc[0], start_url: "/", display: "browser", background_color: "#07050f", theme_color: "#07050f", icons: [192, 512].map(s => ({ src: `/img/icon-${s}.png`, sizes: `${s}x${s}`, type: "image/png" })) });
   return o;
 }
