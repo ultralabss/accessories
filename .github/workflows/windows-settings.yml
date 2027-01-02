@@ -1,7 +1,7 @@
 name: Windows settings
 on:
   pull_request:
-    paths: ["platforms/windows/settings/**", "platforms/windows/saver/**", ".github/workflows/windows-settings.yml"]
+    paths: ["platforms/windows/settings/**", "platforms/windows/saver/**", "platforms/windows/island/**", ".github/workflows/windows-settings.yml"]
 permissions:
   contents: read
 concurrency:
