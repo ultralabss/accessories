@@ -28,7 +28,7 @@
         // Off ends it by itself.
         if (on && val("saver") === "1") await change("open_saver", { now: false });
       })),
-      ...(val("saver") === "1" ? [row("saver_after", tr("saver_after"), null, menu("saver_after", tr("saver_after"), after())), flag("saver_awake", "saver_awake", "saver_awakeNote"), flag("lyrics", "lyrics", "lyricsNote")] : [])),
+      ...(val("saver") === "1" ? under(row("saver_after", tr("saver_after"), null, menu("saver_after", tr("saver_after"), after())), flag("saver_awake", "saver_awake", "saver_awakeNote"), flag("lyrics", "lyrics", "lyricsNote")) : [])),
       card(row("saver_try", tr("saver_try"), tr("saver_tryNote"), el("button", { class: "btn", onclick: () => change("open_saver", { now: true }) }, tr("saver_show")))),
     ],
   };
