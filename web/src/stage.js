@@ -102,24 +102,35 @@ export async function makeStage(canvas, signs, calm) {
   screen.position.set(0, .385, -.0928);
   scene.add(screen);
   const wall = [0, 1].map(() => {
-    const m = new Mesh(new PlaneGeometry(1, 1), new ShaderMaterial({ transparent: true, depthWrite: false, blending: AdditiveBlending, uniforms: { map: { value: null }, tint: { value: new Color() }, a: { value: 0 } },
+    const m = new Mesh(new PlaneGeometry(1, 1), new ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { map: { value: null }, tint: { value: new Color() }, a: { value: 0 }, ghost: { value: 0 } },
       vertexShader: `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`,
-      fragmentShader: `uniform sampler2D map; uniform vec3 tint; uniform float a; varying vec2 vUv; void main() { vec4 t = texture2D(map, vUv); gl_FragColor = vec4((tint * t.g * 1.15 + mix(tint, vec3(1.), .72) * t.r) * a, 1.); }` }));
+      // ghost = 1: only the outline, faint and nearly white. Otherwise a soft fill and a firmer outline in the colour of the scene.
+      fragmentShader: `uniform sampler2D map; uniform vec3 tint; uniform float a, ghost; varying vec2 vUv;
+        void main() {
+          vec2 t = texture2D(map, vUv).rg; vec3 c = pow(tint, vec3(1. / 2.2));
+          float fill = t.r * .3, line = t.g * .62;
+          vec3 col = mix(mix(c, vec3(1.), .28), mix(c, vec3(1.), .8), ghost);
+          float al = mix(max(fill, line), t.g * .3, ghost);
+          gl_FragColor = vec4(col, al * a);
+        }` }));
     m.position.z = -.401;
     scene.add(m);
     return m;
   });
   const words = signs.map(w => w && sign(w));
   function sign(text) {
+    // Red is the inside of the letters, green their outline. Nothing is blurred: the words do not glow.
     const c = document.createElement("canvas"), x = c.getContext("2d"), px = 190;
     const font = `700 ${px}px Fredoka`;
     x.font = font;
-    const w = x.measureText(text).width, pad = 150;
+    const w = x.measureText(text).width, pad = 30;
     c.width = Math.ceil(w + pad * 2); c.height = px + pad * 2;
-    const draw = (ctx, color, blur) => { ctx.font = font; ctx.textBaseline = "middle"; ctx.fillStyle = color; ctx.filter = blur ? `blur(${blur}px)` : "none"; ctx.fillText(text, pad, c.height / 2); };
     x.fillStyle = "#000"; x.fillRect(0, 0, c.width, c.height);
-    x.globalCompositeOperation = "lighter";
-    draw(x, "#0b0", 46); draw(x, "#080", 18); draw(x, "#f00", 0);
+    x.font = font; x.textBaseline = "middle"; x.lineJoin = "round"; x.lineWidth = px * .03;
+    // The outline is only the outer half of a stroke, so lines where the letter's own shapes overlap do not show.
+    x.lineWidth = px * .05; x.strokeStyle = "#0f0"; x.strokeText(text, pad, c.height / 2);
+    x.globalCompositeOperation = "destination-out"; x.fillStyle = "#000"; x.fillText(text, pad, c.height / 2);
+    x.globalCompositeOperation = "lighter"; x.fillStyle = "#f00"; x.fillText(text, pad, c.height / 2);
     const t = new CanvasTexture(c);
     t.colorSpace = NoColorSpace; t.anisotropy = 8;
     return { t, r: c.width / c.height, size: px / c.height };
@@ -157,15 +168,26 @@ export async function makeStage(canvas, signs, calm) {
     const top = tall ? (s.low ? .5 : s.bare ? .13 : .2) : s.low ?? s.top, edge = s.low ? -1 : 1, seen = s.side === "left" ? -1 : 1;
     o.shift[1] = 1 - 2 * top - (s.low || tall ? P(0, edge)[1] : Math.max(P(seen, edge)[1], P(0, edge)[1]));
     const word = words[n];
-    if (word && !s.bare) {
+    if (word && !s.bare && !(s.behind && tall)) {
       frame(...o.shift);
-      const left = Math.max(-1, Math.min(P(-1, 1)[0], P(-1, -1)[0])), right = Math.min(1, Math.max(P(1, 1)[0], P(1, -1)[0]));
-      const x = (left + right) / 2, edgeY = P(clamp((x - P(-1, 1)[0]) / (P(1, 1)[0] - P(-1, 1)[0])) * 2 - 1, 1)[1];
-      const roof = 1 - 2 * 74 / h, room = roof - edgeY; // between the island of the page and the monitor
       const at = (X, Y) => { v3.set(X, Y, .5).unproject(cam).sub(cam.position); return v3.multiplyScalar((-.401 - cam.position.z) / v3.z).add(cam.position).clone(); };
-      const wide = Math.min((right - left) * .8, room * 1.3 / word.size * word.r / k * .72), high = wide * k / word.r * word.size;
-      const c = at(x, edgeY + high * .36), a = at(x - wide / 2, edgeY + high * .36), b = at(x + wide / 2, edgeY + high * .36);
-      o.sign = { x: c.x, y: c.y, w: b.x - a.x };
+      const left = Math.max(-1, Math.min(P(-1, 1)[0], P(-1, -1)[0])), right = Math.min(1, Math.max(P(1, 1)[0], P(1, -1)[0]));
+      const x = (left + right) / 2;
+      // The upper edge of the monitor at a place across its width, in screen units.
+      const top = X => P(clamp((X - P(-1, 1)[0]) / (P(1, 1)[0] - P(-1, 1)[0])) * 2 - 1, 1)[1];
+      if (s.behind) {
+        // Behind the monitor, wider than it: the screen hides the middle, the ends reach out on both sides.
+        const wide = Math.min(2 * .96, (right - left) * 1.75), high = wide * k / word.r * word.size;
+        const c = at(x, P(0, 0)[1] + .02), a = at(x - wide / 2, 0), b = at(x + wide / 2, 0);
+        o.sign = { x: c.x, y: c.y, w: b.x - a.x, ghost: 1 };
+      } else {
+        const roof = 1 - 2 * 74 / h; // the island of the page
+        // Words stand clear of the monitor: above its highest edge under them, with a margin for the mouse moving the camera.
+        let wide = Math.min((right - left) * .8, (roof - top(x)) * 1.1 / word.size * word.r / k * .72), high = wide * k / word.r * word.size;
+        const edge = Math.max(top(x), top(x - wide / 2), top(x + wide / 2)), lift = high * .5 + .04 + high * .12;
+        const c = at(x, edge + lift), a = at(x - wide / 2, edge + lift), b = at(x + wide / 2, edge + lift);
+        o.sign = { x: c.x, y: c.y, w: b.x - a.x, ghost: 0 };
+      }
     }
     return o;
   }
@@ -226,8 +248,8 @@ export async function makeStage(canvas, signs, calm) {
       m.scale.set(o.w, o.w / w.r, 1);
       m.position.x = o.x + (slot ? 1 - k : -k) * .12; m.position.y = o.y;
       q.map.value = w.t; q.tint.value.copy(colors[n]);
-      const fl = intro < .5 ? (intro < .22 ? 0 : [.7, .15, .9, .4, 1][Math.floor((intro - .22) * 18) % 5]) : 1;
-      q.a.value = clamp(slot ? (k - .45) / .5 : 1 - k / .5) * fl * (1 - s.amb * .3);
+      q.ghost.value = o.ghost;
+      q.a.value = clamp(slot ? (k - .45) / .5 : 1 - k / .5) * wake * (1 - s.amb * .3);
     });
     gl.render(scene, cam);
   }

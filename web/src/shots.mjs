@@ -3,7 +3,7 @@
 // top: how high the upper edge of the monitor is (0 top of the page, 1 bottom), or low: the same for its lower edge;
 // focus: the part of the monitor (-1..1) a narrow screen looks at, near: how close it goes. led: the strip behind the monitor.
 export const shots = [
-  { id: "hero", clip: "desk", led: "#7a4dff", az: 0, el: 6, d: 1.86, side: "mid", top: .24, scr: 1, amb: .16 },
+  { id: "hero", behind: 1, clip: "desk", led: "#7a4dff", az: 0, el: 6, d: 1.86, side: "mid", top: .24, scr: 1, amb: .16 },
   { id: "island", clip: "tour", led: "#a23dff", az: -14, el: -6, d: .96, side: "left", top: .27, near: 1.75, scr: 1, amb: .06 },
   { id: "pages", clip: "tour", led: "#a23dff", az: 10, el: 16, d: 2.1, side: "mid", top: .31, scr: .5, amb: .04, bare: 1 },
   { id: "dock", clip: "dock", led: "#2f7bff", az: 17, el: -8, d: .95, side: "right", low: .8, near: 1.5, scr: 1, amb: .08, bare: 1 },

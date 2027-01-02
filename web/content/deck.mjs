@@ -1,7 +1,7 @@
 // The sections of the desk, in the order of src/shots.mjs. Every text is [English, Slovak].
 // state: "test" is built and being tried, "next" is being built.
 export const deck = {
-  hero: { sign: ["Ultra", "Ultra"], nav: ["Start", "Začiatok"], title: ["A new desktop for Windows, made of liquid glass.", "Nová plocha pre Windows, z tekutého skla."],
+  hero: { sign: ["Ultra Accessories", "Ultra Accessories"], nav: ["Start", "Začiatok"], title: ["Make the Windows yours", "Urob si Windows svojím"],
     text: ["An island, a dock, a search box, files and widgets in one small program. Free and open source.", "Island, dock, hľadanie, súbory a widgety v jednom malom programe. Zadarmo a s otvoreným kódom."] },
   island: { sign: ["Island", "Island"], nav: ["Island", "Island"], title: ["The top of your screen comes alive.", "Vrch obrazovky ožije."],
     text: ["Music, calls, batteries and timers wait in one small bubble. Point at it and it opens into the page you need.", "Hudba, hovory, batérie a časovače čakajú v jednej bubline. Prídeš na ňu myšou a otvorí sa stránka, ktorú práve chceš."],

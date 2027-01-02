@@ -9,7 +9,7 @@ import { shots } from "./shots.mjs";
 import { demo } from "./demos.mjs";
 
 const SITE = "https://accessories.ultralabs.app", GH = "https://github.com/ultralabss/accessories", LABS = "https://ultra-labs.eu";
-const LANGS = ["en", "sk"], OS = ["win", "mac", "linux"], MAIL = "mailto:hello@ultra-labs.eu";
+const LANGS = ["en", "sk"], OS = ["win", "mac", "linux"], MAILTO = "mailto:hello@ultra-labs.eu";
 const esc = s => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll('"', "&quot;");
 const words = s => esc(s).replace(/ (a|i|k|o|s|u|v|z|A|I|K|O|S|U|V|Z) /g, " $1&nbsp;"); // no single letter at the end of a line
 const icon = (id, cls = "") => `<svg class="i ${cls}" aria-hidden="true"><use href="#${id}"/></svg>`;
@@ -100,7 +100,7 @@ function home(l, files) {
   <button class="row" aria-expanded="false" aria-controls="menu"><img src="/img/logo-64.png" width="26" height="26" alt=""><span class="now" data-home="Ultra Accessories"><span>Ultra Accessories</span></span><svg class="ring" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="9" pathLength="100"/></svg><span class="sr">${T("menu")}</span></button>
   <nav id="menu" inert><ol>${shots.map(s => `<li><a href="#${s.id}">${esc(deck[s.id].nav[n])}</a></li>`).join("")}<li><a href="#all">${T("all")}</a></li></ol>
     <div class="more"><div class="os" role="group" aria-label="${T("platform")}">${OS.map(o => `<button type="button" aria-pressed="false" data-os="${o}">${esc(get.os[o].name[n])}</button>`).join("")}</div>
-      <p class="contact"><b>${T("contact")}</b><a href="${url(l, "contact/")}#idea">${T("idea")}</a><a href="${MAIL}">${T("mail")}</a></p></div>
+      <p class="contact"><b>${T("contact")}</b><a href="${url(l, "contact/")}#idea">${T("idea")}</a><a href="${MAILTO}">${T("mail")}</a></p></div>
     <p><a href="${url(LANGS[1 - n])}" hreflang="${LANGS[1 - n]}" lang="${LANGS[1 - n]}">${T("other")}</a><a href="${GH}">GitHub</a><button class="move" data-play="${T("play")}" data-pause="${T("pause")}">${T("pause")}</button></p></nav>
 </div><a class="dl" href="${url(l, "download/")}" data-dl="${url(l, "download/")}">${icon("dl")}<span>${T("dl")}</span></a></header>
 <main>
