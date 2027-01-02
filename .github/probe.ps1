@@ -3,6 +3,7 @@ Add-Type -ReferencedAssemblies System.Drawing.Common, System.Drawing.Primitives,
 using System; using System.Runtime.InteropServices; using System.Drawing;
 public class Q {
   [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct WC { public uint style; public IntPtr proc; public int a, b; public IntPtr inst, icon, cur, br; public string menu, name; }
+  [DllImport("kernel32")] static extern void Sleep(uint n);
   delegate IntPtr WP(IntPtr h, uint m, IntPtr w, IntPtr l);
   public struct P { public int X, Y; }
   [StructLayout(LayoutKind.Sequential, Pack = 1)] struct BF { public byte op, fl, a, f; }
@@ -28,7 +29,7 @@ public class Q {
   static WP keep = (h, m, w, l) => DefWindowProcW(h, m, w, l);
   static string Cls(IntPtr h) { var b = new System.Text.StringBuilder(64); GetClassNameW(h, b, 64); return b.ToString(); }
   static void Tree(IntPtr h, int d) { if (d > 4) return; Console.WriteLine(new string(' ', d * 2) + Cls(h) + " style " + GetWindowLongW(h, -16).ToString("x") + " ex " + GetWindowLongW(h, -20).ToString("x") + " visible " + IsWindowVisible(h)); for (var c = GetWindow(h, 5); c != IntPtr.Zero; c = GetWindow(c, 2)) Tree(c, d + 1); }
-  static void Pump(int ms) { var t = System.Diagnostics.Stopwatch.StartNew(); while (t.ElapsedMilliseconds < ms) { System.Windows.Forms.Application.DoEvents(); System.Threading.Thread.Sleep(10); } }
+  static void Pump(int ms) { var t = System.Diagnostics.Stopwatch.StartNew(); while (t.ElapsedMilliseconds < ms) { System.Windows.Forms.Application.DoEvents(); Sleep(10); } }
   static string Ulw(IntPtr h, int x, int y) {
     var b = new Bitmap(200, 100, System.Drawing.Imaging.PixelFormat.Format32bppPArgb); using (var g = Graphics.FromImage(b)) g.Clear(Color.FromArgb(255, 255, 0, 255));
     var dc = CreateCompatibleDC(IntPtr.Zero); SelectObject(dc, b.GetHbitmap(Color.FromArgb(0)));
