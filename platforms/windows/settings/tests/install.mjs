@@ -26,6 +26,20 @@ function parts(exe) {
   return all.filter(p => p.ExecutablePath?.toLowerCase() === exe.toLowerCase()).map(p => p.CommandLine.split(/\.exe"?\s*/i)[1] ?? "").sort();
 }
 
+/** A new file may be looked at by Defender for long. What comes too early would meet the parts as they start. */
+async function started(exe) {
+  const start = Date.now(), up = () => ["--autostart", "--widgets"].every(p => parts(exe).includes(p));
+  while (!up()) {
+    if (Date.now() - start > 60000) {
+      console.log(execFileSync("powershell", ["-NoProfile", "-Command", "Get-CimInstance Win32_Process -Filter \"Name like 'UltraAccessories%'\" | Format-List ProcessId, CreationDate, ExecutablePath, CommandLine"], { encoding: "utf8" }));
+      assert.fail("the parts did not start");
+    }
+    await sleep(1000);
+  }
+  console.log("parts after", Date.now() - start, "ms");
+  await sleep(5000);
+}
+
 async function run(name, next, version, check) {
   const root = mkdtempSync(join(tmpdir(), "ultra-install-")), exe = join(root, "app", "UltraAccessories.exe");
   const APPDATA = join(root, "roaming"), LOCALAPPDATA = join(root, "local"), state = join(LOCALAPPDATA, "Ultra Accessories", "update");
@@ -38,11 +52,7 @@ async function run(name, next, version, check) {
   const call = (...args) => new Promise(r => spawn(exe, args, { env }).on("exit", r));
 
   spawn(exe, ["--autostart"], { env, detached: true, stdio: "ignore" }).unref();
-  // A new file may be looked at by Defender for long. An update before the parts are there would meet them as they come.
-  const up = () => ["--autostart", "--widgets"].every(p => parts(exe).includes(p));
-  for (let i = 0; i < 60 && !up(); i++) await sleep(1000);
-  assert(up(), "the parts did not start");
-  await sleep(5000);
+  await started(exe);
   console.log(name, "before:", parts(exe));
   await call("--update", "--now");
   const note = () => JSON.parse(readFileSync(join(state, "state.json"), "utf8"));
@@ -102,7 +112,7 @@ for (const all of [false, true]) {
   writeFileSync(join(dir, "mine.txt"), "x");
   const env = { ...process.env, APPDATA, LOCALAPPDATA }, print = reg(...SNIP);
   spawn(exe, ["--autostart"], { env, detached: true, stdio: "ignore" }).unref();
-  await sleep(9000);
+  await started(exe);
   const before = traces();
   console.log("leave", { all }, "before:", before, parts(exe).length, "parts");
   for (const t of ["apps", "notes", "programs", "types"]) assert(before.includes(t), t + " was never there");
