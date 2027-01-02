@@ -82,7 +82,7 @@ Kto funkciu dokončí alebo zmení, upraví tu jej riadok. Číslo verzie dopĺ�
 | Vlastný avatar (Your own avatar) | Kým nemáš účet, zastupuje ťa farebná postavička s očami. Vyberieš si inú ceruzkou. | Nastavenia, Účet | v48 | nie | |
 | Živé ukážky v nastaveniach (Live examples in settings) | Nad prepínačmi hneď vidíš, čo sa zmení: dock, okná, Alt+Tab, hľadanie, widgety a ďalšie. | Nastavenia | v48 | nie | |
 | Rýchle vysypanie koša (Fast bin emptying) | Kôš s tisíckami súborov vysype naraz viacerými vláknami. | kôš v docku | v20 | nie | |
-| Kôš v našom prieskumníku (Recycle Bin page) | Koľko miesta kôš zaberá, čo v ňom je a kedy sa to vymazalo, pod tým súbory s obnovením a vymazaním. | prieskumník, kôš v docku, vyhľadávanie | v67 | nie | |
+| Kôš v našom prieskumníku (Recycle Bin page) | Koľko miesta kôš zaberá, čo v ňom je a kedy sa to vymazalo, pod tým súbory s obnovením a vymazaním. | prieskumník, kôš v docku, vyhľadávanie | v66 | nie | |
 
 ## Počítač a súkromie
 
