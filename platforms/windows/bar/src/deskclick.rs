@@ -38,7 +38,8 @@ fn here() -> POINT {
 fn desktop_at(p: POINT) -> Option<HWND> {
     unsafe {
         let h = WindowFromPoint(p);
-        (!h.is_invalid() && is_desktop(&crate::class(GetAncestor(h, GA_ROOT)))).then_some(h)
+        // Our widgets are a part of the desktop and do something else when clicked.
+        (!h.is_invalid() && is_desktop(&crate::class(GetAncestor(h, GA_ROOT))) && crate::class(h) != "UltraWidget").then_some(h)
     }
 }
 /// Whether the click was meant for an icon: one is chosen, or lies under the pointer.
